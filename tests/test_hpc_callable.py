@@ -1,0 +1,626 @@
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import subprocess
+import tempfile
+import unittest
+from pathlib import Path
+
+from pipeline_contracts.hpc_callable import (
+    BackendCallableBlocked,
+    BackendCallableClient,
+    BackendCallableHpcAdapter,
+    BackendCallableUnavailable,
+    BackendSubmissionUnknown,
+    canonical_sha256,
+    extract_supported_operations,
+    file_uri_to_path,
+    local_file_descriptor,
+    package_identity,
+    stable_idempotency_key,
+)
+
+
+def base_package():
+    return {
+        "calculation_operation": "cp2k.geo_opt",
+        "resource_profile": "ucas-cpu",
+        "inputs": [{
+            "artifact_id": "ART-INPUT",
+            "sha256": "a" * 64,
+            "format_id": "cp2k_input",
+            "role": "primary_input",
+        }],
+        "dependencies": [],
+        "requested_outputs": ["cp2k_output", "optimized_structure"],
+    }
+
+
+class RecordingRunner:
+    def __init__(self, *, state="PREPARED", mutate=None, returncode=0, timeout=False):
+        self.calls = []
+        self.state = state
+        self.mutate = mutate
+        self.returncode = returncode
+        self.timeout = timeout
+        self.request_path = None
+        self.request_payload = None
+
+    def __call__(self, argv, **kwargs):
+        self.calls.append((list(argv), dict(kwargs)))
+        self.asserted_no_shell = kwargs.get("shell") is False
+        operation = argv[-3]
+        self.request_path = Path(argv[-1])
+        self.request_payload = json.loads(self.request_path.read_text(encoding="utf-8"))
+        if self.timeout:
+            raise subprocess.TimeoutExpired(argv, kwargs.get("timeout"))
+        response = {
+            "contract_id": "pipeline-hpc-call",
+            "contract_version": "1.0.0",
+            "backend_id": self.request_payload["backend_id"],
+            "operation": operation,
+            "invocation_id": self.request_payload["invocation_id"],
+            "state": self.state,
+            "backend_interface_version": "1.0.0",
+            "backend_workflow_revision": "fixture-rev",
+            "package_sha256": self.request_payload.get("package_sha256"),
+            "prepared_reference": "PREP-OPAQUE-1" if operation == "prepare" else None,
+            "job_reference": {"opaque_id": "JOB-OPAQUE-1"} if operation in {"submit", "status", "reconcile"} else None,
+            "outputs": [],
+            "diagnostics": [],
+        }
+        if operation == "capabilities":
+            response["capabilities"] = ["preflight", "prepare", "submit", "status", "reconcile", "collect"]
+        if self.mutate:
+            self.mutate(response, self.request_payload)
+        return subprocess.CompletedProcess(argv, self.returncode, json.dumps(response), "")
+
+
+class BackendCallableContractTests(unittest.TestCase):
+    def test_local_paths_with_spaces_and_unicode_are_private_argv_request_fields(self):
+        with tempfile.TemporaryDirectory(prefix="hpc contract 测试 ") as tmp:
+            root = Path(tmp)
+            source = root / "输入 文件.inp"
+            source.write_text("CP2K input fixture", encoding="utf-8")
+            descriptor = local_file_descriptor(source, role="primary_input", artifact_id="ART-1", format_id="cp2k_input")
+            self.assertEqual(descriptor["local_path"], str(source.resolve()))
+            self.assertEqual(descriptor["sha256"], hashlib.sha256(source.read_bytes()).hexdigest())
+
+            runner = RecordingRunner(state="PREPARED")
+            client = BackendCallableClient(
+                "ucas",
+                {"command": ["python.exe", "-m", "ucas_hpc"], "timeout_seconds": 8},
+                runner=runner,
+                temp_dir=root,
+            )
+            package = base_package()
+            digest = package_identity(package)[1]
+            response = client.invoke(
+                "prepare",
+                invocation_id="inv-1",
+                idempotency_key="idem-1",
+                pipeline_reference={"task_id": "task-1"},
+                package={**package, "inputs": [{**package["inputs"][0], "local_path": descriptor["local_path"]}]},
+                package_sha256=digest,
+            )
+            self.assertEqual(response.state, "PREPARED")
+            argv, kwargs = runner.calls[0]
+            self.assertIs(kwargs["shell"], False)
+            self.assertEqual(argv[-3], "prepare")
+            self.assertEqual(runner.request_payload["package"]["inputs"][0]["local_path"], descriptor["local_path"])
+            self.assertFalse(runner.request_path.exists(), "temporary request file must be removed after invocation")
+
+    def test_file_uri_to_path_round_trips_unicode_and_windows_drive_separators(self):
+        with tempfile.TemporaryDirectory(prefix="file uri 路径 ") as tmp:
+            source = Path(tmp) / "结果 文件 ü.inp"
+            source.write_text("fixture", encoding="utf-8")
+            expected = source.resolve(strict=True)
+            self.assertEqual(file_uri_to_path(source.as_uri()).resolve(strict=True), expected)
+
+            localhost_uri = source.as_uri().replace("file:///", "file://localhost/", 1)
+            self.assertEqual(file_uri_to_path(localhost_uri).resolve(strict=True), expected)
+
+            if os.name == "nt":
+                # Reproduce the redundant separator seen in the Windows local run:
+                # file:///C://Users/... must normalize to the same drive path.
+                drive_uri = source.as_uri().replace(f"{source.drive}/", f"{source.drive}//", 1)
+                self.assertEqual(file_uri_to_path(drive_uri).resolve(strict=True), expected)
+
+    def test_contract_and_response_identity_mismatch_fail_closed(self):
+        def mutate(response, request):
+            response["backend_id"] = "beilong"
+        runner = RecordingRunner(state="READY", mutate=mutate)
+        client = BackendCallableClient("ucas", {"command": ["ucas-hpc"]}, runner=runner)
+        with self.assertRaisesRegex(BackendCallableUnavailable, "backend_id"):
+            client.invoke(
+                "capabilities", invocation_id="inv-2", idempotency_key="idem-2",
+                pipeline_reference={"task_id": "task-2"},
+            )
+
+    def test_submit_requires_existing_authorization_bound_to_digest_and_operation(self):
+        runner = RecordingRunner(state="SUBMITTED")
+        client = BackendCallableClient("beilong", {"command": ["beilong-hpc"]}, runner=runner)
+        package = base_package()
+        digest = package_identity(package)[1]
+        kwargs = {
+            "invocation_id": "inv-3",
+            "idempotency_key": "idem-3",
+            "pipeline_reference": {"task_id": "task-3"},
+            "package": package,
+            "package_sha256": digest,
+        }
+        with self.assertRaises(BackendCallableBlocked):
+            client.invoke("submit", **kwargs)
+        self.assertEqual(runner.calls, [])
+        with self.assertRaisesRegex(BackendCallableBlocked, "not bound"):
+            client.invoke(
+                "submit", **kwargs,
+                authorization={
+                    "authorization_ref": "AUTH-1",
+                    "package_sha256": "b" * 64,
+                    "calculation_operation": "cp2k.geo_opt",
+                },
+            )
+        self.assertEqual(runner.calls, [])
+
+    def test_submit_timeout_is_unknown_not_a_retryable_failure(self):
+        runner = RecordingRunner(state="SUBMITTED", timeout=True)
+        client = BackendCallableClient("ucas", {"command": ["ucas-hpc"]}, runner=runner)
+        package = base_package()
+        digest = package_identity(package)[1]
+        with self.assertRaises(BackendSubmissionUnknown) as caught:
+            client.invoke(
+                "submit", invocation_id="inv-4", idempotency_key="idem-4",
+                pipeline_reference={"task_id": "task-4"}, package=package,
+                package_sha256=digest,
+                authorization={
+                    "authorization_ref": "AUTH-4",
+                    "package_sha256": digest,
+                    "calculation_operation": "cp2k.geo_opt",
+                },
+            )
+        self.assertEqual(caught.exception.idempotency_key, "idem-4")
+        self.assertIn("Reconcile", str(caught.exception))
+        self.assertEqual(len(runner.calls), 1)
+
+    def test_submit_nonzero_exit_and_invalid_receipt_are_unknown(self):
+        for runner in (RecordingRunner(returncode=2), RecordingRunner(mutate=lambda r, p: r.update({"state": "INVALID"}))):
+            client = BackendCallableClient("ucas", {"command": ["ucas-hpc"]}, runner=runner)
+            package = base_package()
+            digest = package_identity(package)[1]
+            with self.assertRaises(BackendSubmissionUnknown):
+                client.invoke(
+                    "submit", invocation_id="inv-5", idempotency_key="idem-5",
+                    pipeline_reference={"task_id": "task-5"}, package=package,
+                    package_sha256=digest,
+                    authorization={
+                        "authorization_ref": "AUTH-5",
+                        "package_sha256": digest,
+                        "calculation_operation": "cp2k.geo_opt",
+                    },
+                )
+
+    def test_package_hash_excludes_machine_local_paths_but_binds_input_digest(self):
+        package = base_package()
+        first = package_identity(package)
+        package_with_path = base_package()
+        package_with_path["inputs"][0]["local_path"] = "C:/private path/输入.inp"
+        self.assertEqual(first, package_identity(package_with_path))
+        changed = base_package()
+        changed["inputs"][0]["sha256"] = "c" * 64
+        self.assertNotEqual(first[1], package_identity(changed)[1])
+        self.assertEqual(
+            stable_idempotency_key("ucas", {"task_id": "task-1"}, first[1]),
+            stable_idempotency_key("ucas", {"task_id": "task-1"}, first[1]),
+        )
+        self.assertNotEqual(
+            stable_idempotency_key("ucas", {"task_id": "task-1"}, first[1]),
+            stable_idempotency_key("beilong", {"task_id": "task-1"}, first[1]),
+        )
+
+    def test_prepared_package_rejects_a_supplied_digest_for_different_manifest(self):
+        package = base_package()
+        package["package_sha256"] = package_identity(package)[1]
+        package["resource_profile"] = "ucas-large"
+        with self.assertRaisesRegex(Exception, "differs from the canonical"):
+            package_identity(package)
+
+    def test_user_supplied_external_digest_is_preserved_for_existing_authorization(self):
+        package = base_package()
+        package["source_kind"] = "USER_SUPPLIED"
+        package["package_sha256"] = "d" * 64
+        self.assertEqual(package_identity(package)[1], "d" * 64)
+
+    def test_hpc_facade_preflight_requires_each_lifecycle_capability(self):
+        runner = RecordingRunner(state="READY", mutate=lambda r, p: r.update({"capabilities": ["preflight", "prepare", "submit"]}))
+        adapter = BackendCallableHpcAdapter(
+            "ucas", {"command": ["ucas-hpc"]}, project_root=".",
+            command_runner=runner,
+        )
+        result = adapter.preflight()
+        self.assertFalse(result.ready)
+        self.assertIn("BACKEND_CAPABILITY_MISSING", [x.code for x in result.diagnostics])
+
+    def test_published_ucas_cli_capabilities_use_backend_native_v1_envelope(self):
+        class UcasRunner:
+            def __init__(self):
+                self.calls = []
+                self.request = None
+
+            def __call__(self, argv, **kwargs):
+                self.calls.append((list(argv), dict(kwargs)))
+                self.request = json.loads(Path(argv[-1]).read_text(encoding="utf-8"))
+                response = {
+                    "contract_version": "1.0",
+                    "backend_id": "ucas_hpc",
+                    "interface_version": "1.0.0",
+                    "workflow_revision": "content-sha256:fixture",
+                    "operation": "capabilities",
+                    "invocation_ref": None,
+                    "pipeline": None,
+                    "state": "READY",
+                    "backend_job_ref": None,
+                    "job_record_ref": None,
+                    "package_sha256": None,
+                    "input_digests": [],
+                    "outputs": [],
+                    "diagnostics": [],
+                    "capabilities": {
+                        "capabilities": {"supported": True},
+                        "preflight": {"supported": True},
+                        "status": {"supported": True},
+                        "reconcile": {"supported": True},
+                        "prepare": {"supported": False, "blocker": "REMOTE_STAGING_NOT_IMPLEMENTED"},
+                        "submit": {"supported": False, "blocker": "SAFE_SUBMISSION_NOT_IMPLEMENTED"},
+                        "collect": {"supported": False, "blocker": "RESULT_COLLECTION_API_NOT_IMPLEMENTED"},
+                    },
+                }
+                return subprocess.CompletedProcess(argv, 0, json.dumps(response), "")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            runner = UcasRunner()
+            adapter = BackendCallableHpcAdapter(
+                "ucas",
+                {
+                    "protocol": "ucas_hpc_cli_v1",
+                    "command": ["python.exe", r"C:\\Skills\\ucas_hpc_cli.py"],
+                    "timeout_seconds": 5,
+                },
+                project_root=tmp,
+                command_runner=runner,
+            )
+            preflight = adapter.preflight()
+            self.assertFalse(preflight.ready)
+            self.assertIn("BACKEND_CAPABILITY_MISSING", [d.code for d in preflight.diagnostics])
+            argv, kwargs = runner.calls[0]
+            self.assertEqual(argv[:2], ["python.exe", r"C:\\Skills\\ucas_hpc_cli.py"])
+            self.assertEqual(argv[-2], "--request")
+            self.assertIs(kwargs["shell"], False)
+            self.assertEqual(self.request_backend_id(runner.request), "ucas_hpc")
+            self.assertEqual(runner.request["operation"], "capabilities")
+            self.assertNotIn("preflight", argv)
+
+    def test_ucas_known_job_status_uses_backend_local_runtime_settings(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            class StatusRunner:
+                def __init__(self):
+                    self.request = None
+                def __call__(self, argv, **kwargs):
+                    self.request = json.loads(Path(argv[-1]).read_text(encoding="utf-8"))
+                    response = {
+                        "contract_version": "1.0", "backend_id": "ucas_hpc",
+                        "interface_version": "1.0.0", "workflow_revision": "fixture",
+                        "operation": "status",
+                        "invocation_ref": self.request["invocation_ref"],
+                        "pipeline": self.request["pipeline"],
+                        "state": "COMPLETED",
+                        "backend_job_ref": {"kind": "ucas_slurm_job", "value": "778"},
+                        "job_record_ref": "ucas-hpc-job-record:778",
+                        "package_sha256": None, "input_digests": [], "outputs": [],
+                        "diagnostics": [],
+                        "slurm": {"state": "COMPLETED", "exit_code": "0:0"},
+                    }
+                    return subprocess.CompletedProcess(argv, 0, json.dumps(response), "")
+
+            runner = StatusRunner()
+            client = BackendCallableClient(
+                "ucas",
+                {
+                    "protocol": "ucas_hpc_cli_v1",
+                    "command": ["python.exe", "ucas_hpc_cli.py"],
+                    "job_record_project_root": tmp,
+                    "connection_alias": "hpc",
+                },
+                runner=runner,
+            )
+            result = client.invoke(
+                "status", invocation_id="inv-status-778", idempotency_key="idem-778",
+                pipeline_reference={"task_id": "task-778", "workflow_run_id": "run-1"},
+                backend_job_reference={"opaque_id": "778"},
+            )
+            self.assertEqual(result.state, "COMPLETED")
+            self.assertEqual(result.job_reference["opaque_id"], "778")
+            self.assertEqual(runner.request["job"], {"job_id": "778"})
+            self.assertEqual(runner.request["runtime"]["project_root"], tmp)
+            self.assertEqual(runner.request["runtime"]["connection_alias"], "hpc")
+
+    def test_ucas_invocation_only_reconcile_stays_unknown_without_job_guess(self):
+        class ReconcileRunner:
+            def __call__(self, argv, **kwargs):
+                request = json.loads(Path(argv[-1]).read_text(encoding="utf-8"))
+                self.assert_no_job_guess = "job" not in request
+                response = {
+                    "contract_version": "1.0", "backend_id": "ucas_hpc",
+                    "interface_version": "1.0.0", "workflow_revision": "fixture",
+                    "operation": "reconcile", "invocation_ref": request["invocation_ref"],
+                    "pipeline": request["pipeline"], "state": "SUBMISSION_UNKNOWN",
+                    "backend_job_ref": None, "job_record_ref": None,
+                    "package_sha256": None, "input_digests": [], "outputs": [],
+                    "diagnostics": [{"code": "INVOCATION_LOOKUP_NOT_AVAILABLE", "severity": "error", "message": "no safe invocation lookup"}],
+                }
+                return subprocess.CompletedProcess(argv, 5, json.dumps(response), "")
+
+        # A typed SUBMISSION_UNKNOWN response has a non-zero backend exit code;
+        # preserve the JSON state instead of treating exit 5 as an opaque failure.
+        runner = ReconcileRunner()
+        client = BackendCallableClient(
+            "ucas",
+            {"protocol": "ucas_hpc_cli_v1", "command": ["python.exe", "ucas_hpc_cli.py"]},
+            runner=runner,
+        )
+        response = client.invoke(
+            "reconcile", invocation_id="inv-reconcile-1", idempotency_key="idem-1",
+            pipeline_reference={"task_id": "task-1", "workflow_run_id": "run-1"},
+        )
+        self.assertEqual(response.state, "SUBMISSION_UNKNOWN")
+        self.assertTrue(runner.assert_no_job_guess)
+
+    def test_published_beilong_capabilities_are_parsed_and_execution_stays_gated(self):
+        class BeiLongRunner:
+            def __init__(self):
+                self.calls = []
+                self.request = None
+            def __call__(self, argv, **kwargs):
+                self.calls.append((list(argv), dict(kwargs)))
+                self.request = json.loads(Path(argv[-1]).read_text(encoding="utf-8"))
+                response = {
+                    "contract_id": "pipeline-hpc-call",
+                    "contract_version": "1.0.0",
+                    "backend_id": "beilong",
+                    "operation": "capabilities",
+                    "invocation_id": None,
+                    "state": "READY",
+                    "backend_interface_version": "1.0.0",
+                    "backend_workflow_revision": "bscc-a-hpc-workflow@fixture",
+                    "package_sha256": None,
+                    "prepared_reference": None,
+                    "job_reference": None,
+                    "outputs": [],
+                    "diagnostics": [],
+                    "capabilities": {
+                        "supported_operations": [
+                            "capabilities", "preflight", "prepare", "submit",
+                            "status", "reconcile", "collect",
+                        ],
+                        "authorization": {"noninteractive_submission": "DENIED"},
+                    },
+                }
+                return subprocess.CompletedProcess(argv, 0, json.dumps(response), "")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            runner = BeiLongRunner()
+            adapter = BackendCallableHpcAdapter(
+                "beilong",
+                {
+                    "protocol": "beilong_hpc_cli_v1",
+                    "command": ["python.exe", r"C:\\Installed Skills\\bscc_a_interface.py"],
+                    "timeout_seconds": 5,
+                },
+                project_root=tmp,
+                command_runner=runner,
+            )
+            preflight = adapter.preflight()
+            self.assertFalse(preflight.ready)
+            self.assertIn("BACKEND_CAPABILITY_MISSING", [x.code for x in preflight.diagnostics])
+            self.assertIn("validate_input", preflight.diagnostics[0].message)
+            argv, kwargs = runner.calls[0]
+            self.assertEqual(argv[:2], ["python.exe", r"C:\\Installed Skills\\bscc_a_interface.py"])
+            self.assertEqual(argv[-3], "capabilities")
+            self.assertEqual(argv[-2], "--request")
+            self.assertIs(kwargs["shell"], False)
+            self.assertEqual(runner.request["contract_id"], "pipeline-hpc-call")
+            self.assertEqual(runner.request["backend_id"], "beilong")
+            self.assertEqual(runner.request["operation"], "capabilities")
+            self.assertNotIn("connection", runner.request)
+            self.assertNotIn("ssh_config", runner.request)
+
+    def test_beilong_job_references_are_normalized_and_sent_back_as_opaque_strings(self):
+        class BeiLongRunner:
+            def __init__(self):
+                self.request = None
+            def __call__(self, argv, **kwargs):
+                self.request = json.loads(Path(argv[-1]).read_text(encoding="utf-8"))
+                response = {
+                    "contract_id": "pipeline-hpc-call", "contract_version": "1.0.0",
+                    "backend_id": "beilong", "operation": "status",
+                    "invocation_id": self.request["invocation_id"], "state": "RUNNING",
+                    "backend_interface_version": "1.0.0", "backend_workflow_revision": "fixture",
+                    "package_sha256": "a" * 64,
+                    "prepared_reference": None, "job_reference": "beilong-job:12345",
+                    "outputs": [], "diagnostics": [],
+                }
+                return subprocess.CompletedProcess(argv, 0, json.dumps(response), "")
+
+        runner = BeiLongRunner()
+        client = BackendCallableClient(
+            "beilong",
+            {"protocol": "beilong_hpc_cli_v1", "command": ["python.exe", "bscc_a_interface.py"]},
+            runner=runner,
+        )
+        response = client.invoke(
+            "status", invocation_id="inv-beilong-1", idempotency_key="idem-beilong-1",
+            pipeline_reference={"task_id": "task-1", "workflow_run_id": "run-1"},
+            package_sha256="a" * 64,
+            backend_job_reference={"opaque_id": "beilong-job:12345"},
+        )
+        self.assertEqual(response.job_reference["opaque_id"], "beilong-job:12345")
+        self.assertEqual(runner.request["backend_job_reference"], "beilong-job:12345")
+
+    def test_beilong_reconcile_uses_prepared_reference_when_job_id_is_unknown(self):
+        class BeiLongRunner:
+            def __call__(self, argv, **kwargs):
+                request = json.loads(Path(argv[-1]).read_text(encoding="utf-8"))
+                self.request = request
+                response = {
+                    "contract_id": "pipeline-hpc-call", "contract_version": "1.0.0",
+                    "backend_id": "beilong", "operation": "reconcile",
+                    "invocation_id": request["invocation_id"], "state": "SUBMISSION_UNKNOWN",
+                    "backend_interface_version": "1.0.0", "backend_workflow_revision": "fixture",
+                    "package_sha256": "a" * 64, "prepared_reference": None,
+                    "job_reference": None, "outputs": [],
+                    "diagnostics": [{"code": "SUBMISSION_UNKNOWN", "message": "reconcile only"}],
+                }
+                return subprocess.CompletedProcess(argv, 0, json.dumps(response), "")
+
+        runner = BeiLongRunner()
+        adapter = BackendCallableHpcAdapter(
+            "beilong", {"protocol": "beilong_hpc_cli_v1", "command": ["python.exe", "bscc_a_interface.py"]},
+            project_root=".", command_runner=runner,
+        )
+        adapter._tasks["task-1"] = {
+            "prepared_reference": "beilong-prepared:opaque-preparation",
+            "invocation_id": "inv-1", "idempotency_key": "idem-1",
+        }
+        found = adapter.reconcile_submission(
+            "inv-1", "idem-1", {"task_id": "task-1", "workflow_run_id": "run-1"}, "a" * 64
+        )
+        self.assertIsNone(found)
+        self.assertEqual(runner.request["backend_job_reference"], "beilong-prepared:opaque-preparation")
+
+    def test_user_supplied_submit_passes_parent_receipt_separately_from_case_manifest_sha(self):
+        package = base_package()
+        package.update({
+            "source_kind": "USER_SUPPLIED",
+            "parent_package_sha256": "d" * 64,
+        })
+        case_package_sha = package_identity(package)[1]
+        authorization = {
+            "authorization_ref": "usa-exact-package",
+            "authorization_digest": "e" * 64,
+            "package_sha256": "d" * 64,
+            "calculation_operation": "cp2k.geo_opt",
+            "receipt": {
+                "package_digest": "d" * 64,
+                "case_id": "case-m2",
+                "deck_sha256": "a" * 64,
+            },
+        }
+        runner = RecordingRunner(state="SUBMITTED")
+        client = BackendCallableClient(
+            "beilong",
+            {"protocol": "beilong_hpc_cli_v1", "command": ["python.exe", "bscc_a_interface.py"]},
+            runner=runner,
+        )
+        client.invoke(
+            "submit",
+            invocation_id="inv-user-supplied-m2",
+            idempotency_key="idem-user-supplied-m2",
+            pipeline_reference={"task_id": "task-user-supplied-m2", "workflow_run_id": "run-1"},
+            package=package,
+            package_sha256=case_package_sha,
+            authorization=authorization,
+            prepared_reference="beilong-prepared:opaque",
+        )
+        self.assertEqual(runner.request_payload["package_sha256"], case_package_sha)
+        self.assertNotEqual(runner.request_payload["package_sha256"], authorization["package_sha256"])
+        self.assertEqual(runner.request_payload["authorization"], authorization)
+        self.assertEqual(runner.request_payload["package"]["parent_package_sha256"], "d" * 64)
+
+    def test_beilong_collect_resolves_safe_relative_output_and_rechecks_sha(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            primary = root / "Cu13_M2.inp"
+            primary.write_text("fixture input", encoding="utf-8")
+            output = root / "cp2k.out"
+            output_bytes = b"CP2K| version 2025.2\\nPROGRAM ENDED AT\\n"
+            output.write_bytes(output_bytes)
+            output_sha = hashlib.sha256(output_bytes).hexdigest()
+
+            class CollectRunner:
+                def __call__(self, argv, **kwargs):
+                    request = json.loads(Path(argv[-1]).read_text(encoding="utf-8"))
+                    self.request = request
+                    response = {
+                        "contract_id": "pipeline-hpc-call",
+                        "contract_version": "1.0.0",
+                        "backend_id": "beilong",
+                        "operation": "collect",
+                        "invocation_id": request["invocation_id"],
+                        "state": "COMPLETED",
+                        "backend_interface_version": "1.0.0",
+                        "backend_workflow_revision": "fixture",
+                        "package_sha256": "a" * 64,
+                        "prepared_reference": None,
+                        "job_reference": "beilong-job:12345",
+                        "outputs": [{
+                            "artifact_id": "artifact-cp2k-output",
+                            "sha256": output_sha,
+                            "format_id": "cp2k_output",
+                            "role": "cp2k_output",
+                            "uri": "beilong-output:opaque-digest-ref",
+                            "local_relative_path": "cp2k.out",
+                            "size_bytes": len(output_bytes),
+                        }],
+                        "diagnostics": [],
+                    }
+                    return subprocess.CompletedProcess(argv, 0, json.dumps(response), "")
+
+            runner = CollectRunner()
+            adapter = BackendCallableHpcAdapter(
+                "beilong",
+                {"protocol": "beilong_hpc_cli_v1", "command": ["python.exe", "bscc_a_interface.py"]},
+                project_root=root,
+                command_runner=runner,
+            )
+            adapter._tasks["task-collect"] = {
+                "invocation_id": "inv-collect",
+                "idempotency_key": "idem-collect",
+                "pipeline_reference": {"task_id": "task-collect", "workflow_run_id": "run-1"},
+                "package": {
+                    "package_sha256": "a" * 64,
+                    "inputs": [{
+                        "role": "primary_input",
+                        "local_path": str(primary),
+                    }],
+                },
+                "job_reference": {"opaque_id": "beilong-job:12345"},
+            }
+            job = type("JobReference", (), {"task_id": "task-collect", "job_id": "12345"})()
+            artifacts = adapter.retrieve_selected_outputs(job, ["cp2k_output"])
+            self.assertEqual(len(artifacts), 1)
+            self.assertEqual(artifacts[0].sha256, output_sha)
+            self.assertEqual(Path(__import__("urllib.parse", fromlist=["urlparse"]).urlparse(artifacts[0].uri).path).name, "cp2k.out")
+            self.assertEqual(runner.request["backend_job_reference"], "beilong-job:12345")
+
+    def test_extract_supported_operations_handles_both_native_backend_shapes(self):
+        self.assertEqual(
+            extract_supported_operations({"capabilities": {"supported_operations": ["capabilities", "prepare"]}}),
+            {"capabilities", "prepare"},
+        )
+        self.assertEqual(
+            extract_supported_operations({"capabilities": {
+                "capabilities": {"supported": True}, "preflight": {"supported": True},
+                "submit": {"supported": False},
+            }}),
+            {"capabilities", "preflight"},
+        )
+
+    @staticmethod
+    def request_backend_id(request):
+        return request["backend_id"]
+
+
+if __name__ == "__main__":
+    unittest.main()

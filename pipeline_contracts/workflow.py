@@ -5,7 +5,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Mapping, Protocol
 from .calculation_plan import CalculationPlan, compile_initial_tasks, compile_energy_task
-from .hpc_runtime import SubmissionUnknown
+from .hpc_callable import BackendSubmissionUnknown
 
 TASK_STATES={"PENDING","READY","SUBMITTING","SUBMITTED","QUEUED","RUNNING","POSTPROCESSING","QC_PASSED","COMPLETED","RETRY_WAIT","BLOCKED","FAILED_PERMANENT","FAILED_INFRASTRUCTURE","CANCELLED","INTERRUPTED_RECOVERY","SUBMISSION_UNKNOWN","UNAVAILABLE"}
 
@@ -336,6 +336,12 @@ class WorkflowController:
                 if any(self.store.task(rid,d)["status"]!="COMPLETED" for d in deps):
                     self.store.update_task(rid,tid,"BLOCKED",error="Dependency has not completed."); continue
                 runtime=self._decode_runtime(row)
+                runtime.setdefault("pipeline_reference", {
+                    "project_run_id": str(getattr(plan, "metadata", {}).get("project_run_id") or ""),
+                    "workflow_run_id": str(rid),
+                    "task_id": str(tid),
+                    "stage_id": str(task.get("stage_id") or ""),
+                })
                 try:
                     user_handoff = self._user_supplied_handoff_for_plan(plan, task)
                 except Exception as exc:
@@ -434,10 +440,21 @@ class WorkflowController:
                         self.store.update_task(rid,tid,"FAILED_PERMANENT",error="No registered workflow executor.")
                         self.store.set_run_status(rid,"FAILED"); return "FAILED"
                     self.store.attempt_finish(rid,tid,aid,"COMPLETED",result.job_id,result.diagnostics)
-                except SubmissionUnknown as exc:
-                    self.store.update_task(rid,tid,"SUBMISSION_UNKNOWN",result={"submission_intent":True,"remote_workdir":exc.remote_workdir,"execution_mode":"real"},error=str(exc),merge_result=True)
-                    self.store.attempt_finish(rid,tid,aid,"SUBMISSION_UNKNOWN",existing,[str(exc)])
-                    self.store.set_run_status(rid,"SUBMISSION_UNKNOWN"); return "SUBMISSION_UNKNOWN"
+                except BackendSubmissionUnknown as exc:
+                    self.store.update_task(
+                        rid, tid, "SUBMISSION_UNKNOWN",
+                        result={
+                            "submission_intent": True,
+                            "backend_id": exc.backend_id,
+                            "invocation_id": exc.invocation_id,
+                            "idempotency_key": exc.idempotency_key,
+                            "execution_mode": "real",
+                        },
+                        error=str(exc), merge_result=True,
+                    )
+                    self.store.attempt_finish(rid, tid, aid, "SUBMISSION_UNKNOWN", existing, [str(exc)])
+                    self.store.set_run_status(rid, "SUBMISSION_UNKNOWN")
+                    return "SUBMISSION_UNKNOWN"
                 except JobSubmissionInterrupted as exc:
                     self.store.update_task(rid,tid,"INTERRUPTED_RECOVERY",job_id=exc.job_id,error=str(exc))
                     self.store.attempt_finish(rid,tid,aid,"INTERRUPTED_RECOVERY",exc.job_id,[str(exc)])

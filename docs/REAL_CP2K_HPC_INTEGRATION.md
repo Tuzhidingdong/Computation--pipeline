@@ -1,26 +1,52 @@
-# Real CP2K → HPC Skill → Data_analysis integration
+# Real CP2K → Native HPC Backend → Data_analysis integration
 
-## Scope and execution boundary
+## Current integration state
 
-This adapter path is intended for the bounded GEO_OPT → ENERGY workflow:
+The Pipeline-side adapter now calls a configured native local command for the selected backend through the versioned [Native HPC Callable Contract](NATIVE_HPC_CALLABLE_CONTRACT_V1.md).
 
-1. Resolve or intake the source structure through the public Data_analysis API and verify its registered SHA-256.
-2. Read the structure with ASE and call the installed chem-scitoolkit CP2KInputBuilder.build_finite_system().
-3. Validate the generated input with validate_cp2k_input() / cp2klint.
-4. Write a unique local derived input under data/derived/, register it with register_derived_artifact() using the structure Artifact ID as its parent, and resolve it again through Data_analysis.
-5. Stage the input, local basis/pseudopotential files, and Slurm script through the selected HPC Skill adapter. Compare local and remote SHA-256 before submission.
-6. Persist the submission intent and opaque remote work directory in SQLite, then call the Skill's documented sbatch command. Persist the returned Slurm Job ID immediately.
-7. Query the same Job ID, selectively retrieve only the declared outputs/logs, verify local hashes, and register retrieved source files through register_inputs().
-8. Invoke chem-scitoolkit.validate_cp2k_output(). GEO_OPT is allowed to add ENERGY only when normal termination, SCF convergence, CP2K version and geometry-optimization completion are confirmed and the optimized-structure Artifact is registered.
-9. Run the existing RealDataAnalysisAdapter against the registered CP2K output. It creates the Data_analysis Analysis Run, normalized derived output and Evidence Package using the existing DFT API.
+UCAS has a native CLI in [UCAS_hpc Draft PR #2](https://github.com/Tuzhidingdong/UCAS_hpc/pull/2); it is still a safe read-only first slice because `prepare`, `submit`, and `collect` are blocked, `validate_input` is absent, and preflight expects a Slurm script that Pipeline must not generate. BeiLong's native interface is now published in [BeiLong_HPC Draft PR #5](https://github.com/Tuzhidingdong/BeiLong_HPC/pull/5), and Pipeline has a separate translator for its exact v1.0.0 CLI envelope. However, BeiLong still lacks `validate_input`, advertises noninteractive submission as denied and returns opaque output URIs that Pipeline cannot resolve to bytes. Neither backend is calculation-capable through this Pipeline adapter yet.
+Backend CI baseline check (2026-12-03): UCAS_hpc PR #2 HEAD `a824b4e03d8d4b62b3c2a10529107a9f50e0366d` passed run `47015110584`. BeiLong_HPC PR #5 latest confirmed green baseline is `dbd8b12a51c8fce0ac610c179e39df05d3c132e0` (run `47022467081`); the earlier supplied baseline `813d486e7ec406d456dcb03f79ae01a680f02969` also passed run `47020697334`. The PR has since advanced to current HEAD `8afc05954c1661e8d2169d910966e454ce2537ac`, whose latest run `47023033541` was queued at check time; the current head is not represented as CI-passed here.
 
-No Artifact registry, parser, evidence database, SSH client or Slurm implementation is duplicated in Computation--pipeline.
 
-**No live HPC connection or calculation was executed during this development phase.** CI uses injected subprocess runners and fake CST/HPC/Data_analysis APIs. Passing CI demonstrates the adapter contract and control flow, not the availability of the user's local installations, credentials, queues or scientific results.
+This branch does **not** claim live BeiLong/UCAS end-to-end calculation connectivity. Keep both backends disabled for calculation execution until their complete native lifecycle is published and accepted. Do not guess a command, invoke OpenCode/Agent as a production intermediary, or fall back to Pipeline-owned SSH/Slurm code.
+
+## Ownership and execution flow
+
+The production flow is:
+
+`Computation--pipeline → selected backend's native local CLI/API → existing backend workflow → HPC`
+
+Pipeline owns Project/Workflow/Task state, local package identity and SHA verification, structured invocation, normalized response mapping, and Data_analysis Artifact registration. The selected backend owns all cluster operations and implementation details: authentication, SSH/SCP, host aliases, remote paths, account/QoS, resource policy, script generation, scheduler lifecycle, job records, reconciliation and output collection.
+
+The real calculation path remains:
+1. Resolve the source structure through Data_analysis and verify registered bytes.
+2. Build the CP2K input with the existing chem-scitoolkit workflow, then locally validate it.
+3. Register the derived CP2K input through Data_analysis with its source structure as parent.
+4. Construct an immutable backend package from the registered input, basis/potential dependencies, selected resource-profile ID and requested output roles. Pipeline hashes the local bytes and excludes machine-local paths from the package digest.
+5. Call backend `capabilities` and read-only `preflight`; backend must advertise all required operations. Current UCAS returns missing capabilities and therefore blocks here, before any stage or submission.
+6. Call backend `prepare`; it validates/stages through its own workflow and returns an opaque preparation reference. This operation cannot submit.
+7. Call `submit` only after an explicit backend-issued authorization reference is present and bound to the exact package digest and calculation operation.
+8. Persist only the idempotency key, backend identity/revision, package digest and opaque backend Job reference. Query/reconcile the same reference; never blindly resubmit an uncertain submission.
+9. Backend `collect` returns declared completed output references and SHA-256. Pipeline verifies the local output bytes, registers them with Data_analysis, then invokes the existing CST CP2K output validator.
+10. GEO_OPT advances to ENERGY only after backend application completion, output integrity, CST normal termination/SCF convergence/geometry-optimization confirmation and registration of the optimized-structure Artifact. Data_analysis remains responsible for its Analysis Run and Evidence Package.
+
+No Pipeline SSH/SCP client, Slurm script renderer, `sbatch`/`squeue`/`sacct` polling loop, remote work-directory ledger or backend Job Record mutator is retained.
+
+## USER_SUPPLIED input validation
+
+The original user package and its authorization remain immutable. Before execution:
+- Pipeline runs the local chem-scitoolkit CP2K parser/linter.
+- The selected backend must expose a read-only `validate_input` callable operation to check exact deck/dependencies with its own CP2K executable/version and `--check` workflow, then clean its temporary workspace. UCAS PR #2 does not yet expose this operation, so USER_SUPPLIED target validation currently blocks there.
+- The response must bind the expected CP2K version, executable path/SHA, and a passing `cp2k_check_status`.
+- The later `submit` call uses the backend-issued authorization reference bound to the exact package digest and operation.
+
+Pipeline does not create a remote directory, copy a script, invoke a Skill helper or perform the remote CP2K `--check` itself.
 
 ## Local runtime configuration
 
-The repository contains .pipeline/runtime.local.example.json. Copy it into the Data_analysis project:
+For UCAS v1 capability/status checks, set `protocol` to `ucas_hpc_cli_v1`. The command array points to the installed native CLI (do not copy or reconstruct its SSH/Slurm implementation). Known-job status also requires `job_record_project_root` and `connection_alias`, which are local-only backend workspace settings; do not put them in plans or public artifacts. These read-only operations do not make UCAS calculation submission available.
+
+The repository contains `.pipeline/runtime.local.example.json`. Copy it to the Data_analysis project root:
 
 ~~~powershell
 $ProjectRoot = "D:\path\to\your\Data_analysis_project"
@@ -29,127 +55,38 @@ Copy-Item ".pipeline\runtime.local.example.json" (Join-Path $ProjectRoot ".pipel
 notepad (Join-Path $ProjectRoot ".pipeline\runtime.local.json")
 ~~~
 
-.pipeline/runtime.local.json is Git-ignored. Do not commit it. Do not put credentials, private SSH host configuration or personal cluster directories into the example file or public plan.
+The local-only config contains:
+- the active local project root and existing Data_analysis/chem-scitoolkit source roots;
+- local basis and potential file paths;
+- one explicit argv array and timeout for each backend;
+- backend-owned resource-profile IDs.
 
-The important settings are:
+Example shape (the command arrays are deliberately empty by default; BeiLong protocol is documented but must remain disabled until the missing capabilities and native acceptance are complete):
 
-| Runtime field | Meaning |
-|---|---|
-| active_project_root | Local working Project root used for .pipeline/staging/ and the Skill-owned local Job Record files. This can differ from the Data_analysis project root. |
-| data_analysis.project_root | Existing Data_analysis project root. It must exactly match CalculationPlan.project_root. |
-| data_analysis.source_root | Local checkout/environment path exposing the approved data_analysis Python package. |
-| chem_scitoolkit.source_root | Local checkout/environment path exposing my_sci_toolkit. |
-| python_executable | Python interpreter used to invoke the upstream Job Record scripts. |
-| hpc_backends.ucas / hpc_backends.beilong | Only the selected backend needs enabled: true; each contains its local Skill paths, executable paths and connection alias. |
-| resource_profiles | Explicit nodes, tasks, CPUs/task, memory, time, partition, account and module. The plan selects one profile by name. |
-| input_files.basis / input_files.potential | Local regular files for the exact basis_file_name and potential_file_name in the CalculationPlan. Both must be present in the same local directory so cp2klint --base-dir can resolve them. They are also staged to the remote task directory. |
-
-The local basis/pseudopotential files are mandatory in this MVP. The generated CP2K input refers to the declared file names, not guessed installation paths. The CalculationPlan must also explicitly declare relative cutoff, Poisson solver, UKS, coordinate-centering, SCF parameters and all cell lengths/angles. The validator blocks missing values instead of inheriting the upstream builder's defaults.
-
-### UCAS_hpc
-
-Configure only the UCAS block:
-
-- alias must be the existing SSH alias hpc.
-- ssh_executable and scp_executable point to the installed Windows OpenSSH binaries.
-- skill_root points to the local UCAS_hpc checkout; job_record_script and slurm_template must resolve inside that Skill root.
-- remote_root, Account, Partition, module and resources must reflect the currently approved UCAS project configuration.
-- The existing cp2k-2025.2-openmpi.slurm template is used as the base and only the declared task resources, input and output names are adapted.
-
-The adapter does not add a custom -F SSH config for UCAS; it uses the pre-existing hpc alias as required by that Skill.
-
-### BeiLong_HPC
-
-Configure only the BeiLong block:
-
-- alias must be bscc-a.
-- ssh_config must point to the dedicated config_bscc_a; both SSH and SCP are invoked with -F config_bscc_a.
-- skill_root, job_record_script, privacy_header_template, module_init_path and allowed_workspace_root point to the local Skill checkout and the user's locally configured permitted workspace.
-- The Slurm job name remains exactly wcl. Logs remain generic and are retrieved from the Skill-defined hpc/logs/ directory.
-- Each task gets an opaque remote work directory below the configured permitted workspace. The adapter rejects remote destinations outside that boundary.
-
-Do not place the actual SSH config, credentials or private remote root into Git.
-
-## Read-only preflight
-
-From the repository working directory, run:
-
-~~~powershell
-$Plan = ".\examples\cp2k_geo_opt_energy_plan.json"
-$Runtime = "D:\path\to\Data_analysis_project\.pipeline\runtime.local.json"
-
-python -m pipeline_contracts.cli validate $Plan
-python -m pipeline_contracts.cli preflight $Plan --runtime-config $Runtime
+~~~json
+{
+  "hpc_backends": {
+    "beilong": {"enabled": false, "protocol": "beilong_hpc_cli_v1", "command": [], "timeout_seconds": 120},
+    "ucas": {"enabled": false, "command": [], "timeout_seconds": 120}
+  },
+  "resource_profiles": {
+    "beilong-cpu": {"backend_id": "beilong"},
+    "ucas-cpu": {"backend_id": "ucas"}
+  }
+}
 ~~~
 
-preflight performs local checks for the Data_analysis/CST APIs, structure file, ASE, cp2klint, configured Skill scripts/templates and the selected HPC backend. Its remote checks load the declared module and inspect the CP2K executable/version and the availability of Slurm commands. It does not call sbatch, create a job record, stage inputs, cancel jobs or retrieve output.
+Keep `.pipeline/runtime.local.json` git-ignored. Do not put credentials, SSH configs, host aliases, account/QoS, remote paths, Slurm templates, or private cluster directories in Git or in the public plan. For BeiLong, the exact script and protocol are documented in Draft PR #5, but keep `enabled` false until `validate_input`, safe caller-visible authorization and resolvable collected outputs are implemented and native Windows acceptance passes. For UCAS, keep `enabled` false until its required operations are implemented and accepted. Do not put local connection details in this file.
 
-For a separate read-only connection check, substitute only values from the private runtime file.
+## States and safety
 
-UCAS:
+The callable envelope is versioned as `pipeline-hpc-call/1.0.0`. Operations are `capabilities`, `preflight`, `prepare`, `validate_input`, `submit`, `status`, `reconcile` and `collect`.
 
-~~~powershell
-$SSH = "C:\Windows\System32\OpenSSH\ssh.exe"
-& $SSH hpc "bash -lc 'source /etc/profile.d/modules.sh && module use /public/env/modules/apps && module use /public/env/modules/tools && module load cp2k/2025.2-openmpi && command -v cp2k.psmp && cp2k.psmp --version && command -v sbatch && command -v squeue && command -v sacct'"
-~~~
+- `preflight`, `prepare`, `validate_input`, `status`, `reconcile` and `collect` are non-submitting operations.
+- A lost/malformed submit receipt becomes `SUBMISSION_UNKNOWN`. Resume calls `reconcile` with the same idempotency key; it never repeats `submit` blindly.
+- Backend `COMPLETED` is not by itself a Pipeline success. Output hashes and CST application checks still apply.
+- Missing CLI, capability, schema, digest or authorization fails closed; there is no automatic Mock or old SSH/Slurm fallback.
 
-BeiLong:
+The code and CI in this branch use synthetic callable responses only. No live HPC connection or calculation has been executed here. CI success will validate the invocation contract and control flow, not local installations, credentials, cluster availability or scientific results.
 
-~~~powershell
-$SSH = "C:\Windows\System32\OpenSSH\ssh.exe"
-$Config = "$HOME\.ssh\config_bscc_a"
-& $SSH -F $Config bscc-a "bash -lc 'test -d <configured_allowed_workspace_root> && test -r <configured_module_init_path> && source <configured_module_init_path> && module load <configured_cp2k_module> && command -v cp2k.psmp && cp2k.psmp --version && command -v sbatch && command -v squeue && command -v sacct'"
-~~~
-
-These checks read configuration and executable/version information only. They do not submit a job. Replace the angle-bracket placeholders with values already approved for that account; do not guess a remote path, module or resource profile.
-
-## Approved execution commands
-
-Only after the CalculationPlan and resource request have been reviewed and the read-only preflight is ready:
-
-~~~powershell
-python -m pipeline_contracts.cli plan $Plan
-python -m pipeline_contracts.cli run $Plan --runtime-config $Runtime
-~~~
-
---mock must be explicitly requested to run the simulator. Real mode never falls back to Mock.
-
-Monitor a saved run:
-
-~~~powershell
-python -m pipeline_contracts.cli status WORKFLOW_RUN_ID --state-db STATE_DB_PATH
-python -m pipeline_contracts.cli report WORKFLOW_RUN_ID --state-db STATE_DB_PATH --output workflow_report.json
-python -m pipeline_contracts.cli resume WORKFLOW_RUN_ID --state-db STATE_DB_PATH --runtime-config $Runtime
-~~~
-
-## Recovery and status semantics
-
-- A durable submission intent (opaque remote work directory, input byte hashes and timestamp) is written before sbatch.
-- A Job ID is saved as soon as the submit command returns it, before the Skill Job Record is created or synchronized.
-- A known Job ID is queried again on resume; it is never resubmitted by ordinary resume.
-- If the sbatch response is lost, the adapter uses the backend's permitted Slurm work-directory reconciliation. If it cannot establish whether the job exists, it records SUBMISSION_UNKNOWN and stops. It does not issue another sbatch.
-- Slurm COMPLETED is not sufficient. Allocation exit code 0, CP2K normal termination, SCF convergence, matching CP2K version and task-specific GEO_OPT completion are checked separately.
-- FAILED_PERMANENT, FAILED_INFRASTRUCTURE and CANCELLED are terminal for ordinary resume. RETRY_WAIT also remains idle on ordinary resume. No scientific parameter is automatically changed.
-- No automatic retry loop or explicit retry CLI operation is implemented in this MVP. RETRY_WAIT is not re-executed by ordinary resume.
-
-## Artifact custody and known Data_analysis API boundary
-
-- A plan that supplies structure.artifact_id is resolved and byte-hash-verified through resolve_artifact_path().
-- An external source file is registered through register_inputs(), and the returned Artifact ID is resolved again before CST consumes the structure.
-- Data_analysis' current public API does not expose a lookup-by-path/SHA function returning an existing Artifact ID. Therefore a path already inside data/original_received/ must be supplied as its existing structure.artifact_id; the adapter refuses to re-intake a managed original path. It does not inspect registry JSON.
-- A new CP2K input is written under data/derived/ using a task-specific, collision-safe local filename and registered with its real parent structure Artifact ID. The uploaded HPC filename remains generic (input.inp).
-- HPC output/log files are first staged under the local Project's .pipeline/staging/ area, outside Data_analysis storage. They are hash-verified, then passed to register_inputs() and resolved by their returned Artifact IDs.
-- Analysis Run and Evidence Package creation remains owned by the official Data_analysis DFT provenance/evidence APIs.
-
-## Verification and limitations
-
-Current GitHub Actions evidence: 74 tests, 72 passed, 2 optional live upstream source tests skipped; compileall passed. The suite injects command runners and fake upstream APIs. It does not authenticate to either real cluster.
-
-Not live-verified in this phase:
-- the user's Windows paths, SSH aliases/configuration and credentials;
-- the current cluster account/QoS/partition policy and module availability;
-- a real sbatch / squeue / sacct lifecycle or real SCP transfers;
-- the installed Data_analysis DFT reader selection and actual Evidence Package contents on the user's project;
-- CP2K convergence or scientific validity for any actual system.
-
-No production DFT/AIMD job was submitted by GitHub Actions or during this development work.
+The authorized GEO_OPT and M2 `SUBMISSION_UNKNOWN` records in Pipeline issue #225 remain untouched. This work must not resubmit or otherwise mutate those jobs.

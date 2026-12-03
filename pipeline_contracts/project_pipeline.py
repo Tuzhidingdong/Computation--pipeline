@@ -8369,16 +8369,20 @@ class ProjectPipeline:
         data_analysis_project_root: str | Path,
         runtime_config: str | Path,
         authorize_submission: bool = False,
+        authorization_ref: str | None = None,
     ) -> dict:
-        """Preflight or execute the already registered CP2K input without rebuilding it.
+        """Preflight or execute a registered CP2K input without rebuilding it.
 
-        The submission path is entered only when authorize_submission=True. The
-        preflight-only path creates no Workflow Run and never stages or submits.
+        Submission additionally requires an authorization_ref issued by the
+        selected backend's existing explicit authorization path and bound here
+        to the exact immutable package digest and calculation operation.
+        The preflight-only path creates no Workflow Run and never stages/submits.
         """
         from .prepared_input import canonical_json_sha256
         from .runtime_config import load_runtime_config, validate_runtime_for_backend
         from .real_workflow import build_real_workflow_adapter, UnavailableWorkflowAdapter
         from .workflow import WorkflowController
+        from .hpc_callable import package_identity
 
         for stage_name in ("MODEL_APPROVAL", "MODEL_ARTIFACT_FREEZE", "CALCULATION_PLAN"):
             if _stage_status(self.lifecycle, run_id, stage_name) != "COMPLETED":
@@ -8530,10 +8534,52 @@ class ProjectPipeline:
         }
         from .prepared_input import validate_prepared_input_handoff
         handoff = validate_prepared_input_handoff(handoff)
+        requested_outputs = list(stages[0].get("output_files") or [])
+        if "cp2k_output" not in requested_outputs:
+            requested_outputs.insert(0, "cp2k_output")
+        if "optimized_structure" not in requested_outputs:
+            requested_outputs.append("optimized_structure")
+        backend_package = {
+            "calculation_operation": str(task["operation"]),
+            "resource_profile": resources_ref,
+            "inputs": [{
+                "artifact_id": input_id,
+                "sha256": input_sha,
+                "format_id": "cp2k_input",
+                "role": "primary_input",
+            }],
+            "dependencies": [{
+                "reference": "sha256:" + item["sha256"],
+                "sha256": item["sha256"],
+                "format_id": None,
+                "role": item["role"],
+                "name": item["basename"],
+            } for item in dependencies],
+            "requested_outputs": requested_outputs,
+        }
+        package_id, package_sha256 = package_identity(backend_package)
+        backend_package["package_id"] = package_id
+        backend_package["package_sha256"] = package_sha256
+        handoff["backend_package"] = backend_package
+        if authorize_submission:
+            if not isinstance(authorization_ref, str) or not authorization_ref.strip():
+                return {
+                    "status": "BLOCKED",
+                    "reason": "authorize_submission=True requires authorization_ref from the selected backend's existing authorization flow",
+                    "workflow_run_created": False,
+                    "submission_authorized": False,
+                    "package_sha256": package_sha256,
+                }
+            handoff["authorization"] = {
+                "authorization_ref": authorization_ref.strip(),
+                "package_sha256": package_sha256,
+                "calculation_operation": str(task["operation"]),
+                "authorization_source": "backend_existing_user_authorization",
+            }
         adapter = build_real_workflow_adapter(plan, plan.project_root, runtime_config)
         if isinstance(adapter, UnavailableWorkflowAdapter):
             return {"status": "UNAVAILABLE", "reason": adapter.reason, "workflow_run_created": False}
-        preflight = adapter.preflight_prepared(task, handoff, hpc_preflight=False)
+        preflight = adapter.preflight_prepared(task, handoff, hpc_preflight=True)
         if not preflight.get("ready"):
             return {
                 "status": "BLOCKED", "preflight": dict(preflight),

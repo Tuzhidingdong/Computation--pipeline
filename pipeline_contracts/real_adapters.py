@@ -11,6 +11,7 @@ import importlib.metadata
 import json
 import os
 import re
+import sys
 import uuid
 from pathlib import Path
 from types import SimpleNamespace
@@ -37,11 +38,40 @@ from .job_analysis import (
 )
 
 
-def _package_version(distribution: str) -> str:
-    try:
-        return importlib.metadata.version(distribution)
-    except importlib.metadata.PackageNotFoundError:
+def _declared_module_version(module: Any | None) -> str:
+    """Return a conservative version token from an already-loaded module."""
+    value = getattr(module, "__version__", None)
+    if not isinstance(value, str):
         return "unknown"
+    candidate = value.strip()
+    if (
+        not candidate
+        or candidate.lower() == "unknown"
+        or re.fullmatch(r"[vV]?\d+[A-Za-z0-9.!+_-]*", candidate) is None
+    ):
+        return "unknown"
+    return candidate
+
+
+def _resolve_package_version(
+    distribution: str,
+    *,
+    module_name: str | None = None,
+) -> tuple[str, str]:
+    """Prefer installed metadata, then a declared version on an already-loaded module."""
+    try:
+        return importlib.metadata.version(distribution), "distribution_metadata"
+    except importlib.metadata.PackageNotFoundError:
+        if module_name:
+            module = sys.modules.get(module_name)
+            version = _declared_module_version(module)
+            if version != "unknown":
+                return version, "module.__version__"
+        return "unknown", "unavailable"
+
+
+def _package_version(distribution: str) -> str:
+    return _resolve_package_version(distribution)[0]
 
 
 def load_data_analysis_api() -> SimpleNamespace:
@@ -923,7 +953,27 @@ class RealCSTAdapter:
         self.builder_cls = builder_cls
         self.workflows = workflows
         self.style = style
-        self.chem_scitoolkit_version = chem_scitoolkit_version or _package_version("chem-scitoolkit")
+        self._explicit_chem_scitoolkit_version = bool(chem_scitoolkit_version)
+        if self._explicit_chem_scitoolkit_version:
+            self.chem_scitoolkit_version = str(chem_scitoolkit_version).strip()
+            self.chem_scitoolkit_version_source = "explicit_override"
+        else:
+            (
+                self.chem_scitoolkit_version,
+                self.chem_scitoolkit_version_source,
+            ) = _resolve_package_version(
+                "chem-scitoolkit", module_name="my_sci_toolkit"
+            )
+
+    def _refresh_chem_scitoolkit_version(self) -> None:
+        if self._explicit_chem_scitoolkit_version:
+            return
+        (
+            self.chem_scitoolkit_version,
+            self.chem_scitoolkit_version_source,
+        ) = _resolve_package_version(
+            "chem-scitoolkit", module_name="my_sci_toolkit"
+        )
 
     def _load_components(self) -> tuple[Any, Any, Any]:
         builder_cls, workflows, style = self.builder_cls, self.workflows, self.style
@@ -934,6 +984,9 @@ class RealCSTAdapter:
             workflows = importlib.import_module("my_sci_toolkit.simulation.cp2k.dft_workflows")
         if style is None:
             style = importlib.import_module("my_sci_toolkit.viz.style")
+        # Importing an upstream submodule initializes its root package, exposing
+        # the source checkout's own __version__ without importing it just for metadata.
+        self._refresh_chem_scitoolkit_version()
         return builder_cls, workflows, style
 
     @staticmethod
@@ -980,7 +1033,11 @@ class RealCSTAdapter:
                 input_artifacts=request.input_artifacts,
                 upstream_job_reference=request.upstream_job_reference,
                 parameters=request.parameters,
-                software={"pipeline_adapter": "real-chem-scitoolkit-v1"},
+                software={
+                    "pipeline_adapter": "real-chem-scitoolkit-v1",
+                    "chem_scitoolkit": self.chem_scitoolkit_version,
+                    "chem_scitoolkit_version_source": self.chem_scitoolkit_version_source,
+                },
             ),
             error=message,
             execution_mode="real",
@@ -1070,7 +1127,10 @@ class RealCSTAdapter:
                 output_artifacts=(),
                 upstream_job_reference=request.upstream_job_reference,
                 parameters={**dict(request.parameters), **dict(request.task_config.get("arguments", {}))},
-                software={"chem_scitoolkit": component_version},
+                software={
+                    "chem_scitoolkit": component_version,
+                    "chem_scitoolkit_version_source": self.chem_scitoolkit_version_source,
+                },
                 warnings=tuple(item.message for item in diagnostics),
             )
             return AdapterOutcome(
