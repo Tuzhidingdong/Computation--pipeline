@@ -1941,7 +1941,7 @@ def build_real_cp2k_input_linter(
     never creates a remote workspace, renders a script, or calls SSH/SCP itself.
     """
     from .hpc_callable import (
-        BackendCallableClient, local_file_descriptor,
+        BackendCallableClient, extract_supported_operations, local_file_descriptor,
         package_identity, stable_idempotency_key,
     )
     from .models import ArtifactRef, CSTTaskRequest, TaskStatus
@@ -2093,7 +2093,7 @@ def build_real_cp2k_input_linter(
                     "capabilities", invocation_id=invocation_id + "-capabilities",
                     idempotency_key=idempotency_key, pipeline_reference=pipeline_reference,
                 )
-                capabilities = set((caps.raw or {}).get("capabilities") or [])
+                capabilities = extract_supported_operations(caps)
                 if "validate_input" not in capabilities:
                     raise UserSuppliedPackageError(
                         "selected backend callable does not advertise the required read-only validate_input capability"
