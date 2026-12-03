@@ -143,6 +143,11 @@ class DataAnalysisArtifactAPI:
         """
         if not isinstance(artifact_id, str) or not re.fullmatch(r"ART-[A-F0-9]{16}", artifact_id):
             raise ValueError("unsafe Data_analysis Artifact ID")
+        if self.load_artifact_record_function is not None:
+            value = self.load_artifact_record_function(project_root, artifact_id)
+            if not isinstance(value, Mapping) or value.get("artifact_id") != artifact_id:
+                raise ValueError("Data_analysis Artifact registry record identity mismatch")
+            return dict(value)
         root = Path(project_root).expanduser().resolve(strict=True)
         registry_root = root / "registry"
         artifact_dir = registry_root / "artifacts"
