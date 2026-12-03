@@ -419,7 +419,7 @@ def _project_cli(args) -> int:
                     raise ValueError("--model-generation-config must contain a JSON object")
             result = pipeline.generate_models(
                 args.project_run_id, model_config,
-                data_analysis_api=data_analysis_api,
+                data_analysis_api=integrations["data_analysis_api"],
                 preview_renderer=integrations.get("preview_renderer"),
                 structure_writer=integrations.get("structure_writer"),
                 validator=integrations.get("validator"),
@@ -453,7 +453,7 @@ def _project_cli(args) -> int:
             chem_integration = build_chem_scitoolkit_integration(args.chem_scitoolkit_source_root)
             result = pipeline.prepare_cp2k_inputs(
                 args.project_run_id,
-                data_analysis_api=data_analysis_api,
+                data_analysis_api=integrations["data_analysis_api"],
                 chem_scitoolkit=chem_integration,
                 data_analysis_project_root=integrations.get(
                     "data_analysis_project_root", bound_artifact_root
@@ -476,7 +476,7 @@ def _project_cli(args) -> int:
             )
             result = pipeline.execute_prepared_cp2k_inputs(
                 args.project_run_id,
-                data_analysis_api=data_analysis_api,
+                data_analysis_api=integrations["data_analysis_api"],
                 data_analysis_project_root=integrations.get(
                     "data_analysis_project_root", bound_artifact_root
                 ),
@@ -633,7 +633,7 @@ def _project_cli(args) -> int:
             plan_data = json.loads(Path(args.calculation_plan).read_text(encoding="utf-8")) if args.calculation_plan else None
             result = pipeline.resume_mock(
                 args.project_run_id,
-                data_analysis_api=data_analysis_api,
+                data_analysis_api=integrations["data_analysis_api"],
                 model_config=model_config, calculation_plan_data=plan_data,
                 preview_renderer=integrations.get("preview_renderer"),
                 structure_writer=integrations.get("structure_writer"),
@@ -762,6 +762,8 @@ def _user_supplied_cli(args) -> int:
             name for name in required_api_methods
             if not callable(getattr(data_analysis_api, name, None))
         ]
+        if getattr(data_analysis_api, "supports_dft_analysis", True) is False:
+            missing_api_methods.append("DFT analysis function bindings")
         if missing_api_methods:
             from .integrations.data_analysis import DataAnalysisIntegrationUnavailable
             raise DataAnalysisIntegrationUnavailable(
