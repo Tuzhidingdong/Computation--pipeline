@@ -8,9 +8,26 @@ from __future__ import annotations
 import hashlib
 from pathlib import Path
 from types import SimpleNamespace
+
+import pytest
 from unittest.mock import patch
 
 from pipeline_contracts.project_pipeline import ProjectPipeline
+
+
+
+class _FakeProviderAPI:
+    def register_inputs(self, *args, **kwargs):
+        raise AssertionError("provider registration should be owned by the patched intake service")
+
+    def load_artifact_record(self, *args, **kwargs):
+        raise AssertionError("records must be read through the #303 facade")
+
+    def resolve_artifact_path(self, *args, **kwargs):
+        raise AssertionError("paths must be resolved through the #303 facade")
+
+    def open_artifact(self, *args, **kwargs):
+        raise AssertionError("bytes must be opened through the #303 facade")
 
 
 class _FakeProjectInputIntake:
@@ -98,8 +115,9 @@ def test_structure_only_and_structure_with_inputs_use_the_existing_intake_servic
             only = pipeline.start_input(
                 "STRUCTURE_ONLY", project_id="P2",
                 structure_path=tmp_path / "cluster.xyz",
-                data_analysis_api=object(),
+                data_analysis_api=_FakeProviderAPI(),
                 data_analysis_project_root=tmp_path,
+                request_mode="FULL_WORKFLOW",
             )
             package = pipeline.start_input(
                 "STRUCTURE_AND_INPUTS", project_id="P2",
@@ -114,7 +132,9 @@ def test_structure_only_and_structure_with_inputs_use_the_existing_intake_servic
         assert [item.calls[0][0] for item in _FakeProjectInputIntake.instances] == [
             "structure", "structure_and_inputs",
         ]
-        assert all(item.kwargs["request_mode"] == "NEXT_STEP" for item in _FakeProjectInputIntake.instances)
+        assert [item.kwargs["request_mode"] for item in _FakeProjectInputIntake.instances] == [
+            "FULL_WORKFLOW", "NEXT_STEP",
+        ]
         assert all(Path(item.state_db) == tmp_path / "state.sqlite" for item in _FakeProjectInputIntake.instances)
     finally:
         pipeline.close()
@@ -134,7 +154,7 @@ def test_result_file_intake_is_idempotent_and_resumes_the_same_run(tmp_path):
             first = pipeline.start_input(
                 "RESULT_FILE", project_id="P3", result_file=source,
                 data_analysis_project_root=tmp_path / "data-analysis",
-                format_id="cp2k_output",
+                format_id="cp2k_output", data_analysis_api=_FakeProviderAPI(),
             )
             second = pipeline.start_input(
                 "RESULT_FILE", project_id="P3", result_file=source,
@@ -144,6 +164,7 @@ def test_result_file_intake_is_idempotent_and_resumes_the_same_run(tmp_path):
             resumed = pipeline.resume_input(
                 first["project_run_id"], mode="RESULT_FILE",
                 data_analysis_project_root=tmp_path / "data-analysis",
+                data_analysis_api=_FakeProviderAPI(),
             )
 
         assert first["status"] == "BLOCKED_CAPABILITY"
@@ -213,3 +234,40 @@ def test_unknown_mode_is_rejected_before_any_run_is_created(tmp_path):
         assert count == 0
     finally:
         pipeline.close()
+
+
+def test_shared_artifact_readback_facade_verifies_records_and_resolved_paths(tmp_path):
+    from pipeline_contracts.project_pipeline import _verified_data_analysis_api
+
+    provider = _FakeProviderAPI()
+    path = tmp_path / "registered.dat"
+    canonical_record = {
+        "artifact_id": "ART-1", "schema_version": "1.0.0",
+        "sha256": "a" * 64, "size_bytes": 4,
+        "format_id": "cp2k_output", "source_class": "computational_output",
+        "parent_artifact_ids": [],
+    }
+    readback = SimpleNamespace(canonical_record=canonical_record, resolved_path=path)
+    with patch(
+        "pipeline_contracts.data_analysis_artifact_readback.read_data_analysis_artifact",
+        return_value=readback,
+    ) as facade:
+        verified = _verified_data_analysis_api(provider)
+        assert verified.load_artifact_record(str(tmp_path), "ART-1") == canonical_record
+        assert verified.read_artifact_record(str(tmp_path), "ART-1") == canonical_record
+        assert verified.resolve_artifact_path(str(tmp_path), "ART-1") == path
+    assert facade.call_count == 3
+    assert all(call.kwargs["api"] is provider for call in facade.call_args_list)
+
+
+def test_missing_provider_open_artifact_is_a_typed_capability_blocker(tmp_path):
+    from pipeline_contracts.data_analysis_artifact_readback import DataAnalysisArtifactCapabilityError
+    from pipeline_contracts.project_pipeline import _verified_data_analysis_api
+
+    class ProviderWithoutByteRead(_FakeProviderAPI):
+        open_artifact = None
+
+    with pytest.raises(DataAnalysisArtifactCapabilityError) as captured:
+        _verified_data_analysis_api(ProviderWithoutByteRead())
+    assert captured.value.status == "BLOCKED_CAPABILITY"
+    assert "open_artifact" in captured.value.missing_capabilities
