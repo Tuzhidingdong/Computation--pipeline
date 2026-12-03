@@ -944,13 +944,16 @@ class ProjectInputIntake:
 
         policy_status = str(policy_result.get("status") or "").upper()
         next_step_status = policy_status
-        if policy_blockers:
-            codes = {str(item.get("code") or "") for item in policy_blockers}
+        combined_blockers = list(planner_blockers) + list(policy_blockers)
+        if combined_blockers:
+            codes = {str(item.get("code") or "") for item in combined_blockers}
             if "INFORMATION_GAP_LOOP_UNAVAILABLE" in codes or "PROJECT_PROFILE_UNAVAILABLE_FOR_INFORMATION_GAP" in codes:
                 next_step_status = "BLOCKED_INFORMATION_GAP_LOOP_UNAVAILABLE"
-            elif codes.intersection({"NEXT_STEP_POLICY_UNAVAILABLE", "FULL_WORKFLOW_PLAN_ADAPTER_REQUIRED"}):
+            elif "NEXT_STEP_POLICY_UNAVAILABLE" in codes or "FULL_WORKFLOW_PLAN_ADAPTER_REQUIRED" in codes:
                 next_step_status = "BLOCKED_POLICY_UNAVAILABLE"
             else:
+                # A stale/invalid USER_ANSWER or failed exact-Run replan must
+                # block the frontier even if the prior Planner result looked ready.
                 next_step_status = "BLOCKED_TECHNICAL"
         return {
             "planner_result": planner_result,
