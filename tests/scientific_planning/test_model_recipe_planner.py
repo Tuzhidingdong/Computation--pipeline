@@ -186,6 +186,41 @@ def test_approved_existing_decision_record_resolves_matching_candidate():
     assert result["provenance"]["pipeline_decision_ids"] == ["approved-model-type"]
 
 
+def test_mismatched_finite_cluster_provider_surfaces_source_backed_shape_decision_without_builder_step():
+    planning_input = _finite_cluster_input()
+    planning_input["model_requirements"].append(
+        _claim("model_requirements.shape", "decahedron", "ev-model-shape-alternative")
+    )
+    planning_input["evidence_refs"].append(_evidence("ev-model-shape-alternative"))
+
+    result = plan_model_recipe_from_context(
+        planning_input,
+        capability_routes={
+            "FINITE_CLUSTER": {
+                "status": "SUPPORTED",
+                "plugin_id": "synthetic-finite-cluster",
+                "provider": "synthetic test provider",
+                "entrypoint": "build_finite_metal_cluster",
+            }
+        },
+    )
+
+    assert result["status"] == "DECISION_REQUIRED"
+    assert result["model_recipe"] is not None
+    assert result["model_recipe"]["status"] == "DRAFT"
+    assert result["model_recipe"]["construction_steps"] == []
+    proposal = next(
+        item for item in result["decision_proposals"]
+        if item["subject"] == "model_recipe.construction_steps.parameters.shape"
+    )
+    assert proposal["recommended_option_id"] is None
+    assert {item["value"] for item in proposal["options"]} == {"icosahedron", "decahedron"}
+    assert any(
+        item["code"] == "MODEL_BUILDER_ROUTE_IDENTITY_MISMATCH"
+        for item in result["evidence_gaps"]
+    )
+
+
 def test_finite_cluster_without_registered_builder_is_typed_and_tool_unavailable_not_user_decision():
     planning_input = _planning_input()
     planning_input["systems"] = [_claim("systems.model_type", "FINITE_CLUSTER")]

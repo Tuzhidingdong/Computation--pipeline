@@ -463,6 +463,12 @@ def _route_for(model_type: str, capability_routes: Mapping[str, Any] | None) -> 
             route = enriched
         else:
             route["_registered_identity_compatible"] = False
+            # Keep model-family fields available for source-backed option
+            # discovery and owner decisions, without treating them as the
+            # mismatched caller Builder's executable parameter contract.
+            route["_planning_parameter_fields"] = deepcopy(
+                registered.get("parameter_fields") or []
+            )
     return route
 
 
@@ -1034,6 +1040,15 @@ def plan_model_recipe_from_context(
         )
     if not isinstance(raw_parameter_fields, Sequence) or isinstance(raw_parameter_fields, (str, bytes)):
         raw_parameter_fields = []
+    planning_parameter_fields = route.get("_planning_parameter_fields") or []
+    if isinstance(planning_parameter_fields, Mapping):
+        planning_parameter_fields = list(planning_parameter_fields.keys())
+    if not isinstance(planning_parameter_fields, Sequence) or isinstance(planning_parameter_fields, (str, bytes)):
+        planning_parameter_fields = []
+    # Registry fields from an identity-mismatched route are used only to
+    # recognise source-backed alternatives and surface decisions. The route
+    # identity blocker below prevents those values reaching any Builder step.
+    raw_parameter_fields = list(raw_parameter_fields) + list(planning_parameter_fields)
     parameter_fields = {
         _field_token(str(name)) for name in raw_parameter_fields
         if isinstance(name, str) and name.strip()
