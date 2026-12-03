@@ -1,0 +1,355 @@
+{
+  "issue": 225,
+  "title": "Real-submission acceptance: backend read-only acceptance passed; prepare/submit NOT performed",
+  "mode": "tester/operator acceptance only; no source, test, dependency or configuration-value edits; stopped at the first product blocker",
+  "isolation": {
+    "pipeline_worktree": "<TEMP>/opencode/cp225_main_wt (exclusive to this task)",
+    "beilong_worktree": "<TEMP>/opencode/bl225_pr5_wt (exclusive to this task)",
+    "parallel_session_artifacts_touched": false,
+    "both_worktrees_clean_at_end": true
+  },
+  "live_heads": {
+    "pipeline_main": {
+      "owner_stated_head": "93cbce1ed8bd0099d4a7b7636c42223dd459bb2e",
+      "owner_stated_head_verified_by_fresh_fetch": true,
+      "live_head_at_end_of_round": "1a18e94f0efcbb645ca1a178070dffd6025d0a8c",
+      "delta": "PR #312 (docs-only: README.md, STATUS.md; 2 files, +18/-4); no change under pipeline_contracts/, tests/, docs/, .github/, .pipeline/, projects/",
+      "worktree_head_used": "1a18e94f0efcbb645ca1a178070dffd6025d0a8c",
+      "pr311_head_tree_equals_merge_commit_93cbce1_tree": true
+    },
+    "beilong_pr5": {
+      "branch": "feat/direct-callable-interface-issue-4",
+      "live_head": "f55572e0701a0a943887d172155aa873047b666d",
+      "matches_owner_stated_head": true,
+      "commits_after_previous_round_head_c652dc6": 6,
+      "worktree_head_used": "f55572e0701a0a943887d172155aa873047b666d"
+    }
+  },
+  "ci": {
+    "beilong_pr5_head": {
+      "check_runs": 2,
+      "success": 2,
+      "failed": 0,
+      "names": [
+        "windows-powershell",
+        "python-and-shell"
+      ]
+    },
+    "pipeline_main": {
+      "merge_commits_carry_check_runs": false,
+      "pr311_head_9285d20": {
+        "check_runs": 7,
+        "success": 7,
+        "failed": 0
+      },
+      "pr310_head_e76828b": {
+        "check_runs": 8,
+        "success": 8,
+        "failed": 0
+      },
+      "pr309_head_254e09a": {
+        "check_runs": 26,
+        "distinct_names": 23,
+        "failed_workflow_runs": [
+          "Issue 256 Structure to Data_analysis Artifact bridge (run 47049813864; jobs linux + native-windows; attempt 1; not re-run on that head)"
+        ],
+        "other_names_latest_conclusion": "success"
+      },
+      "pr312_head_f1761de_and_main_1a18e94": {
+        "check_runs": 0,
+        "note": "docs-only change; no PR-triggered workflow ran"
+      }
+    }
+  },
+  "local_execution": {
+    "pipeline_main": {
+      "heads_tested": [
+        "93cbce1ed8bd0099d4a7b7636c42223dd459bb2e",
+        "1a18e94f0efcbb645ca1a178070dffd6025d0a8c"
+      ],
+      "compileall": {
+        "command": "python -m compileall -q pipeline_contracts",
+        "exit_code": 0
+      },
+      "interface_suite": {
+        "files": [
+          "tests/test_user_supplied.py",
+          "tests/test_hpc_callable.py",
+          "tests/test_calculation_input_backend.py",
+          "tests/model_plugins/structure/test_user_supplied_structure_generic.py",
+          "tests/test_runtime_config.py",
+          "tests/test_real_workflow.py",
+          "tests/test_prepared_cp2k_input_handoff.py"
+        ],
+        "result": "76 passed, 4 subtests passed",
+        "exit_code": 0,
+        "previous_round_at_pr300_head_e41f8e91": "73 passed, 2 failed (two Windows path failures; both fixed on main)"
+      }
+    },
+    "beilong_pr5": {
+      "unit_tests": {
+        "command": "python -m unittest discover -s tests/unit",
+        "result": "50 tests OK",
+        "python": "3.12.4 (CI uses 3.13)"
+      },
+      "py_compile_interface": "OK"
+    }
+  },
+  "callable_config": {
+    "reused_byte_identical_from_preconfigured_local_file": true,
+    "sha256": "eccac819c8458a9145e16f6cba65ad902a689ad8beece793cebce1642e27fc3a",
+    "location": "<beilong worktree>/.agents/skills/bscc-a-hpc-workflow/.hpc/callable-config.json (git-ignored; private; never published)",
+    "profile_id": "beilong-cpu",
+    "resources": {
+      "software": "cp2k",
+      "module": "cp2k/cp2k-2025.2-plumed",
+      "executable": "cp2k.psmp",
+      "expected_cp2k_version": "2025.2",
+      "partition": "amd_256",
+      "nodes": 1,
+      "ntasks": 64,
+      "cpus_per_task": 1,
+      "memory": "16G",
+      "time": "00:30:00",
+      "account": "<private, kept local>",
+      "qos": null,
+      "gres": null
+    },
+    "owner_approved_resources_matched_exactly": true,
+    "launch_command_template": "mpirun -np {ntasks} {executable} -i {input} -o {stdout}",
+    "application_check": {
+      "stdout": "cp2k.out",
+      "success_marker": "PROGRAM ENDED AT",
+      "expected_outputs": [
+        "optimized_structure.xyz"
+      ]
+    },
+    "outputs": {
+      "cp2k_output": "cp2k.out",
+      "optimized_structure": "optimized_structure.xyz"
+    }
+  },
+  "reuse_verification": {
+    "package": "usp-ee598f2fbcf4b47cb917",
+    "package_digest": "ee598f2fbcf4b47cb917d3f003fc2381b69c8082a912fb1ad3798c21f20042e0",
+    "package_files_matching_recorded_sha256": "6 of 6",
+    "authorization": {
+      "id": "usa-b1aa86a7a3d04073834942c6558a7364",
+      "digest": "5f6dd614a8a562f0e0982ddae9079905fbc91103379e82a9363355bc75517869",
+      "digest_recompute_match": true
+    },
+    "validation_report": {
+      "digest": "fddbe8f0b31a98b129634075a35453e609c8dc4be0e3b8eb0186e2c1df3ee01a",
+      "digest_recompute_match": true,
+      "status": "READY_FOR_USER_CONFIRMATION"
+    },
+    "cases": [
+      {
+        "case_id": "case-001-253a072e1a5d",
+        "deck": "cu13_M2_geo_opt.inp",
+        "multiplicity": 2,
+        "run_type": "GEO_OPT",
+        "operation": "cp2k.geo_opt"
+      },
+      {
+        "case_id": "case-002-cba688e84744",
+        "deck": "cu13_M4_geo_opt.inp",
+        "multiplicity": 4,
+        "run_type": "GEO_OPT",
+        "operation": "cp2k.geo_opt"
+      },
+      {
+        "case_id": "case-003-c65e16af1ead",
+        "deck": "cu13_M6_geo_opt.inp",
+        "multiplicity": 6,
+        "run_type": "GEO_OPT",
+        "operation": "cp2k.geo_opt"
+      }
+    ],
+    "energy_package": "no authorization record; not validated, not prepared, not submitted",
+    "no_smoke_or_energy_work_performed": true
+  },
+  "m2_reconciliation": {
+    "live_readonly_slurm": {
+      "squeue_rows": 0,
+      "sacct_rows_since_2026_12_02": 0,
+      "jobs_ever_using_roundC_staged_directory": 0,
+      "roundC_staged_directory": "still present in the private jobs namespace (4 files); left untouched",
+      "slurm_version": "23.11.8"
+    },
+    "pipeline_side": {
+      "method": "main-HEAD `status` on a byte-identical copy of the round-C WorkflowStore (original untouched)",
+      "workflow_run_id": "wf-13ecc4d731b54a0f",
+      "workflow_status": "SUBMISSION_UNKNOWN",
+      "task_m2": {
+        "task_id": "case-001-253a072e1a5d-c845ec223916",
+        "status": "SUBMISSION_UNKNOWN",
+        "job_id": null,
+        "attempt": "att-47ccc2bd377f",
+        "diagnostic": "The sbatch response was lost and no matching job could be reconciled by its unique working directory."
+      },
+      "task_m4": "PENDING",
+      "task_m6": "PENDING"
+    },
+    "backend_reconcile": {
+      "method": "read-only backend `reconcile` through Pipeline's own BackendCallableHpcAdapter.reconcile_submission",
+      "result": "BACKEND_JOB_REFERENCE_REQUIRED (exit 2)",
+      "reason": "the round-C attempt was made by the retired Pipeline-owned runtime (hpc_runtime.py, removed on main); it produced no BeiLong job/prepared/record reference and no invocation intent exists in any BeiLong ledger",
+      "resubmitted": false
+    },
+    "conclusion": "M=2 was never submitted (no Slurm job exists); the Pipeline record stays SUBMISSION_UNKNOWN and cannot be reconciled or advanced by the backend-owned path"
+  },
+  "backend_readonly_acceptance": {
+    "driver": "Pipeline main-HEAD BackendCallableHpcAdapter (request envelopes built by product code; library level, not a Pipeline workflow run)",
+    "interface": "BeiLong PR #5 live-HEAD scripts/bscc_a_interface.py",
+    "capabilities": {
+      "state": "READY",
+      "backend_interface_version": "1.0.0",
+      "backend_workflow_revision": "bscc-a-hpc-workflow@callable-1.0.0",
+      "supported_operations": [
+        "capabilities",
+        "preflight",
+        "prepare",
+        "validate_input",
+        "submit",
+        "status",
+        "reconcile",
+        "collect"
+      ],
+      "noninteractive_submission": "ALLOWED_WITH_VERIFIED_USER_SUPPLIED_RECEIPT"
+    },
+    "preflight_no_package": {
+      "state": "READY",
+      "diagnostics": []
+    },
+    "validate_input": {
+      "M2": {
+        "state": "VALIDATED",
+        "elapsed_seconds": 69
+      },
+      "M4": {
+        "state": "VALIDATED",
+        "elapsed_seconds": 52
+      },
+      "M6": {
+        "state": "VALIDATED",
+        "elapsed_seconds": 62
+      },
+      "cp2k_version": "2025.2",
+      "cp2k_executable": "module://cp2k%2Fcp2k-2025.2-plumed/cp2k.psmp",
+      "cp2k_executable_sha256": "bd84d37d0cd2eb1923cdd519314a5d899f740ac7a788ff1630f5c7668c67438e",
+      "cp2k_check_status": "passed",
+      "cp2k_check_output": "SUCCESS, the input could be parsed correctly.",
+      "executable_sha256_equals_authorized_report_identity": true
+    },
+    "side_effects": {
+      "job_records_written": 0,
+      "batch_scripts_written": 0,
+      "remote_validation_workspaces_left": 0,
+      "squeue_rows_after": 0,
+      "sacct_rows_after_since_2026_12_02": 0
+    }
+  },
+  "cases": [
+    {
+      "case": "M=2",
+      "pipeline_state": "SUBMISSION_UNKNOWN (round C; unchanged)",
+      "validate_input": "VALIDATED",
+      "prepare": "NOT_PERFORMED",
+      "submit": "NOT_PERFORMED",
+      "slurm_job_id": null
+    },
+    {
+      "case": "M=4",
+      "pipeline_state": "PENDING",
+      "validate_input": "VALIDATED",
+      "prepare": "NOT_PERFORMED",
+      "submit": "NOT_PERFORMED",
+      "slurm_job_id": null
+    },
+    {
+      "case": "M=6",
+      "pipeline_state": "PENDING",
+      "validate_input": "VALIDATED",
+      "prepare": "NOT_PERFORMED",
+      "submit": "NOT_PERFORMED",
+      "slurm_job_id": null
+    }
+  ],
+  "blockers": [
+    {
+      "id": "B1",
+      "severity": "blocking",
+      "title": "main has no reachable product entry for the USER_SUPPLIED execution lifecycle",
+      "facts": [
+        "top-level CLI command set on main: project, compile-docx, compile-v41-docx, compile-v41-intake, confirm-manifest, resolve-v41-planning, compile-calculation-plan, plan, validate, preflight, run, status, resume, report; no `user-supplied`",
+        "`user-supplied {import,validate,confirm,run,resume}` existed on the PR #300 branch head e41f8e91 and was dropped in merge commit e76828b (PR #300 into the Wave 2 release branch, merged via PR #310)",
+        "docs/USER_SUPPLIED_CP2K_WORKFLOW.md on main still documents 5 `cli user-supplied` commands",
+        "non-test callers on main: UserSuppliedRealCP2KWorkflowAdapter = 0, UserSuppliedPackage.build_workflow = 0, UserSuppliedPackage.confirm_execution = 0, WorkflowController.create_user_supplied = 0, BackendCallableHpcAdapter.validate_user_supplied_input = 0 (only inside the unwired adapter class)",
+        "project start-input --mode STRUCTURE_AND_INPUTS is intake only (hpc_submission_attempted=false; does not pass target_cp2k_version/package_linter/package_store_root; creates a new Project Run)",
+        "project execute-prepared-inputs is the Pipeline-generated route (requires MODEL_APPROVAL, MODEL_ARTIFACT_FREEZE, CALCULATION_PLAN) and builds an authorization object without `receipt`",
+        "top-level run/resume build only the base RealCP2KWorkflowAdapter (no USER_SUPPLIED handoff verification); project resume is mock-only"
+      ]
+    },
+    {
+      "id": "B2",
+      "severity": "blocking",
+      "title": "the reused authorization cannot pass the product's own gate on main",
+      "facts": [
+        "UserSuppliedPackage.verify_execution_authorization -> `execution authorization is stale for this runtime/backend/resource configuration` for the existing runtime config and for any new-schema (protocol/command) config",
+        "authorization execution_binding.runtime_config_sha256 = 9d52f6265d777bd9...; reproducible only with the PR #281 loader plus the injected `execution` block (match=true)",
+        "PR #300/main load_runtime_config adds `command: []` to every backend profile, so the same unchanged file digests to e67369a1... (without execution block) / a37a14e4... (with it)",
+        "the existing config has hpc_backends.beilong.command = [] -> validate_runtime_for_backend fails: `has no native callable command; expected ... command as a non-empty argv array`",
+        "a compliant new-schema config necessarily has a different digest, so reuse of usa-b1aa86a7... is impossible on main; a re-validation/re-confirmation under the current loader would produce a new authorization digest, which was not requested"
+      ]
+    },
+    {
+      "id": "B3",
+      "severity": "blocking",
+      "title": "M=2 SUBMISSION_UNKNOWN cannot be reconciled by the backend-owned path",
+      "facts": [
+        "backend `reconcile` -> BACKEND_JOB_REFERENCE_REQUIRED; no BeiLong job/prepared/record reference and no invocation intent exist for the round-C attempt",
+        "no migration exists for SUBMISSION_UNKNOWN records created by the retired Pipeline-owned runtime",
+        "live Slurm evidence: no job exists; nothing was resubmitted"
+      ]
+    },
+    {
+      "id": "N1",
+      "severity": "note",
+      "title": "documentation and portability observations (not the cause of this stop)",
+      "facts": [
+        "docs/NATIVE_HPC_CALLABLE_CONTRACT_V1.md and docs/REAL_CP2K_HPC_INTEGRATION.md on main still cite superseded PR #5 heads and state that BeiLong lacks validate_input / denies non-interactive submission; live PR #5 HEAD advertises all of it",
+        "PR #5 bscc_a_interface.py hard-codes the cluster username and private remote root as module constants (repo-wide convention, 26 files); `reconcile_remote` queries Slurm with that literal instead of the session user - harmless on this workstation, non-portable elsewhere",
+        "PR #309 head carries one failed workflow run (Issue 256 bridge) that was not re-run; main merge commits have no check-runs of their own"
+      ]
+    }
+  ],
+  "submission_decision": {
+    "submitted": false,
+    "slurm_job_ids": [],
+    "performed": [
+      "capabilities",
+      "preflight (no package)",
+      "validate_input x3 (read-only)",
+      "reconcile probe for M=2 (read-only, refused)"
+    ],
+    "not_performed": [
+      "prepare",
+      "submit",
+      "status",
+      "collect",
+      "any ENERGY or smoke work",
+      "any new package/Run/authorization",
+      "any edit to source/tests/dependencies or to configured values",
+      "any change to SSH/Tailscale/SSPNET configuration"
+    ]
+  },
+  "required_before_any_submission": [
+    "restore a product entry on main for the USER_SUPPLIED lifecycle (CLI or project route) that drives validate_input -> prepare -> submit through UserSuppliedRealCP2KWorkflowAdapter with a receipt-bearing authorization",
+    "decide how the existing authorization is to be used: migrate the loader-dependent runtime_config_sha256 binding, or explicitly re-validate/re-confirm under the current loader (new authorization digest)",
+    "decide the fate of the round-C M=2 SUBMISSION_UNKNOWN record (live evidence shows no job was ever submitted): migrate it or authorize a fresh start through the backend-owned path",
+    "align docs/USER_SUPPLIED_CP2K_WORKFLOW.md, NATIVE_HPC_CALLABLE_CONTRACT_V1.md and REAL_CP2K_HPC_INTEGRATION.md with main",
+    "re-run this local acceptance at the new green HEAD before the first prepare/submit"
+  ],
+  "scientific_status": "NOT_ASSESSED"
+}
