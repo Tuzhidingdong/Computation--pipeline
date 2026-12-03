@@ -1316,11 +1316,32 @@ class ProjectInputIntake:
         if not isinstance(ref, Mapping):
             raise ProjectInputIntakeError("SOURCE_INTAKE_RECEIPT_INVALID", "completed receipt has no structure ObjectRef")
         self._verify_artifact_ref(ref, api, data_root, expected_size=int(structure.get("size_bytes", -1)))
-        manifest_path = run_root / str(receipt.get("manifest_path") or "manifest.json")
-        if _sha_file(manifest_path) != str(receipt.get("manifest_sha256") or ""):
+        if receipt.get("manifest_path") != "manifest.json":
+            raise ProjectInputIntakeError("SOURCE_INTAKE_RECEIPT_INVALID", "manifest_path must be the fixed Run-relative manifest.json path")
+        manifest_path = run_root / "manifest.json"
+        if manifest_path.is_symlink() or not manifest_path.is_file() or _sha_file(manifest_path) != str(receipt.get("manifest_sha256") or ""):
             raise ProjectInputIntakeError("PROJECT_MANIFEST_STALE", "Project manifest bytes do not match the receipt SHA-256")
         manifest = _read_json(manifest_path, "Project manifest")
+        project_meta = manifest.get("project") if isinstance(manifest.get("project"), Mapping) else {}
+        source_meta = manifest.get("source_intake") if isinstance(manifest.get("source_intake"), Mapping) else {}
         supplied = manifest.get("supplied_structure") if isinstance(manifest.get("supplied_structure"), Mapping) else {}
+        if (
+            project_meta.get("project_id") != receipt.get("project_id")
+            or project_meta.get("project_run_id") != receipt.get("project_run_id")
+            or source_meta.get("intake_id") != receipt.get("intake_id")
+            or source_meta.get("mode") != receipt.get("mode")
+            or source_meta.get("target_id") != receipt.get("target_id")
+            or source_meta.get("source_type") != "USER_SUPPLIED"
+            or supplied.get("target_id") != receipt.get("target_id")
+            or supplied.get("sha256") != structure.get("sha256")
+            or supplied.get("size_bytes") != structure.get("size_bytes")
+            or supplied.get("original_filename") != structure.get("original_filename")
+            or supplied.get("format") != structure.get("format")
+            or supplied.get("artifact_ref") != ref
+            or manifest.get("artifact_refs") != receipt.get("artifact_refs")
+            or manifest.get("calculation_inputs") != receipt.get("calculation_inputs")
+        ):
+            raise ProjectInputIntakeError("SOURCE_INTAKE_RECEIPT_STALE", "receipt identity, structure or Artifact references differ from the retained Project manifest")
         artifact = supplied.get("artifact")
         if not isinstance(artifact, Mapping):
             raise ProjectInputIntakeError("STRUCTURE_CUSTODY_INVALID", "Project manifest has no retained StructureArtifact")
@@ -1358,23 +1379,29 @@ class ProjectInputIntake:
         ):
             raise ProjectInputIntakeError("SOURCE_INTAKE_RECEIPT_STALE", "receipt and immutable Project manifest references differ")
         planning = receipt.get("planning") if isinstance(receipt.get("planning"), Mapping) else {}
-        planning_path = run_root / str(planning.get("planning_input_path") or "planning_input.json")
+        if planning.get("planning_input_path") != "planning_input.json":
+            raise ProjectInputIntakeError("SOURCE_INTAKE_RECEIPT_INVALID", "planning_input_path must be planning_input.json")
+        planning_path = run_root / "planning_input.json"
         if not planning_path.is_file() or planning_path.is_symlink() or _sha_file(planning_path) != str(planning.get("planning_input_sha256") or ""):
             raise ProjectInputIntakeError("PLANNING_INPUT_STALE", "retained source-neutral planning input changed")
-        for path_key, digest_key, label in (
-            ("planner_result_path", "planner_result_sha256", "ModelRecipe Planner result"),
-            ("profile_resolution_path", "profile_resolution_sha256", "Project Profile resolution"),
-            ("next_step_policy_path", "next_step_policy_sha256", "Next-Step policy result"),
+        for path_key, expected_path, digest_key, label in (
+            ("planner_result_path", "model_recipe_planner_result.json", "planner_result_sha256", "ModelRecipe Planner result"),
+            ("profile_resolution_path", "project_profile_resolution.json", "profile_resolution_sha256", "Project Profile resolution"),
+            ("next_step_policy_path", "next_step_policy_result.json", "next_step_policy_sha256", "Next-Step policy result"),
         ):
             relative = str(planning.get(path_key) or "")
             expected_digest = str(planning.get(digest_key) or "")
+            if relative and relative != expected_path:
+                raise ProjectInputIntakeError("SOURCE_INTAKE_RECEIPT_INVALID", f"{path_key} must be {expected_path}")
             if relative:
-                candidate = run_root / relative
+                candidate = run_root / expected_path
                 if candidate.is_symlink() or not candidate.is_file() or not _SHA256.fullmatch(expected_digest) or _sha_file(candidate) != expected_digest:
                     raise ProjectInputIntakeError("PLANNING_FRONTIER_STALE", f"retained {label} changed")
         gap_summary = planning.get("information_gap")
         if isinstance(gap_summary, Mapping):
-            gap_path = run_root / str(gap_summary.get("result_path") or "")
+            if gap_summary.get("result_path") != "information_gap_result.json":
+                raise ProjectInputIntakeError("SOURCE_INTAKE_RECEIPT_INVALID", "InformationGapLoop result path must be information_gap_result.json")
+            gap_path = run_root / "information_gap_result.json"
             gap_sha = str(gap_summary.get("result_sha256") or "")
             if gap_path.is_symlink() or not gap_path.is_file() or not _SHA256.fullmatch(gap_sha) or _sha_file(gap_path) != gap_sha:
                 raise ProjectInputIntakeError("INFORMATION_GAP_RESULT_STALE", "retained InformationGapLoop result changed")
@@ -1382,7 +1409,15 @@ class ProjectInputIntake:
             if isinstance(other_ref, Mapping) and other_ref.get("object_id") != ref.get("object_id"):
                 self._verify_artifact_ref(other_ref, api, data_root)
         package_data = receipt.get("user_supplied_package")
+        manifest_package = manifest.get("user_supplied_package")
         if isinstance(package_data, Mapping):
+            if (
+                not isinstance(manifest_package, Mapping)
+                or package_data.get("package_id") != manifest_package.get("package_id")
+                or package_data.get("package_digest") != manifest_package.get("package_digest")
+                or package_data.get("package_relative_path") != manifest_package.get("package_relative_path")
+            ):
+                raise ProjectInputIntakeError("USER_SUPPLIED_PACKAGE_STALE", "receipt USER_SUPPLIED package identity differs from the immutable Project manifest")
             relative = Path(str(package_data.get("package_relative_path") or ""))
             package_path = relative if relative.is_absolute() else run_root.joinpath(*PurePosixPath(str(relative)).parts)
             from .user_supplied import UserSuppliedPackage
