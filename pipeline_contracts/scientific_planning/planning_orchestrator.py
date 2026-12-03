@@ -3117,9 +3117,6 @@ def prepare_manifest_model_planning(
             raise ValueError("persisted ModelRecipe planner result differs from the current immutable core result")
     else:
         write_immutable_json(core_result_path, core_planner_result)
-    # The clarification service shares the exact ProjectLifecycle WorkflowStore
-    # connection. Its tables index questions only; USER_ANSWER values stay in the
-    # injected Scientific Context Store and never become Evidence/Owner decisions.
     information_gap_result = {
         "status": "NOT_EVALUATED",
         "replan_status": "NOT_EVALUATED",
@@ -3127,53 +3124,185 @@ def prepare_manifest_model_planning(
         "answered_questions": [],
         "blocking_software_gaps": [],
     }
-    try:
-        current_profile, _, current_profile_sha = _load_profile(
-            project_id, run_root, profile_path,
-        )
-        context_store = scientific_context_store
-        if context_store is None:
-            context_store = getattr(pipeline, "scientific_context_store", None)
-        recipe_for_gap_check = planner_result.get("model_recipe")
-        recipe_for_gap_check = recipe_for_gap_check if isinstance(recipe_for_gap_check, Mapping) else {}
-        bound_artifacts = list(recipe_for_gap_check.get("input_artifact_refs") or [])
-        information_gap_result = InformationGapLoop(
-            pipeline.lifecycle.store, context_store=context_store,
-        ).evaluate(
-            project_id=project_id,
-            project_run_id=run_id,
-            target_id=selected_target_id,
-            planning_input=planning_input,
-            planner_result=core_planner_result,
-            profile=current_profile,
-            profile_sha256=current_profile_sha,
-            bound_artifacts=bound_artifacts,
-            # This call is already pinned to the exact Project Run selected by
-            # ProjectLifecycle; explicitly allow only that Run/Profile context
-            # to be inherited by this one selected target.
-            allow_run_scoped_sources=True,
-        )
-    except Exception as exc:
-        # Keep the original Planner result intact while reporting the exact
-        # technical integration blocker. Do not turn service failures into questions.
+    information_gap_policy_result = None
+    effective_status = planner_status
+    if normalized_request_mode is not None:
+        try:
+            from ..text_intake import (
+                _default_text_workflow_plan_adapter,
+                _evaluate_typed_next_step_policy,
+            )
+            selected_adapter = workflow_plan_adapter or _default_text_workflow_plan_adapter
+            profile_digest = canonical_profile_sha or canonical_sha256(current_profile or {})
+            policy_result = _evaluate_typed_next_step_policy(
+                selected_adapter,
+                planner_result=core_planner_result,
+                planning_input=planning_input,
+                profile=current_profile if isinstance(current_profile, Mapping) else None,
+                project_id=project_id,
+                project_run_id=run_id,
+                target_id=selected_target_id,
+                request_mode=normalized_request_mode,
+                profile_sha256=profile_digest,
+            )
+            information_gap_policy_result = deepcopy(dict(policy_result))
+            policy_status = str(policy_result.get("status") or "").upper()
+            if policy_status in {"WAITING_FOR_NEXT_STEP_INPUT", "FULL_WORKFLOW_INPUTS_REQUIRED"}:
+                scoped_planner = policy_result.get("scoped_planner_result")
+                scoped_input = policy_result.get("scoped_planning_input")
+                scoped_profile = policy_result.get("scoped_profile")
+                if not isinstance(scoped_planner, Mapping) or not isinstance(scoped_input, Mapping):
+                    raise ValueError("NEXT_STEP policy did not return its exact scoped Planner/Input pair")
+                if not isinstance(scoped_profile, Mapping):
+                    scoped_profile = {}
+                if information_gap_loop is None or context_store is None:
+                    raise ValueError("shared InformationGapLoop / ScientificContextStore is unavailable")
+                recipe_for_gap_check = planner_result.get("model_recipe")
+                recipe_for_gap_check = recipe_for_gap_check if isinstance(recipe_for_gap_check, Mapping) else {}
+                information_gap_result = information_gap_loop.evaluate(
+                    project_id=project_id,
+                    project_run_id=run_id,
+                    target_id=selected_target_id,
+                    planning_input=scoped_input,
+                    planner_result=deepcopy(dict(scoped_planner)),
+                    profile=deepcopy(dict(scoped_profile)),
+                    profile_sha256=profile_digest,
+                    bound_artifacts=list(recipe_for_gap_check.get("input_artifact_refs") or []),
+                    allow_run_scoped_sources=True,
+                )
+                required_gap_fields = (
+                    "session_id", "pending_questions", "answered_questions",
+                    "blocking_software_gaps", "replan_status",
+                )
+                if not isinstance(information_gap_result, Mapping) or any(
+                    key not in information_gap_result for key in required_gap_fields
+                ):
+                    raise TypeError("InformationGapLoop returned an incomplete versioned result")
+                information_gap_result = deepcopy(dict(information_gap_result))
+            elif policy_status in {"BLOCKED_CAPABILITY", "BLOCKED_TECHNICAL"}:
+                information_gap_result = {
+                    "schema_version": "scientific-information-gap-loop/v1",
+                    "status": policy_status,
+                    "replan_status": policy_status,
+                    "session_id": None,
+                    "pending_questions": [],
+                    "answered_questions": [],
+                    "blocking_software_gaps": deepcopy([
+                        item for item in (policy_result.get("blockers") or [])
+                        if isinstance(item, Mapping)
+                        and str(item.get("kind") or "").upper() == "SOFTWARE_CAPABILITY"
+                    ]),
+                    "blocking_technical_failures": deepcopy([
+                        item for item in (policy_result.get("blockers") or [])
+                        if isinstance(item, Mapping)
+                        and str(item.get("kind") or "").upper() != "SOFTWARE_CAPABILITY"
+                    ]),
+                }
+            else:
+                information_gap_result = {
+                    "schema_version": "scientific-information-gap-loop/v1",
+                    "status": "NOT_REQUIRED",
+                    "replan_status": "NOT_REQUIRED",
+                    "session_id": None,
+                    "pending_questions": [],
+                    "answered_questions": [],
+                    "blocking_software_gaps": [],
+                }
+            if information_gap_result.get("blocking_software_gaps"):
+                effective_status = "BLOCKED_CAPABILITY"
+            elif information_gap_result.get("blocking_technical_failures"):
+                effective_status = "BLOCKED_TECHNICAL"
+            elif policy_status == "READY_TO_EXECUTE_NEXT_STEP" and planner_status == "READY":
+                effective_status = "READY"
+            else:
+                effective_status = policy_status or "BLOCKED_TECHNICAL"
+        except Exception as exc:
+            effective_status = "BLOCKED_TECHNICAL"
+            information_gap_policy_result = {
+                "status": "BLOCKED_TECHNICAL",
+                "request_mode": normalized_request_mode,
+                "blockers": [{
+                    "code": "DOCX_NEXT_STEP_POLICY_FAILED",
+                    "kind": "TECHNICAL_PROVENANCE",
+                    "message": f"{type(exc).__name__}: shared #284 policy / scoped clarification evaluation failed closed.",
+                }],
+            }
+            information_gap_result = {
+                "schema_version": "scientific-information-gap-loop/v1",
+                "status": "BLOCKED",
+                "replan_status": "BLOCKED_TECHNICAL",
+                "session_id": None,
+                "pending_questions": [],
+                "answered_questions": [],
+                "blocking_software_gaps": [],
+                "blocking_technical_failures": [{
+                    "code": "DOCX_NEXT_STEP_POLICY_FAILED",
+                    "error_type": type(exc).__name__,
+                }],
+            }
+    else:
+        # The clarification service shares the exact ProjectLifecycle WorkflowStore
+        # connection. Its tables index questions only; USER_ANSWER values stay in the
+        # injected Scientific Context Store and never become Evidence/Owner decisions.
         information_gap_result = {
-            "schema_version": "scientific-information-gap-loop/v1",
-            "status": "BLOCKED",
-            "replan_status": "BLOCKED_TECHNICAL",
+            "status": "NOT_EVALUATED",
+            "replan_status": "NOT_EVALUATED",
             "pending_questions": [],
             "answered_questions": [],
             "blocking_software_gaps": [],
-            "blocking_technical_failures": [{
-                "code": "INFORMATION_GAP_LOOP_ADAPTER_FAILURE",
-                "error_type": type(exc).__name__,
-                "message": str(exc),
-            }],
         }
+        try:
+            current_profile, _, current_profile_sha = _load_profile(
+                project_id, run_root, profile_path,
+            )
+            context_store = scientific_context_store
+            if context_store is None:
+                context_store = getattr(pipeline, "scientific_context_store", None)
+            recipe_for_gap_check = planner_result.get("model_recipe")
+            recipe_for_gap_check = recipe_for_gap_check if isinstance(recipe_for_gap_check, Mapping) else {}
+            bound_artifacts = list(recipe_for_gap_check.get("input_artifact_refs") or [])
+            information_gap_result = InformationGapLoop(
+                pipeline.lifecycle.store, context_store=context_store,
+            ).evaluate(
+                project_id=project_id,
+                project_run_id=run_id,
+                target_id=selected_target_id,
+                planning_input=planning_input,
+                planner_result=core_planner_result,
+                profile=current_profile,
+                profile_sha256=current_profile_sha,
+                bound_artifacts=bound_artifacts,
+                # This call is already pinned to the exact Project Run selected by
+                # ProjectLifecycle; explicitly allow only that Run/Profile context
+                # to be inherited by this one selected target.
+                allow_run_scoped_sources=True,
+            )
+        except Exception as exc:
+            # Keep the original Planner result intact while reporting the exact
+            # technical integration blocker. Do not turn service failures into questions.
+            information_gap_result = {
+                "schema_version": "scientific-information-gap-loop/v1",
+                "status": "BLOCKED",
+                "replan_status": "BLOCKED_TECHNICAL",
+                "pending_questions": [],
+                "answered_questions": [],
+                "blocking_software_gaps": [],
+                "blocking_technical_failures": [{
+                    "code": "INFORMATION_GAP_LOOP_ADAPTER_FAILURE",
+                    "error_type": type(exc).__name__,
+                    "message": str(exc),
+                }],
+            }
+    
     return {
-        "status": planner_status,
+        "status": effective_status,
         "planning": planning_result,
         "planning_input": planning_input,
         "information_gap": information_gap_result,
+        "information_gap_policy": information_gap_policy_result,
+        "information_gap_replan": information_gap_replan_summary,
+        "user_answer_context_status": user_answer_context_status,
+        "model_recipe_planner_status": planner_status,
         "planning_input_path": str(run_root / "manifest_planning_input.json"),
         "planning_input_sha256": canonical_sha256(planning_input),
         "model_recipe_planner_result": planner_result,
