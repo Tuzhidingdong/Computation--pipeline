@@ -45,6 +45,12 @@ def _recipe(smiles="CCO", constraint=None):
         "status": "APPROVED_BY_USER",
         "selected_value": smiles,
         "source_evidence_refs": [],
+        "approval_ref": {
+            "object_type": "LifecycleOwnerDecisionRecord",
+            "object_id": "owner-decision-molecule-identity",
+            "schema_version": "1.0.0",
+            "sha256": "c" * 64,
+        },
         "applicable_scope": "synthetic-test",
         "project_id": "synthetic-project",
         "project_run_id": "synthetic-run-298",
@@ -203,13 +209,19 @@ def test_missing_identity_confirmation_returns_question_before_builder(tmp_path)
     assert registry.invocations == 0
 
 
-def test_source_backed_identity_requires_independent_resolver_readback(tmp_path):
+@pytest.mark.parametrize("source_kind,source_type", [
+    ("MANIFEST_EVIDENCE", "document"),
+    ("PROJECT_PROFILE", "project_profile"),
+    ("ARTIFACT_METADATA", "artifact"),
+])
+def test_all_planner_source_kinds_require_independent_resolver_readback(tmp_path, source_kind, source_type):
     registry = CountingRegistry()
     recipe = _recipe()
     row = recipe["construction_steps"][0]["parameter_sources"][0]
-    row["source_kind"] = "MANIFEST_EVIDENCE"
+    row["source_kind"] = source_kind
     row["evidence_ids"] = ["ev-molecule-identity"]
     row.pop("decision_id")
+    recipe["source_evidence_refs"][0]["source_type"] = source_type
 
     def resolver(ref):
         return {
@@ -253,6 +265,22 @@ def test_unverified_source_identity_does_not_invoke_builder(tmp_path):
     assert result["status"] == "NEEDS_USER_DECISION"
     assert registry.invocations == 0
 
+
+
+def test_planner_unresolved_source_returns_resumable_question_not_generic_blocker(tmp_path):
+    registry = CountingRegistry()
+    recipe = _recipe()
+    row = recipe["construction_steps"][0]["parameter_sources"][0]
+    row["source_kind"] = "UNRESOLVED"
+    row.pop("decision_id")
+    validate_object(recipe, "ModelRecipe")
+
+    result = _execute(tmp_path, recipe, registry)
+
+    assert result["status"] == "NEEDS_USER_DECISION"
+    assert result["diagnostics"][0]["code"] == "MOLECULAR_IDENTITY_CONFIRMATION_REQUIRED"
+    assert result["clarification"]["question_id"] == "confirm-molecular-connectivity"
+    assert registry.invocations == 0
 
 def test_wrong_composition_blocks_generation(tmp_path):
     registry = CountingRegistry()
