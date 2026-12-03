@@ -15,6 +15,8 @@ import uuid
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Mapping, Sequence
+from urllib.parse import urlparse
+from urllib.request import url2pathname
 
 CONTRACT_ID = "pipeline-hpc-call"
 CONTRACT_VERSION = "1.0.0"
@@ -25,6 +27,39 @@ STATES = frozenset({
 })
 _HEX_SHA256 = re.compile(r"^[0-9a-f]{64}$")
 
+def file_uri_to_path(uri: str) -> Path:
+    """Convert a file URI to a native path, including Windows drive/UNC forms.
+
+    urlparse().path alone is not a filesystem path on Windows: a URI such as
+    file:///C:/work/result.out has a leading slash before the drive.
+    url2pathname performs platform-specific conversion and percent decoding.
+    A non-local authority is preserved as a UNC host on Windows and rejected
+    on POSIX rather than silently dropping the host.
+    """
+    parsed = urlparse(str(uri or ""))
+    if parsed.scheme.lower() != "file" or not parsed.path:
+        raise BackendCallableError("expected a non-empty file:// URI")
+    if parsed.query or parsed.fragment:
+        raise BackendCallableError("file URI must not include a query or fragment")
+
+    authority = parsed.netloc
+    if authority and authority.lower() != "localhost":
+        if os.name != "nt":
+            raise BackendCallableError("file URI authority is not a local POSIX path")
+        # nturl2path expects four leading slashes to preserve a UNC server.
+        uri_path = f"////{authority}{parsed.path}"
+    else:
+        uri_path = parsed.path
+    try:
+        native_value = url2pathname(uri_path)
+    except (OSError, TypeError, UnicodeError, ValueError) as exc:
+        raise BackendCallableError("file URI cannot be converted to a native path") from exc
+    if not native_value or "\x00" in native_value:
+        raise BackendCallableError("file URI resolved to an invalid local path")
+    native_path = Path(native_value)
+    if not native_path.is_absolute():
+        raise BackendCallableError("file URI must resolve to an absolute local path")
+    return native_path
 
 class BackendCallableError(RuntimeError):
     """A backend invocation failed before a trustworthy lifecycle result was obtained."""
@@ -954,12 +989,9 @@ class BackendCallableHpcAdapter:
                 path = Path(str(local_path)).expanduser().resolve(strict=True)
             else:
                 uri = str(item.get("uri") or "")
-                parsed = __import__("urllib.parse", fromlist=["urlparse"]).urlparse(uri)
-                if parsed.scheme == "file":
-                    local_value = __import__("urllib.parse", fromlist=["unquote"]).unquote(parsed.path)
-                    if os.name == "nt" and len(local_value) >= 3 and local_value[0] == "/" and local_value[2] == ":":
-                        local_value = local_value[1:]
-                    path = Path(local_value).resolve(strict=True)
+                parsed = urlparse(uri)
+                if parsed.scheme.lower() == "file":
+                    path = file_uri_to_path(uri).resolve(strict=True)
                 else:
                     # BeiLong intentionally returns no absolute workstation path.
                     # Its safe basename is resolved beside the already-verified
@@ -1006,20 +1038,17 @@ class BackendCallableHpcAdapter:
         return tuple(result)
 
     def verify_hashes(self, manifest: Sequence[Any]):
-        from urllib.parse import unquote, urlparse
         from .models import HashVerification
         checked, failures = [], []
         for item in manifest:
             parsed = urlparse(str(item.uri or ""))
-            if parsed.scheme != "file":
+            if parsed.scheme.lower() != "file":
                 failures.append(f"{item.artifact_id}: output has no local owner-resolvable file URI")
                 continue
-            path = Path(unquote(parsed.path))
-            if os.name == "nt" and len(str(path)) >= 3 and str(path)[0] == "/" and str(path)[2] == ":":
-                path = Path(str(path)[1:])
             try:
+                path = file_uri_to_path(item.uri).resolve(strict=True)
                 digest = hashlib.sha256(path.read_bytes()).hexdigest()
-            except OSError as exc:
+            except (BackendCallableError, OSError) as exc:
                 failures.append(f"{item.artifact_id}: {type(exc).__name__}")
                 continue
             if not item.sha256 or digest != item.sha256:
