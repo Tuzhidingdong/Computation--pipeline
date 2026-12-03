@@ -91,7 +91,13 @@ def load_data_analysis_api() -> SimpleNamespace:
         # Optional read-only lookup used to freeze complete same-Job manifests.
         # Older Data_analysis installations remain usable, but cannot mark a
         # manifest ready without this official registry record API.
+        # Normalize the Provider record-reader name for downstream consumers.
+        # Keep both aliases for compatibility with existing #286/#292 callers.
         load_artifact_record=getattr(artifact_store, "load_artifact_record", None),
+        read_artifact_record=getattr(artifact_store, "load_artifact_record", None),
+        # This public read-only byte stream is required for verified canonical
+        # read-back; older Provider pins remain importable but are capability-blocked.
+        open_artifact=getattr(artifact_store, "open_artifact", None),
         run_job_analysis=getattr(job_api, "run_job_analysis", None) if job_api else None,
     )
 
