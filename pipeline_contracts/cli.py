@@ -43,6 +43,25 @@ def _runtime_path(plan, supplied):
     )
 
 
+
+def _load_semantic_provider_registry(spec: str | None):
+    """Instantiate an explicitly configured existing Provider Registry for CLI use."""
+    if spec is None or not str(spec).strip():
+        return None
+    from .text_intake import load_callable_spec
+
+    factory = load_callable_spec(spec)
+    registry = factory()
+    if not callable(getattr(registry, "list_available_candidates", None)) or not callable(
+        getattr(registry, "create_transport", None)
+    ):
+        raise TypeError(
+            "--semantic-provider-registry must resolve to a zero-argument factory returning "
+            "an object with list_available_candidates() and create_transport(candidate)"
+        )
+    return registry
+
+
 def _project_cli(args) -> int:
     from .project_pipeline import ProjectPipeline, load_integration_factory
 
@@ -60,8 +79,115 @@ def _project_cli(args) -> int:
     pipeline = ProjectPipeline(args.state_db, args.output_root)
     try:
         if args.project_action == "start":
-            result = pipeline.start_docx(args.docx_file, project_id=args.project_id,
-                                         compiler=args.compiler, plan_version=args.plan_version)
+            result = pipeline.start_docx(
+                args.docx_file,
+                project_id=args.project_id,
+                compiler=args.compiler,
+                plan_version=args.plan_version,
+                project_adapter_id=args.project_adapter_id,
+            )
+
+
+        elif args.project_action == "start-input":
+            from .text_intake import load_callable_spec
+            text_value = args.text
+            if args.text_file:
+                text_value = Path(args.text_file).expanduser().resolve(strict=True).read_bytes().decode("utf-8", errors="strict")
+            semantic_provider_registry = _load_semantic_provider_registry(args.semantic_provider_registry)
+            integrations = {}
+            if args.integration_factory:
+                if not args.data_analysis_project_root:
+                    raise ValueError("--integration-factory requires --data-analysis-project-root")
+                data_root = Path(args.data_analysis_project_root).expanduser().resolve(strict=True)
+                integrations = load_integration_factory(
+                    args.integration_factory, project_root=data_root, run_root=data_root,
+                )
+            result = pipeline.start_input(
+                args.mode, project_id=args.project_id,
+                source_path=args.source_path, text=text_value,
+                structure_path=args.structure_path,
+                source_root=args.source_root, structure_file=args.structure_file,
+                input_files=args.input_file or [],
+                artifact_id=args.artifact_id, result_file=args.result_file,
+                expected_sha256=args.expected_sha256, format_id=args.format_id,
+                source_type=args.source_type,
+                data_analysis_api=integrations.get("data_analysis_api"),
+                data_analysis_project_root=args.data_analysis_project_root,
+                target_id=args.target_id, imported_by=args.imported_by,
+                request_mode=args.request_mode,
+                profile_path=args.project_profile,
+                profile_resolver=load_callable_spec(args.profile_resolver),
+                project_profile_adapter=load_callable_spec(args.project_profile_adapter),
+                project_root=args.project_root,
+                workflow_plan_adapter=load_callable_spec(args.workflow_plan_adapter),
+                provider_registry=semantic_provider_registry,
+                selected_model_candidate_id=args.selected_model_candidate_id,
+                builder_evidence_resolver=integrations.get("builder_evidence_resolver"),
+                builder_artifact_registrar=integrations.get("builder_artifact_registrar"),
+                builder_capability_registry=integrations.get("builder_capability_registry"),
+                builder_operation_registry=integrations.get("builder_operation_registry"),
+                builder_validator=integrations.get("builder_validator"),
+            )
+        elif args.project_action == "resume-input":
+            from .text_intake import load_callable_spec
+            semantic_provider_registry = _load_semantic_provider_registry(args.semantic_provider_registry)
+            integrations = {}
+            if args.integration_factory:
+                if not args.data_analysis_project_root:
+                    raise ValueError("--integration-factory requires --data-analysis-project-root")
+                data_root = Path(args.data_analysis_project_root).expanduser().resolve(strict=True)
+                integrations = load_integration_factory(
+                    args.integration_factory, project_root=data_root, run_root=data_root,
+                )
+            result = pipeline.resume_input(
+                args.project_run_id, mode=args.mode,
+                data_analysis_api=integrations.get("data_analysis_api"),
+                data_analysis_project_root=args.data_analysis_project_root,
+                request_mode=args.request_mode,
+                profile_path=args.project_profile,
+                profile_resolver=load_callable_spec(args.profile_resolver),
+                project_profile_adapter=load_callable_spec(args.project_profile_adapter),
+                project_root=args.project_root,
+                workflow_plan_adapter=load_callable_spec(args.workflow_plan_adapter),
+                provider_registry=semantic_provider_registry,
+                selected_model_candidate_id=args.selected_model_candidate_id,
+                builder_evidence_resolver=integrations.get("builder_evidence_resolver"),
+                builder_artifact_registrar=integrations.get("builder_artifact_registrar"),
+                builder_capability_registry=integrations.get("builder_capability_registry"),
+                builder_operation_registry=integrations.get("builder_operation_registry"),
+                builder_validator=integrations.get("builder_validator"),
+            )
+        elif args.project_action == "start-text":
+            from .text_intake import load_callable_spec
+            semantic_provider_registry = _load_semantic_provider_registry(args.semantic_provider_registry)
+            text_value = (
+                Path(args.text_file).expanduser().resolve(strict=True).read_bytes().decode("utf-8", errors="strict")
+                if args.text_file else args.text
+            )
+            result = pipeline.start_text(
+                text_value, project_id=args.project_id, submitted_by=args.submitted_by,
+                profile_path=args.project_profile,
+                profile_resolver=load_callable_spec(args.profile_resolver),
+                project_profile_adapter=load_callable_spec(args.project_profile_adapter),
+                project_root=args.project_root,
+                provider_registry=semantic_provider_registry,
+                workflow_plan_adapter=load_callable_spec(args.workflow_plan_adapter),
+                request_mode=args.request_mode,
+                selected_model_candidate_id=args.selected_model_candidate_id,
+            )
+        elif args.project_action == "resume-text":
+            from .text_intake import load_callable_spec
+            semantic_provider_registry = _load_semantic_provider_registry(args.semantic_provider_registry)
+            result = pipeline.resume_text(
+                args.project_run_id, profile_path=args.project_profile,
+                profile_resolver=load_callable_spec(args.profile_resolver),
+                project_profile_adapter=load_callable_spec(args.project_profile_adapter),
+                project_root=args.project_root,
+                provider_registry=semantic_provider_registry,
+                workflow_plan_adapter=load_callable_spec(args.workflow_plan_adapter),
+                request_mode=args.request_mode,
+                selected_model_candidate_id=args.selected_model_candidate_id,
+            )
         elif args.project_action == "start-resolved":
             result = pipeline.start_from_resolved_manifest(
                 args.resolved_manifest_file,
@@ -72,6 +198,7 @@ def _project_cli(args) -> int:
                 expected_resolved_manifest_sha256=args.expected_resolved_manifest_sha256,
                 expected_parent_manifest_sha256=args.expected_parent_manifest_sha256,
                 expected_frozen_docx_sha256=args.expected_frozen_docx_sha256,
+                project_adapter_id=args.project_adapter_id,
             )
         elif args.project_action == "structure-inventory":
             result = pipeline.build_structure_inventory(
@@ -388,52 +515,111 @@ def main(argv=None):
     parser=argparse.ArgumentParser(prog="computation-pipeline")
     sub=parser.add_subparsers(dest="command",required=True)
 
-    user_supplied=sub.add_parser(
-        "user-supplied",
-        help="import, technically validate, explicitly authorize and execute original user-authored CP2K decks",
-    )
-    user_sub=user_supplied.add_subparsers(dest="user_action",required=True)
-    p=user_sub.add_parser("import", help="byte-preserving import of one structure and one or more CP2K .inp files")
-    p.add_argument("--source-root",required=True); p.add_argument("--structure-file",required=True)
-    p.add_argument("--input-file",action="append",required=True)
-    p.add_argument("--store-root",required=True); p.add_argument("--project-id",required=True)
-    p.add_argument("--run-id",required=True); p.add_argument("--imported-by",required=True)
-    p=user_sub.add_parser("validate", help="parse and validate all decks against the actual selected CP2K/HPC runtime")
-    p.add_argument("--package",required=True); p.add_argument("--runtime-config",required=True)
-    p.add_argument("--backend",choices=["ucas","beilong"],required=True)
-    p.add_argument("--resource-profile",required=True); p.add_argument("--cp2k-version",required=True)
-    p.add_argument("--structure-target-id",required=True,
-                   help="exact Project Run target ID used for canonical StructureArtifact binding")
-    p.add_argument("--output",required=True)
-    p=user_sub.add_parser("confirm", help="persist explicit execution authorization for the exact validated package")
-    p.add_argument("--package",required=True); p.add_argument("--report",required=True)
-    p.add_argument("--runtime-config",required=True); p.add_argument("--backend",choices=["ucas","beilong"],required=True)
-    p.add_argument("--resource-profile",required=True); p.add_argument("--actor",required=True)
-    p.add_argument("--confirm-exact-package",action="store_true",required=True)
-    p=user_sub.add_parser("run", help="register exact artifacts and execute each authorized deck via the real CP2K/HPC workflow")
-    p.add_argument("--package",required=True); p.add_argument("--report",required=True); p.add_argument("--authorization",required=True)
-    p.add_argument("--runtime-config",required=True); p.add_argument("--backend",choices=["ucas","beilong"],required=True)
-    p.add_argument("--resource-profile",required=True); p.add_argument("--data-analysis-source-root",required=True)
-    p.add_argument("--data-analysis-project-root",required=True); p.add_argument("--state-db")
-    p.add_argument("--structure-custody-root",required=True,
-                   help="separate immutable StructureArtifact custody root used by the #250/#256 intake bridge")
-    p.add_argument("--authorize-submit",action="store_true",required=True,
-                   help="explicitly authorize submission of the already confirmed exact USER_SUPPLIED package")
-    p=user_sub.add_parser("resume", help="resume persisted USER_SUPPLIED jobs without duplicate submissions")
-    p.add_argument("workflow_run_id"); p.add_argument("--runtime-config",required=True)
-    p.add_argument("--backend",choices=["ucas","beilong"],required=True); p.add_argument("--resource-profile",required=True)
-    p.add_argument("--data-analysis-source-root",required=True); p.add_argument("--data-analysis-project-root",required=True)
-    p.add_argument("--state-db",required=True)
-    p.add_argument("--authorize-submit",action="store_true",required=True,
-                   help="explicitly authorize continuing this already confirmed Workflow Run")
-
     project=sub.add_parser("project", help="persistent project-level DOCX-to-report orchestration")
     project_sub=project.add_subparsers(dest="project_action",required=True)
     p=project_sub.add_parser("start", help="retain and compile a Frozen DOCX into a Project Run")
     p.add_argument("docx_file"); p.add_argument("--project-id",required=True)
-    p.add_argument("--compiler",choices=["generic","corr_dft_v4_1"],default="corr_dft_v4_1")
+    p.add_argument(
+        "--compiler", default="generic",
+        help="source compiler to use; defaults to the generic document compiler",
+    )
+    p.add_argument(
+        "--project-adapter-id",
+        help="explicit project capability provider, independent of the source compiler",
+    )
     p.add_argument("--plan-version"); p.add_argument("--state-db",required=True)
     p.add_argument("--output-root",required=True)
+
+
+    p=project_sub.add_parser(
+        "start-input",
+        help="unified explicit router for DOCX, text, structure, structure+inputs and result-file intake",
+    )
+    p.add_argument("--mode", required=True,
+                   choices=("DOCX", "TEXT", "STRUCTURE_ONLY", "STRUCTURE_AND_INPUTS", "RESULT_FILE"))
+    p.add_argument("--project-id", required=True)
+    p.add_argument("--source-path", help="DOCX source path")
+    text_source = p.add_mutually_exclusive_group()
+    text_source.add_argument("--text", help="exact user text")
+    text_source.add_argument("--text-file", help="UTF-8 file containing exact user text")
+    p.add_argument("--structure-path")
+    p.add_argument("--source-root")
+    p.add_argument("--structure-file")
+    p.add_argument("--input-file", action="append", help="repeat for each CP2K input deck")
+    result_source = p.add_mutually_exclusive_group()
+    result_source.add_argument("--artifact-id", help="existing Data_analysis Artifact ID")
+    result_source.add_argument("--result-file", help="original computational result file")
+    p.add_argument("--expected-sha256")
+    p.add_argument("--format-id")
+    p.add_argument("--source-type", default="computational_output")
+    p.add_argument("--data-analysis-project-root")
+    p.add_argument("--integration-factory", help="explicit module:function factory for the existing Data_analysis API")
+    p.add_argument("--target-id")
+    p.add_argument("--imported-by")
+    p.add_argument("--request-mode", choices=("NEXT_STEP", "FULL_WORKFLOW"), default="NEXT_STEP")
+    p.add_argument("--project-profile")
+    p.add_argument("--project-root")
+    p.add_argument("--profile-resolver")
+    p.add_argument("--project-profile-adapter")
+    p.add_argument("--semantic-provider-registry")
+    p.add_argument("--workflow-plan-adapter")
+    p.add_argument("--selected-model-candidate-id")
+    p.add_argument("--state-db", required=True)
+    p.add_argument("--output-root", required=True)
+
+    p=project_sub.add_parser(
+        "resume-input",
+        help="resume an existing Project Run using its input-specific owner contract",
+    )
+    p.add_argument("project_run_id")
+    p.add_argument("--mode", choices=("DOCX", "TEXT", "STRUCTURE_ONLY", "STRUCTURE_AND_INPUTS", "RESULT_FILE"))
+    p.add_argument("--data-analysis-project-root")
+    p.add_argument("--integration-factory", help="explicit module:function factory for the existing Data_analysis API")
+    p.add_argument("--request-mode", choices=("NEXT_STEP", "FULL_WORKFLOW"), default="NEXT_STEP")
+    p.add_argument("--project-profile")
+    p.add_argument("--project-root")
+    p.add_argument("--profile-resolver")
+    p.add_argument("--project-profile-adapter")
+    p.add_argument("--semantic-provider-registry")
+    p.add_argument("--workflow-plan-adapter")
+    p.add_argument("--selected-model-candidate-id")
+    p.add_argument("--state-db", required=True)
+    p.add_argument("--output-root", required=True)
+
+    p=project_sub.add_parser(
+        "start-text",
+        help="retain exact UTF-8 user text and start a Project Run through SemanticIntent",
+    )
+    text_source = p.add_mutually_exclusive_group(required=True)
+    text_source.add_argument("--text", help="exact user text as one shell-quoted argument")
+    text_source.add_argument("--text-file", help="path to a UTF-8 text file; bytes are retained and SHA-256 verified")
+    p.add_argument("--project-id", required=True)
+    p.add_argument("--submitted-by", help="optional user-supplied identity label; not an approval")
+    p.add_argument("--project-profile", help="explicit Project Profile path passed to the injected resolver")
+    p.add_argument("--project-root", help="Project-owned root directory passed to the Profile resolver")
+    p.add_argument("--profile-resolver", help="optional module:function implementing the #278 public resolver contract")
+    p.add_argument("--project-profile-adapter", help="optional module:function for the #278 read-only ProjectAdapter bridge")
+    p.add_argument("--semantic-provider-registry", help="optional module:function zero-arg factory for an existing multi-provider SemanticIntent Registry")
+    p.add_argument("--workflow-plan-adapter", help="module:function returning #284 WorkflowPlan and RunStageState for the active Project Run")
+    p.add_argument("--request-mode", choices=("NEXT_STEP", "FULL_WORKFLOW"), default="NEXT_STEP")
+    p.add_argument("--selected-model-candidate-id", help="resume this Project Run with one of the returned model candidate IDs")
+    p.add_argument("--state-db", required=True)
+    p.add_argument("--output-root", required=True)
+    p=project_sub.add_parser(
+        "resume-text",
+        help="resume text-originated planning in an existing Project Run without creating another Run",
+    )
+    p.add_argument("project_run_id")
+    p.add_argument("--project-profile", help="explicit Project Profile path passed to the injected resolver")
+    p.add_argument("--project-root", help="Project-owned root directory passed to the Profile resolver")
+    p.add_argument("--profile-resolver", help="optional module:function implementing the #278 public resolver contract")
+    p.add_argument("--project-profile-adapter", help="optional module:function for the #278 read-only ProjectAdapter bridge")
+    p.add_argument("--semantic-provider-registry", help="optional module:function zero-arg factory for an existing multi-provider SemanticIntent Registry")
+    p.add_argument("--workflow-plan-adapter", help="module:function returning #284 WorkflowPlan and RunStageState for the active Project Run")
+    p.add_argument("--request-mode", choices=("NEXT_STEP", "FULL_WORKFLOW"), default="NEXT_STEP")
+    p.add_argument("--selected-model-candidate-id", help="select a SemanticIntent model while resuming this Project Run")
+    p.add_argument("--state-db", required=True)
+    p.add_argument("--output-root", required=True)
     p=project_sub.add_parser(
         "start-resolved",
         help="create an immutable Project Run from a verified resolved Manifest, its parent Manifest and Frozen DOCX",
@@ -443,6 +629,7 @@ def main(argv=None):
     p.add_argument("--docx-file", required=True)
     p.add_argument("--project-id", required=True)
     p.add_argument("--project-profile", required=True)
+    p.add_argument("--project-adapter-id", help="registered adapter ID for the resolved Manifest's project")
     p.add_argument("--state-db", required=True)
     p.add_argument("--output-root", required=True)
     p.add_argument("--expected-resolved-manifest-sha256")
@@ -694,164 +881,6 @@ def main(argv=None):
         if name=="report": p.add_argument("--output")
     args=parser.parse_args(argv)
 
-    if args.command == "user-supplied":
-        from .user_supplied import (
-            UserSuppliedPackage, build_real_cp2k_input_linter,
-        )
-        from .runtime_config import load_runtime_config
-        from .real_workflow import UserSuppliedRealCP2KWorkflowAdapter
-        from .integrations.data_analysis import build_data_analysis_integration
-        # WorkflowController and WorkflowStore are imported at module scope.
-
-        def selected_runtime():
-            runtime = load_runtime_config(args.runtime_config)
-            runtime["execution"] = {
-                "backend": args.backend,
-                "resources": {"profile": args.resource_profile},
-            }
-            return runtime
-
-        if args.user_action == "import":
-            package = UserSuppliedPackage.import_package(
-                args.source_root, structure_file=args.structure_file, input_files=args.input_file,
-                store_root=args.store_root, project_id=args.project_id, run_id=args.run_id,
-                imported_by=args.imported_by,
-            )
-            _emit_json({"status":"IMPORTED","source_kind":"USER_SUPPLIED",
-                        "package_id":package.package_path.name,"package_path":str(package.package_path),
-                        "package_digest":package.package_digest,"input_decks":package.manifest["input_decks"],
-                        "scientific_review":"NOT_ASSESSED"})
-            return 0
-
-        package = UserSuppliedPackage(args.package) if args.user_action in {"validate","confirm","run"} else None
-        if args.user_action == "validate":
-            runtime = selected_runtime()
-            project_root = Path(args.data_analysis_project_root).expanduser().resolve() if hasattr(args,"data_analysis_project_root") else Path(runtime["data_analysis"]["project_root"]).expanduser().resolve()
-            linter = build_real_cp2k_input_linter(runtime, project_root, package_root=package.package_path)
-            report = package.validate(
-                cp2k_version=args.cp2k_version, linter=linter,
-                execution_target=runtime["execution"],
-                structure_target_id=args.structure_target_id,
-            )
-            output = Path(args.output).expanduser().resolve()
-            output.parent.mkdir(parents=True, exist_ok=True)
-            output.write_text(json.dumps(report, ensure_ascii=False, sort_keys=True, indent=2)+"\n",encoding="utf-8")
-            _emit_json({"status":report["status"],"report":str(output),
-                        "report_digest":report["report_digest"],"package_digest":report["package_digest"],
-                        "cases":[{"case_id":x["case_id"],"deck_path":x["deck_path"],"status":x["status"],
-                                  "stages":x["stages"],"blockers":x["blockers"]} for x in report["cases"]],
-                        "scientific_review":"NOT_ASSESSED"})
-            return 0 if report["status"] == "READY_FOR_USER_CONFIRMATION" else 2
-        if args.user_action == "confirm":
-            runtime = selected_runtime()
-            report = json.loads(Path(args.report).expanduser().resolve(strict=True).read_text(encoding="utf-8"))
-            authorization = package.confirm_execution(
-                report, runtime_config=runtime, actor=args.actor,
-                confirm_exact_package=args.confirm_exact_package,
-            )
-            _emit_json({"status":"AUTHORIZED_FOR_EXECUTION","authorization":str(authorization["authorization_path"]),
-                        "authorization_id":authorization["authorization_id"],
-                        "authorization_digest":authorization["authorization_digest"],
-                        "package_digest":package.package_digest,
-                        "scientific_review":"NOT_ASSESSED","scientific_approval":"NOT_CLAIMED"})
-            return 0
-        if args.user_action in {"run","resume"}:
-            runtime = selected_runtime()
-            workspace = Path(args.data_analysis_project_root).expanduser().resolve(strict=True)
-            configured_workspace = Path(runtime["data_analysis"]["project_root"]).expanduser().resolve(strict=True)
-            if workspace != configured_workspace:
-                raise ValueError("--data-analysis-project-root must equal runtime.local.json data_analysis.project_root")
-            integrations = build_data_analysis_integration(
-                project_root=workspace, run_root=workspace,
-                source_root=args.data_analysis_source_root,
-                data_analysis_project_root=workspace,
-            )
-            if args.user_action == "run":
-                report = json.loads(Path(args.report).expanduser().resolve(strict=True).read_text(encoding="utf-8"))
-                authorization = json.loads(Path(args.authorization).expanduser().resolve(strict=True).read_text(encoding="utf-8"))
-                package.verify_execution_authorization(authorization,runtime_config=runtime,report=report)
-                try:
-                    from .model_plugins.structure.user_supplied_structure import intake_validate_and_bind_structure
-                    from .model_plugins.structure.data_analysis_artifact_bridge import make_structure_artifact_registrar
-                except ImportError as exc:
-                    raise ValueError(
-                        "USER_SUPPLIED execution requires the canonical StructureArtifact intake from PR #250 "
-                        "and DataAnalysisArtifact ObjectRef bridge from PR #258; no parallel structure Artifact "
-                        "registration fallback is permitted"
-                    ) from exc
-                structure_source = package.package_path / package.manifest["structure_path"]
-                structure_handoff = intake_validate_and_bind_structure(
-                    {
-                        "schema_version": "structure_input/1.0.0",
-                        "source_type": "USER_SUPPLIED",
-                        "source_path": str(structure_source),
-                        "expected_sha256": report["structure"]["sha256"],
-                        "original_filename": structure_source.name,
-                        "project_id": package.manifest["project_id"],
-                        "project_run_id": package.manifest["run_id"],
-                        "target_id": report["structure_target_id"],
-                        "imported_by": authorization.get("actor"),
-                    },
-                    custody_root=args.structure_custody_root,
-                )
-                structure_registrar = make_structure_artifact_registrar(
-                    custody_root=args.structure_custody_root,
-                    data_analysis_api=integrations["data_analysis_api"],
-                    data_analysis_project_root=workspace,
-                )
-                artifact_registration = package.register_package_artifacts(
-                    data_analysis_api=integrations["data_analysis_api"],
-                    data_analysis_project_root=workspace,
-                    structure_registrar=structure_registrar,
-                    structure_handoff=structure_handoff,
-                    structure_target_id=report["structure_target_id"],
-                    structure_custody_root=args.structure_custody_root,
-                )
-                plan, tasks = package.build_workflow(
-                    report, authorization, runtime_config=runtime,
-                    project_root=workspace, artifact_registration=artifact_registration,
-                )
-                state_path = Path(args.state_db).expanduser().resolve() if args.state_db else workspace / ".pipeline" / "workflow.sqlite"
-                store = WorkflowStore(state_path)
-                try:
-                    adapter = UserSuppliedRealCP2KWorkflowAdapter(
-                        plan, workspace, runtime_config=runtime,
-                        data_analysis_api=integrations["data_analysis_api"],
-                    )
-                    controller = WorkflowController(store, adapter)
-                    workflow_run_id = controller.create_user_supplied(plan,tasks)
-                    status = controller.run(workflow_run_id,plan)
-                finally:
-                    store.close()
-                _emit_json({"workflow_run_id":workflow_run_id,"status":status,
-                            "state_db":str(state_path),"execution_mode":"real",
-                            "source_kind":"USER_SUPPLIED","package_id":package.package_path.name,
-                            "package_digest":package.package_digest,"independent_tasks":len(tasks),
-                            "structure_object_ref":dict(artifact_registration.structure_object_ref),
-                            "structure_provenance":dict(artifact_registration.structure_provenance),
-                            "scientific_review":"NOT_ASSESSED","scientific_approval":"NOT_CLAIMED"})
-                return 0 if status in {"COMPLETED","SUBMITTED","RUNNING","INTERRUPTED_RECOVERY"} else 1
-            state_path = Path(args.state_db).expanduser().resolve(strict=True)
-            store = WorkflowStore(state_path)
-            try:
-                info = store.run_info(args.workflow_run_id)
-                from .user_supplied import UserSuppliedWorkflowPlan
-                plan = UserSuppliedWorkflowPlan.from_mapping(json.loads(info["plan_json"]))
-                if plan.metadata.get("source_kind") != "USER_SUPPLIED":
-                    raise ValueError("the selected Workflow Run is not USER_SUPPLIED")
-                adapter = UserSuppliedRealCP2KWorkflowAdapter(
-                    plan, workspace, runtime_config=runtime,
-                    data_analysis_api=integrations["data_analysis_api"],
-                )
-                controller = WorkflowController(store, adapter)
-                status = controller.resume(args.workflow_run_id,plan)
-            finally:
-                store.close()
-            _emit_json({"workflow_run_id":args.workflow_run_id,"status":status,
-                        "state_db":str(state_path),"execution_mode":"real",
-                        "source_kind":"USER_SUPPLIED","scientific_review":"NOT_ASSESSED",
-                        "scientific_approval":"NOT_CLAIMED"})
-            return 0 if status in {"COMPLETED","SUBMITTED","RUNNING","INTERRUPTED_RECOVERY"} else 1
     if args.command == "project":
         return _project_cli(args)
     if args.command == "compile-docx":
@@ -862,20 +891,24 @@ def main(argv=None):
                     "diagnostics":list(result.diagnostics)})
         return 2 if any(item.get("blocks_execution") for item in result.diagnostics) else 0
     if args.command == "compile-v41-docx":
-        from projects.corr_dft_v4_1.plan_compiler import compile_v41_docx
-        result = compile_v41_docx(args.docx_file, plan_version=args.plan_version)
+        from .project_adapters import get_project_adapter
+        adapter = get_project_adapter(
+            "corr_dft_v4_1", required_capabilities=("document_compiler",),
+        )
+        result = adapter.compile_document(args.docx_file, plan_version=args.plan_version)
         write_manifest(result, args.output)
         _emit_json({"manifest":str(Path(args.output).resolve()),
                     "compilation_status":result.manifest["compilation_status"],
                     "diagnostics":list(result.diagnostics)})
         return 2 if any(item.get("blocks_execution") for item in result.diagnostics) else 0
     if args.command == "compile-v41-intake":
-        from projects.corr_dft_v4_1.intake_compiler import (
-            V41IntakeCompilationError, compile_v41_intake,
+        from .project_adapters import get_project_adapter
+        adapter = get_project_adapter(
+            "corr_dft_v4_1", required_capabilities=("owner_intake_compiler",),
         )
         try:
-            result = compile_v41_intake(args.intake_file, plan_version=args.plan_version)
-        except (V41IntakeCompilationError, OSError) as exc:
+            result = adapter.compile_owner_intake(args.intake_file, plan_version=args.plan_version)
+        except (ValueError, OSError) as exc:
             _emit_json({"valid":False,"error":str(exc)})
             return 2
         write_manifest(result, args.output)
@@ -907,9 +940,12 @@ def main(argv=None):
                     "remaining_unresolved":len(confirmed.get("unresolved_definitions", []))})
         return 0
     if args.command == "resolve-v41-planning":
-        from projects.corr_dft_v4_1.plan_rules import confirm_v41_resolutions
+        from .project_adapters import get_project_adapter
+        adapter = get_project_adapter(
+            "corr_dft_v4_1", required_capabilities=("manifest_resolution_confirmation",),
+        )
         manifest = json.loads(Path(args.manifest_file).read_text(encoding="utf-8"))
-        resolved = confirm_v41_resolutions(
+        resolved = adapter.confirm_manifest_resolutions(
             manifest, orientation_scope=args.orientation_scope,
             fragment_spin_resolution=args.fragment_spin_resolution,
             selected_fragment_spin_candidates=args.fragment_spin_candidate,
