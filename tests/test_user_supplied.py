@@ -499,7 +499,9 @@ class UserSuppliedPackageTests(unittest.TestCase):
                     source_class="other", received_from=marker,
                 )
                 artifact_id = receipt["artifact_ids"][0]
-                resolved = self.api.resolve_artifact_path(str(self.workspace),artifact_id)
+                resolved = Path(
+                    self.api.resolve_artifact_path(str(self.workspace), artifact_id)
+                ).resolve(strict=True)
                 record = self.api.read_artifact_record(str(self.workspace),artifact_id)
                 self.cached_result = {
                     "registration_status":"REGISTERED",
