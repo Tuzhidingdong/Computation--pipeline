@@ -815,6 +815,8 @@ class BackendCallableHpcAdapter:
         context = self._tasks.get(str(job_reference.task_id))
         if not context:
             raise BackendCallableError("no persisted invocation context is available for this backend Job")
+        if self.backend_id == "ucas" and not isinstance(context.get("package"), Mapping):
+            raise BackendCallableError("status requires the immutable package manifest from persisted task context")
         request = {
             "invocation_id": context["invocation_id"],
             "idempotency_key": context["idempotency_key"],
