@@ -306,12 +306,12 @@ def test_unverified_source_identity_does_not_invoke_builder(tmp_path):
 
 
 
-def test_planner_unresolved_source_returns_resumable_question_not_generic_blocker(tmp_path):
+def test_missing_identity_provenance_returns_resumable_question_not_generic_blocker(tmp_path):
     registry = CountingRegistry()
     recipe = _recipe()
-    row = recipe["construction_steps"][0]["parameter_sources"][0]
-    row["source_kind"] = "UNRESOLVED"
-    row.pop("decision_id")
+    # The shared ModelRecipe schema has no UNRESOLVED source_kind. Planner
+    # uncertainty is represented by the absence of a trusted parameter source.
+    recipe["construction_steps"][0]["parameter_sources"] = []
     validate_object(recipe, "ModelRecipe")
 
     result = _execute(tmp_path, recipe, registry)
