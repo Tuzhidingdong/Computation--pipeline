@@ -96,11 +96,11 @@ class DataAnalysisArtifactAPI:
     register_inputs_function: Any
     register_derived_artifact_function: Any
     resolve_artifact_path_function: Any
-    list_dft_readers_function: Any
-    list_dft_operations_function: Any
-    get_dft_operation_function: Any
-    run_dft_operation_function: Any
-    dft_capabilities_function: Any
+    list_dft_readers_function: Any | None = None
+    list_dft_operations_function: Any | None = None
+    get_dft_operation_function: Any | None = None
+    run_dft_operation_function: Any | None = None
+    dft_capabilities_function: Any | None = None
     checkout_root: Path
     checkout_commit: str
     module_origins: Mapping[str, str]
@@ -116,24 +116,57 @@ class DataAnalysisArtifactAPI:
     def resolve_artifact_path(self, project_root: str | Path, artifact_id: str) -> Path:
         return Path(self.resolve_artifact_path_function(project_root, artifact_id))
 
+    @property
+    def supports_dft_analysis(self) -> bool:
+        return all(callable(function) for function in (
+            self.list_dft_readers_function,
+            self.list_dft_operations_function,
+            self.get_dft_operation_function,
+            self.run_dft_operation_function,
+            self.dft_capabilities_function,
+        ))
+
+    @staticmethod
+    def _require_function(function: Any, api_name: str) -> Any:
+        if not callable(function):
+            raise DataAnalysisIntegrationUnavailable(
+                f"Data_analysis public API function is unavailable: {api_name}"
+            )
+        return function
+
     def list_dft_readers(self, format_id: str | None = None) -> list[dict[str, Any]]:
-        return self.list_dft_readers_function(format_id)
+        function = self._require_function(
+            self.list_dft_readers_function, "data_analysis.dft_readers.list_dft_readers"
+        )
+        return function(format_id)
 
     def list_dft_operations(self) -> list[dict[str, Any]]:
-        return self.list_dft_operations_function()
+        function = self._require_function(
+            self.list_dft_operations_function, "data_analysis.dft_operations.list_dft_operations"
+        )
+        return function()
 
     def get_dft_operation(self, operation_id: str) -> dict[str, Any] | None:
-        return self.get_dft_operation_function(operation_id)
+        function = self._require_function(
+            self.get_dft_operation_function, "data_analysis.dft_operations.get_dft_operation"
+        )
+        return function(operation_id)
 
     def run_dft_operation(self, operation_id: str, **parameters: Any) -> dict[str, Any]:
-        return self.run_dft_operation_function(operation_id, **parameters)
+        function = self._require_function(
+            self.run_dft_operation_function, "data_analysis.dft_operations.run_dft_operation"
+        )
+        return function(operation_id, **parameters)
 
     def run_dft_analysis(self, operation_id: str, **parameters: Any) -> dict[str, Any]:
         """Pipeline-facing compatibility name for the pinned upstream dispatcher."""
         return self.run_dft_operation(operation_id, **parameters)
 
     def dft_capabilities(self, format_id: str | None = None) -> dict[str, Any]:
-        return self.dft_capabilities_function(format_id)
+        function = self._require_function(
+            self.dft_capabilities_function, "data_analysis.dft_operations.dft_capabilities"
+        )
+        return function(format_id)
 
     def read_artifact_record(self, project_root: str | Path, artifact_id: str) -> dict[str, Any]:
         """Read one canonical Artifact registry record without bypassing the public resolver.
