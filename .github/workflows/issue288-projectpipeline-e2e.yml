@@ -8,13 +8,16 @@ on:
     branches:
       - "feat/issue264-projectpipeline-canonical-route-20261202"
     paths:
-      - "pipeline_contracts/project_pipeline.py"
-      - "pipeline_contracts/cli.py"
-      - "pipeline_contracts/project_input_intake.py"
-      - "pipeline_contracts/project_result_intake.py"
-      - "pipeline_contracts/project_result_delivery.py"
-      - "pipeline_contracts/text_intake.py"
+      - "pipeline_contracts/**"
       - "tests/test_project_input_router.py"
+      - "tests/test_data_analysis_artifact_readback.py"
+      - "tests/test_project_result_intake.py"
+      - "tests/test_project_result_delivery.py"
+      - "tests/scientific_planning/test_text_intake.py"
+      - "tests/scientific_planning/test_user_answer_context.py"
+      - "tests/scientific_planning/test_next_step_policy.py"
+      - "requirements-literature-acquisition.txt"
+      - "requirements-finite-cluster-modelrecipe.txt"
       - ".github/workflows/issue288-projectpipeline-e2e.yml"
 
 permissions:
@@ -36,9 +39,34 @@ jobs:
         uses: actions/setup-python@v5
         with:
           python-version: ${{ matrix.python }}
-      - name: Install focused test dependencies
-        run: python -m pip install pytest jsonschema
-      - name: Test five-mode routing and same-Run resume contracts
-        run: python -m pytest -q tests/test_project_input_router.py
+      - name: Install Packmol on Linux for the inherited scientific-planning regression
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y packmol
+      - name: Install Pipeline contract test dependencies
+        run: |
+          python -m pip install pytest jsonschema
+          python -m pip install -r requirements-literature-acquisition.txt
+          python -m pip install -r requirements-finite-cluster-modelrecipe.txt
+      - name: Test five-mode routing, Artifact read-back, results and report delivery
+        run: >-
+          python -m pytest -q
+          tests/test_project_input_router.py
+          tests/test_data_analysis_artifact_readback.py
+          tests/test_project_result_intake.py
+          tests/test_project_result_delivery.py
+      - name: Test NEXT_STEP clarification, scoped USER_ANSWER and same-Run replanning
+        run: >-
+          python -m pytest -q
+          tests/scientific_planning/test_text_intake.py
+          tests/scientific_planning/test_user_answer_context.py
+          tests/scientific_planning/test_next_step_policy.py
+      - name: Run broader Scientific Planning E2E on Linux
+        if: runner.os == 'Linux'
+        env:
+          PLANNING_BUNDLE_EXAMPLE_PATH: ${{ runner.temp }}/issue288-planning/planning_bundle.json
+          SCIENTIFIC_REASONING_VERTICAL_SLICE_ARTIFACT_DIR: ${{ runner.temp }}/issue288-synthetic-artifacts
+        run: python -m pytest -q tests/test_scientific_planning_e2e.py
       - name: Compile integrated Pipeline contracts
         run: python -m compileall -q pipeline_contracts tests/test_project_input_router.py
