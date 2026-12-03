@@ -158,7 +158,7 @@ def test_changed_registry_record_during_readback_is_rejected(tmp_path: Path):
 
 def test_missing_official_byte_api_returns_typed_capability_blocker(tmp_path: Path):
     api = FakeOfficialArtifactAPI(tmp_path)
-    del api.open_artifact
+    api.open_artifact = None
     with pytest.raises(DataAnalysisArtifactCapabilityError) as error:
         _read(api, tmp_path)
     assert error.value.status == "BLOCKED_CAPABILITY"
