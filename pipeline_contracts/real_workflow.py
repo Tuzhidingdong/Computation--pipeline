@@ -205,11 +205,8 @@ class RealCP2KWorkflowAdapter:
             raise RealWorkflowUnavailable("configured basis/pseudopotential inputs must be regular files")
         if basis_path.parent != potential_path.parent and not self._user_supplied_mode:
             raise RealWorkflowUnavailable("basis and pseudopotential files must be in the same local directory for cp2klint")
-        self.backend_config["resource_profile"] = dict(self.resources)
-        self.backend_config["basis_file_name"] = str(method_cfg["basis_file_name"])
-        geo_opt_stage = next((x for x in self.plan.calculations if x.get("operation") == "cp2k.geo_opt"), self.plan.calculations[0])
-        self.backend_config["required_cp2k_version"] = str(geo_opt_stage["tool_version"])
-        self.backend_config["potential_file_name"] = str(method_cfg["potential_file_name"])
+        # Backend-specific resource policy, credentials and environment remain
+        # inside the selected backend. Pipeline keeps only the profile identifier.
         if hpc_backend is not None:
             # Injection exists only for deterministic contract tests. Production
             # always invokes the selected backend's configured native local command.
@@ -722,8 +719,9 @@ class RealCP2KWorkflowAdapter:
     ) -> Mapping[str, Any]:
         """Read-only preflight for a previously prepared Artifact; never builds or registers input.
 
-        hpc_preflight=False is the local Windows API/SHA acceptance mode: it verifies
-        all local inputs and configuration without opening an SSH/SCP connection.
+        hpc_preflight=False is a local-only artifact acceptance mode. It verifies
+        local inputs without invoking the backend; hpc_preflight=True also calls
+        the selected backend's own read-only capability/preflight operations.
         """
         try:
             self._verify_prepared_input_handoff(task, handoff)
@@ -737,7 +735,7 @@ class RealCP2KWorkflowAdapter:
                 "backend": self.backend_id, "resource_profile": self.plan.execution.get("resources", {}).get("profile"),
                 "input_artifact_id": handoff.get("input_artifact_id"),
                 "input_sha256": handoff.get("input_sha256"),
-                "ssh_or_scp_opened": False, "scheduler_submission": "NOT_REQUESTED",
+                "backend_invoked": False, "scheduler_submission": "NOT_REQUESTED",
             }
         except Exception as exc:
             return {"ready": False, "status": "BLOCKED", "reason": f"{type(exc).__name__}: {exc}"}
