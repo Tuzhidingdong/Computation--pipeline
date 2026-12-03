@@ -590,51 +590,23 @@ class RealCP2KWorkflowAdapter:
             )
 
         staged = [
-            {"path": str(resolved_input), "name": input_name},
+            {"path": str(resolved_input), "name": input_name, "role": "primary_input"},
         ]
         for key in ("basis", "potential"):
             supplied = runtime_files.get(key)
             if supplied:
-                basis_path = Path(str(supplied)).expanduser().resolve(strict=True)
-                staged.append({"path": str(basis_path), "name": basis_path.name})
+                dependency_path = Path(str(supplied)).expanduser().resolve(strict=True)
+                staged.append({
+                    "path": str(dependency_path),
+                    "name": dependency_path.name,
+                    "role": key,
+                })
         output_files = dict(stage.get("output_files") or {})
-        if "cp2k_output" not in output_files:
-            output_files["cp2k_output"] = "cp2k.out"
-        stdout_name = "wcl-JOB_ID.out" if self.backend_id == "beilong" else "slurm-JOB_ID.out"
-        stderr_name = "wcl-JOB_ID.err" if self.backend_id == "beilong" else "slurm-JOB_ID.err"
-        output_files.setdefault("slurm_stdout", stdout_name)
-        output_files.setdefault("slurm_stderr", stderr_name)
-        if task["operation"] == "cp2k.geo_opt" and "optimized_structure" not in output_files:
-            output_files["optimized_structure"] = "optimized_structure.xyz"
-        script_name = "job.slurm"
-        script_path = self.active_project_root / ".pipeline" / "staging" / str(task["task_id"]) / script_name
-        script_path.parent.mkdir(parents=True, exist_ok=True)
-        if self.backend_id == "beilong":
-            profile = self.backend_config
-            header = Path(str(profile["privacy_header_template"])).read_text(encoding="utf-8")
-            script = render_beilong_cp2k_script(
-                header, allowed_workspace_root=str(profile["allowed_workspace_root"]),
-                remote_workdir=str((runtime_state or {}).get("remote_workdir") or self.hpc._new_remote_workdir(str(task["task_id"]))),
-                resources=self.resources, module_init_path=str(profile["module_init_path"]),
-                input_name=input_name, output_name=str(output_files["cp2k_output"]),
-                cp2k_executable=str(profile.get("cp2k_executable", "cp2k.psmp")),
-                cp2k_data_dir=(
-                    "__WORKDIR__" if runtime_files.get("basis") else
-                    str(profile.get("remote_cp2k_data_dir")) if profile.get("remote_cp2k_data_dir") else None
-                ),
-            )
-        else:
-            template = Path(str(self.backend_config["slurm_template"])).read_text(encoding="utf-8")
-            script = render_ucas_cp2k_script(
-                template, resources=self.resources, input_name=input_name,
-                output_name=str(output_files["cp2k_output"]),
-                cp2k_data_dir=(
-                    "__WORKDIR__" if runtime_files.get("basis") else
-                    str(self.backend_config.get("remote_cp2k_data_dir")) if self.backend_config.get("remote_cp2k_data_dir") else None
-                ),
-            )
-        _atomic_new_file(script_path, script.encode("utf-8"))
-        staged.append({"path": str(script_path), "name": script_name})
+        requested_outputs = list(output_files) or ["cp2k_output"]
+        if "cp2k_output" not in requested_outputs:
+            requested_outputs.insert(0, "cp2k_output")
+        if task["operation"] == "cp2k.geo_opt" and "optimized_structure" not in requested_outputs:
+            requested_outputs.append("optimized_structure")
         input_refs = (structure, derived_input_ref)
         data = {
             "structure_artifact_id": structure.artifact_id,
@@ -642,16 +614,24 @@ class RealCP2KWorkflowAdapter:
             "cp2k_input_artifact_id": derived_input_ref.artifact_id,
             "cp2k_input_sha256": derived_input_ref.sha256,
             "registered_input_artifacts": [
-                {"artifact_id": ref.artifact_id, "sha256": ref.sha256, "uri": ref.uri, "format_id": ref.format_id}
+                {
+                    "artifact_id": ref.artifact_id,
+                    "sha256": ref.sha256,
+                    "uri": ref.uri,
+                    "format_id": ref.format_id,
+                    "staged_name": input_name if ref.artifact_id == derived_input_ref.artifact_id else None,
+                }
                 for ref in input_refs
             ],
             "local_files": staged,
-            "output_files": output_files,
+            "requested_outputs": requested_outputs,
             "input_filename": input_name,
-            "job_script_name": script_name,
-            "resources": self.resources,
-            "python_executable": self.runtime.get("python_executable") or sys.executable,
+            "calculation_operation": str(task["operation"]),
+            "resource_profile": str(self.plan.execution.get("resources", {}).get("profile") or ""),
+            "resources": {"backend_id": self.backend_id, "profile": str(self.plan.execution.get("resources", {}).get("profile") or "")},
             "run_type": stage_type,
+            "pipeline_reference": dict((runtime_state or {}).get("pipeline_reference") or {}),
+            "authorization": dict((runtime_state or {}).get("authorization") or {}),
         }
         self._prepared[str(task["task_id"])] = data
         return data
