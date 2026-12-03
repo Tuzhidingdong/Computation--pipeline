@@ -253,24 +253,55 @@ def test_docx_resume_uses_lifecycle_frontier_and_keeps_owner_authorization_separ
         assert waiting["user_answer_recorded"] is False
         assert waiting["workflow_dispatched"] is False
 
-        # Once the formal review gate is complete, the real next stage is exposed;
-        # the router reports the missing dispatch capability rather than invoking
-        # a Mock workflow or silently declaring the full project ready.
+        # Once the formal review gate is complete, DOCX continuation enters the
+        # existing Manifest -> ModelRecipe flow on the same Run. The test double
+        # stands in only for that high-level integration seam; no Mock workflow,
+        # new Run, or hidden Builder dispatch is allowed by the router itself.
         pipeline.lifecycle.transition(run_id, "EVIDENCE_REVIEW", "COMPLETED", outputs={
             "confirmed_evidence_ids": ["docx-evidence-1"],
         })
-        resumed = pipeline.resume_input(run_id, mode="DOCX", request_mode="NEXT_STEP")
-        assert resumed["status"] == "BLOCKED_CAPABILITY"
-        assert resumed["next_step"]["next_step_id"] == "manifest-model-recipe-planning"
-        assert resumed["blockers"][0]["code"] == "CAPABILITY_UNAVAILABLE"
-        assert any(
-            item["code"] == "DOCX_MODEL_RECIPE_DISPATCH_NOT_WIRED"
-            for item in resumed["blockers"]
-        )
-
-        full = pipeline.resume_input(run_id, mode="DOCX", request_mode="FULL_WORKFLOW")
+        next_policy = {
+            "status": "WAITING_FOR_NEXT_STEP_INPUT",
+            "next_step_id": "model-recipe-definition",
+            "required_field_paths": ["model_recipe.model_type"],
+            "blockers": [],
+        }
+        with patch.object(
+            pipeline,
+            "_generate_models_from_manifest_planning",
+            side_effect=[
+                {
+                    "status": "WAITING_FOR_NEXT_STEP_INPUT",
+                    "information_gap_policy": next_policy,
+                    "information_gap": {
+                        "session_id": "ig-P5",
+                        "pending_questions": [{"field_path": "model_recipe.model_type"}],
+                    },
+                    "user_answer_context_status": "NOT_USED",
+                    "workflow_created": False,
+                },
+                {
+                    "status": "BLOCKED_CAPABILITY",
+                    "diagnostics": [{"code": "FULL_WORKFLOW_PLAN_ADAPTER_REQUIRED"}],
+                    "information_gap_policy": {
+                        "status": "BLOCKED_CAPABILITY",
+                        "blockers": [{"code": "FULL_WORKFLOW_PLAN_ADAPTER_REQUIRED"}],
+                    },
+                    "workflow_created": False,
+                },
+            ],
+        ) as continue_docx:
+            resumed = pipeline.resume_input(run_id, mode="DOCX", request_mode="NEXT_STEP")
+            full = pipeline.resume_input(run_id, mode="DOCX", request_mode="FULL_WORKFLOW")
+        assert resumed["status"] == "WAITING_FOR_NEXT_STEP_INPUT"
+        assert resumed["next_step"]["next_step_id"] == "model-recipe-definition"
+        assert resumed["information_gap"]["session_id"] == "ig-P5"
+        assert resumed["workflow_dispatched"] is False
         assert full["status"] == "BLOCKED_CAPABILITY"
-        assert full["blockers"][0]["code"] == "DOCX_FULL_WORKFLOW_PLAN_REQUIRED"
+        assert full["blockers"][0]["code"] == "FULL_WORKFLOW_PLAN_ADAPTER_REQUIRED"
+        assert continue_docx.call_count == 2
+        assert continue_docx.call_args_list[0].kwargs["request_mode"] == "NEXT_STEP"
+        assert continue_docx.call_args_list[1].kwargs["request_mode"] == "FULL_WORKFLOW"
         count = pipeline.lifecycle.db.execute(
             "SELECT COUNT(*) FROM project_lifecycle_runs WHERE project_id='P5'"
         ).fetchone()[0]
