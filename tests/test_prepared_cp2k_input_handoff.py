@@ -141,7 +141,7 @@ def test_prepared_handoff_requires_exact_registered_parent_and_dependencies(tmp_
 
 def test_real_adapter_reuses_resolved_input_without_cst_builder_or_artifact_registration(tmp_path, monkeypatch):
     adapter, task, handoff, cp2k_input = _prepared_context(tmp_path)
-""    prepared = adapter._prepare_prepared_task(
+    prepared = adapter._prepare_prepared_task(
         task, {"prepared_input_handoff": handoff}
     )
     assert prepared["prepared_input_reused"] is True
@@ -166,7 +166,7 @@ def test_prepared_adapter_blocks_input_tampering_before_hpc_preflight(tmp_path):
 
 def test_real_execute_stages_and_submits_the_registered_input_exactly_once(tmp_path, monkeypatch):
     adapter, task, handoff, cp2k_input = _prepared_context(tmp_path)
-""
+
     class RecordingHpc:
         def __init__(self):
             self.stage_calls = 0
