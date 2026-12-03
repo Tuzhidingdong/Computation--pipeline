@@ -1540,6 +1540,28 @@ class UserSuppliedRealCP2KWorkflowAdapter(RealCP2KWorkflowAdapter):
             "package_sha256": package_digest,
             "calculation_operation": str(task["operation"]),
             "source_kind": "USER_SUPPLIED",
+            # The backend verifies the same persisted confirmation record and
+            # validation report that this adapter has just verified. These
+            # absolute paths live only in the private local request JSON.
+            "receipt": {
+                "source_kind": "USER_SUPPLIED",
+                "package_path": str(package.package_path),
+                "authorization_path": str(verified.get("authorization_path") or ""),
+                "validation_report_path": str(handoff.get("validation_report_path") or ""),
+                "authorization_id": str(authorization.get("authorization_id") or ""),
+                "authorization_digest": str(authorization.get("authorization_digest") or ""),
+                "validation_report_digest": str(handoff.get("validation_report_digest") or ""),
+                "package_digest": package_digest,
+                "runtime_config_sha256": str(handoff.get("runtime_config_sha256") or ""),
+                "case_id": str(handoff.get("case_id") or ""),
+                "deck_sha256": str(verified["case"].get("deck_sha256") or ""),
+                "dependencies": [
+                    {"path": str(item["path"]), "sha256": str(item["sha256"])}
+                    for item in verified["dependencies"]
+                ],
+                "backend_id": self.backend_id,
+                "resource_profile": str(self.plan.execution.get("resources", {}).get("profile") or ""),
+            },
         }
         data = {
             "structure_artifact_id": verified["structure_ref"].artifact_id,
