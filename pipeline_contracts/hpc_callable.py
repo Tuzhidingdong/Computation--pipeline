@@ -712,7 +712,15 @@ class BackendCallableHpcAdapter:
         auth = dict(dict(task_manifest.payload).get("authorization") or {})
         if not auth:
             raise BackendCallableBlocked("no explicit backend authorization reference was supplied; submission is blocked")
-        if auth.get("package_sha256") != package["package_sha256"]:
+        if package.get("source_kind") == "USER_SUPPLIED":
+            receipt = auth.get("receipt")
+            if (
+                not isinstance(receipt, Mapping)
+                or auth.get("package_sha256") != receipt.get("package_digest")
+                or auth.get("package_sha256") != package.get("parent_package_sha256")
+            ):
+                raise BackendCallableBlocked("USER_SUPPLIED authorization does not match the exact parent package receipt")
+        elif auth.get("package_sha256") != package["package_sha256"]:
             raise BackendCallableBlocked("authorization digest does not match the prepared package")
         if auth.get("calculation_operation") != package.get("calculation_operation"):
             raise BackendCallableBlocked("authorization operation does not match the prepared package")
