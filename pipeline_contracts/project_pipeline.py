@@ -6921,7 +6921,7 @@ class ProjectPipeline:
         adapter = build_real_workflow_adapter(plan, plan.project_root, runtime_config)
         if isinstance(adapter, UnavailableWorkflowAdapter):
             return {"status": "UNAVAILABLE", "reason": adapter.reason, "workflow_run_created": False}
-        preflight = adapter.preflight_prepared(task, handoff, hpc_preflight=False)
+        preflight = adapter.preflight_prepared(task, handoff, hpc_preflight=True)
         if not preflight.get("ready"):
             return {
                 "status": "BLOCKED", "preflight": dict(preflight),
