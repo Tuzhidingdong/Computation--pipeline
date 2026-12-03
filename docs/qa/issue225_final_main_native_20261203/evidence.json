@@ -1,0 +1,80 @@
+{
+  "issue": 225,
+  "repo": "Tuzhidingdong/Computation--pipeline",
+  "tester_mode": "tester-only, no source/test/deps edits, no merge, no product branch push",
+  "timestamp_utc": "2026-12-03T00:00:00Z",
+  "main_head": {
+    "sha": "c0c90d40e4bbbd7bc66bab15b7cb06c4882eddd8",
+    "subject": "Merge pull request #316 from Tuzhidingdong/fix/semantic-intent-real-provider-compat-20261203",
+    "remote": "origin/main (verified after forced fetch +refs/heads/main:refs/remotes/origin/main)"
+  },
+  "beilong_pr5_head": {
+    "sha": "f55572e0701a0a943887d172155aa873047b666d",
+    "worktree": "isolated detached worktree (clean)"
+  },
+  "worktree": {
+    "path_class": "isolated temp worktree",
+    "head": "c0c90d40e4bbbd7bc66bab15b7cb06c4882eddd8",
+    "clean": true
+  },
+  "cli_check": {
+    "command": "python -m pipeline_contracts.cli user-supplied --help",
+    "result": "PASS (subcommands: import, validate, confirm, run, resume)"
+  },
+  "immutable_package": {
+    "package_id": "usp-ee598f2fbcf4b47cb917",
+    "package_digest": "ee598f2fbcf4b47cb917d3f003fc2381b69c8082a912fb1ad3798c21f20042e0",
+    "cases": [
+      {
+        "case_id": "case-001-253a072e1a5d",
+        "deck": "cu13_M2_geo_opt.inp",
+        "multiplicity": 2
+      },
+      {
+        "case_id": "case-002-cba688e84744",
+        "deck": "cu13_M4_geo_opt.inp",
+        "multiplicity": 4
+      },
+      {
+        "case_id": "case-003-c65e16af1ead",
+        "deck": "cu13_M6_geo_opt.inp",
+        "multiplicity": 6
+      }
+    ],
+    "energy_or_smoke_submitted": false
+  },
+  "private_runtime": {
+    "prepared": true,
+    "published": false,
+    "notes": "local-only runtime config with hpc_backends.beilong.command pointing to local bscc_a_interface.py; .hpc/callable-config.json present locally and gitignored; no secrets/paths published"
+  },
+  "validate": {
+    "command_shape": "user-supplied validate --package <usp-ee598f2f...> --runtime-config <private> --backend beilong --resource-profile beilong-cpu --cp2k-version 2025.2 --structure-target-id target-cluster-321ffd8734 --output <private>",
+    "exit_code": 2,
+    "status": "BLOCKED",
+    "report_digest": "9a61eb3d18451163b776154f4473f69e5fd7945831c4a26ad74ba29ee097e2ea",
+    "all_cases": {
+      "PARSED": "PASS",
+      "DEPENDENCIES_RESOLVED": "PASS",
+      "STRUCTURE_MATCHED": "PASS",
+      "VERSION_COMPATIBLE": "BLOCKED"
+    },
+    "linter_observed": {
+      "status": "passed",
+      "exit_code": 0,
+      "cp2k_version": "2025.2",
+      "remote_cp2k_version_evidence": "CP2K version 2025.2",
+      "cp2k_check_status": "passed",
+      "cp2k_executable_path_form": "module://<redacted> (does not start with '/')",
+      "backend_interface_version": "present",
+      "backend_workflow_revision": "present"
+    },
+    "blocker": "main validation requires linter_result.cp2k_executable_path.startswith('/') (user_supplied.py:1079 condition); BeiLong native validate_input returns module://... executable URI. linter passes but case marked VERSION_COMPATIBLE=BLOCKED.",
+    "confirm_run_attempted": false
+  },
+  "submission": {
+    "submitted": false,
+    "jobs": [],
+    "reason": "validate BLOCKED; confirm/run not executed per stop-on-blocker discipline"
+  }
+}
