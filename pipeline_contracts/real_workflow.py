@@ -14,7 +14,7 @@ from typing import Any, Callable, Mapping
 from urllib.parse import unquote, urlparse
 
 from .hpc_callable import (
-    BackendCallableHpcAdapter, BackendCallableError,
+    BackendCallableHpcAdapter, BackendCallableBlocked, BackendCallableError,
     BackendCallableUnavailable, BackendSubmissionUnknown,
 )
 from .models import (
@@ -1067,9 +1067,23 @@ class RealCP2KWorkflowAdapter:
             )
         except BackendSubmissionUnknown:
             raise
+        except BackendCallableBlocked as exc:
+            return ExecutionResult(
+                status="BLOCKED", job_id=existing_job_id,
+                diagnostics=(f"{type(exc).__name__}: {exc}",),
+                execution_mode="real",
+                runtime=self.hpc.execution_state(task_id) if hasattr(self.hpc, "execution_state") else {},
+            )
         except BackendCallableUnavailable as exc:
             return ExecutionResult(
                 status="UNAVAILABLE", job_id=existing_job_id,
+                diagnostics=(f"{type(exc).__name__}: {exc}",),
+                execution_mode="real",
+                runtime=self.hpc.execution_state(task_id) if hasattr(self.hpc, "execution_state") else {},
+            )
+        except BackendCallableError as exc:
+            return ExecutionResult(
+                status="BLOCKED", job_id=existing_job_id,
                 diagnostics=(f"{type(exc).__name__}: {exc}",),
                 execution_mode="real",
                 runtime=self.hpc.execution_state(task_id) if hasattr(self.hpc, "execution_state") else {},
