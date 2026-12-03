@@ -47,9 +47,24 @@ def _record_digest(value: Mapping[str, Any], field: str) -> str:
     return _digest({key: item for key, item in value.items() if key != field})
 
 
+def _win_long_path(path: Path) -> str | Path:
+    if os.name == "nt":
+        raw = os.path.abspath(str(path))
+        if len(raw) >= 240 and not raw.startswith(("\\\\?\\", "\\\\.\\")):
+            if raw.startswith("\\\\"):
+                return "\\\\?\\UNC\\" + raw[2:]
+            return "\\\\?\\" + raw
+    return path
+
+
+def _read_text(path: Path) -> str:
+    with open(_win_long_path(path), "r", encoding="utf-8") as stream:
+        return stream.read()
+
+
 def _file_digest(path: Path) -> str:
     digest = hashlib.sha256()
-    with path.open("rb") as stream:
+    with open(_win_long_path(path), "rb") as stream:
         for chunk in iter(lambda: stream.read(1024 * 1024), b""):
             digest.update(chunk)
     return digest.hexdigest()
@@ -91,7 +106,7 @@ def _safe_child(root: Path, relative: str) -> Path:
 
 
 def _write_once(path: Path, payload: bytes) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
+    os.makedirs(_win_long_path(path.parent), exist_ok=True)
     current = path.parent
     while current != current.parent:
         if current.is_symlink():
@@ -102,13 +117,15 @@ def _write_once(path: Path, payload: bytes) -> None:
     flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL
     if hasattr(os, "O_BINARY"):
         flags |= os.O_BINARY
+    open_target = _win_long_path(path)
     try:
-        descriptor = os.open(path, flags, 0o600)
+        descriptor = os.open(open_target, flags, 0o600)
     except FileExistsError:
-        if path.read_bytes() != payload:
-            raise StructureBuilderHandoffError(
-                f"immutable Structure custody record already exists with different bytes: {path.name}"
-            )
+        with open(open_target, "rb") as existing:
+            if existing.read() != payload:
+                raise StructureBuilderHandoffError(
+                    f"immutable Structure custody record already exists with different bytes: {path.name}"
+                )
         return
     try:
         with os.fdopen(descriptor, "wb") as stream:
@@ -116,7 +133,10 @@ def _write_once(path: Path, payload: bytes) -> None:
             stream.flush()
             os.fsync(stream.fileno())
     except Exception:
-        path.unlink(missing_ok=True)
+        try:
+            os.unlink(open_target)
+        except FileNotFoundError:
+            pass
         raise
 
 
@@ -428,9 +448,9 @@ def verify_structure_builder_handoff(
         raise StructureBuilderHandoffError("StructureArtifact record digest mismatch")
     raw_path = _safe_child(root, source.get("custody_path"))
     stored_record_path = _safe_child(root, source.get("artifact_record_path"))
-    if json.loads(stored_record_path.read_text(encoding="utf-8")) != source:
+    if json.loads(_read_text(stored_record_path)) != source:
         raise StructureBuilderHandoffError("supplied StructureArtifact differs from immutable custody record")
-    if raw_path.stat().st_size != source.get("size_bytes") or _file_digest(raw_path) != source.get("sha256"):
+    if os.stat(_win_long_path(raw_path)).st_size != source.get("size_bytes") or _file_digest(raw_path) != source.get("sha256"):
         raise StructureBuilderHandoffError("original structure bytes or size changed after custody")
 
     if report.get("schema_version") != VALIDATION_SCHEMA or report.get("status") != "PASS":
@@ -461,12 +481,12 @@ def verify_structure_builder_handoff(
     if report.get("artifact_id") != source.get("artifact_id") or report.get("artifact_sha256") != source.get("sha256"):
         raise StructureBuilderHandoffError("validation report identifies different original bytes")
     report_path = _safe_child(root, report.get("validation_report_path"))
-    if json.loads(report_path.read_text(encoding="utf-8")) != report:
+    if json.loads(_read_text(report_path)) != report:
         raise StructureBuilderHandoffError("validation report differs from its immutable custody record")
     mapping_path = _safe_child(root, report.get("derived_structure_path"))
     if _file_digest(mapping_path) != report.get("derived_structure_sha256"):
         raise StructureBuilderHandoffError("normalized mapping file SHA-256 mismatch")
-    if json.loads(mapping_path.read_text(encoding="utf-8")) != report.get("structure_mapping"):
+    if json.loads(_read_text(mapping_path)) != report.get("structure_mapping"):
         raise StructureBuilderHandoffError("normalized mapping bytes differ from validation report")
     mapping = report.get("structure_mapping")
     if not isinstance(mapping, Mapping):
@@ -513,7 +533,7 @@ def verify_structure_builder_handoff(
     if any(bound.get(key) != value for key, value in expected_binding.items()):
         raise StructureBuilderHandoffError("Run/target binding does not identify this exact source/report/mapping")
     binding_path = _safe_child(root, bound.get("binding_path"))
-    if json.loads(binding_path.read_text(encoding="utf-8")) != bound:
+    if json.loads(_read_text(binding_path)) != bound:
         raise StructureBuilderHandoffError("Run/target binding differs from immutable custody record")
     return {
         "artifact": source,

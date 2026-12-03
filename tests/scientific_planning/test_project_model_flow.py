@@ -1347,7 +1347,7 @@ class ProjectPipelineManifestModelFlowTests(unittest.TestCase):
             pipeline.close()
 
     def test_builder_candidate_is_registered_but_blocked_without_independent_validation(self):
-        with tempfile.TemporaryDirectory() as temp:
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as temp:
             root = Path(temp)
             pipeline, run_id, _ = self._make_run(root)
             da_root = root / "data-analysis"
@@ -1455,6 +1455,7 @@ class ProjectPipelineManifestModelFlowTests(unittest.TestCase):
                 raise RuntimeError("SYNTHETIC_TEST preview failure after Artifact registration")
 
             inventory, selection = _confirm_synthetic_scope_selection(pipeline, run_id)
+            recipe["target_id"] = selection["selection"]["selected_target_ids"][0]
             self.assertEqual(inventory["inventory"]["targets"][0]["name"], "SYNTHETIC_TEST CuO model")
             self.assertEqual(selection["selection"]["selected_target_ids"],
                              [inventory["inventory"]["targets"][0]["target_id"]])
@@ -1543,6 +1544,7 @@ class ProjectPipelineManifestModelFlowTests(unittest.TestCase):
                 }
 
             inventory, selection = _confirm_synthetic_scope_selection(pipeline, run_id)
+            recipe["target_id"] = selection["selection"]["selected_target_ids"][0]
             self.assertEqual(inventory["inventory"]["target_count"], 1)
             self.assertEqual(selection["selection"]["mode"], "ALL")
 

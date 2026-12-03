@@ -2782,7 +2782,7 @@ def prepare_manifest_model_planning(
     user_answer_context_status = "NOT_USED"
     information_gap_replan_request = None
     information_gap_replan_summary = None
-    information_gap_planner_result = core_planner_result
+    information_gap_planner_result = None
 
     if normalized_request_mode == "FULL_WORKFLOW" and workflow_plan_adapter is None:
         return {
@@ -3156,6 +3156,7 @@ def prepare_manifest_model_planning(
         "blocking_software_gaps": [],
     }
     information_gap_policy_result = None
+    information_gap_planner_result = core_planner_result
     effective_status = planner_status
     if normalized_request_mode is not None:
         try:

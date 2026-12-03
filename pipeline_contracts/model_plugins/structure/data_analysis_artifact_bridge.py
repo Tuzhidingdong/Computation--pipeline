@@ -9,6 +9,7 @@ from __future__ import annotations
 from pathlib import Path, PurePosixPath
 import hashlib
 import json
+import os
 import re
 from typing import Any, Mapping, Protocol
 
@@ -62,9 +63,32 @@ def _digest(value: Mapping[str, Any], excluded_field: str) -> str:
     })).hexdigest()
 
 
+def _win_long_path(path: Path) -> str | Path:
+    if os.name == "nt":
+        raw = os.path.abspath(str(path))
+        if len(raw) >= 240 and not raw.startswith(("\\\\?\\", "\\\\.\\")):
+            if raw.startswith("\\\\"):
+                return "\\\\?\\UNC\\" + raw[2:]
+            return "\\\\?\\" + raw
+    return path
+
+
+def _read_text(path: Path) -> str:
+    with open(_win_long_path(path), "r", encoding="utf-8") as stream:
+        return stream.read()
+
+
+def _stat_size(path: Path) -> int:
+    return os.stat(_win_long_path(path)).st_size
+
+
+def _is_file(path: Path) -> bool:
+    return os.path.isfile(_win_long_path(path))
+
+
 def _file_sha256(path: Path) -> str:
     digest = hashlib.sha256()
-    with path.open("rb") as stream:
+    with open(_win_long_path(path), "rb") as stream:
         for chunk in iter(lambda: stream.read(1024 * 1024), b""):
             digest.update(chunk)
     return digest.hexdigest()
@@ -100,14 +124,18 @@ def _custody_file(root: Path, relative: Any, label: str) -> Path:
                 f"{label} traverses a symlink",
             )
     try:
-        resolved = current.resolve(strict=True)
+        resolved = Path(os.path.abspath(str(current)))
+        if os.name == "nt" and not _is_file(resolved):
+            raise FileNotFoundError(str(resolved))
+        if os.name != "nt":
+            resolved = current.resolve(strict=True)
         resolved.relative_to(root)
     except (OSError, ValueError) as exc:
         raise StructureArtifactBridgeError(
             "STRUCTURE_ARTIFACT_BRIDGE_PATH_INVALID",
             f"{label} is missing or escapes the Structure custody root",
         ) from exc
-    if not resolved.is_file():
+    if not _is_file(resolved):
         raise StructureArtifactBridgeError(
             "STRUCTURE_ARTIFACT_BRIDGE_PATH_INVALID",
             f"{label} is not a regular file",
@@ -118,7 +146,7 @@ def _custody_file(root: Path, relative: Any, label: str) -> Path:
 def _read_custodied_json(root: Path, relative: Any, label: str) -> dict[str, Any]:
     path = _custody_file(root, relative, label)
     try:
-        value = json.loads(path.read_text(encoding="utf-8"))
+        value = json.loads(_read_text(path))
     except (OSError, UnicodeError, json.JSONDecodeError) as exc:
         raise StructureArtifactBridgeError(
             "STRUCTURE_ARTIFACT_BRIDGE_INVALID_RECORD",
@@ -222,7 +250,7 @@ def _validate_structure_handoff(
         )
     raw_path = _custody_file(root, source.get("custody_path"), "StructureArtifact.custody_path")
     raw_sha = _file_sha256(raw_path)
-    if raw_sha != source_sha or raw_path.stat().st_size != source.get("size_bytes"):
+    if raw_sha != source_sha or _stat_size(raw_path) != source.get("size_bytes"):
         raise StructureArtifactBridgeError(
             "STRUCTURE_ARTIFACT_BRIDGE_SOURCE_BYTES_MISMATCH",
             "original StructureArtifact bytes or size differ from the immutable SHA-256",
@@ -274,7 +302,7 @@ def _validate_structure_handoff(
             "derived normalized mapping does not match its reported SHA-256",
         )
     try:
-        mapping = json.loads(mapping_path.read_text(encoding="utf-8"))
+        mapping = json.loads(_read_text(mapping_path))
     except (OSError, UnicodeError, json.JSONDecodeError) as exc:
         raise StructureArtifactBridgeError(
             "STRUCTURE_ARTIFACT_BRIDGE_DERIVED_MAPPING_INVALID",
@@ -458,7 +486,7 @@ class StructureDataAnalysisArtifactRegistrar:
                 "DATA_ANALYSIS_ARTIFACT_READBACK_FAILED",
                 "Data_analysis resolver returned a path outside its project workspace",
             ) from exc
-        if not path.is_file() or path.stat().st_size != size_bytes or _file_sha256(path) != source_sha:
+        if not _is_file(path) or _stat_size(path) != size_bytes or _file_sha256(path) != source_sha:
             raise StructureArtifactBridgeError(
                 "DATA_ANALYSIS_ARTIFACT_READBACK_FAILED",
                 "independent Data_analysis read-back is not byte-for-byte identical to the source",
@@ -537,7 +565,7 @@ class StructureDataAnalysisArtifactRegistrar:
             custody_root=self.custody_root,
         )
         source_path = Path(verified["source_path"])
-        size_bytes = source_path.stat().st_size
+        size_bytes = _stat_size(source_path)
         source_sha = str(verified["source_sha256"])
         if _file_sha256(source_path) != source_sha:
             raise StructureArtifactBridgeError(

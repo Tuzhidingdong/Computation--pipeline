@@ -205,6 +205,7 @@ class ProjectPipelineE2ETests(unittest.TestCase):
                 status = pipeline.start_from_compilation(
                     source, project_id="corr_dft_v4_1", compilation=compilation,
                     compiler="corr_dft_v4_1:run04-evidence-block-fixture",
+                    project_adapter_id="corr_dft_v4_1",
                 )
                 run_id = status["project_run_id"]
                 self.assertEqual(status["status"], "BLOCKED")
@@ -261,8 +262,8 @@ class ProjectPipelineE2ETests(unittest.TestCase):
 
             started = _run_cli([
                 "project", "start", str(source), "--project-id", "synthetic-e2e",
-                "--compiler", "generic", "--state-db", str(state_db),
-                "--output-root", str(output_root),
+                "--compiler", "generic", "--project-adapter-id", "corr_dft_v4_1",
+                "--state-db", str(state_db), "--output-root", str(output_root),
             ])
             run_id = started["project_run_id"]
             _run_cli([
@@ -353,8 +354,8 @@ class ProjectPipelineE2ETests(unittest.TestCase):
 
             started = _run_cli([
                 "project", "start", str(source), "--project-id", "synthetic-e2e",
-                "--compiler", "generic", "--state-db", str(state_db),
-                "--output-root", str(output_root),
+                "--compiler", "generic", "--project-adapter-id", "corr_dft_v4_1",
+                "--state-db", str(state_db), "--output-root", str(output_root),
             ])
             run_id = started["project_run_id"]
             self.assertEqual(started["status"], "RUNNING")

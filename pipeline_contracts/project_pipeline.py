@@ -1955,6 +1955,7 @@ class ProjectPipeline:
         builder_capability_registry=None,
         builder_operation_registry=None,
         builder_validator=None,
+        model_config: Mapping[str, Any] | None = None,
     ) -> dict:
         """Resume the same Run through its owning intake contract; never fork a new Run."""
         run = self.lifecycle.run_info(project_run_id)
