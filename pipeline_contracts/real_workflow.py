@@ -889,197 +889,206 @@ class RealCP2KWorkflowAdapter:
         on_submission_intent: Callable[[Mapping[str, Any]], None] | None = None,
         on_job_submitted: Callable[[str, Mapping[str, Any]], None] | None = None,
     ) -> ExecutionResult:
-        from .hpc_runtime import SubmissionUnknown
+        task_id = str(task["task_id"])
+        state = dict(runtime_state or {})
         try:
-            prepared = self._prepare_task(task, runtime_state)
+            prepared = self._prepare_task(task, state)
+            if not prepared.get("pipeline_reference"):
+                prepared["pipeline_reference"] = dict(state.get("pipeline_reference") or {
+                    "task_id": task_id, "stage_id": str(task.get("stage_id") or ""),
+                })
             manifest = self._hpc_manifest(task, prepared)
+            persisted_job_ref = state.get("backend_job_reference")
             if existing_job_id:
-                prepared, manifest = self._rehydrate_job_context(task, {**prepared, **dict(runtime_state or {})}, existing_job_id)
-                job = __import__("pipeline_contracts.models", fromlist=["JobReference"]).JobReference(
-                    str(existing_job_id), str(task["task_id"]), self.backend_id
+                self.hpc.attach_task(
+                    manifest,
+                    prepared_reference=state.get("prepared_reference"),
+                    runtime_state=state,
+                    backend_job_reference=persisted_job_ref or {"opaque_id": str(existing_job_id)},
                 )
+                from .models import JobReference
+                job = JobReference(str(existing_job_id), task_id, self.backend_id)
+            elif state.get("submission_intent"):
+                self.hpc.attach_task(
+                    manifest,
+                    prepared_reference=state.get("prepared_reference"),
+                    runtime_state=state,
+                    backend_job_reference=persisted_job_ref,
+                )
+                invocation_id = str(state.get("invocation_id") or "")
+                idempotency_key = str(state.get("idempotency_key") or "")
+                package_sha = str(state.get("package_sha256") or "")
+                pipeline_ref = dict(state.get("pipeline_reference") or prepared.get("pipeline_reference") or {})
+                found = self.hpc.reconcile_submission(
+                    invocation_id, idempotency_key, pipeline_ref, package_sha
+                )
+                if not found:
+                    raise BackendSubmissionUnknown(
+                        self.backend_id, invocation_id, idempotency_key,
+                        "Backend could not yet reconcile the prior submit. The task remains SUBMISSION_UNKNOWN; no second submit was attempted.",
+                    )
+                from .models import JobReference
+                job = JobReference(str(found), task_id, self.backend_id)
+                if on_job_submitted:
+                    on_job_submitted(str(found), self.hpc.execution_state(task_id))
             else:
-                # If the persisted run already contains a submission intent but no Job
-                # ID, reconcile that intent; never create another remote directory or sbatch.
-                intent = dict(runtime_state or {})
-                if intent.get("submission_intent") or intent.get("remote_workdir"):
-                    workdir = str(intent.get("remote_workdir") or "")
-                    if not workdir:
-                        raise SubmissionUnknown("", "submission intent has no recoverable remote work directory")
-                    self.hpc.attach_task(manifest, workdir)
-                    found = self.hpc.reconcile_submission(workdir, str(intent.get("submission_time") or ""))
-                    if not found:
-                        raise SubmissionUnknown(workdir, "submission could not be reconciled; no duplicate sbatch attempted")
-                    job = __import__("pipeline_contracts.models", fromlist=["JobReference"]).JobReference(
-                        found, str(task["task_id"]), self.backend_id
-                    )
-                    if on_job_submitted:
-                        on_job_submitted(found, {**intent, "remote_workdir": workdir})
-                else:
-                    staged = self.hpc.stage_inputs(manifest)
-                    prepared["remote_workdir"] = staged.stage_reference
-                    self._prepared[str(task["task_id"])] = prepared
-                    details = {
-                        **prepared,
-                        "remote_workdir": staged.stage_reference,
-                        "submission_time": __import__("datetime").datetime.now(__import__("datetime").timezone.utc).isoformat(),
-                        "input_hashes": {
-                            Path(item["name"]).name: _sha(Path(item["path"]))
-                            for item in prepared["local_files"]
-                        },
-                        "backend_id": self.backend_id,
-                    }
-                    if on_submission_intent:
-                        on_submission_intent(details)
-                    job = self.hpc.submit(
-                        manifest, on_submission_intent=None, on_job_submitted=on_job_submitted
-                    )
-            self.hpc.attach_task(manifest, str(prepared.get("remote_workdir") or (runtime_state or {}).get("remote_workdir")))
-            status = self.hpc.get_status(job)
-            if status.state in {__import__("pipeline_contracts.models", fromlist=["HpcState"]).HpcState.SUBMITTED,
-                                 __import__("pipeline_contracts.models", fromlist=["HpcState"]).HpcState.QUEUED,
-                                 __import__("pipeline_contracts.models", fromlist=["HpcState"]).HpcState.RUNNING,
-                                 __import__("pipeline_contracts.models", fromlist=["HpcState"]).HpcState.UNKNOWN}:
-                normalized = {
-                    "submitted": "SUBMITTED", "queued": "QUEUED", "running": "RUNNING",
-                    "unknown": "INTERRUPTED_RECOVERY",
-                }.get(status.state.value, "INTERRUPTED_RECOVERY")
-                return ExecutionResult(
-                    status=normalized, job_id=job.job_id, scheduler_state=status.scheduler_state,
-                    output_artifacts=(), diagnostics=tuple(x.message for x in status.diagnostics),
-                    execution_mode="real", runtime={
-                        "remote_workdir": prepared.get("remote_workdir") or (runtime_state or {}).get("remote_workdir"),
-                        **prepared,
-                    },
+                staged = self.hpc.stage_inputs(manifest)
+                prepared_reference = staged.stage_reference
+                if on_submission_intent:
+                    on_submission_intent(self.hpc.execution_state(task_id))
+                job = self.hpc.submit(
+                    manifest,
+                    on_submission_intent=None,
+                    on_job_submitted=on_job_submitted,
                 )
+
+            status = self.hpc.get_status(job)
+            runtime_receipt = self.hpc.execution_state(task_id)
+            state_name = str(status.state.value).upper()
+            scheduler_state = str(status.scheduler_state or state_name).upper()
+            if scheduler_state == "SUBMISSION_UNKNOWN":
+                return ExecutionResult(
+                    status="SUBMISSION_UNKNOWN", job_id=job.job_id,
+                    scheduler_state=scheduler_state,
+                    diagnostics=tuple(x.message for x in status.diagnostics),
+                    execution_mode="real", runtime=runtime_receipt,
+                )
+            if state_name in {"SUBMITTED", "QUEUED", "RUNNING", "UNKNOWN"}:
+                normalized = {
+                    "SUBMITTED": "SUBMITTED",
+                    "QUEUED": "QUEUED",
+                    "RUNNING": "RUNNING",
+                    "UNKNOWN": "UNAVAILABLE",
+                }.get(state_name, "UNAVAILABLE")
+                return ExecutionResult(
+                    status=normalized, job_id=job.job_id, scheduler_state=scheduler_state,
+                    output_artifacts=(), diagnostics=tuple(x.message for x in status.diagnostics),
+                    execution_mode="real", runtime=runtime_receipt,
+                )
+
             record = self.hpc.get_record(job)
-            if record.scheduler_state != "COMPLETED":
-                scheduler_state = str(record.scheduler_state).upper()
-                if scheduler_state == "CANCELLED":
+            if str(record.scheduler_state).upper() != "COMPLETED":
+                terminal_state = str(record.scheduler_state or scheduler_state).upper()
+                if terminal_state == "CANCELLED":
                     outcome_status = "CANCELLED"
-                elif scheduler_state == "FAILED" and record.application_exit_code not in (None, 0):
+                elif terminal_state in {"FAILED", "TIMEOUT", "OUT_OF_MEMORY", "NODE_FAIL"}:
                     outcome_status = "FAILED_PERMANENT"
                 else:
                     outcome_status = "FAILED_INFRASTRUCTURE"
                 return ExecutionResult(
                     status=outcome_status, job_id=job.job_id,
-                    scheduler_state=scheduler_state,
+                    scheduler_state=terminal_state,
                     application_exit_code=record.application_exit_code,
-                    diagnostics=(f"Slurm terminal state is {scheduler_state}; no automatic resubmission is permitted.",),
-                    execution_mode="real",
+                    diagnostics=(f"Backend reports terminal state {terminal_state}; automatic resubmission is prohibited.",),
+                    execution_mode="real", runtime=runtime_receipt,
                 )
             if record.application_exit_code is None:
                 return ExecutionResult(
                     status="INTERRUPTED_RECOVERY", job_id=job.job_id,
-                    scheduler_state=record.scheduler_state,
-                    diagnostics=("Slurm terminal state is visible but its allocation exit code is not yet available; "
-                                 "the same Job ID will be queried again, with no resubmission.",),
-                    execution_mode="real",
-                    runtime={**prepared, "remote_workdir": prepared.get("remote_workdir"), "job_id": job.job_id},
+                    scheduler_state="COMPLETED",
+                    diagnostics=("Backend reports scheduler completion but has not yet supplied application exit evidence; query the same opaque Job reference again.",),
+                    execution_mode="real", runtime=runtime_receipt,
                 )
             if record.application_exit_code != 0:
                 return ExecutionResult(
                     status="FAILED_PERMANENT", job_id=job.job_id,
-                    scheduler_state=record.scheduler_state,
+                    scheduler_state="COMPLETED",
                     application_exit_code=record.application_exit_code,
-                    diagnostics=("Slurm reports a non-zero CP2K application exit code",),
-                    execution_mode="real",
+                    diagnostics=("Backend reports a non-zero CP2K application exit code",),
+                    execution_mode="real", runtime=runtime_receipt,
                 )
-            output_roles = list(prepared["output_files"])
+
+            output_roles = list(prepared.get("requested_outputs") or [])
+            if "cp2k_output" not in output_roles:
+                raise RealWorkflowUnavailable("backend package must request cp2k_output")
             staged_refs = self.hpc.retrieve_selected_outputs(job, output_roles)
             integrity = self.hpc.verify_hashes(staged_refs)
             if not integrity.verified:
-                raise RealWorkflowUnavailable("retrieved CP2K output failed SHA256: " + "; ".join(integrity.failures))
+                raise RealWorkflowUnavailable("retrieved backend output failed SHA-256: " + "; ".join(integrity.failures))
             by_role = dict(zip(output_roles, staged_refs))
             if "cp2k_output" not in by_role:
-                raise RealWorkflowUnavailable("CalculationPlan output_files must declare cp2k_output")
+                raise RealWorkflowUnavailable("backend collect response has no cp2k_output Artifact")
             output_ref = self._register_retrieved("cp2k_output", by_role["cp2k_output"], job.job_id)
             outputs = [{"artifact_id": output_ref.artifact_id, "sha256": output_ref.sha256, "kind": "cp2k_output"}]
             for log_role in ("slurm_stdout", "slurm_stderr"):
                 if log_role in by_role:
                     log_ref = self._register_retrieved(log_role, by_role[log_role], job.job_id)
                     outputs.append({"artifact_id": log_ref.artifact_id, "sha256": log_ref.sha256, "kind": log_role})
+
             cst = self.cst.execute(CSTTaskRequest(
-                task_id=str(task["task_id"]) + "-output-qc",
+                task_id=task_id + "-output-qc",
                 operation="cp2k.validate_output",
                 input_artifacts=(output_ref,),
                 parameters={"run_type": prepared["run_type"]},
                 upstream_job_reference=job.job_id,
             ))
             if cst.status != TaskStatus.SUCCEEDED:
-                self.hpc.update_application_record(job.job_id, success=False, marker="CP2K_OUTPUT_VALIDATION_FAILED")
                 return ExecutionResult(
                     status="FAILED_PERMANENT", job_id=job.job_id,
-                    scheduler_state=record.scheduler_state, application_exit_code=record.application_exit_code,
+                    scheduler_state="COMPLETED", application_exit_code=0,
                     output_artifacts=({"artifact_id": output_ref.artifact_id, "sha256": output_ref.sha256, "kind": "cp2k_output"},),
-                    diagnostics=(cst.error or "CST CP2K output validation failed",), execution_mode="real",
+                    diagnostics=(cst.error or "CST CP2K output validation failed",),
+                    execution_mode="real", runtime=runtime_receipt,
                 )
             validation = cst.structured_result
             expected_version = str(task.get("tool_version") or "")
             observed_version = str(validation.get("cp2k_version") or "")
             if not observed_version or (expected_version and expected_version not in observed_version):
-                self.hpc.update_application_record(job.job_id, success=False, marker="CP2K_VERSION_MISMATCH")
                 return ExecutionResult(
                     status="FAILED_PERMANENT", job_id=job.job_id,
-                    scheduler_state=record.scheduler_state, application_exit_code=record.application_exit_code,
+                    scheduler_state="COMPLETED", application_exit_code=0,
                     output_artifacts=({"artifact_id": output_ref.artifact_id, "sha256": output_ref.sha256, "kind": "cp2k_output"},),
                     diagnostics=(f"CP2K output version {observed_version or 'missing'} does not match required {expected_version or 'unspecified'}",),
-                    execution_mode="real",
+                    execution_mode="real", runtime=runtime_receipt,
                 )
             if validation.get("program_normal_termination") is not True or validation.get("scf_converged") is not True:
-                self.hpc.update_application_record(job.job_id, success=False, marker="CP2K_NORMAL_TERMINATION_OR_SCF_FAILED")
                 return ExecutionResult(
                     status="FAILED_PERMANENT", job_id=job.job_id,
-                    scheduler_state=record.scheduler_state, application_exit_code=record.application_exit_code,
+                    scheduler_state="COMPLETED", application_exit_code=0,
                     output_artifacts=({"artifact_id": output_ref.artifact_id, "sha256": output_ref.sha256, "kind": "cp2k_output"},),
-                    diagnostics=("CP2K normal termination or SCF convergence was not confirmed",), execution_mode="real",
+                    diagnostics=("CP2K normal termination or SCF convergence was not confirmed",),
+                    execution_mode="real", runtime=runtime_receipt,
                 )
             converged = True
             if task["operation"] == "cp2k.geo_opt":
                 if validation.get("geometry_optimization_completed") is not True:
-                    self.hpc.update_application_record(job.job_id, success=False, marker="GEO_OPT_NOT_CONVERGED")
                     return ExecutionResult(
                         status="FAILED_PERMANENT", job_id=job.job_id,
-                        scheduler_state=record.scheduler_state, application_exit_code=record.application_exit_code,
+                        scheduler_state="COMPLETED", application_exit_code=0,
                         output_artifacts=tuple(outputs), converged=False,
-                        diagnostics=("CP2K output did not report GEOMETRY OPTIMIZATION COMPLETED",), execution_mode="real",
+                        diagnostics=("CP2K output did not report GEOMETRY OPTIMIZATION COMPLETED",),
+                        execution_mode="real", runtime=runtime_receipt,
                     )
                 if "optimized_structure" not in by_role:
                     raise RealWorkflowUnavailable("GEO_OPT requires a declared optimized_structure output")
                 structure_ref = self._register_retrieved("optimized_structure", by_role["optimized_structure"], job.job_id)
-                outputs.append({"artifact_id": structure_ref.artifact_id, "sha256": structure_ref.sha256, "kind": "optimized_structure"})
-                converged = True
-            remote_workdir = str(prepared.get("remote_workdir") or "")
-            if self.backend_id == "beilong":
-                log_root = str(self.backend_config["allowed_workspace_root"]).rstrip("/") + "/hpc/logs"
-                stdout_remote = log_root + "/wcl-" + job.job_id + ".out"
-                stderr_remote = log_root + "/wcl-" + job.job_id + ".err"
-            else:
-                stdout_remote = remote_workdir.rstrip("/") + "/slurm-" + job.job_id + ".out"
-                stderr_remote = remote_workdir.rstrip("/") + "/slurm-" + job.job_id + ".err"
-            local_result_files = [str(_file_uri_path(ref.uri or "")) for ref in staged_refs]
-            self.hpc.update_application_record(
-                job.job_id, success=True, marker="PROGRAM ENDED AT; CST OUTPUT CHECK PASSED",
-                result_files=local_result_files, stdout_path=stdout_remote, stderr_path=stderr_remote,
-            )
+                outputs.append({
+                    "artifact_id": structure_ref.artifact_id,
+                    "sha256": structure_ref.sha256,
+                    "kind": "optimized_structure",
+                })
             return ExecutionResult(
-                status="COMPLETED", job_id=job.job_id, scheduler_state=record.scheduler_state,
+                status="COMPLETED", job_id=job.job_id, scheduler_state="COMPLETED",
                 application_exit_code=0, output_artifacts=tuple(outputs), converged=converged,
                 qc={"cst": dict(validation), "scientific_qc": "not_assessed"},
-                diagnostics=(), execution_mode="real", runtime={**prepared, "remote_workdir": prepared.get("remote_workdir"), "job_id": job.job_id},
+                diagnostics=(), execution_mode="real", runtime=runtime_receipt,
             )
-        except SubmissionUnknown:
+        except BackendSubmissionUnknown:
             raise
+        except BackendCallableUnavailable as exc:
+            return ExecutionResult(
+                status="UNAVAILABLE", job_id=existing_job_id,
+                diagnostics=(f"{type(exc).__name__}: {exc}",),
+                execution_mode="real",
+                runtime=self.hpc.execution_state(task_id) if hasattr(self.hpc, "execution_state") else {},
+            )
         except (ConnectionError, TimeoutError):
             raise
-        except HpcRuntimeError as exc:
-            # Transport/accounting/download errors are infrastructure conditions;
-            # preserve the current Job ID and resume by querying/retrieving it.
-            raise ConnectionError(f"HPC Skill operation temporarily unavailable: {exc}") from exc
         except Exception as exc:
             return ExecutionResult(
                 status="FAILED_PERMANENT", job_id=existing_job_id,
                 diagnostics=(f"{type(exc).__name__}: {exc}",), execution_mode="real",
+                runtime=self.hpc.execution_state(task_id) if hasattr(self.hpc, "execution_state") else {},
             )
 
     def analyze(self, task: Mapping[str, Any], artifacts: tuple[Mapping[str, Any], ...]) -> ExecutionResult:
