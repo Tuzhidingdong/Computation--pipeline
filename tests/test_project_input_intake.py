@@ -553,3 +553,24 @@ def test_resume_consumes_verified_user_answer_context_without_writing_answers_in
         receipt_bytes = (tmp_path / "project-runs" / first["project_run_id"] / "source_intake_receipt.json").read_text(encoding="utf-8")
         assert "original_answer" not in receipt_bytes
         assert "normalized_value" not in receipt_bytes
+
+
+def test_resume_rejects_receipt_from_a_different_project_run(tmp_path):
+    source = tmp_path / "cross-run.extxyz"
+    source.write_text("1\nfixture\nX 0 0 0\n", encoding="utf-8")
+    api, data_root = _data_analysis(tmp_path)
+    with _service(tmp_path) as intake:
+        receipt = intake.intake_structure(
+            source, project_id="cross-run-project",
+            data_analysis_api=api, data_analysis_project_root=data_root,
+        )
+        receipt_path = tmp_path / "project-runs" / receipt["project_run_id"] / "source_intake_receipt.json"
+        tampered = json.loads(receipt_path.read_text(encoding="utf-8"))
+        tampered["project_run_id"] = "project-from-another-run"
+        receipt_path.write_text(json.dumps(tampered), encoding="utf-8")
+        with pytest.raises(ProjectInputIntakeError, match="receipt Project/Run identity"):
+            intake.resume(
+                receipt["project_run_id"],
+                data_analysis_api=api,
+                data_analysis_project_root=data_root,
+            )
