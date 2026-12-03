@@ -14,6 +14,7 @@ from pipeline_contracts.hpc_callable import (
     BackendCallableClient,
     BackendCallableHpcAdapter,
     BackendCallableUnavailable,
+    file_uri_to_path,
     BackendSubmissionUnknown,
     canonical_sha256,
     extract_supported_operations,
@@ -665,7 +666,9 @@ class BackendCallableContractTests(unittest.TestCase):
             artifacts = adapter.retrieve_selected_outputs(job, ["cp2k_output"])
             self.assertEqual(len(artifacts), 1)
             self.assertEqual(artifacts[0].sha256, actual_sha)
-            self.assertEqual(Path(__import__("urllib.parse", fromlist=["urlparse"]).urlparse(artifacts[0].uri).path), output)
+            resolved_output = file_uri_to_path(artifacts[0].uri).resolve(strict=True)
+            self.assertTrue(resolved_output.is_file())
+            self.assertEqual(hashlib.sha256(resolved_output.read_bytes()).hexdigest(), actual_sha)
 
             tampered_adapter = BackendCallableHpcAdapter(
                 "ucas",
