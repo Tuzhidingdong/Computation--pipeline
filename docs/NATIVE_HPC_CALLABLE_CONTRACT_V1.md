@@ -1,6 +1,6 @@
 # Native HPC Callable Contract v1.0.0
 
-**Status:** Pipeline's generic internal adapter contract is implemented in `hpc_callable.py`, with a native-protocol translator for UCAS. UCAS has published [Draft PR #2](https://github.com/Tuzhidingdong/UCAS_hpc/pull/2), which currently supports capability discovery, local preflight, known-job status and limited known-job reconciliation. Its `prepare`, `submit` and `collect` remain explicitly blocked, and it does not yet expose the required `validate_input`. Pipeline currently invokes only the real UCAS `capabilities` operation and fails closed for a calculation. BeiLong's native callable command/schema is still pending in [BeiLong_HPC#4](https://github.com/Tuzhidingdong/BeiLong_HPC/issues/4). This document is not evidence of a live cluster connection.
+**Status:** Pipeline's generic adapter now includes native translators for UCAS CLI v1.0 and BeiLong CLI v1.0.0. UCAS [Draft PR #2](https://github.com/Tuzhidingdong/UCAS_hpc/pull/2) remains a read-only first slice: its `prepare`, `submit` and `collect` are blocked and it does not expose `validate_input`. BeiLong [Draft PR #5](https://github.com/Tuzhidingdong/BeiLong_HPC/pull/5) publishes `scripts/bscc_a_interface.py` and the `pipeline-hpc-call/1.0.0` envelope; it supports `capabilities`, `preflight`, `prepare`, `submit`, `status`, `reconcile` and `collect`, but not `validate_input`. Its `submit` additionally requires a local interactive digest confirmation, while its collected output reference is not yet a local file URI that this Pipeline adapter can resolve. Both calculation backends therefore remain disabled. This document is not evidence of a live cluster connection.
 
 ## Ownership boundary
 
@@ -45,7 +45,19 @@ The current UCAS `preflight` expects a complete supplied Slurm script, which Pip
 
 ### BeiLong
 
-BeiLong's callable entrypoint and native request/response schema are not published yet. Pipeline keeps the backend disabled and does not guess an executable, invoke OpenCode, or copy its scheduler workflow. Once BeiLong issue #4 publishes the exact contract, add a narrow translator for that native interface.
+The exact native contract is now published in [BeiLong_HPC Draft PR #5](https://github.com/Tuzhidingdong/BeiLong_HPC/pull/5), branch `feat/direct-callable-interface-issue-4`, head `9b9a0bd6967f006df1079c72135016ed41cf50e1`. Its documented invocation is:
+
+```powershell
+python <installed-project>\\.agents\\skills\\bscc-a-hpc-workflow\\scripts\\bscc_a_interface.py <operation> --request <private-request.json>
+```
+
+Configure Pipeline with protocol `beilong_hpc_cli_v1` and an argv array containing the local Python executable and installed script path. Pipeline appends the operation and `--request` arguments with `shell=False`. The backend resolves project root, its resource profile, SSH configuration, remote paths, batch script and job-record store locally; Pipeline sends only the shared immutable package manifest, selected output roles and invocation references. It does not send Slurm directives or connection settings.
+
+BeiLong's capability response uses `capabilities.supported_operations`; its opaque `job_reference` is a typed string such as `beilong-job:…`, which Pipeline normalizes internally and converts back to the string on later calls. The current PR supports `capabilities`, `preflight`, `prepare`, `submit`, `status`, `reconcile` and `collect`, but does **not** advertise `validate_input`. Therefore the required lifecycle gate remains closed.
+
+The current authorization gate requires both a digest-bound authorization object and a local TTY confirmation phrase; the backend advertises `noninteractive_submission: DENIED`. The Pipeline subprocess currently captures stdout/stderr, so this prompt is not yet a supported unattended/interactive approval handoff. In addition, BeiLong returns collected output URIs with an opaque `beilong-output:` scheme and omits a local path; the Pipeline collector deliberately accepts only a local path or `file://` URI so it can re-hash real bytes before Data_analysis registration. These are explicit integration blockers, not reasons to weaken authorization or integrity checks.
+
+Keep BeiLong disabled until it exposes `validate_input`, an approval flow usable by the Pipeline caller, and an output reference the local caller can resolve to bytes. Native Windows acceptance is also pending. Pipeline does not invoke OpenCode or reproduce the BeiLong workflow.
 
 ## Operations
 
@@ -163,7 +175,7 @@ A collected output entry contains `artifact_id`, `sha256`, `format_id`, `role` a
 ```json
 {
   "hpc_backends": {
-    "beilong": {"enabled": false, "command": [], "timeout_seconds": 120},
+    "beilong": {"enabled": false, "protocol": "beilong_hpc_cli_v1", "command": [], "timeout_seconds": 120},
     "ucas": {"enabled": false, "protocol": "ucas_hpc_cli_v1", "command": [], "timeout_seconds": 120, "job_record_project_root": "", "connection_alias": "hpc"}
   },
   "resource_profiles": {
@@ -173,7 +185,7 @@ A collected output entry contains `artifact_id`, `sha256`, `format_id`, `role` a
 }
 ```
 
-Keep both backends disabled until each native backend can execute the full required lifecycle. For UCAS, configure the published protocol and CLI path only for safe capabilities/status checks; its current operations are insufficient for calculations. For BeiLong, wait for issue #4 to publish its native command and schema. Do not fill in a guessed OpenCode/Agent or SSH command.
+Keep both backends disabled until each native backend can execute the full required lifecycle. For UCAS, the published protocol supports only the safe first slice and does not meet `validate_input`/`prepare`/submit/collect requirements. For BeiLong, configure only the exact documented `beilong_hpc_cli_v1` command after local installation; PR #5 currently lacks `validate_input`, has a noninteractive-submit denial, and does not yet return a locally resolvable output URI. Do not enable either calculation backend or substitute an OpenCode/Agent or SSH command.
 
 ## Acceptance boundary
 
