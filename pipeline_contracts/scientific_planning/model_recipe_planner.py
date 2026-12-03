@@ -1461,7 +1461,15 @@ def plan_model_recipe_from_context(
                 isinstance(composition, Mapping) and bool(composition)
                 and isinstance(params.get("shape"), str) and bool(params.get("shape", "").strip())
             )
-            semantic_operation_descriptors = enumerators + scoped_builders
+            # Preserve the registered Builder declaration for typed candidate
+            # planning while composition/geometry scope is unresolved. It is
+            # not promoted to the exact executable capability below: only
+            # scoped_builders can populate finite_cluster_builder_descriptor
+            # or the legacy direct Builder handoff.
+            planning_builder_descriptors = scoped_builders
+            if not scope_inputs_complete and not planning_builder_descriptors:
+                planning_builder_descriptors = registered_scoped_builders
+            semantic_operation_descriptors = enumerators + planning_builder_descriptors
             if len(scoped_builders) == 1:
                 finite_cluster_builder_descriptor = dict(scoped_builders[0])
                 required_capabilities = [
