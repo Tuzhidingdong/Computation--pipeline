@@ -402,7 +402,7 @@ class BackendCallableHpcAdapter:
                 desc = local_file_descriptor(item["path"], role=role, name=item.get("name"))
                 artifact_match = next(
                     (ref for ref in registered
-                     if Path(str(ref.get("uri") or "")).name == str(item.get("name") or "")),
+                     if str(ref.get("staged_name") or Path(str(ref.get("uri") or "")).name) == str(item.get("name") or "")),
                     None,
                 )
                 if artifact_match:
@@ -543,11 +543,17 @@ class BackendCallableHpcAdapter:
         if response.state not in {"SUBMITTED", "QUEUED", "RUNNING", "COMPLETED"} or not response.job_reference:
             raise BackendCallableError(f"backend submit returned non-submitted state {response.state}")
         opaque_id = str(response.job_reference["opaque_id"])
-        if on_job_submitted:
-            on_job_submitted(opaque_id, details)
         context["job_reference"] = dict(response.job_reference)
         context["backend_interface_version"] = response.backend_interface_version
         context["backend_workflow_revision"] = response.backend_workflow_revision
+        submitted_details = {
+            **details,
+            "backend_job_reference": dict(response.job_reference),
+            "backend_interface_version": response.backend_interface_version,
+            "backend_workflow_revision": response.backend_workflow_revision,
+        }
+        if on_job_submitted:
+            on_job_submitted(opaque_id, submitted_details)
         return JobReference(opaque_id, str(task_manifest.task_id), self.backend_id)
 
     def reconcile_submission(self, invocation_id: str, idempotency_key: str, pipeline_reference: Mapping[str, Any], package_sha256: str):
@@ -558,6 +564,11 @@ class BackendCallableHpcAdapter:
         if response.state == "SUBMISSION_UNKNOWN":
             return None
         if response.job_reference and response.state in {"SUBMITTED", "QUEUED", "RUNNING", "COMPLETED"}:
+            context = self._tasks.get(str(pipeline_reference.get("task_id") or ""))
+            if context:
+                context["job_reference"] = dict(response.job_reference)
+                context["backend_interface_version"] = response.backend_interface_version
+                context["backend_workflow_revision"] = response.backend_workflow_revision
             return str(response.job_reference["opaque_id"])
         if response.state in {"BLOCKED", "FAILED", "UNAVAILABLE"}:
             raise BackendCallableError(f"backend reconcile returned {response.state}")
@@ -666,6 +677,24 @@ class BackendCallableHpcAdapter:
             else:
                 checked.append(item.artifact_id)
         return HashVerification(not failures, tuple(checked), tuple(failures), "backend_receipt_and_local_sha256")
+
+    def execution_state(self, task_id: str) -> dict[str, Any]:
+        context = self._tasks.get(str(task_id), {})
+        package = context.get("package") or {}
+        state = {
+            key: context[key]
+            for key in (
+                "backend_id", "invocation_id", "idempotency_key",
+                "pipeline_reference", "prepared_reference",
+                "job_reference", "backend_interface_version",
+                "backend_workflow_revision",
+            )
+            if context.get(key) is not None
+        }
+        state["backend_id"] = self.backend_id
+        if package.get("package_sha256"):
+            state["package_sha256"] = package["package_sha256"]
+        return state
 
     def cp2k_executable_identity(self):
         context = self._preflight_response or {}
