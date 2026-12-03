@@ -21,7 +21,7 @@ CONTRACT_VERSION = "1.0.0"
 OPERATIONS = frozenset({"capabilities", "preflight", "prepare", "validate_input", "submit", "status", "reconcile", "collect"})
 STATES = frozenset({
     "READY", "PREPARED", "SUBMITTED", "QUEUED", "RUNNING",
-    "SUBMISSION_UNKNOWN", "COMPLETED", "PENDING", "AWAITING_VALIDATION", "UNKNOWN", "FAILED", "BLOCKED", "UNAVAILABLE",
+    "SUBMISSION_UNKNOWN", "COMPLETED", "VALIDATED", "PENDING", "AWAITING_VALIDATION", "UNKNOWN", "FAILED", "BLOCKED", "UNAVAILABLE",
 })
 _HEX_SHA256 = re.compile(r"^[0-9a-f]{64}$")
 
@@ -62,6 +62,25 @@ class BackendResponse:
     outputs: tuple[Mapping[str, Any], ...] = ()
     diagnostics: tuple[Mapping[str, Any], ...] = ()
     raw: Mapping[str, Any] | None = None
+
+
+def extract_supported_operations(response_or_payload: Any) -> set[str]:
+    """Normalize the published UCAS and BeiLong capability response shapes."""
+    payload = getattr(response_or_payload, "raw", None)
+    if not isinstance(payload, Mapping):
+        payload = response_or_payload if isinstance(response_or_payload, Mapping) else {}
+    advertised = payload.get("capabilities") or {}
+    if isinstance(advertised, Mapping):
+        declared = advertised.get("supported_operations")
+        if isinstance(declared, (list, tuple, set)):
+            return {str(item) for item in declared if isinstance(item, str) and item.strip()}
+        return {
+            str(name) for name, detail in advertised.items()
+            if isinstance(detail, Mapping) and detail.get("supported") is True
+        }
+    if isinstance(advertised, (list, tuple, set)):
+        return {str(item) for item in advertised if isinstance(item, str) and item.strip()}
+    return set()
 
 
 def _canonical_json(value: Any) -> bytes:
@@ -176,9 +195,14 @@ class BackendCallableClient:
     ):
         self.backend_id = str(backend_id)
         self.config = dict(config)
-        self.protocol = str(self.config.get("protocol") or "pipeline_hpc_callable_v1")
-        if self.protocol not in {"pipeline_hpc_callable_v1", "ucas_hpc_cli_v1"}:
+        default_protocol = "beilong_hpc_cli_v1" if self.backend_id == "beilong" else "pipeline_hpc_callable_v1"
+        self.protocol = str(self.config.get("protocol") or default_protocol)
+        if self.protocol not in {"pipeline_hpc_callable_v1", "ucas_hpc_cli_v1", "beilong_hpc_cli_v1"}:
             raise BackendCallableUnavailable(f"unsupported native backend protocol {self.protocol!r}")
+        if self.protocol == "beilong_hpc_cli_v1" and self.backend_id != "beilong":
+            raise BackendCallableUnavailable("beilong_hpc_cli_v1 can only be used with backend_id='beilong'")
+        if self.protocol == "ucas_hpc_cli_v1" and self.backend_id != "ucas":
+            raise BackendCallableUnavailable("ucas_hpc_cli_v1 can only be used with backend_id='ucas'")
         self.timeout_seconds = max(1, min(int(timeout_seconds), 900))
         command = self.config.get("command")
         if not isinstance(command, list) or not command or any(
@@ -262,6 +286,15 @@ class BackendCallableClient:
                 "prepared_reference": prepared_reference,
                 "backend_job_reference": dict(backend_job_reference) if backend_job_reference is not None else None,
             }
+            if self.protocol == "beilong_hpc_cli_v1" and backend_job_reference is not None:
+                if not isinstance(backend_job_reference, Mapping):
+                    raise BackendCallableBlocked("BeiLong backend_job_reference must be an opaque reference object")
+                opaque_ref = backend_job_reference.get("opaque_id") or backend_job_reference.get("value")
+                if not isinstance(opaque_ref, str) or not opaque_ref.startswith((
+                    "beilong-job:", "beilong-prepared:", "beilong-record:"
+                )):
+                    raise BackendCallableBlocked("BeiLong operations require a typed opaque BeiLong job/prepared/record reference")
+                body["backend_job_reference"] = opaque_ref
         if operation == "submit":
             if not isinstance(authorization, Mapping):
                 raise BackendCallableBlocked("submit requires an explicit backend authorization reference")
@@ -316,7 +349,9 @@ class BackendCallableClient:
         stdout = str(getattr(completed, "stdout", "") or "")
         stderr = str(getattr(completed, "stderr", "") or "")
         returncode = int(getattr(completed, "returncode", 1))
-        if returncode != 0 and operation == "submit":
+        if returncode != 0 and operation == "submit" and not (
+            self.protocol == "beilong_hpc_cli_v1" and returncode in {3, 4}
+        ):
             raise BackendSubmissionUnknown(
                 self.backend_id, str(invocation_id), str(idempotency_key),
                 f"{self.backend_id} submit exited {returncode}; reconcile idempotency_key before any further action. {stderr[-1200:]}",
@@ -333,15 +368,18 @@ class BackendCallableClient:
                 f"{self.backend_id} {operation} did not return one JSON response object"
             ) from exc
         if returncode != 0 and not (
-            self.protocol == "ucas_hpc_cli_v1" and returncode in {4, 5}
+            (self.protocol == "ucas_hpc_cli_v1" and returncode in {4, 5})
+            or (self.protocol == "beilong_hpc_cli_v1" and returncode in {3, 4, 5})
         ):
             raise BackendCallableUnavailable(
                 f"{self.backend_id} {operation} exited {returncode}: {stderr[-1200:] or stdout[-1200:]}"
             )
         try:
-            return (self._validate_ucas_response(payload, operation, invocation_id, package_sha256)
-                    if self.protocol == "ucas_hpc_cli_v1"
-                    else self._validate_response(payload, operation, invocation_id, package_sha256))
+            if self.protocol == "ucas_hpc_cli_v1":
+                return self._validate_ucas_response(payload, operation, invocation_id, package_sha256)
+            if self.protocol == "beilong_hpc_cli_v1":
+                return self._validate_beilong_response(payload, operation, invocation_id, package_sha256)
+            return self._validate_response(payload, operation, invocation_id, package_sha256)
         except BackendCallableUnavailable as exc:
             if operation == "submit":
                 raise BackendSubmissionUnknown(
@@ -414,6 +452,22 @@ class BackendCallableClient:
             raw=normalized,
         )
 
+    def _validate_beilong_response(
+        self, payload: Any, operation: str, invocation_id: str, package_sha256: str | None,
+    ) -> BackendResponse:
+        """Normalize BeiLong's published opaque string references into Pipeline refs."""
+        if not isinstance(payload, Mapping):
+            raise BackendCallableUnavailable("BeiLong response must be a JSON object")
+        normalized = dict(payload)
+        job_ref = normalized.get("job_reference")
+        if isinstance(job_ref, str):
+            if not job_ref.startswith(("beilong-job:", "beilong-prepared:", "beilong-record:")):
+                raise BackendCallableUnavailable("BeiLong job_reference is not a recognized opaque reference")
+            normalized["job_reference"] = {"opaque_id": job_ref, "reference_type": "beilong"}
+        elif job_ref is not None and not isinstance(job_ref, Mapping):
+            raise BackendCallableUnavailable("BeiLong job_reference must be an opaque string or null")
+        return self._validate_response(normalized, operation, invocation_id, package_sha256)
+
     def _validate_response(
         self, payload: Any, operation: str, invocation_id: str, package_sha256: str | None,
     ) -> BackendResponse:
@@ -427,14 +481,23 @@ class BackendCallableClient:
             "invocation_id": str(invocation_id),
         }
         for key, value in expected.items():
+            # BeiLong's published capabilities response is intentionally
+            # correlation-free (invocation_id=null); all lifecycle responses
+            # still have to echo the exact invocation ID.
+            if key == "invocation_id" and operation == "capabilities" and payload.get(key) is None:
+                continue
             if payload.get(key) != value:
                 raise BackendCallableUnavailable(f"backend response {key} does not match the request")
         state = str(payload.get("state") or "").upper()
         if state not in STATES:
             raise BackendCallableUnavailable(f"backend response contains unsupported state {state!r}")
         returned_digest = payload.get("package_sha256")
-        if package_sha256 and returned_digest != package_sha256:
+        if package_sha256 and returned_digest is not None and returned_digest != package_sha256:
             raise BackendCallableUnavailable("backend response package_sha256 differs from the request")
+        if package_sha256 and returned_digest is None and state not in {
+            "BLOCKED", "FAILED", "UNAVAILABLE", "SUBMISSION_UNKNOWN"
+        }:
+            raise BackendCallableUnavailable("backend response omitted the expected package_sha256")
         outputs = payload.get("outputs", [])
         diagnostics = payload.get("diagnostics", [])
         if not isinstance(outputs, list) or not isinstance(diagnostics, list):
@@ -570,14 +633,7 @@ class BackendCallableHpcAdapter:
             "capabilities", invocation_id=invocation_id, idempotency_key=idempotency,
             pipeline_reference=pipeline_ref,
         )
-        advertised = (caps.raw or {}).get("capabilities") or []
-        if isinstance(advertised, Mapping):
-            available = {
-                str(name) for name, detail in advertised.items()
-                if isinstance(detail, Mapping) and detail.get("supported") is True
-            }
-        else:
-            available = set(advertised) if isinstance(advertised, (list, tuple, set)) else set()
+        available = extract_supported_operations(caps)
         required = {"preflight", "prepare", "validate_input", "submit", "status", "reconcile", "collect"}
         missing = required - available
         if missing:
@@ -703,9 +759,15 @@ class BackendCallableHpcAdapter:
         return JobReference(opaque_id, str(task_manifest.task_id), self.backend_id)
 
     def reconcile_submission(self, invocation_id: str, idempotency_key: str, pipeline_reference: Mapping[str, Any], package_sha256: str):
+        context = self._tasks.get(str(pipeline_reference.get("task_id") or ""), {})
+        backend_reference = context.get("job_reference")
+        if backend_reference is None and context.get("prepared_reference"):
+            backend_reference = {"opaque_id": context["prepared_reference"]}
         response = self.client.invoke(
             "reconcile", invocation_id=invocation_id, idempotency_key=idempotency_key,
             pipeline_reference=pipeline_reference, package_sha256=package_sha256,
+            prepared_reference=context.get("prepared_reference"),
+            backend_job_reference=backend_reference,
         )
         if response.state == "SUBMISSION_UNKNOWN":
             return None
