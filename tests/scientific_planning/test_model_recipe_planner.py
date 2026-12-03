@@ -624,6 +624,10 @@ def test_required_inputs_come_from_selected_capability_and_report_exact_missing_
         and item["field_path"].endswith(".supercell_matrix")
         for item in result["evidence_gaps"]
     )
+    assert any(
+        item["code"] == "MODEL_BUILDER_ROUTE_IDENTITY_MISMATCH"
+        for item in result["evidence_gaps"]
+    )
     assert result["model_recipe"]["construction_steps"] == []
 
 
