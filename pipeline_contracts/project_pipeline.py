@@ -27,6 +27,61 @@ from .project_lifecycle import ProjectLifecycle
 from .workflow import ExecutionResult, MockCP2KWorkflowAdapter, WorkflowController, WorkflowStore
 from .project_adapters import get_project_adapter, PROJECT_ADAPTER_API_VERSION
 
+class _VerifiedDataAnalysisReadBackAPI:
+    """Normalize the #303 canonical read-back facade for legacy #291/#297/#292 contracts."""
+
+    def __init__(self, provider_api):
+        self._provider_api = provider_api
+
+    def __getattr__(self, name):
+        return getattr(self._provider_api, name)
+
+    def _read_back(self, project_root, artifact_id):
+        from .data_analysis_artifact_readback import read_data_analysis_artifact
+
+        return read_data_analysis_artifact(
+            artifact_id, project_root=project_root, api=self._provider_api,
+        )
+
+    def load_artifact_record(self, project_root, artifact_id):
+        return dict(self._read_back(project_root, artifact_id).canonical_record)
+
+    def read_artifact_record(self, project_root, artifact_id):
+        return self.load_artifact_record(project_root, artifact_id)
+
+    def resolve_artifact_path(self, project_root, artifact_id):
+        return self._read_back(project_root, artifact_id).resolved_path
+
+    def open_artifact(self, project_root, artifact_id):
+        return self._read_back(project_root, artifact_id).open_bytes()
+
+
+def _verified_data_analysis_api(api=None):
+    """Load and preflight the official API; no local registry or path fallback."""
+    if isinstance(api, _VerifiedDataAnalysisReadBackAPI):
+        return api
+    if api is None:
+        from .real_adapters import load_data_analysis_api
+        api = load_data_analysis_api()
+    record_reader = getattr(api, "read_artifact_record", None)
+    if not callable(record_reader):
+        record_reader = getattr(api, "load_artifact_record", None)
+    missing = []
+    for name, callback in (
+        ("register_inputs", getattr(api, "register_inputs", None)),
+        ("load_artifact_record/read_artifact_record", record_reader),
+        ("resolve_artifact_path", getattr(api, "resolve_artifact_path", None)),
+        ("open_artifact", getattr(api, "open_artifact", None)),
+    ):
+        if not callable(callback):
+            missing.append(name)
+    if missing:
+        from .data_analysis_artifact_readback import DataAnalysisArtifactCapabilityError
+        raise DataAnalysisArtifactCapabilityError(tuple(missing))
+    return _VerifiedDataAnalysisReadBackAPI(api)
+
+
+
 
 def _canonical_run_relative_path(value: str | Path, *, run_root: str | Path) -> str:
     """Return a contained, separator-independent POSIX path beneath one Project Run.
@@ -1470,6 +1525,16 @@ class ProjectPipeline:
                         "blockers": [{"code": "DATA_ANALYSIS_PROJECT_ROOT_REQUIRED",
                                       "message": "Structure intake requires the configured Data_analysis project root."}]}
             try:
+                try:
+                    data_analysis_api = _verified_data_analysis_api(data_analysis_api)
+                except Exception as exc:
+                    code = getattr(exc, "code", "DATA_ANALYSIS_API_UNAVAILABLE")
+                    status = "BLOCKED_CAPABILITY" if getattr(exc, "status", None) == "BLOCKED_CAPABILITY" else "BLOCKED_ENVIRONMENT"
+                    return {
+                        "status": status, "project_id": project_id, "input_mode": selected_mode,
+                        "blockers": [{"code": code, "message": str(exc)}],
+                        "scientific_workflow_started": False,
+                    }
                 with ProjectInputIntake(
                     self.state_db_path, self.output_root,
                     project_root=project_root,
@@ -1623,6 +1688,22 @@ class ProjectPipeline:
             project_id=project_id,
             project_run_id=run_id,
         )
+        try:
+            data_analysis_api = _verified_data_analysis_api(data_analysis_api)
+        except Exception as exc:
+            code = getattr(exc, "code", "DATA_ANALYSIS_API_UNAVAILABLE")
+            status = "BLOCKED_CAPABILITY" if getattr(exc, "status", None) == "BLOCKED_CAPABILITY" else "BLOCKED_ENVIRONMENT"
+            blocker = {"code": code, "message": str(exc)}
+            self.store.event(run_id, None, "PROJECT_RESULT_INTAKE_BLOCKED", {
+                "request_sha256": request_sha, "status": status, "blockers": [blocker],
+            })
+            return {
+                "status": status, "project_id": project_id, "project_run_id": run_id,
+                "project_run_created": run_created, "input_mode": selected_mode,
+                "request_sha256": request_sha, "result_intake": {
+                    "status": status, "blockers": [blocker], "analysis_result": {"status": "NOT_STARTED"},
+                }, "result_delivery_status": "NOT_STARTED",
+            }
         receipt = ProjectResultIntakeService(
             api=data_analysis_api, workflow_store=self.store,
         ).intake(request)
@@ -1709,6 +1790,7 @@ class ProjectPipeline:
                         "blockers": [{"code": "DATA_ANALYSIS_PROJECT_ROOT_REQUIRED",
                                       "message": "Structure resume requires the configured Data_analysis project root."}]}
             try:
+                data_analysis_api = _verified_data_analysis_api(data_analysis_api)
                 with ProjectInputIntake(
                     self.state_db_path, self.output_root,
                     project_root=project_root,
@@ -1795,6 +1877,75 @@ class ProjectPipeline:
         return {"status": "BLOCKED_INPUT", "project_run_id": project_run_id,
                 "blockers": [{"code": "PROJECT_INPUT_MODE_UNSUPPORTED",
                               "message": f"Cannot resume input mode {selected_mode!r}."}]}
+
+
+    def deliver_result(
+        self,
+        project_run_id: str,
+        analysis_receipt: Mapping[str, Any],
+        *,
+        data_analysis_api=None,
+        data_analysis_project_root: str | Path,
+        requested_visualizations: Sequence[Any] = (),
+        visualization_executor=None,
+        target_id: str | None = None,
+        workflow_run_id: str | None = None,
+        job_record_id: str | None = None,
+        scheduler_job_id: str | None = None,
+        stage_records: Sequence[Mapping[str, Any]] = (),
+        source_provenance: Mapping[str, Any] | None = None,
+        unresolved_fields: Sequence[str] = (),
+        diagnostics: Sequence[Any] = (),
+    ) -> dict:
+        """Deliver one completed official AnalysisRun through #292 and #303.
+
+        This method accepts the provider's AnalysisReceipt verbatim. It does not
+        synthesize a receipt from summary fields or transition ProjectLifecycle
+        stages that have not actually completed.
+        """
+        from .project_result_delivery import (
+            ProjectResultDeliveryRequest, deliver_project_result,
+        )
+        run = self.lifecycle.run_info(project_run_id)
+        project_id = str(run.get("project_id") or "")
+        try:
+            verified_api = _verified_data_analysis_api(data_analysis_api)
+        except Exception as exc:
+            return {
+                "status": "BLOCKED_CAPABILITY" if getattr(exc, "status", None) == "BLOCKED_CAPABILITY" else "BLOCKED_ENVIRONMENT",
+                "project_id": project_id, "project_run_id": project_run_id,
+                "blockers": [{"code": getattr(exc, "code", "DATA_ANALYSIS_API_UNAVAILABLE"),
+                              "message": str(exc)}],
+                "delivery_complete": False,
+            }
+        request = ProjectResultDeliveryRequest(
+            project_id=project_id,
+            project_run_id=project_run_id,
+            analysis_receipt=analysis_receipt,
+            target_id=target_id,
+            workflow_run_id=workflow_run_id,
+            job_record_id=job_record_id,
+            scheduler_job_id=scheduler_job_id,
+            stage_records=tuple(stage_records),
+            source_provenance=dict(source_provenance or {}),
+            requested_visualizations=tuple(requested_visualizations),
+            unresolved_fields=tuple(unresolved_fields),
+            diagnostics=tuple(diagnostics),
+        )
+        result = deliver_project_result(
+            request,
+            data_analysis_api=verified_api,
+            project_root=data_analysis_project_root,
+            visualization_executor=visualization_executor,
+        )
+        payload = result.to_dict() if callable(getattr(result, "to_dict", None)) else dict(result)
+        self.store.event(project_run_id, None, "PROJECT_RESULT_DELIVERY_RECEIPT", {
+            "status": payload.get("status"),
+            "delivery_complete": payload.get("delivery_complete"),
+            "bundle_id": payload.get("bundle_id"),
+            "blockers": payload.get("blockers") or [],
+        })
+        return payload
 
     def start_from_compilation(
         self,
