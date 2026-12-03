@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import tempfile
 import unittest
+import sys
 from pathlib import Path
 
 from pipeline_contracts.user_supplied import (
@@ -175,17 +176,46 @@ class UserSuppliedPackageTests(unittest.TestCase):
             structure_binding_sha256="e"*64,
         )
 
-    def validated_authorized_package(self, root: Path):
+    def validated_authorized_package(self, root: Path, *, real_adapter: bool = False):
         package = self.import_three_decks(root)
         target = {"backend": "ucas", "resources": {"profile": "fixture-small"}}
-        runtime = {
-            "execution": target,
-            "hpc_backends": {"ucas": {"enabled": True}},
-            "resource_profiles": {"fixture-small": {"nodes": 1}},
-        }
+        if real_adapter:
+            workspace = root / "data-analysis"
+            active = root / "active-project"
+            workspace.mkdir()
+            active.mkdir()
+            runtime = {
+                "execution": target,
+                "active_project_root": str(active),
+                "data_analysis": {"project_root": str(workspace), "source_root": ""},
+                "chem_scitoolkit": {"source_root": ""},
+                "hpc_backends": {
+                    "ucas": {
+                        "enabled": True,
+                        "command": [sys.executable, "-c", "pass"],
+                        "timeout_seconds": 5,
+                    }
+                },
+                "resource_profiles": {"fixture-small": {"backend_id": "ucas", "nodes": 1}},
+            }
+            cp2k_version = "2025.2"
+
+            def linter(deck_path, dependency_paths, selected_version):
+                result = self.fake_linter(deck_path, dependency_paths, selected_version)
+                result["cp2k_executable_path"] = "/opt/cp2k/2025.2/bin/cp2k.psmp"
+                result["cp2k_executable_sha256"] = "c" * 64
+                return result
+        else:
+            runtime = {
+                "execution": target,
+                "hpc_backends": {"ucas": {"enabled": True}},
+                "resource_profiles": {"fixture-small": {"nodes": 1}},
+            }
+            cp2k_version = "test-version"
+            linter = self.fake_linter
         report = package.validate(
-            cp2k_version="test-version",
-            linter=self.fake_linter,
+            cp2k_version=cp2k_version,
+            linter=linter,
             execution_target=target,
             structure_target_id="target-fixture",
         )
@@ -469,7 +499,9 @@ class UserSuppliedPackageTests(unittest.TestCase):
                     source_class="other", received_from=marker,
                 )
                 artifact_id = receipt["artifact_ids"][0]
-                resolved = self.api.resolve_artifact_path(str(self.workspace),artifact_id)
+                resolved = Path(
+                    self.api.resolve_artifact_path(str(self.workspace), artifact_id)
+                ).resolve(strict=True)
                 record = self.api.read_artifact_record(str(self.workspace),artifact_id)
                 self.cached_result = {
                     "registration_status":"REGISTERED",
@@ -490,9 +522,8 @@ class UserSuppliedPackageTests(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            package, runtime, report, _ = self.validated_authorized_package(root)
-            workspace = root / "data-analysis"
-            workspace.mkdir()
+            package, runtime, report, authorization = self.validated_authorized_package(root, real_adapter=True)
+            workspace = Path(runtime["data_analysis"]["project_root"])
             api = FakeDataAnalysis()
             registrar = FakeStructureRegistrar(api,package,report["structure_target_id"],workspace)
             structure_sha = report["structure"]["sha256"]
@@ -523,14 +554,15 @@ class UserSuppliedPackageTests(unittest.TestCase):
                 },
             }
             custody_root = root / "structure-custody"
-            for relative in (
-                "project-fixture/run-fixture/structure_artifact.json",
-                "project-fixture/run-fixture/validation.json",
-                "project-fixture/run-fixture/binding.json",
-            ):
-                path=custody_root/relative
-                path.parent.mkdir(parents=True,exist_ok=True)
-                path.write_text("{}",encoding="utf-8")
+            custody_documents = (
+                ("project-fixture/run-fixture/structure_artifact.json", {"record_sha256": "b" * 64}),
+                ("project-fixture/run-fixture/validation.json", {"report_sha256": "d" * 64}),
+                ("project-fixture/run-fixture/binding.json", {"binding_sha256": "e" * 64}),
+            )
+            for relative, document in custody_documents:
+                path = custody_root / relative
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text(json.dumps(document), encoding="utf-8")
             registration = package.register_package_artifacts(
                 data_analysis_api=api,
                 data_analysis_project_root=workspace,
@@ -573,6 +605,154 @@ class UserSuppliedPackageTests(unittest.TestCase):
             ))
             self.assertEqual(hashlib.sha256(api.paths[structure_id].read_bytes()).hexdigest(),structure_sha)
             self.assertFalse(any("derived" in str(path).lower() for path in api.paths.values()))
+
+            # Exercise the production USER_SUPPLIED real adapter from the signed
+            # handoff through custody JSON read-back, native validate_input and
+            # the normal HPC submit/status path. The HPC callable is synthetic
+            # and can never contact a scheduler.
+            from types import ModuleType, SimpleNamespace
+            from unittest.mock import patch
+            from pipeline_contracts.real_workflow import UserSuppliedRealCP2KWorkflowAdapter
+
+            api.list_dft_readers = lambda format_id: [
+                {"reader_id": "cp2k-output-tools", "format_id": format_id, "available": True}
+            ]
+            api.list_dft_operations = lambda: [
+                {"operation_id": "dft.artifact.read"},
+                {"operation_id": "dft.normalized_result.package"},
+            ]
+            api.get_dft_operation = lambda operation_id: {"status": "implemented"}
+
+            class FakeDAAdapter:
+                def resolve_artifact_path(self, reference):
+                    return api.paths[reference.artifact_id]
+
+            class FakeCSTAdapter:
+                def _load_components(self):
+                    workflows = SimpleNamespace(
+                        validate_cp2k_input=lambda *args, **kwargs: None,
+                        validate_cp2k_output=lambda *args, **kwargs: None,
+                    )
+                    return object(), workflows, object()
+
+            class SyntheticNativeHPC:
+                def __init__(self):
+                    self.validation_calls = []
+                    self.submitted_manifest = None
+
+                def preflight(self):
+                    return SimpleNamespace(ready=True, capabilities=("stage", "submit"), diagnostics=())
+
+                def validate_user_supplied_input(self, task, verified, *, resource_profile):
+                    self.validation_calls.append((task["task_id"], resource_profile))
+                    return {
+                        "cp2k_executable_path": "/opt/cp2k/2025.2/bin/cp2k.psmp",
+                        "cp2k_executable_sha256": "c" * 64,
+                        "cp2k_version": "CP2K version 2025.2",
+                        "cp2k_check_status": "passed",
+                    }
+
+                def stage_inputs(self, manifest):
+                    self.submitted_manifest = manifest
+                    return SimpleNamespace(stage_reference="synthetic-stage-reference")
+
+                def submit(self, manifest, **kwargs):
+                    self.submitted_manifest = manifest
+                    return SimpleNamespace(job_id="synthetic-job-001")
+
+                def get_status(self, job):
+                    return SimpleNamespace(
+                        state=SimpleNamespace(value="RUNNING"),
+                        scheduler_state="RUNNING",
+                        diagnostics=(),
+                    )
+
+                def execution_state(self, task_id):
+                    return {"task_id": task_id, "scheduler_state": "RUNNING"}
+
+            plan, tasks = package.build_workflow(
+                report, authorization, runtime_config=runtime,
+                project_root=workspace, artifact_registration=registration,
+            )
+            # Match the real Workflow run store boundary: task mappings are
+            # serialized to JSON and reloaded before execution/resume.
+            task = json.loads(json.dumps(tasks[0], sort_keys=True))
+            task_handoff = task["user_supplied_input_handoff"]
+            persisted_report_path = (
+                package.package_path / "validation_reports"
+                / (str(task_handoff["validation_report_digest"]) + ".json")
+            )
+            persisted_report = json.loads(persisted_report_path.read_text(encoding="utf-8"))
+            synthetic_hpc = SyntheticNativeHPC()
+            adapter = UserSuppliedRealCP2KWorkflowAdapter(
+                plan, workspace, runtime,
+                cst_adapter=FakeCSTAdapter(),
+                data_analysis_adapter=FakeDAAdapter(),
+                hpc_backend=synthetic_hpc,
+                data_analysis_api=api,
+            )
+            bridge_path = (
+                "pipeline_contracts.model_plugins.structure.data_analysis_artifact_bridge."
+                "make_structure_artifact_registrar"
+            )
+            with patch(bridge_path, return_value=registrar), patch.dict(
+                sys.modules, {"ase": ModuleType("ase")}
+            ):
+                from pipeline_contracts.user_supplied import canonical_sha256
+
+                report_case = next(
+                    item for item in persisted_report["cases"]
+                    if item["case_id"] == task_handoff["case_id"]
+                )
+                expected_task_id = report_case["case_id"] + "-" + canonical_sha256(
+                    {"package": package.package_digest, "case": report_case["case_id"]}
+                )[:12]
+                object_ref = task_handoff["structure_object_ref"]
+                task_input = task.get("input") or {}
+                parameters = task.get("parameters") or {}
+                identity_mismatches = {
+                    "task_id": (task.get("task_id"), expected_task_id),
+                    "stage_id": (task.get("stage_id"), report_case["case_id"]),
+                    "operation": (task.get("operation"), report_case.get("workflow_operation")),
+                    "execution_input_mode": (task.get("execution_input_mode"), "USER_SUPPLIED"),
+                    "input_artifact_id": (task_input.get("artifact_id"), object_ref.get("object_id")),
+                    "input_sha256": (task_input.get("sha256"), task_handoff.get("structure_sha256")),
+                    "input_object_ref": (task_input.get("object_ref"), object_ref),
+                    "object_ref_keys": (set(object_ref), {"object_type", "object_id", "schema_version", "sha256"}),
+                    "object_ref_type": (object_ref.get("object_type"), "DataAnalysisArtifact"),
+                    "object_ref_sha256": (object_ref.get("sha256"), task_handoff.get("structure_sha256")),
+                    "tool_version": (task.get("tool_version"), persisted_report.get("target_cp2k_version")),
+                    "backend": (task.get("backend"), task_handoff.get("backend_id")),
+                    "resource_profile": ((task.get("resources") or {}).get("profile"), task_handoff.get("resource_profile")),
+                    "multiplicity": (str(parameters.get("multiplicity")), str(report_case.get("multiplicity"))),
+                    "charge": (str(parameters.get("charge")), str(report_case.get("charge"))),
+                    "key_parameters": (parameters.get("key_parameters") or {}, report_case.get("key_parameters") or {}),
+                }
+                identity_mismatches = {
+                    key: pair for key, pair in identity_mismatches.items() if pair[0] != pair[1]
+                }
+                self.assertEqual(identity_mismatches, {}, json.dumps(identity_mismatches, default=str))
+
+                verified = adapter._verify_user_supplied_handoff(task, task_handoff)
+                self.assertEqual(verified["structure_ref"].artifact_id, structure_id)
+                self.assertEqual(verified["case"]["case_id"], task["stage_id"])
+
+                preflight = adapter.preflight_user_supplied(task, task_handoff)
+                self.assertTrue(preflight["ready"], preflight.get("reason"))
+                self.assertEqual(preflight["status"], "USER_SUPPLIED_TECHNICAL_PREFLIGHT_PASSED")
+
+                result = adapter.execute_user_supplied(task, task_handoff)
+                self.assertEqual(result.status, "RUNNING", result.diagnostics)
+                self.assertEqual(result.job_id, "synthetic-job-001")
+
+            self.assertGreaterEqual(len(synthetic_hpc.validation_calls), 2)
+            self.assertIsNotNone(synthetic_hpc.submitted_manifest)
+            self.assertEqual(
+                synthetic_hpc.submitted_manifest.payload["source_kind"], "USER_SUPPLIED"
+            )
+            self.assertEqual(
+                synthetic_hpc.submitted_manifest.payload["local_files"][0]["role"], "primary_input"
+            )
 
     def test_three_cases_may_keep_independent_basis_and_dependency_closures(self):
         with tempfile.TemporaryDirectory() as tmp:
