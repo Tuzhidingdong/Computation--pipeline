@@ -259,14 +259,16 @@ class UserSuppliedPackageTests(unittest.TestCase):
                 report, authorization, runtime_config=runtime,
                 project_root=root, artifact_registration=registration,
             )
-            adapter = FakeUserSuppliedAdapter()
             store = WorkflowStore(root / "module-uri-workflow.sqlite")
-            self.addCleanup(store.close)
-            controller = WorkflowController(store, adapter)
-            workflow_run_id = controller.create_user_supplied(plan, tasks)
-            self.assertEqual(controller.run(workflow_run_id, plan), "COMPLETED")
-            self.assertEqual(len(adapter.preflights), len(report["cases"]))
-            self.assertEqual(len(adapter.executions), len(report["cases"]))
+            try:
+                adapter = FakeUserSuppliedAdapter()
+                controller = WorkflowController(store, adapter)
+                workflow_run_id = controller.create_user_supplied(plan, tasks)
+                self.assertEqual(controller.run(workflow_run_id, plan), "COMPLETED")
+                self.assertEqual(len(adapter.preflights), len(report["cases"]))
+                self.assertEqual(len(adapter.executions), len(report["cases"]))
+            finally:
+                store.close()
 
     def test_invalid_executable_identity_and_missing_sha_fail_closed(self):
         invalid_identities = (
