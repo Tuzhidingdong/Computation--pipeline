@@ -1,0 +1,49 @@
+name: Wave 2 merge conflict diagnostic
+
+on:
+  pull_request:
+    branches:
+      - integration/issue288-projectpipeline-e2e-20261203
+
+permissions:
+  contents: read
+
+jobs:
+  merge-diagnostic:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out the exact PR head commit
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          fetch-depth: 0
+      - name: Run a read-only three-way merge diagnostic against the PR base
+        shell: bash
+        env:
+          BASE_REF: ${{ github.event.pull_request.base.ref }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          set +e
+          git fetch origin "${BASE_REF}"
+          echo "PR_HEAD=$(git rev-parse HEAD)"
+          echo "PR_BASE=$(git rev-parse "origin/${BASE_REF}")"
+          echo "EVENT_BASE_SHA=${BASE_SHA}"
+          git merge --no-commit --no-ff "origin/${BASE_REF}"
+          rc=$?
+          echo "MERGE_EXIT=${rc}"
+          git status --short | tee merge-status.txt
+          git diff --name-only --diff-filter=U | tee merge-conflict-paths.txt
+          if git rev-parse -q --verify MERGE_HEAD >/dev/null; then
+            git merge --abort
+          fi
+          echo "CONFLICT_PATH_COUNT=$(wc -l < merge-conflict-paths.txt)"
+          exit 0
+      - name: Upload merge diagnostic
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: wave2-merge-conflict-diagnostic
+          path: |
+            merge-status.txt
+            merge-conflict-paths.txt
+          if-no-files-found: warn
