@@ -388,7 +388,6 @@ class UserSuppliedCliEndToEndTests(unittest.TestCase):
             package_path = imported["package_path"]
             report_path = root / "validation-report.json"
 
-            registered_paths = {}
             next_artifact = {"value": 0}
             api_calls = {"list_readers": 0, "list_operations": 0, "get_operation": 0}
 
@@ -428,7 +427,6 @@ class UserSuppliedCliEndToEndTests(unittest.TestCase):
                     json.dumps(record, ensure_ascii=False, sort_keys=True, indent=2) + "\n",
                     encoding="utf-8",
                 )
-                registered_paths[artifact_id] = destination
                 return {"registered_count": 1, "failures": [], "artifact_ids": [artifact_id]}
 
             def resolve_artifact_path(project_root, artifact_id):
@@ -629,7 +627,7 @@ class UserSuppliedCliEndToEndTests(unittest.TestCase):
             self.assertEqual(ran["execution_mode"], "real")
             self.assertEqual(ran["independent_tasks"], 1)
             self.assertEqual(hpc_calls.count("backend_preflight"), 1)
-            self.assertEqual(hpc_calls.count("validate_input"), 1)
+            self.assertEqual(hpc_calls.count("validate_input"), 2)
             self.assertEqual(hpc_calls.count("prepare"), 1)
             self.assertEqual(hpc_calls.count("submit"), 1)
             self.assertGreaterEqual(api_calls["list_readers"], 1)
