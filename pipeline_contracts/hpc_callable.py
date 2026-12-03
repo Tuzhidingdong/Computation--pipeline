@@ -311,6 +311,8 @@ class BackendCallableClient:
                 raise BackendCallableBlocked("submit authorization is not bound to the exact package SHA-256")
             if not authorization.get("authorization_ref") or not authorization.get("calculation_operation"):
                 raise BackendCallableBlocked("submit authorization_ref and calculation_operation are required")
+            if authorization.get("calculation_operation") != source_package.get("calculation_operation"):
+                raise BackendCallableBlocked("submit authorization calculation_operation does not match the exact package operation")
 
         request_bytes = _canonical_json(body)
         try:
