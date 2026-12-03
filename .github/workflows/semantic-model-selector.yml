@@ -3,9 +3,11 @@ name: Semantic model selector focused tests
 on:
   pull_request:
     paths:
+      - "pipeline_contracts/scientific_planning/semantic_component_plan.py"
       - "pipeline_contracts/scientific_planning/semantic_model_selector.py"
       - "schemas/semantic_model_candidate_catalog.schema.json"
       - "tests/scientific_planning/test_semantic_model_selector.py"
+      - "tests/scientific_planning/test_semantic_transport_timeout.py"
       - "docs/architecture/semantic-model-candidate-catalog.md"
       - ".github/workflows/semantic-model-selector.yml"
 
@@ -29,6 +31,6 @@ jobs:
       - name: Install focused test dependencies
         run: python -m pip install pytest jsonschema
       - name: Run semantic model selector regressions
-        run: python -m pytest -q tests/scientific_planning/test_semantic_model_selector.py
+        run: python -m pytest -q tests/scientific_planning/test_semantic_model_selector.py tests/scientific_planning/test_semantic_transport_timeout.py
       - name: Compile selector and focused tests
-        run: python -m compileall -q pipeline_contracts/scientific_planning/semantic_model_selector.py tests/scientific_planning/test_semantic_model_selector.py
+        run: python -m compileall -q pipeline_contracts/scientific_planning/semantic_component_plan.py pipeline_contracts/scientific_planning/semantic_model_selector.py tests/scientific_planning/test_semantic_model_selector.py tests/scientific_planning/test_semantic_transport_timeout.py
