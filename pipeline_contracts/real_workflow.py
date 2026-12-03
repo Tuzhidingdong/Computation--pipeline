@@ -11,11 +11,10 @@ import sys
 import uuid
 from pathlib import Path, PurePosixPath
 from typing import Any, Callable, Mapping
-from urllib.parse import unquote, urlparse
 
 from .hpc_callable import (
     BackendCallableHpcAdapter, BackendCallableBlocked, BackendCallableError,
-    BackendCallableUnavailable, BackendSubmissionUnknown,
+    BackendCallableUnavailable, BackendSubmissionUnknown, file_uri_to_path,
 )
 from .models import (
     AnalysisRequest, ArtifactRef, CSTTaskRequest, HpcTaskManifest, TaskStatus,
@@ -91,13 +90,12 @@ def _read_structure_custody_json(
 
 
 def _file_uri_path(uri: str) -> Path:
-    parsed = urlparse(uri or "")
-    if parsed.scheme != "file":
-        raise RealWorkflowUnavailable("expected a local file URI from the HPC staging adapter")
-    value = unquote(parsed.path)
-    if os.name == "nt" and len(value) >= 3 and value[0] == "/" and value[2] == ":":
-        value = value[1:]
-    return Path(value)
+    try:
+        return file_uri_to_path(uri)
+    except BackendCallableError as exc:
+        raise RealWorkflowUnavailable(
+            "expected a valid local file URI from the HPC staging adapter"
+        ) from exc
 
 
 def _atomic_new_file(path: Path, content: bytes) -> None:
