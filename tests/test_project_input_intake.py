@@ -196,6 +196,16 @@ def test_exact_repeat_reuses_run_and_artifact_after_independent_readback(tmp_pat
             data_analysis_api=api,
             data_analysis_project_root=data_root,
         )["project_run_id"] == first["project_run_id"]
+        receipt_path = tmp_path / "project-runs" / first["project_run_id"] / "source_intake_receipt.json"
+        tampered_receipt = json.loads(receipt_path.read_text(encoding="utf-8"))
+        tampered_receipt["manifest_path"] = "../../outside/manifest.json"
+        receipt_path.write_text(json.dumps(tampered_receipt), encoding="utf-8")
+        with pytest.raises(ProjectInputIntakeError, match="manifest_path must be"):
+            intake.resume(
+                first["project_run_id"],
+                data_analysis_api=api,
+                data_analysis_project_root=data_root,
+            )
 
 
 def test_two_existing_decks_remain_independent_cases_with_independent_closures(tmp_path):
@@ -232,6 +242,16 @@ def test_two_existing_decks_remain_independent_cases_with_independent_closures(t
         beta = set(dependencies["decks/case-beta.inp"]["resolved_dependency_paths"])
         assert alpha and beta and alpha.isdisjoint(beta)
         assert all(item["dependency_refs"] for item in calculation_inputs)
+        receipt_path = tmp_path / "project-runs" / receipt["project_run_id"] / "source_intake_receipt.json"
+        tampered_receipt = json.loads(receipt_path.read_text(encoding="utf-8"))
+        tampered_receipt["user_supplied_package"]["package_relative_path"] = "../../outside-package"
+        receipt_path.write_text(json.dumps(tampered_receipt), encoding="utf-8")
+        with pytest.raises(ProjectInputIntakeError, match="package identity differs"):
+            intake.resume(
+                receipt["project_run_id"],
+                data_analysis_api=api,
+                data_analysis_project_root=data_root,
+            )
 
 
 def test_changed_source_bytes_create_a_distinct_run_and_tampered_artifact_blocks_resume(tmp_path):
