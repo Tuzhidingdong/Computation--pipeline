@@ -36,6 +36,21 @@ class CorrDftV41ProjectAdapter:
         from .plan_rules import confirm_v41_resolutions
         return confirm_v41_resolutions(*args, **kwargs)
 
+    def validate_project_profile(
+        self, profile: Mapping[str, Any], *, project_id: str,
+    ) -> dict:
+        """Authorize only the exact canonical Profile registered for this project."""
+        from .plan_rules import load_v41_profile
+
+        if project_id != self.adapter_id:
+            return {"valid": False, "errors": ["Project Profile project_id is not owned by this adapter"]}
+        if not isinstance(profile, Mapping) or dict(profile) != load_v41_profile():
+            return {
+                "valid": False,
+                "errors": ["Project Profile content differs from the canonical registered v4.1 Profile"],
+            }
+        return {"valid": True}
+
     def validate_resolved_profile(
         self, parent: Mapping[str, Any], resolved: Mapping[str, Any], profile: Mapping[str, Any],
     ) -> dict:

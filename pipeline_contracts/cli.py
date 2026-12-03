@@ -62,6 +62,152 @@ def _load_semantic_provider_registry(spec: str | None):
     return registry
 
 
+
+
+class _RegisteredProjectProfileAdapterBridge:
+    """Adapt a trusted, catalog-registered ProjectAdapter to the #282 read-only bridge.
+
+    Resolution, source hashing, schema/identity checks and Project/Run binding remain
+    owned by resolve_project_profile_for_run. Missing optional authority methods
+    deliberately return False rather than granting context or Run-copy trust.
+    """
+
+    def __init__(self, project_adapter):
+        self._project_adapter = project_adapter
+
+    def resolve_project_profile(self, *, project_id, project_root):
+        resolver = getattr(self._project_adapter, "resolve_project_profile", None)
+        if not callable(resolver):
+            return None
+        return resolver(project_id=project_id, project_root=project_root)
+
+    def validate_project_profile(self, profile, *, project_id):
+        validator = getattr(self._project_adapter, "validate_project_profile", None)
+        if not callable(validator):
+            raise ValueError(
+                "the registered ProjectAdapter does not implement validate_project_profile; "
+                "the explicit Project Profile cannot be authorized"
+            )
+        return validator(profile, project_id=project_id)
+
+    def verify_context_record(self, record, *, project_id):
+        verifier = getattr(self._project_adapter, "verify_context_record", None)
+        if not callable(verifier):
+            return False
+        return verifier(record, project_id=project_id)
+
+    def verify_project_run_profile_binding(
+        self, *, project_id, project_run_id, manifest_sha256,
+        source_lineage_sha256, profile_sha256,
+    ):
+        verifier = getattr(self._project_adapter, "verify_project_run_profile_binding", None)
+        if not callable(verifier):
+            return False
+        return verifier(
+            project_id=project_id,
+            project_run_id=project_run_id,
+            manifest_sha256=manifest_sha256,
+            source_lineage_sha256=source_lineage_sha256,
+            profile_sha256=profile_sha256,
+        )
+
+
+def _reject_duplicate_profile_json_keys(pairs):
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError(f"Project Profile JSON contains duplicate key: {key}")
+        result[key] = value
+    return result
+
+
+def _reject_profile_json_constant(value):
+    raise ValueError(f"Project Profile JSON contains unsupported constant: {value}")
+
+
+def _load_registered_profile_adapter(profile_file):
+    """Select only a ProjectAdapter already present in the trusted adapter catalog.
+
+    The local file is read here only to identify its registered adapter. The #282
+    resolver independently reopens the exact path and performs authoritative
+    identity, schema and digest checks before accepting any Profile content.
+    """
+    from .project_adapters import get_project_adapter
+
+    supplied_path = Path(profile_file).expanduser()
+    absolute_path = supplied_path if supplied_path.is_absolute() else Path.cwd() / supplied_path
+    current = absolute_path
+    while True:
+        if current.is_symlink():
+            raise ValueError("Project Profile path contains a symbolic link")
+        if current.parent == current:
+            break
+        current = current.parent
+    resolved_path = absolute_path.resolve(strict=True)
+    if not resolved_path.is_file():
+        raise ValueError("--profile-file must identify a regular JSON file")
+    raw = resolved_path.read_bytes()
+    try:
+        document = json.loads(
+            raw.decode("utf-8", errors="strict"),
+            object_pairs_hook=_reject_duplicate_profile_json_keys,
+            parse_constant=_reject_profile_json_constant,
+        )
+    except (UnicodeError, json.JSONDecodeError, ValueError) as exc:
+        raise ValueError("--profile-file must contain a strict UTF-8 Project Profile JSON object") from exc
+    if not isinstance(document, dict):
+        raise ValueError("--profile-file must contain a JSON object")
+    project_adapter = document.get("project_adapter")
+    if not isinstance(project_adapter, dict):
+        raise ValueError("Project Profile is missing its registered project_adapter identity")
+    adapter_id = project_adapter.get("id")
+    version = project_adapter.get("version")
+    api_version = project_adapter.get("api_version")
+    if not all(isinstance(value, str) and value.strip() for value in (adapter_id, version, api_version)):
+        raise ValueError("Project Profile project_adapter id/version/api_version are required")
+    adapter = get_project_adapter(adapter_id, expected_version=version)
+    if str(getattr(adapter, "api_version", "")) != api_version:
+        raise ValueError("Project Profile ProjectAdapter API version does not match the trusted registry")
+    return _RegisteredProjectProfileAdapterBridge(adapter)
+
+
+def _project_profile_cli_options(args, load_callable_spec):
+    """Build unchanged legacy options or strict #282 options for --profile-file."""
+    profile_file = getattr(args, "profile_file", None)
+    if not profile_file:
+        return {
+            "profile_path": getattr(args, "project_profile", None),
+            "profile_resolver": load_callable_spec(getattr(args, "profile_resolver", None)),
+            "project_profile_adapter": load_callable_spec(
+                getattr(args, "project_profile_adapter", None)
+            ),
+        }
+    if getattr(args, "project_profile", None):
+        raise ValueError("--profile-file cannot be combined with the legacy --project-profile option")
+    if getattr(args, "profile_resolver", None):
+        raise ValueError("--profile-file always uses the built-in #282 resolver; omit --profile-resolver")
+
+    from .project_profile_resolution import resolve_project_profile_for_run
+
+    adapter_spec = getattr(args, "project_profile_adapter", None)
+    if adapter_spec:
+        factory = load_callable_spec(adapter_spec)
+        if not callable(factory):
+            raise TypeError("--project-profile-adapter must resolve to a zero-argument bridge factory")
+        adapter = factory()
+    else:
+        adapter = _load_registered_profile_adapter(profile_file)
+    if not callable(getattr(adapter, "validate_project_profile", None)):
+        raise TypeError(
+            "the Project Profile bridge must implement validate_project_profile(profile, project_id=...)"
+        )
+    return {
+        "profile_path": profile_file,
+        "profile_resolver": resolve_project_profile_for_run,
+        "project_profile_adapter": adapter,
+    }
+
+
 def _project_cli(args) -> int:
     from .project_pipeline import ProjectPipeline, load_integration_factory
 
@@ -102,6 +248,7 @@ def _project_cli(args) -> int:
                 integrations = load_integration_factory(
                     args.integration_factory, project_root=data_root, run_root=data_root,
                 )
+            profile_options = _project_profile_cli_options(args, load_callable_spec)
             result = pipeline.start_input(
                 args.mode, project_id=args.project_id,
                 source_path=args.source_path, text=text_value,
@@ -115,9 +262,7 @@ def _project_cli(args) -> int:
                 data_analysis_project_root=args.data_analysis_project_root,
                 target_id=args.target_id, imported_by=args.imported_by,
                 request_mode=args.request_mode,
-                profile_path=args.project_profile,
-                profile_resolver=load_callable_spec(args.profile_resolver),
-                project_profile_adapter=load_callable_spec(args.project_profile_adapter),
+                **profile_options,
                 project_root=args.project_root,
                 workflow_plan_adapter=load_callable_spec(args.workflow_plan_adapter),
                 provider_registry=semantic_provider_registry,
@@ -139,14 +284,13 @@ def _project_cli(args) -> int:
                 integrations = load_integration_factory(
                     args.integration_factory, project_root=data_root, run_root=data_root,
                 )
+            profile_options = _project_profile_cli_options(args, load_callable_spec)
             result = pipeline.resume_input(
                 args.project_run_id, mode=args.mode,
                 data_analysis_api=integrations.get("data_analysis_api"),
                 data_analysis_project_root=args.data_analysis_project_root,
                 request_mode=args.request_mode,
-                profile_path=args.project_profile,
-                profile_resolver=load_callable_spec(args.profile_resolver),
-                project_profile_adapter=load_callable_spec(args.project_profile_adapter),
+                **profile_options,
                 project_root=args.project_root,
                 workflow_plan_adapter=load_callable_spec(args.workflow_plan_adapter),
                 provider_registry=semantic_provider_registry,
@@ -164,11 +308,10 @@ def _project_cli(args) -> int:
                 Path(args.text_file).expanduser().resolve(strict=True).read_bytes().decode("utf-8", errors="strict")
                 if args.text_file else args.text
             )
+            profile_options = _project_profile_cli_options(args, load_callable_spec)
             result = pipeline.start_text(
                 text_value, project_id=args.project_id, submitted_by=args.submitted_by,
-                profile_path=args.project_profile,
-                profile_resolver=load_callable_spec(args.profile_resolver),
-                project_profile_adapter=load_callable_spec(args.project_profile_adapter),
+                **profile_options,
                 project_root=args.project_root,
                 provider_registry=semantic_provider_registry,
                 workflow_plan_adapter=load_callable_spec(args.workflow_plan_adapter),
@@ -339,6 +482,7 @@ def _project_cli(args) -> int:
                 ),
                 runtime_config=args.runtime_config,
                 authorize_submission=(args.project_action == "execute-prepared-inputs"),
+                authorization_ref=getattr(args, "authorization_ref", None),
             )
             if args.project_action == "execute-prepared-inputs" and not args.authorize_submit:
                 raise ValueError("execute-prepared-inputs requires explicit --authorize-submit")
@@ -557,6 +701,7 @@ def main(argv=None):
     p.add_argument("--imported-by")
     p.add_argument("--request-mode", choices=("NEXT_STEP", "FULL_WORKFLOW"), default="NEXT_STEP")
     p.add_argument("--project-profile")
+    p.add_argument("--profile-file", help="explicit local Project Profile JSON; uses the built-in #282 resolver")
     p.add_argument("--project-root")
     p.add_argument("--profile-resolver")
     p.add_argument("--project-profile-adapter")
@@ -576,6 +721,7 @@ def main(argv=None):
     p.add_argument("--integration-factory", help="explicit module:function factory for the existing Data_analysis API")
     p.add_argument("--request-mode", choices=("NEXT_STEP", "FULL_WORKFLOW"), default="NEXT_STEP")
     p.add_argument("--project-profile")
+    p.add_argument("--profile-file", help="explicit local Project Profile JSON; uses the built-in #282 resolver")
     p.add_argument("--project-root")
     p.add_argument("--profile-resolver")
     p.add_argument("--project-profile-adapter")
@@ -594,7 +740,8 @@ def main(argv=None):
     text_source.add_argument("--text-file", help="path to a UTF-8 text file; bytes are retained and SHA-256 verified")
     p.add_argument("--project-id", required=True)
     p.add_argument("--submitted-by", help="optional user-supplied identity label; not an approval")
-    p.add_argument("--project-profile", help="explicit Project Profile path passed to the injected resolver")
+    p.add_argument("--project-profile", help="legacy explicit Project Profile path passed to the configured resolver")
+    p.add_argument("--profile-file", help="explicit local Project Profile JSON; uses the built-in #282 resolver")
     p.add_argument("--project-root", help="Project-owned root directory passed to the Profile resolver")
     p.add_argument("--profile-resolver", help="optional module:function implementing the #278 public resolver contract")
     p.add_argument("--project-profile-adapter", help="optional module:function for the #278 read-only ProjectAdapter bridge")
@@ -752,7 +899,9 @@ def main(argv=None):
                        help="existing Data_analysis project workspace; defaults to the root recorded at approval")
         if name == "execute-prepared-inputs":
             p.add_argument("--authorize-submit", action="store_true", required=True,
-                           help="explicit authorization gate for HPC staging and Slurm submission")
+                           help="explicit authorization gate for the backend-owned execution lifecycle")
+            p.add_argument("--authorization-ref", required=True,
+                           help="opaque authorization reference issued by the selected backend and bound to this package digest + operation")
     for name in ("status","review","report"):
         p=project_sub.add_parser(name)
         p.add_argument("project_run_id"); p.add_argument("--state-db",required=True)
