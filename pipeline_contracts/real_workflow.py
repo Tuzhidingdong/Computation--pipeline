@@ -767,9 +767,9 @@ class RealCP2KWorkflowAdapter:
         }]
         local_files.extend(
             {
-                "path": str(item["path_object"]),
-                "name": str(item["path"]),
-                "role": str(item.get("role") or "dependency"),
+                "path": str(item["path"]),
+                "name": str(item["name"]),
+                "role": str(item["role"]),
             }
             for item in verified["dependencies"]
         )
@@ -799,6 +799,7 @@ class RealCP2KWorkflowAdapter:
             "run_type": stage_type,
             "prepared_input_handoff": handoff,
             "prepared_input_reused": True,
+            "backend_package": dict(handoff.get("backend_package") or {}),
             "pipeline_reference": {
                 "project_run_id": str(handoff.get("project_run_id") or ""),
                 "workflow_run_id": str(handoff.get("workflow_run_id") or ""),
