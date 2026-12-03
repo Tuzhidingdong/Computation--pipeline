@@ -1599,6 +1599,19 @@ class ProjectPipeline:
                     "blockers": [{"code": exc.code, "message": str(exc)}],
                     "scientific_workflow_started": False,
                 }
+            except Exception as exc:
+                exc_status = getattr(exc, "status", None)
+                status = exc_status if exc_status in {"BLOCKED_CAPABILITY", "FAILED_VERIFICATION"} else "BLOCKED_ENVIRONMENT"
+                return {
+                    "status": status,
+                    "project_id": project_id,
+                    "input_mode": selected_mode,
+                    "blockers": [{
+                        "code": getattr(exc, "code", "STRUCTURE_INTAKE_FAILED"),
+                        "message": str(exc),
+                    }],
+                    "scientific_workflow_started": False,
+                }
 
         # RESULT_FILE: one immutable Project Run is keyed by exact bytes (or the
         # existing Artifact ID), declared source class, format and Project scope.
@@ -1854,8 +1867,10 @@ class ProjectPipeline:
                         "project_run_id": project_run_id,
                         "blockers": [{"code": exc.code, "message": str(exc)}]}
             except Exception as exc:
+                exc_status = getattr(exc, "status", None)
+                status = exc_status if exc_status in {"BLOCKED_CAPABILITY", "FAILED_VERIFICATION"} else "BLOCKED_ENVIRONMENT"
                 return {
-                    "status": "BLOCKED_CAPABILITY" if getattr(exc, "status", None) == "BLOCKED_CAPABILITY" else "BLOCKED_ENVIRONMENT",
+                    "status": status,
                     "project_run_id": project_run_id,
                     "input_mode": selected_mode,
                     "blockers": [{

@@ -463,3 +463,28 @@ def test_structure_resume_returns_typed_blocker_when_official_artifact_reader_is
         assert result["scientific_workflow_started"] is False
     finally:
         pipeline.close()
+
+
+def test_structure_verification_error_is_returned_as_typed_failure_not_cli_exception(tmp_path):
+    from pipeline_contracts.data_analysis_artifact_readback import DataAnalysisArtifactVerificationError
+
+    class FailingIntake(_FakeProjectInputIntake):
+        def intake_structure(self, structure_path, **kwargs):
+            raise DataAnalysisArtifactVerificationError(
+                "ARTIFACT_BYTES_CORRUPTED", "provider byte stream does not match the canonical record"
+            )
+
+    pipeline = _pipeline(tmp_path)
+    try:
+        with patch("pipeline_contracts.project_input_intake.ProjectInputIntake", FailingIntake):
+            result = pipeline.start_input(
+                "STRUCTURE_ONLY", project_id="P11",
+                structure_path=tmp_path / "cluster.xyz",
+                data_analysis_api=_FakeProviderAPI(),
+                data_analysis_project_root=tmp_path,
+            )
+        assert result["status"] == "FAILED_VERIFICATION"
+        assert result["blockers"][0]["code"] == "ARTIFACT_BYTES_CORRUPTED"
+        assert result["scientific_workflow_started"] is False
+    finally:
+        pipeline.close()
