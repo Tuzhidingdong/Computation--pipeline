@@ -1,0 +1,44 @@
+name: Issue 288 unified Project input E2E contracts
+
+on:
+  push:
+    branches:
+      - "integration/issue288-projectpipeline-e2e-20261203"
+  pull_request:
+    branches:
+      - "feat/issue264-projectpipeline-canonical-route-20261202"
+    paths:
+      - "pipeline_contracts/project_pipeline.py"
+      - "pipeline_contracts/cli.py"
+      - "pipeline_contracts/project_input_intake.py"
+      - "pipeline_contracts/project_result_intake.py"
+      - "pipeline_contracts/project_result_delivery.py"
+      - "pipeline_contracts/text_intake.py"
+      - "tests/test_project_input_router.py"
+      - ".github/workflows/issue288-projectpipeline-e2e.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  focused-contracts:
+    name: Focused contracts (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+        python: ["3.11"]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - name: Check out integration branch
+        uses: actions/checkout@v4
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+      - name: Install focused test dependencies
+        run: python -m pip install pytest jsonschema
+      - name: Test five-mode routing and same-Run resume contracts
+        run: python -m pytest -q tests/test_project_input_router.py
+      - name: Compile integrated Pipeline contracts
+        run: python -m compileall -q pipeline_contracts tests/test_project_input_router.py
