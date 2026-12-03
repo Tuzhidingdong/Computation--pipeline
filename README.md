@@ -10,6 +10,10 @@ TASK_PLAN_v1.0.0.md remains unchanged and authoritative. The target lifecycle is
 
 The original synchronous PipelineRunner remains the foundational post-processing node.
 
+## Top-level Agent Skill
+
+Local Agents routing natural-language requests and project inputs through the unified Pipeline CLI should follow the [Computation Pipeline Agent Skill](skills/computation-pipeline/SKILL.md). It defines the five input modes, same-Run clarification/resume, USER_SUPPLIED CP2K deck intake, and execution/privacy gates.
+
 ## Implemented on `main` (Wave 1 + Wave 2 + CLI `--profile-file`)
 
 - **Wave 1 (Route B unified pipeline, PR [#309](https://github.com/Tuzhidingdong/Computation--pipeline/pull/309))**: Unified intake (`project start-input`, `project resume-input`, `project start-text`), modeling Q&A / Planner baseline, molecule/conformer execution, and `Data_analysis` artifact read-back and reporting.

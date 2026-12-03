@@ -1,0 +1,162 @@
+---
+name: computation-pipeline
+description: Routes natural-language scientific-computing requests and supplied project files through the official Computation Pipeline CLI, including persisted clarification, model/profile selection, existing CP2K deck intake, and guarded HPC execution.
+compatibility: Python 3.11+ and the repository's configured local integrations. This Skill is a routing and safety guide over the checked-in CLI; it does not replace adapters, scientific evidence, approvals, or backend-owned HPC operations.
+metadata:
+  version: "1.0.0"
+  skill-author: "Tuzhidingdong"
+  integration-base: "c0c90d40e4bbbd7bc66bab15b7cb06c4882eddd8"
+---
+
+# Computation Pipeline
+
+## Use this Skill when
+
+Use this Skill whenever the user asks in natural language to plan, model, calculate, analyze, resume, or report a computational project, or supplies any of these inputs:
+
+1. a natural-language scientific request;
+2. a Word/DOCX plan or source document;
+3. a structure file without CP2K input decks;
+4. a structure together with one or more existing CP2K `.inp` decks;
+5. an existing computational result file or a registered Data_analysis Artifact.
+
+Also use the dedicated USER_SUPPLIED route when the user explicitly wants the Pipeline to import and execute their own original structure/CP2K input package rather than generate new model structures or CP2K inputs.
+
+This Skill is a thin operator guide for `pipeline_contracts/cli.py` on its pinned integration base. Do not implement a parallel router, create a second state store, or call private Python internals when an official CLI entry point exists.
+
+## Non-negotiable operating rules
+
+- Inspect the current checkout's `pipeline_contracts/cli.py` and this Skill before invocation if the checkout may have moved. CLI flags and workflow semantics in the checked-out `main` are authoritative; do not assume this Skill overrides code.
+- Use explicit input modes. The router does **not** infer the scientific input type from a filename. Classify from the user's stated intent and the actual supplied files; ask one concise question when the route is ambiguous.
+- Preserve exact source bytes and immutable Project/Run identity. Save the returned `project_run_id`; resume that Run instead of creating another one.
+- Inspect the full JSON result, blockers, warnings, selected IDs, source hashes, and execution state. A zero process exit code is not proof of scientific readiness, approval, execution, or successful delivery.
+- Never fill a missing scientific field with a plausible default. A blocker is a valid result and must remain visible until resolved by source evidence or an authorized user decision.
+
+## Five-way intake routing
+
+The unified entry point is:
+
+```bash
+python -m pipeline_contracts.cli project start-input --mode <MODE> --project-id <PROJECT_ID> --state-db <STATE_DB> --output-root <RUNS_ROOT> ...
+```
+
+Both `--state-db` and `--output-root` are required. `--mode` is required and must be one of the five literal values below.
+
+| User request or supplied input | Official mode | Required route-specific fields |
+|---|---|---|
+| Natural-language request | `TEXT` | Exact user wording via `--text` or UTF-8 `--text-file`. This enters SemanticIntent / Planner intake. |
+| Word/DOCX document | `DOCX` | `--source-path <DOCX_FILE>`. The source path is retained and the DOCX lifecycle is started. |
+| Structure only (for example, CIF/XYZ/PDB supported by the configured intake) | `STRUCTURE_ONLY` | `--structure-path <STRUCTURE_FILE>`; configured Data_analysis project root is required. |
+| Structure plus existing CP2K decks | `STRUCTURE_AND_INPUTS` | `--source-root <SOURCE_ROOT> --structure-file <STRUCTURE_FILE> --input-file <DECK>`; repeat `--input-file` for every deck. Configured Data_analysis project root is required. |
+| Existing calculation output | `RESULT_FILE` | Exactly one of `--result-file <FILE>` or `--artifact-id <ARTIFACT_ID>`; configured Data_analysis project root is required. Use `--expected-sha256` when the caller already has the expected digest. |
+
+The `TEXT` route can be invoked as:
+
+```bash
+python -m pipeline_contracts.cli project start-input --mode TEXT --project-id <PROJECT_ID> --text-file <USER_TEXT_UTF8_FILE> --state-db <STATE_DB> --output-root <RUNS_ROOT>
+```
+
+For a concise text request, `--text "<exact user wording>"` is also supported. The dedicated `project start-text` command is another supported text-originated entry point; it takes `--project-id`, exactly one of `--text` / `--text-file`, and the same required state/output roots. When using that dedicated route, use `project resume-text` or the TEXT mode of `project resume-input` to continue its existing Run.
+
+For `NEXT_STEP` TEXT intake, the Project adapter may dispatch the registered molecule Builder when the Planner returns a ready molecule recipe and all execution gates are satisfied. Such output is a generated candidate, not an owner-approved or frozen model. Do not provide invented inputs or interpret Builder execution as scientific approval.
+
+Do not relabel a structure-only input as `STRUCTURE_AND_INPUTS` just because an unrelated `.inp` file is nearby. Do not treat an output/result file as a source structure. If a user supplies a bundle whose role is unclear, ask which file is the structure, which files are input decks, and whether the user wants result analysis or new calculations.
+
+### Project Profile
+
+`--profile-file <LOCAL_JSON>` is supported by `project start-input`, `project resume-input`, and `project start-text`. It selects the built-in strict Project Profile resolver and a trusted, registered ProjectAdapter (or the explicitly supplied bridge). Use only a real local profile supplied or approved by the user. The CLI rejects combining `--profile-file` with legacy `--project-profile`; do not pass both. Do not manufacture a Project Profile or invent its adapter identity/version/API version.
+
+For a Run that already exists, `project resume-input <PROJECT_RUN_ID> ... --profile-file <LOCAL_JSON>` can resume the same Run with the profile now supplied. The `resume-text` parser exposes the legacy `--project-profile` option, not `--profile-file`; use the unified `resume-input` TEXT route when the built-in `--profile-file` option is needed.
+
+### Resume an existing Run
+
+```bash
+python -m pipeline_contracts.cli project resume-input <PROJECT_RUN_ID> --state-db <STATE_DB> --output-root <RUNS_ROOT>
+```
+
+The CLI can derive the original mode from the retained Run; `--mode` may be supplied when necessary. For TEXT Runs, this delegates to the text-originated resume contract. For STRUCTURE_ONLY / STRUCTURE_AND_INPUTS, it re-enters the owning structure intake adapter. For RESULT_FILE, it verifies the original stored request and source identity before re-reading; a changed file is blocked, not silently re-imported. For DOCX, the persisted Run and its formal evidence-review lifecycle remain authoritative.
+
+Use `--request-mode NEXT_STEP` by default. Select `FULL_WORKFLOW` only when the user explicitly requested that scope and the required caller-owned WorkflowPlan / integrations are configured. Do not claim that a single `NEXT_STEP` run completed the entire pipeline.
+
+## Progressive clarification and same-Run continuation
+
+Treat statuses and blocker codes as machine-readable workflow state, not as a reason to guess. Read the returned question, choices, missing field paths, source references, Run ID, and relevant digests. Explain only the next unresolved item in plain language and ask the smallest useful question.
+
+### `MODEL_SELECTION_REQUIRED`
+
+- Present only the candidates returned by the current SemanticIntent/model registry, including the supplied labels and relevant availability information.
+- Ask the user to select one. Do not choose the first, most familiar, cheapest, or apparently best model.
+- After the user's explicit choice, continue the **same** Run with `--selected-model-candidate-id <RETURNED_CANDIDATE_ID>` on `project resume-input`. This flag is also supported by `start-input` and the dedicated text commands. Never invent a candidate ID.
+
+### `PROJECT_PROFILE_MISSING`
+
+Explain that project-specific context required by the registered adapter is not available yet. Ask the user to provide the existing approved local Project Profile JSON or to resolve the missing profile through the project's official resolver. Do not write a guessed profile, choose an adapter on the user's behalf, or copy private profile contents into a report. Resume the same Run with `project resume-input <PROJECT_RUN_ID> ... --profile-file <USER_SUPPLIED_LOCAL_JSON>` when that is the supported route.
+
+### `NEEDS_USER_DECISION` and `WAITING_FOR_NEXT_STEP_INPUT`
+
+- Translate the exact returned Planner/InformationGap question into ordinary language. Ask one question at a time; include the available alternatives when the system returned them.
+- For isomer / conformer / topology ambiguity, explain that the alternatives are chemically distinct. Show only the exact candidate identifiers and source-backed distinguishing information already returned by the Planner. Ask which one the user intends; never choose based on a name, a guessed SMILES, a generated coordinate set, or model preference.
+- Once the user answers, pass the answer through the configured official InformationGapLoop and shared ScientificContextStore contract so it is recorded and verified as a `USER_ANSWER` for the matching session, Project Run, Profile digest, and planning-input digest. Then invoke `project resume-input <PROJECT_RUN_ID> ...` with the same state DB and output root.
+- The CLI does **not** expose a generic `--answer` or `--user-answer` flag. Do not invent one and do not write directly into internal SQLite tables or Run files. If the official InformationGapLoop / ScientificContextStore integration is unavailable, stop and report that the answer cannot yet be safely attached to the Run.
+- A `USER_ANSWER` is clarification context only. It is not scientific Evidence, not an Owner DecisionRecord, not approval, and not Freeze.
+
+Important distinction: a formal DOCX Manifest evidence confirmation, Owner authorization, model approval, or Freeze is **not** an ordinary `USER_ANSWER`. The DOCX next-step adapter explicitly separates its formal evidence-review gate from user clarification. Use the corresponding official Project operation and actual authorization boundary; never downgrade an approval gate into a conversational answer.
+
+## Original user-supplied CP2K package
+
+Use `user-supplied {import,validate,confirm,run,resume}` only when the user intends to preserve and execute original supplied structure / CP2K decks. This is a separate path from generating a new model or preparing generated inputs.
+
+Prerequisites: the exact Project Run must already have a current Structure Inventory and an explicit selection identifying exactly one `READY` target. The intake checks the selected target's composition and atom count against the supplied structure and binds the import to that Project / Run / target. Do not bypass this prerequisite or import into a different Run.
+
+The official sequence is:
+
+1. **Import original bytes:** `user-supplied import` with `--source-root`, `--structure-file`, one or more repeated `--input-file`, `--store-root`, `--project-id`, `--run-id`, and `--imported-by`. Treat the source structure and decks as user-authored immutable inputs; do not edit or regenerate them during import.
+2. **Technical validation only:** `user-supplied validate` with `--package`, `--runtime-config`, `--backend {ucas,beilong}`, `--resource-profile`, `--cp2k-version`, `--structure-target-id`, and `--output`. Continue only from the returned current validation report and exact package digest.
+3. **Explicit exact-package authorization:** `user-supplied confirm` with the same `--package`, `--report`, selected runtime/backend/resource profile, `--actor`, and the required `--confirm-exact-package` flag. This is an execution authorization for that digest-bound package only. The CLI explicitly marks scientific review as `NOT_ASSESSED` and scientific approval as `NOT_CLAIMED`; it is not model approval or Freeze.
+4. **Execution:** `user-supplied run` requires the exact package/report/authorization, local runtime, backend/resource profile, Data_analysis roots, structure custody root, and the required `--authorize-submit` flag. It can submit a real HPC job. Invoke it only after the user explicitly authorizes submission of that exact validated package to the identified backend/resource profile.
+5. **Recovery:** `user-supplied resume <WORKFLOW_RUN_ID>` resumes the persisted Workflow Run and also has a required `--authorize-submit` gate. It is not a new-package execution shortcut; use only with the exact existing Run and an existing user authorization.
+
+The generated-input Project route is separate: `project prepare-inputs` prepares/registers inputs and does not execute them; `project preflight-prepared-inputs` is the read-only preflight; `project execute-prepared-inputs` is the submission route and requires `--authorize-submit` plus the backend-issued authorization reference. Never replace these steps with direct SCP, SSH, Slurm, or a backend shell command.
+
+## Other Project lifecycle entry points
+
+Use these commands only when the retained Run state and the returned next-step contract call for them; do not skip stages or infer success from a command name.
+
+- **Inspect existing state:** `project status`, `project review`, `project report`, and `project decisions`.
+- **Inventory and scope:** `project structure-inventory`, `project select-structures`, and `project bind-secondary-evidence`.
+- **Evidence and explicit decisions:** `project evidence-review`, `project confirm`, `project approve-evidence-owner`, `project submit-owner-decision`, `project approve-decision`, `project revoke-owner-decision`, and `project attach-validation-reports`.
+- **Model and calculation preparation:** `project plan`, `project generate-models`, `project approve`, `project freeze-plan`, and `project prepare-inputs`.
+- **Execution boundary:** `project preflight-prepared-inputs` is read-only; `project execute-prepared-inputs` is the explicit submission operation and has a required authorization gate.
+- **Research:** `project research` performs the configured bounded literature-research route; honor its external-AI, PaperQA2, full-text, and local-evidence consent flags independently.
+
+These names are verified against the current CLI parser. Read the exact `--help` or the corresponding parser in `pipeline_contracts/cli.py` for each command's arguments. Inventory selection, evidence confirmation, Owner decisions, model approval, Freeze, and execution authorization are different state transitions; never substitute one for another.
+
+## Scientific, approval, and HPC safety gates
+
+- Never fabricate or silently infer scientific parameters, coordinates, cell data, charge, multiplicity/spin, atom/bond topology, SMILES, conformer identity, isomer identity, model type, basis/pseudopotential, functional/dispersion, cutoff, convergence criteria, k-points, boundary conditions, or resource requirements. Use only source-backed values, registered policy, or explicit user decisions. Otherwise leave the field unresolved and ask.
+- Never fabricate an approver, owner identity, authority, EvidenceRef, DecisionRecord, approval receipt, Freeze receipt, package digest, backend authorization reference, or user consent. Do not impersonate the Project Owner or an authorized delegate.
+- Never call model `approve`, `approve-decision`, `freeze-plan`, `user-supplied confirm`, `project execute-prepared-inputs`, `user-supplied run`, or `user-supplied resume` on implied or assumed consent. An instruction to “work on the model” or “run the pipeline” is not, by itself, authorization to incur HPC charges.
+- Never bypass `--confirm-exact-package` or `--authorize-submit`. Do not turn on a disabled backend or alter local runtime settings to make a blocked submission pass. The selected backend, resource profile, exact package/input digest, and charge-bearing action must be clear to the user before asking for approval.
+- `SUBMISSION_UNKNOWN` means the remote submission outcome is unresolved. Do **not** run the package again, create a new Workflow Run, change the idempotency key, or submit a replacement job. Only use the existing backend-owned `reconcile` operation against the persisted submission intent / idempotency identity. The Pipeline CLI has no standalone top-level `reconcile` subcommand; do not invent one. If the configured backend does not expose its official reconciliation path, stop, preserve the unknown state, and ask for operator intervention. Resume/recovery must not turn into a fresh submission.
+- Ordinary `resume` is not permission to restart terminal failures or re-submit. Respect the returned workflow state and backend contract. Do not retry an unknown, failed-permanent, or cancelled calculation by changing its identity.
+
+## Privacy, secrets, and publication hygiene
+
+Never write any of the following to Git, tracked test fixtures, commit messages, PR descriptions/comments, CI logs, or public reports:
+
+- API keys, access tokens, passwords, cookies, private SSH material, or credentials;
+- private workstation/project paths, mounted drive letters, usernames, hostnames, internal URLs, or account identifiers;
+- real cluster account / QoS / partition allocations, scheduler settings, or other private execution configuration;
+- real system atom coordinates, private structure files, user-authored input decks, unpublished model geometry, or private scientific source excerpts.
+
+Keep sensitive configuration in the user's local-only ignored runtime/profile files and local secret store. When reporting progress publicly, report only sanitized command categories, non-sensitive statuses, changed repository paths, commit / PR identifiers, and CI links. Never paste full local JSON results if they contain private paths, identity snapshots, coordinates, or backend details.
+
+## CLI surface checked for this Skill
+
+The checked-in CLI exposes these relevant route names:
+
+- `project start-input`, `project resume-input`;
+- `project start-text`, `project resume-text`;
+- `user-supplied import`, `user-supplied validate`, `user-supplied confirm`, `user-supplied run`, `user-supplied resume`.
+
+The unified `start-input` modes are `DOCX`, `TEXT`, `STRUCTURE_ONLY`, `STRUCTURE_AND_INPUTS`, and `RESULT_FILE`. Re-check `pipeline_contracts/cli.py` before relying on any future flag or newly added subcommand.
