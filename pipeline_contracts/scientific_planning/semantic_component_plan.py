@@ -39,6 +39,11 @@ _OPERATION_WHITELIST = frozenset({
     "build_finite_metal_cluster",
 })
 _SHA_RE = re.compile(r"^[a-fA-F0-9]{64}$")
+
+_SEMANTIC_LLM_TIMEOUT_ENV = "PIPELINE_SEMANTIC_LLM_TIMEOUT_SECONDS"
+_DEFAULT_SEMANTIC_LLM_TIMEOUT_SECONDS = 90.0
+_MIN_SEMANTIC_LLM_TIMEOUT_SECONDS = 1.0
+_MAX_SEMANTIC_LLM_TIMEOUT_SECONDS = 600.0
 _INJECTION_PATTERNS = (
     re.compile(r"\bignore\s+(all\s+)?(previous|prior|above)\s+instructions?\b", re.I),
     re.compile(r"\bdisregard\s+(the\s+)?(system|developer|previous)\b", re.I),
@@ -828,7 +833,38 @@ def _provider_wire_schema(schema: Any) -> Any:
     return deepcopy(schema)
 
 
-def _environment_transport() -> tuple[SemanticTransport | None, list[str]]:
+def _semantic_llm_timeout_seconds(timeout_seconds: Any = None) -> float:
+    """Resolve and validate the HTTPS LLM timeout, preferring an explicit override."""
+    if timeout_seconds is None:
+        if _SEMANTIC_LLM_TIMEOUT_ENV not in os.environ:
+            return _DEFAULT_SEMANTIC_LLM_TIMEOUT_SECONDS
+        raw_value: Any = os.environ[_SEMANTIC_LLM_TIMEOUT_ENV]
+        source = _SEMANTIC_LLM_TIMEOUT_ENV
+    else:
+        raw_value = timeout_seconds
+        source = "timeout_seconds"
+
+    if isinstance(raw_value, bool):
+        raise ValueError(f"{source} must be a finite number between 1 and 600 seconds")
+    try:
+        value = float(raw_value)
+    except (TypeError, ValueError, OverflowError) as exc:
+        raise ValueError(
+            f"{source} must be a finite number between 1 and 600 seconds"
+        ) from exc
+    if not math.isfinite(value) or not (
+        _MIN_SEMANTIC_LLM_TIMEOUT_SECONDS
+        <= value
+        <= _MAX_SEMANTIC_LLM_TIMEOUT_SECONDS
+    ):
+        raise ValueError(f"{source} must be between 1 and 600 seconds")
+    return value
+
+
+def _environment_transport(
+    timeout_seconds: float | int | str | None = None,
+) -> tuple[SemanticTransport | None, list[str]]:
+    request_timeout = _semantic_llm_timeout_seconds(timeout_seconds)
     endpoint = os.environ.get("PIPELINE_SEMANTIC_LLM_ENDPOINT", "").strip()
     model = os.environ.get("PIPELINE_SEMANTIC_LLM_MODEL", "").strip()
     api_key = os.environ.get("PIPELINE_SEMANTIC_LLM_API_KEY", "").strip()
@@ -891,7 +927,7 @@ def _environment_transport() -> tuple[SemanticTransport | None, list[str]]:
             urllib.request.HTTPSHandler(context=context),
             _NoRedirect(),
         )
-        with opener.open(req, timeout=30) as response:
+        with opener.open(req, timeout=request_timeout) as response:
             raw = response.read(131073)
             if len(raw) > 131072:
                 raise SemanticProviderResponseError("semantic provider response exceeds 128 KiB")
@@ -1005,6 +1041,7 @@ def compile_component_plan(
     operation_descriptors: Sequence[Mapping[str, Any]] = (),
     transport: SemanticTransport | None = None,
     require_topology: bool = True,
+    timeout_seconds: float | int | str | None = None,
 ) -> dict[str, Any]:
     """Compile one selected target into ComponentPlan v1.0.0 without atomistic authority.
 
@@ -1160,7 +1197,12 @@ def compile_component_plan(
     missing_provider_config: list[str] = []
     provider_kind = "INJECTED"
     if provider is None:
-        provider, missing_provider_config = _environment_transport()
+        if timeout_seconds is None:
+            provider, missing_provider_config = _environment_transport()
+        else:
+            provider, missing_provider_config = _environment_transport(
+                timeout_seconds=timeout_seconds,
+            )
         provider_kind = "ENVIRONMENT_HTTPS"
     provider_unavailable = provider is None
     provider_blocker = None
