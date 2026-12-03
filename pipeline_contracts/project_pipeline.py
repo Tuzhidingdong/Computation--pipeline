@@ -1675,9 +1675,13 @@ class ProjectPipeline:
         selected_mode = str(mode or project_input.get("mode") or "").strip().upper().replace("-", "_")
         if not selected_mode:
             intake = manifest.get("intake_source") if isinstance(manifest.get("intake_source"), Mapping) else {}
-            if intake.get("mode") in {"STRUCTURE_ONLY", "STRUCTURE_AND_CALCULATION_INPUTS"}:
+            source_document = manifest.get("source_document")
+            source_document = source_document if isinstance(source_document, Mapping) else {}
+            if project_input.get("mode"):
+                selected_mode = str(project_input.get("mode"))
+            elif intake.get("mode") in {"STRUCTURE_ONLY", "STRUCTURE_AND_CALCULATION_INPUTS"}:
                 selected_mode = "STRUCTURE_AND_INPUTS" if intake.get("mode") == "STRUCTURE_AND_CALCULATION_INPUTS" else "STRUCTURE_ONLY"
-            elif manifest.get("source_document", {}).get("source_type") == "user_statement":
+            elif source_document.get("source_type") == "user_statement":
                 selected_mode = "TEXT"
             else:
                 selected_mode = "DOCX"
@@ -1732,18 +1736,50 @@ class ProjectPipeline:
                         "blockers": [{"code": "RESULT_INTAKE_REQUEST_MISSING",
                                       "message": "The original result-intake request receipt is missing or unsafe."}]}
             record = _load_json(request_path)
-            if record.get("project_run_id") != project_run_id or record.get("project_id") != project_id:
+            if (
+                record.get("project_run_id") != project_run_id
+                or record.get("project_id") != project_id
+                or record.get("request_sha256") != project_input.get("request_sha256")
+            ):
                 return {"status": "BLOCKED_INPUT", "project_run_id": project_run_id,
                         "blockers": [{"code": "RESULT_INTAKE_REQUEST_SCOPE_MISMATCH",
-                                      "message": "Stored result-intake request does not match the Project/Run identity."}]}
-            return self.start_input(
+                                      "message": "Stored result-intake request does not match the Project/Run identity or immutable request digest."}]}
+            input_path = record.get("input_path")
+            if input_path:
+                raw_path = Path(input_path).expanduser()
+                if any(parent.is_symlink() for parent in (raw_path.absolute(), *raw_path.absolute().parents)):
+                    return {"status": "BLOCKED_INPUT", "project_run_id": project_run_id,
+                            "blockers": [{"code": "RESULT_SOURCE_SYMLINK",
+                                          "message": "The original result source now traverses a symlink."}]}
+                try:
+                    current_path = raw_path.resolve(strict=True)
+                    current_bytes = current_path.read_bytes()
+                except Exception as exc:
+                    return {"status": "BLOCKED_INPUT", "project_run_id": project_run_id,
+                            "blockers": [{"code": "RESULT_SOURCE_UNAVAILABLE",
+                                          "message": f"{type(exc).__name__}: the original result source cannot be re-read."}]}
+                current_sha = hashlib.sha256(current_bytes).hexdigest()
+                if current_sha != record.get("expected_sha256"):
+                    return {"status": "BLOCKED_INPUT", "project_run_id": project_run_id,
+                            "blockers": [{"code": "RESULT_SOURCE_CHANGED",
+                                          "message": "The original result bytes changed after intake; resume did not create another Project Run."}]}
+            elif not record.get("artifact_id"):
+                return {"status": "BLOCKED_INPUT", "project_run_id": project_run_id,
+                        "blockers": [{"code": "RESULT_SOURCE_IDENTITY_MISSING",
+                                      "message": "Stored request has neither a local input path nor an existing Artifact ID."}]}
+            resumed = self.start_input(
                 "RESULT_FILE", project_id=project_id,
-                artifact_id=record.get("artifact_id"), result_file=record.get("input_path"),
+                artifact_id=record.get("artifact_id"), result_file=input_path,
                 expected_sha256=record.get("expected_sha256"), format_id=record.get("format_id"),
                 source_type=record.get("source_type") or "computational_output",
                 data_analysis_api=data_analysis_api,
                 data_analysis_project_root=data_analysis_project_root,
             )
+            if resumed.get("project_run_id") != project_run_id:
+                return {"status": "BLOCKED_INPUT", "project_run_id": project_run_id,
+                        "blockers": [{"code": "RESULT_RESUME_FORK_PREVENTED",
+                                      "message": "Result intake identity changed; a replacement Project Run was not accepted as a resume."}]}
+            return resumed
         if selected_mode == "DOCX":
             status = self.status(project_run_id)
             return {
