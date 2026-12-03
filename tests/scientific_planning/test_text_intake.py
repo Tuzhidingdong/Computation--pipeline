@@ -1542,3 +1542,44 @@ def test_incomplete_selected_model_sidecar_blocks_without_second_provider_call(t
     assert resumed["project_run_id"] == first["project_run_id"]
     assert resumed["project_run_created"] is False
     assert calls == {"transport": 0, "planner": 0}
+
+
+def test_information_gap_loop_receives_exact_policy_target_scope():
+    from pipeline_contracts.text_intake import _evaluate_information_gap_loop
+
+    profile = {"schema_version": "1.0.0", "planning": {}}
+    profile_sha = _canonical_sha256(profile)
+    seen = {}
+
+    class Loop:
+        def evaluate(self, **kwargs):
+            seen.update(kwargs)
+            return {
+                "schema_version": "scientific-information-gap-loop/v1",
+                "status": "WAITING_FOR_USER",
+                "session_id": "target-scoped-session",
+                "pending_questions": [],
+                "answered_questions": [],
+                "blocking_software_gaps": [],
+                "blocking_technical_failures": [],
+                "replan_status": "WAITING_FOR_USER",
+            }
+
+    result, blockers = _evaluate_information_gap_loop(
+        Loop(),
+        project_id="project-a",
+        run_id="run-a",
+        planning_input={
+            "project": {
+                "project_id": "project-a",
+                "project_run_id": "run-a",
+            },
+        },
+        planner_result={"evidence_gaps": []},
+        profile_result={"status": "FOUND", "profile": profile},
+        target_id="target-a",
+        profile_sha256_override=profile_sha,
+    )
+    assert blockers == []
+    assert result["session_id"] == "target-scoped-session"
+    assert seen["target_id"] == "target-a"
