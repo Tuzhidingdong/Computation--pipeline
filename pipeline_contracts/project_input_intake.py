@@ -1453,7 +1453,7 @@ class ProjectInputIntake:
 
         facts = {
             key: deepcopy(report[key])
-            for key in ("atom_count", "species", "composition", "positions_angstrom", "cell_angstrom", "periodic_boundary_conditions", "structure_fingerprint_sha256")
+            for key in ("atom_count", "species", "composition", "positions_angstrom", "cell_angstrom", "periodic_boundary_conditions")
             if key in report
         }
         manifest = {
