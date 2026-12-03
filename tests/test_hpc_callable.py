@@ -558,7 +558,7 @@ class BackendCallableContractTests(unittest.TestCase):
             job = type("JobReference", (), {"task_id": "task-778", "job_id": "778"})()
 
             status = adapter.get_status(job)
-            self.assertEqual(status.state.value, "RUNNING")
+            self.assertEqual(status.state.name, "RUNNING")
             self.assertEqual(runner.requests[0]["backend_job_reference"], {"opaque_id": "778"})
             self.assertEqual(runner.requests[0]["package_sha256"], package_sha)
             self.assertEqual(runner.requests[0]["package"]["inputs"][0]["artifact_id"], "ART-INPUT")
