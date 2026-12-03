@@ -109,7 +109,15 @@ def _confirm_identity(recipe: Mapping[str, Any], step: Mapping[str, Any], smiles
         kind = row.get("source_kind")
         if kind == "APPROVED_DECISION":
             decision = decisions.get(str(row.get("decision_id") or ""))
-            if (not isinstance(decision, Mapping)
+            approval_ref = decision.get("approval_ref") if isinstance(decision, Mapping) else None
+            decision_refs = [
+                dict(item) for item in (decision.get("source_evidence_refs") or [])
+                if isinstance(item, Mapping) and item.get("evidence_id")
+            ] if isinstance(decision, Mapping) else []
+            row_evidence_ids = row.get("evidence_ids") or []
+            approval_sha = str((approval_ref or {}).get("sha256") or "") if isinstance(approval_ref, Mapping) else ""
+            if (
+                not isinstance(decision, Mapping)
                 or decision.get("status") != "APPROVED_BY_USER"
                 or decision.get("subject") != "model_recipe.construction_steps.parameters.smiles"
                 or decision.get("selected_value") != smiles
@@ -117,13 +125,27 @@ def _confirm_identity(recipe: Mapping[str, Any], step: Mapping[str, Any], smiles
                 or decision.get("project_run_id") != recipe.get("project_run_id")
                 or decision.get("target_id") != recipe.get("target_id")
                 or decision.get("owner_authority") not in {"PROJECT_OWNER", "AUTHORIZED_DELEGATE"}
-                or not str(decision.get("owner_identity") or "").strip()):
+                or not str(decision.get("owner_identity") or "").strip()
+                or not isinstance(approval_ref, Mapping)
+                or approval_ref.get("object_type") != "LifecycleOwnerDecisionRecord"
+                or not all(isinstance(approval_ref.get(key), str) and approval_ref[key].strip()
+                           for key in ("object_id", "schema_version", "sha256"))
+                or len(approval_sha) != 64
+                or any(char not in "0123456789abcdefABCDEF" for char in approval_sha)
+                or not isinstance(row_evidence_ids, list)
+                or row_evidence_ids != [str(item["evidence_id"]) for item in decision_refs]
+            ):
                 return _result("NEEDS_USER_DECISION", "IDENTITY_APPROVAL_SCOPE_MISMATCH",
-                    "SMILES is not approved by an Owner/delegate for this exact Project Run and target.",
+                    "SMILES lacks a verified Owner DecisionRecord approval bound to this exact Project Run/target and parameter evidence.",
                     clarification={"question_id": "approve-molecular-connectivity",
                                    "field": "construction_steps.parameters.smiles",
-                                   "question": "请在当前 Project Run 和 target 范围内明确批准该 SMILES。"})
-        elif kind == "MANIFEST_EVIDENCE":
+                                   "question": "请在当前 Project Run 和 target 范围内明确批准该 SMILES，并通过 Owner 决策记录回读。"})
+            for decision_ref in decision_refs:
+                recipe_ref = evidence_index.get(str(decision_ref["evidence_id"]))
+                if not isinstance(recipe_ref, Mapping) or _sha(dict(recipe_ref)) != _sha(decision_ref):
+                    return _result("BLOCKED_PROVENANCE", "OWNER_DECISION_EVIDENCE_REF_MISMATCH",
+                                   "Owner DecisionRecord EvidenceRefs do not match the exact ModelRecipe source records.")
+        elif kind in {"MANIFEST_EVIDENCE", "PROJECT_PROFILE", "ARTIFACT_METADATA"}:
             ids = row.get("evidence_ids")
             if not isinstance(ids, list) or not ids:
                 return _result("BLOCKED_PROVENANCE", "IDENTITY_EVIDENCE_IDS_MISSING", "MANIFEST_EVIDENCE requires evidence_ids.")
@@ -167,6 +189,17 @@ def _confirm_identity(recipe: Mapping[str, Any], step: Mapping[str, Any], smiles
                     "evidence_id": ref["evidence_id"], "source_sha256": ref["source_sha256"],
                     "locator": dict(ref["locator"]), "canonical_smiles_sha256": _sha(canonical),
                 })
+        elif kind == "UNRESOLVED":
+            return _result(
+                "NEEDS_USER_DECISION", "MOLECULAR_IDENTITY_CONFIRMATION_REQUIRED",
+                "The Planner marked the SMILES parameter unresolved; no source-backed or Owner-approved identity is available.",
+                clarification={
+                    "question_id": "confirm-molecular-connectivity",
+                    "field": "construction_steps.parameters.smiles",
+                    "question": "请补充完整 SMILES，并明确确认分子连接关系及需要区分的立体化学信息。",
+                    "resume": "Persist the answer as a Project Run-scoped Owner DecisionRecord or source EvidenceRef, then resume this Run.",
+                },
+            )
         else:
             return _result("BLOCKED_PROVENANCE", "IDENTITY_SOURCE_KIND_UNSUPPORTED",
                            f"SMILES source_kind {kind!r} is not accepted.")
