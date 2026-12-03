@@ -443,7 +443,6 @@ def _route_for(model_type: str, capability_routes: Mapping[str, Any] | None) -> 
         supplied_operation = route.get("builder_operation_id") or route.get("entrypoint")
         registered_operation = registered.get("builder_operation_id") or registered.get("entrypoint")
         has_registered_identity = bool(registered_plugin or registered_operation)
-        has_supplied_identity = bool(supplied_plugin or supplied_operation)
         same_plugin = (
             not supplied_plugin or not registered_plugin
             or str(supplied_plugin) == str(registered_plugin)
@@ -454,7 +453,10 @@ def _route_for(model_type: str, capability_routes: Mapping[str, Any] | None) -> 
         )
         if not has_registered_identity:
             route["_registered_identity_compatible"] = True
-        elif has_supplied_identity and same_plugin and same_operation:
+        elif same_plugin and same_operation:
+            # The caller's explicit model-family key is sufficient when it
+            # omits provider/operation identity; any identity it does provide
+            # must still agree before registry metadata is inherited.
             enriched = dict(registered)
             enriched.update(route)
             enriched["_registered_identity_compatible"] = True
