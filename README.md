@@ -24,7 +24,7 @@ The original synchronous PipelineRunner remains the foundational post-processing
 
 **Real adapter code is implemented, but it has not been run against a live cluster or a real CP2K calculation.** Passing injected tests does not certify the user's local installation, credentials, cluster status or scientific results.
 
-The Pipeline-side callable adapter is implemented on a stacked Draft PR, but the exact native CLI entrypoints are still pending in [BeiLong_HPC#4](https://github.com/Tuzhidingdong/BeiLong_HPC/issues/4) and [UCAS_hpc#1](https://github.com/Tuzhidingdong/UCAS_hpc/issues/1). There is no live end-to-end backend connection yet. See [Native HPC Callable Contract](docs/NATIVE_HPC_CALLABLE_CONTRACT_V1.md) and [real CP2K/HPC integration guide](docs/REAL_CP2K_HPC_INTEGRATION.md).
+The Pipeline-side callable adapter is implemented on a stacked Draft PR. UCAS has published a read-only first-slice native CLI in [UCAS_hpc#2](https://github.com/Tuzhidingdong/UCAS_hpc/pull/2); it does not yet support prepare/submit/collect or USER_SUPPLIED validation. BeiLong's callable interface remains pending in [BeiLong_HPC#4](https://github.com/Tuzhidingdong/BeiLong_HPC/issues/4). There is no calculation-capable end-to-end backend connection yet. See [Native HPC Callable Contract](docs/NATIVE_HPC_CALLABLE_CONTRACT_V1.md) and [real CP2K/HPC integration guide](docs/REAL_CP2K_HPC_INTEGRATION.md).
 
 ## Frozen plan compilation and v4.1 model lifecycle
 
@@ -145,7 +145,7 @@ approve/freeze a scientific model.
     python -m pipeline_contracts.cli run .\calculation-plan.json --mock
     python -m pipeline_contracts.cli run .\calculation-plan.json --runtime-config .\.pipeline\runtime.local.json
 
-Copy .pipeline/runtime.local.example.json to .pipeline/runtime.local.json inside the Data_analysis project root. Configure the backend-owned native CLI as an argv array only after the exact command and response schema are published in the BeiLong_HPC/UCAS_hpc repositories. Keep backend-specific SSH, credential, cluster-path, account/QoS and scheduler settings inside those backend repositories; the Pipeline config must not duplicate them. The populated file is Git-ignored and must not be committed.
+Copy .pipeline/runtime.local.example.json to .pipeline/runtime.local.json inside the Data_analysis project root. Configure the backend-owned native CLI as an argv array using its exact protocol. UCAS uses `ucas_hpc_cli_v1` for capability and known-job status/reconcile only; do not enable calculation execution while prepare/submit/collect/validate_input are missing. BeiLong's command/schema is still pending. Keep backend-specific SSH, credential, cluster-path, account/QoS and scheduler settings inside those backend repositories; the Pipeline config must not duplicate them. The populated file is Git-ignored and must not be committed.
 
 The CalculationPlan project_root must match data_analysis.project_root in the runtime config. The example plan contains illustrative settings only; replace them with the user's approved scientific method and resources.
 
