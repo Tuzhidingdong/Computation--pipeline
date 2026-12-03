@@ -27,7 +27,6 @@ def _provider_checkout_root() -> Path | None:
     return None
 
 
-@pytest.mark.live_provider
 def test_exact_pinned_private_data_analysis_artifact_readback():
     if os.environ.get("PIPELINE_DATA_ANALYSIS_LIVE") != "1":
         pytest.skip("BLOCKED/NOT_RUN: set PIPELINE_DATA_ANALYSIS_LIVE=1 for the real private Provider test")
