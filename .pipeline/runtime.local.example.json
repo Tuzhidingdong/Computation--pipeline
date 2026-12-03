@@ -19,7 +19,9 @@
       "enabled": false,
       "protocol": "ucas_hpc_cli_v1",
       "command": [],
-      "timeout_seconds": 120
+      "timeout_seconds": 120,
+      "job_record_project_root": "",
+      "connection_alias": "hpc"
     }
   },
   "resource_profiles": {
