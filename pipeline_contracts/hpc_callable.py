@@ -352,6 +352,7 @@ class BackendCallableHpcAdapter:
             self.backend_id, config, timeout_seconds=timeout, runner=command_runner,
         )
         self._tasks: dict[str, dict[str, Any]] = {}
+        self._preflight_response: dict[str, Any] = {}
 
     def _refs(self, task_id: str, manifest: Any) -> tuple[str, str, dict[str, Any], dict[str, Any]]:
         payload = dict(manifest.payload)
@@ -359,22 +360,32 @@ class BackendCallableHpcAdapter:
         if not package:
             files = list(payload.get("local_files") or [])
             inputs = []
+            dependencies = []
+            registered = list(payload.get("registered_input_artifacts") or [])
             for item in files:
-                role = str(item.get("role") or ("primary_input" if item.get("name") == payload.get("input_filename") else "dependency"))
+                role = str(item.get("role") or (
+                    "primary_input" if item.get("name") == payload.get("input_filename") else
+                    str(item.get("name") or "dependency")
+                ))
                 desc = local_file_descriptor(item["path"], role=role, name=item.get("name"))
                 artifact_match = next(
-                    (ref for ref in manifest.input_artifacts
-                     if str(ref.uri or "").endswith(str(item.get("name") or ""))),
+                    (ref for ref in registered
+                     if Path(str(ref.get("uri") or "")).name == str(item.get("name") or "")),
                     None,
                 )
                 if artifact_match:
                     desc.update({
-                        "artifact_id": artifact_match.artifact_id,
-                        "format_id": artifact_match.format_id,
+                        "artifact_id": str(artifact_match["artifact_id"]),
+                        "format_id": artifact_match.get("format_id"),
                     })
-                (inputs if role == "primary_input" else package.setdefault("dependencies", [])).append(desc) if role == "primary_input" else None
+                    inputs.append(desc)
+                else:
+                    desc["reference"] = "sha256:" + desc["sha256"]
+                    dependencies.append(desc)
+            if not inputs and files:
+                inputs.append(dependencies.pop(0))
             package.setdefault("inputs", inputs)
-            package.setdefault("dependencies", [])
+            package.setdefault("dependencies", dependencies)
             package.setdefault("calculation_operation", payload.get("calculation_operation") or payload.get("run_type") or "cp2k")
             package.setdefault("resource_profile", payload.get("resource_profile") or "")
             package.setdefault("requested_outputs", payload.get("requested_outputs") or list((payload.get("output_files") or {}).keys()))
@@ -417,6 +428,7 @@ class BackendCallableHpcAdapter:
                        DiagnosticSeverity.ERROR if str(x.get("severity") or "error").lower() == "error" else DiagnosticSeverity.WARNING)
             for x in response.diagnostics
         )
+        self._preflight_response = dict(response.raw or {})
         return HpcPreflight(
             backend_id=self.backend_id,
             ready=response.state == "READY",
@@ -424,10 +436,23 @@ class BackendCallableHpcAdapter:
             diagnostics=diagnostics,
         )
 
-    def attach_task(self, manifest: Any, prepared_reference: str | None = None) -> None:
+    def attach_task(
+        self, manifest: Any, prepared_reference: str | None = None,
+        runtime_state: Mapping[str, Any] | None = None,
+        backend_job_reference: Mapping[str, Any] | None = None,
+    ) -> None:
+        invocation_id, idempotency_key, pipeline_reference, package = self._refs(str(manifest.task_id), manifest)
+        persisted = dict(runtime_state or {})
         self._tasks[str(manifest.task_id)] = {
             "manifest": manifest,
-            "prepared_reference": prepared_reference,
+            "invocation_id": persisted.get("invocation_id") or invocation_id,
+            "idempotency_key": persisted.get("idempotency_key") or idempotency_key,
+            "pipeline_reference": persisted.get("pipeline_reference") or pipeline_reference,
+            "package": package,
+            "prepared_reference": prepared_reference or persisted.get("prepared_reference"),
+            "job_reference": dict(backend_job_reference or persisted.get("backend_job_reference") or {"opaque_id": str(persisted.get("job_id") or "")}) if (backend_job_reference or persisted.get("backend_job_reference") or persisted.get("job_id")) else None,
+            "backend_interface_version": persisted.get("backend_interface_version"),
+            "backend_workflow_revision": persisted.get("backend_workflow_revision"),
         }
 
     def stage_inputs(self, task_manifest: Any):
@@ -459,7 +484,6 @@ class BackendCallableHpcAdapter:
         auth = dict(dict(task_manifest.payload).get("authorization") or {})
         if not auth:
             raise BackendCallableError("no explicit backend authorization reference was supplied; submission is blocked")
-        auth.setdefault("package_sha256", package["package_sha256"])
         if auth.get("package_sha256") != package["package_sha256"]:
             raise BackendCallableError("authorization digest does not match the prepared package")
         details = {
@@ -612,7 +636,7 @@ class BackendCallableHpcAdapter:
         return HashVerification(not failures, tuple(checked), tuple(failures), "backend_receipt_and_local_sha256")
 
     def cp2k_executable_identity(self):
-        context = getattr(self, "_preflight_response", {}) or {}
+        context = self._preflight_response or {}
         identity = context.get("cp2k_executable_identity")
         if not isinstance(identity, Mapping):
             raise BackendCallableUnavailable("backend preflight did not provide CP2K executable identity")
