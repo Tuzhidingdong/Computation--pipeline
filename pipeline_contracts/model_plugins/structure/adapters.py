@@ -601,6 +601,85 @@ def _finite_cluster_operation_descriptors() -> list[dict[str, Any]]:
     return rows
 
 
+def _molecule_conformer_operation_descriptor(*, rdkit_available: bool, ase_available: bool) -> dict[str, Any]:
+    """Versioned ModelPlugin capability for the existing RDKit ETKDG callable."""
+    available = rdkit_available and ase_available
+    parameter_schema = {
+        "type": "object", "required": ["smiles", "random_seed"],
+        "properties": {
+            "smiles": {"type": "string", "minLength": 1, "maxLength": 4096},
+            "random_seed": {"type": "integer", "minimum": 1, "maximum": 2147483646},
+            "optimize": {"type": "boolean"},
+            "force_field": {"enum": ["MMFF94", "UFF"]},
+        },
+        "additionalProperties": False,
+    }
+    implementation_sha = hashlib.sha256(Path(__file__).read_bytes()).hexdigest()
+    parameter_sha = hashlib.sha256(json.dumps(
+        parameter_schema, ensure_ascii=False, sort_keys=True,
+        separators=(",", ":"), allow_nan=False,
+    ).encode("utf-8")).hexdigest()
+    return {
+        "schema_version": "1.0.0",
+        "capability_id": "structure.molecule.rdkit_etkdg_conformer",
+        "capability_version": "1.0.0",
+        "operation_id": "build_molecule_conformer_from_smiles",
+        "operation_version": "1.0.0",
+        "operation_type": "structure_construction",
+        "provider_id": "rdkit_etkdg_v3_ase_extxyz",
+        "implementation_version": "1.0.0",
+        "provider": "Existing RDKit ETKDGv3 + ASE extxyz via ModelPluginRegistry",
+        "model_families": ["MOLECULE"],
+        "supported_elements": {
+            "status": "VERIFIED" if available else "NOT_ASSESSED",
+            "elements": ["H", "B", "C", "N", "O", "F", "Si", "P", "S", "Cl", "Br", "I"],
+        },
+        "geometry_types": ["ETKDG_CONFORMER"],
+        "geometry_applicability_status": "VERIFIED" if available else "NOT_ASSESSED",
+        "platform_applicability_status": "VERIFIED" if available else "NOT_ASSESSED",
+        "input_contract": [{
+            "input_name": "smiles", "data_type": "molecular_identity_smiles",
+            "accepted_data_types": ["molecular_identity_smiles"], "required": True,
+        }],
+        "output_contract": [{
+            "output_name": "candidate_structure", "data_type": "structure_candidate",
+            "format_id": "application/vnd.pipeline.structure-candidate+extxyz",
+            "schema_version": "1.0.0",
+            "validator_operation_id": "molecule_conformer_execution.ase_exact_byte_readback",
+            "validator_status": "VERIFIED" if available else "NOT_REGISTERED",
+            "provenance_requirements": [
+                "confirmed_isomeric_smiles_sha256", "molecular_graph_identity_sha256",
+                "builder_implementation_sha256", "parameter_schema_sha256", "random_seed",
+                "seed_derivation", "output_sha256", "output_size_bytes", "independent_readback_report",
+            ],
+        }],
+        "dependencies": [
+            {"name": "rdkit", "version": "runtime", "required": True, "status": "VERIFIED" if rdkit_available else "NOT_VERIFIED"},
+            {"name": "ase", "version": "runtime", "required": True, "status": "VERIFIED" if ase_available else "NOT_VERIFIED"},
+        ],
+        "source_evidence_refs": [], "source_evidence_status": "RUNTIME_TYPED_EVIDENCE_REFS_REQUIRED",
+        "license_status": "VERIFIED",
+        "applicability_status": "VERIFIED" if available else "NOT_ASSESSED",
+        "platforms": ["linux", "win32", "darwin"],
+        "invariants": [
+            "CONFIRMED_ISOMERIC_SMILES_REQUIRED", "NO_FORMULA_ONLY_IDENTITY_INFERENCE",
+            "EXACT_COMPOSITION", "DETERMINISTIC_RANDOM_SEED", "DEFAULT_OPTIMIZE_FALSE",
+            "EXACT_OUTPUT_BYTE_READBACK", "FINITE_COORDINATES", "PBC_FALSE",
+            "IDEALIZED_UNRELAXED_NOT_APPROVED",
+        ],
+        "limits": {"max_atoms": 512, "max_output_bytes": 10485760}, "required_limit_fields": [],
+        "known_failure_modes": ["MOLECULAR_IDENTITY_AMBIGUOUS", "UNSUPPORTED_ELEMENT",
+                                "COMPOSITION_MISMATCH", "BUILDER_UNAVAILABLE",
+                                "OUTPUT_SHA_MISMATCH", "NON_PERIODIC_VALIDATION_FAILED"],
+        "integration_status": "VERIFIED_FOR_SCOPE" if available else "NOT_REGISTERED",
+        "execution_status": "AVAILABLE" if available else "UNAVAILABLE",
+        "implementation_sha256": implementation_sha,
+        "parameter_schema": parameter_schema, "parameter_schema_sha256": parameter_sha,
+        "reason": "Existing RDKit ETKDGv3 operation is invoked only through ModelPluginRegistry; the execution adapter owns identity, seed, read-back and #258 registration."
+                  if available else "RDKit and ASE are required for execution.",
+    }
+
+
 def plugin_routes() -> dict[str, dict[str, Any]]:
     """Return capability routes without silently substituting another algorithm."""
     import importlib.util
@@ -642,14 +721,19 @@ def plugin_routes() -> dict[str, dict[str, Any]]:
         },
         "molecule/conformer": {
             "status": "SUPPORTED" if rdkit_available and ase_available else "UNSUPPORTED",
+            "capability_id": "structure.molecule.rdkit_etkdg_conformer",
+            "capability_version": "1.0.0",
+            "operation_version": "1.0.0",
+            "provider_id": "rdkit_etkdg_v3_ase_extxyz",
             "plugin_id": "rdkit_conformer",
             "provider": "RDKit ETKDG + ASE I/O",
             "entrypoint": "build_molecule_conformer_from_smiles",
             "builder_operation_id": "build_molecule_conformer_from_smiles",
             "parameter_fields": ["smiles", "random_seed", "optimize", "force_field"],
-            "required_parameters": ["smiles", "random_seed"],
+            "required_parameters": ["smiles"],
             "structure_import": dict(structure_import),
             "dependencies": ["rdkit", "ase"],
+            "operations": [_molecule_conformer_operation_descriptor(rdkit_available=rdkit_available, ase_available=ase_available)],
         },
         "crystal/supercell": {
             "status": "SUPPORTED" if pymatgen_available and ase_available else "UNSUPPORTED",
@@ -779,6 +863,8 @@ def structure_operation_descriptors(model_type: str | None = None) -> list[dict[
             "FINITE_CLUSTER": "finite metal cluster",
             "FINITE_METAL_CLUSTER": "finite metal cluster",
             "CLUSTER": "finite metal cluster",
+            "MOLECULE": "molecule/conformer",
+            "MOLECULAR": "molecule/conformer",
         }
         route_key = aliases.get(upper, key)
         if route_key not in routes:
@@ -793,6 +879,8 @@ def structure_operation_descriptors(model_type: str | None = None) -> list[dict[
             target_family = "FINITE_CLUSTER"
         elif route_key == "coordination complex / fragment workflow":
             target_family = "COORDINATION_COMPLEX"
+        elif route_key == "molecule/conformer":
+            target_family = "MOLECULE"
         elif isinstance(route, Mapping):
             target_family = upper
         else:
