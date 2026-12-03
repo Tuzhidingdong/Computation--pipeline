@@ -34,6 +34,10 @@ class BackendCallableUnavailable(BackendCallableError):
     """The configured local backend CLI is missing, incompatible or unavailable."""
 
 
+class BackendCallableBlocked(BackendCallableError):
+    """The backend explicitly blocked an operation or required authorization is absent."""
+
+
 class BackendSubmissionUnknown(BackendCallableError):
     """Submit may have reached the backend; reconciliation is required, never blind retry."""
 
@@ -213,11 +217,11 @@ class BackendCallableClient:
         }
         if operation == "submit":
             if not isinstance(authorization, Mapping):
-                raise BackendCallableError("submit requires an explicit backend authorization reference")
+                raise BackendCallableBlocked("submit requires an explicit backend authorization reference")
             if authorization.get("package_sha256") != package_sha256:
-                raise BackendCallableError("submit authorization is not bound to the exact package SHA-256")
+                raise BackendCallableBlocked("submit authorization is not bound to the exact package SHA-256")
             if not authorization.get("authorization_ref") or not authorization.get("calculation_operation"):
-                raise BackendCallableError("submit authorization_ref and calculation_operation are required")
+                raise BackendCallableBlocked("submit authorization_ref and calculation_operation are required")
 
         request_bytes = _canonical_json(body)
         try:
@@ -496,6 +500,10 @@ class BackendCallableHpcAdapter:
             pipeline_reference=pipeline_ref, package=package,
             package_sha256=package["package_sha256"],
         )
+        if response.state == "BLOCKED":
+            raise BackendCallableBlocked(f"{self.backend_id} prepare was blocked: {response.diagnostics}")
+        if response.state == "UNAVAILABLE":
+            raise BackendCallableUnavailable(f"{self.backend_id} prepare is unavailable: {response.diagnostics}")
         if response.state != "PREPARED" or not response.prepared_reference:
             raise BackendCallableError(
                 f"{self.backend_id} prepare did not return PREPARED with an opaque prepared_reference"
@@ -515,9 +523,11 @@ class BackendCallableHpcAdapter:
         package = context["package"]
         auth = dict(dict(task_manifest.payload).get("authorization") or {})
         if not auth:
-            raise BackendCallableError("no explicit backend authorization reference was supplied; submission is blocked")
+            raise BackendCallableBlocked("no explicit backend authorization reference was supplied; submission is blocked")
         if auth.get("package_sha256") != package["package_sha256"]:
-            raise BackendCallableError("authorization digest does not match the prepared package")
+            raise BackendCallableBlocked("authorization digest does not match the prepared package")
+        if auth.get("calculation_operation") != package.get("calculation_operation"):
+            raise BackendCallableBlocked("authorization operation does not match the prepared package")
         details = {
             "backend_id": self.backend_id,
             "backend_interface_version": (context.get("backend_interface_version") or ""),
@@ -540,6 +550,10 @@ class BackendCallableHpcAdapter:
                 self.backend_id, context["invocation_id"], context["idempotency_key"],
                 "Backend reported SUBMISSION_UNKNOWN; reconcile the same invocation before any further action.",
             )
+        if response.state == "BLOCKED":
+            raise BackendCallableBlocked(f"backend submit was blocked: {response.diagnostics}")
+        if response.state == "UNAVAILABLE":
+            raise BackendCallableUnavailable(f"backend submit is unavailable: {response.diagnostics}")
         if response.state not in {"SUBMITTED", "QUEUED", "RUNNING", "COMPLETED"} or not response.job_reference:
             raise BackendCallableError(f"backend submit returned non-submitted state {response.state}")
         opaque_id = str(response.job_reference["opaque_id"])
