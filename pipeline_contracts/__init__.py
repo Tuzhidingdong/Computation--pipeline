@@ -45,3 +45,20 @@ __all__ += [
     "ProjectAdapterCompatibilityError", "ProjectAdapterNotFoundError",
     "ProjectAdapterRegistry", "register_project_adapter", "get_project_adapter",
 ]
+
+from .models import AnalysisRequest, HpcJobRecord, JobRecord, JobReference
+from .job_analysis import (
+    JOB_ANALYSIS_CONTRACT_ID, JOB_ANALYSIS_CONTRACT_VERSION,
+    build_job_analysis_request, validate_job_analysis_response,
+)
+from .project_result_intake import (
+    RESULT_INTAKE_CONTRACT_ID, RESULT_INTAKE_CONTRACT_VERSION,
+    ProjectResultIntakeRequest, ProjectResultIntakeReceipt, ProjectResultIntakeService,
+)
+__all__ += [
+    "AnalysisRequest", "HpcJobRecord", "JobRecord", "JobReference",
+    "JOB_ANALYSIS_CONTRACT_ID", "JOB_ANALYSIS_CONTRACT_VERSION",
+    "build_job_analysis_request", "validate_job_analysis_response",
+    "RESULT_INTAKE_CONTRACT_ID", "RESULT_INTAKE_CONTRACT_VERSION",
+    "ProjectResultIntakeRequest", "ProjectResultIntakeReceipt", "ProjectResultIntakeService",
+]
