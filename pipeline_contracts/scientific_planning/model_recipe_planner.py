@@ -1985,6 +1985,8 @@ def plan_model_recipe_from_context(
         and finite_cluster_dag_result is None
         and finite_cluster_capability_ref is not None
         and finite_cluster_capability_ref.get("operation_id") == operation
+        and finite_cluster_capability_ref.get("provider_id")
+        == str(route.get("plugin_id") or route.get("provider_id") or "")
     )
     non_parameter_evidence_gaps = [
         gap for gap in evidence_gaps
