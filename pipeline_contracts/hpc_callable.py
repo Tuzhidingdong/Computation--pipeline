@@ -577,7 +577,7 @@ class BackendCallableHpcAdapter:
             pipeline_reference=pipeline_ref,
         )
         available = extract_supported_operations(caps)
-        required = {"preflight", "prepare", "validate_input", "submit", "status", "reconcile", "collect"}
+        required = {"capabilities", "preflight", "prepare", "validate_input", "submit", "status", "reconcile", "collect"}
         missing = required - available
         if missing:
             from .models import Diagnostic, DiagnosticSeverity, HpcPreflight
