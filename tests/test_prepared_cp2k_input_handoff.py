@@ -42,7 +42,7 @@ def _prepared_context(tmp_path: Path):
     potential.write_text("POTENTIAL DATA\n", encoding="utf-8")
     plan_file = tmp_path / "calculation_plan.json"
     plan_file.write_text('{"frozen":true}\n', encoding="utf-8")
-""    resources = {"nodes": 1, "ntasks": 1, "cpus_per_task": 4, "time": "00:10:00"}
+    resources = {"nodes": 1, "ntasks": 1, "cpus_per_task": 4, "time": "00:10:00"}
     plan = SimpleNamespace(
         plan_id="plan-prepared-01",
         sha256="a" * 64,
