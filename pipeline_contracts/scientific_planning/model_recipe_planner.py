@@ -2029,10 +2029,6 @@ def plan_model_recipe_from_context(
                 ],
                 "expected_artifacts": ["candidate_structure", "builder_provenance", "readback_validation"],
             }
-            if finite_cluster_direct_route_ready:
-                # Pin the step to the exact registry capability selected for
-                # this source-confirmed element/composition/geometry scope.
-                step["capability_ref"] = deepcopy(finite_cluster_capability_ref)
             construction_steps.append(step)
         recipe_status = "BLOCKED"
         if model_type == "FINITE_CLUSTER" and isinstance(finite_cluster_dag_result, Mapping) and finite_cluster_dag_result.get("construction_steps"):
@@ -2137,6 +2133,19 @@ def plan_model_recipe_from_context(
                     "topology_status": "NOT_EVALUATED_BY_FINITE_CLUSTER_BUILDER",
                     "builder_parameter_evidence_refs": deepcopy(parameter_sources),
                 } if model_type == "FINITE_CLUSTER" and not existing_structure_input else {})),
+                **({
+                    "required_capabilities": deepcopy(required_capabilities),
+                    "builder_route_contract": {
+                        "plugin_id": plugin_id,
+                        "provider": route.get("provider"),
+                        "entrypoint": operation,
+                        "parameter_fields": deepcopy(route.get("parameter_fields") or []),
+                        "required_parameters": deepcopy(route.get("required_parameters") or []),
+                        "conditional_required_parameters": deepcopy(
+                            route.get("conditional_required_parameters") or {}
+                        ),
+                    },
+                } if finite_cluster_direct_route_ready else {}),
                 **({
                     "workflow_profile": "FRAGMENT_FIRST_COORDINATION_COMPLEX",
                     "energy_evaluation_status": (dag_plan_result or {}).get("energy_evaluation_status", "NOT_SCHEDULED"),
