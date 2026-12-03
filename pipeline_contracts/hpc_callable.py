@@ -18,7 +18,7 @@ from typing import Any, Mapping, Sequence
 
 CONTRACT_ID = "pipeline-hpc-call"
 CONTRACT_VERSION = "1.0.0"
-OPERATIONS = frozenset({"capabilities", "preflight", "prepare", "submit", "status", "reconcile", "collect"})
+OPERATIONS = frozenset({"capabilities", "preflight", "prepare", "validate_input", "submit", "status", "reconcile", "collect"})
 STATES = frozenset({
     "READY", "PREPARED", "SUBMITTED", "QUEUED", "RUNNING",
     "SUBMISSION_UNKNOWN", "COMPLETED", "FAILED", "BLOCKED", "UNAVAILABLE",
@@ -454,7 +454,7 @@ class BackendCallableHpcAdapter:
             pipeline_reference=pipeline_ref,
         )
         available = set((caps.raw or {}).get("capabilities") or [])
-        required = {"preflight", "prepare", "submit", "status", "reconcile", "collect"}
+        required = {"preflight", "prepare", "validate_input", "submit", "status", "reconcile", "collect"}
         missing = required - available
         if missing:
             from .models import Diagnostic, DiagnosticSeverity, HpcPreflight
