@@ -1426,15 +1426,41 @@ class UserSuppliedRealCP2KWorkflowAdapter(RealCP2KWorkflowAdapter):
             "case": case,
         }
 
-    def _assert_confirmed_cp2k_executable(self, verified: Mapping[str, Any]) -> None:
+    def _assert_confirmed_cp2k_executable(
+        self, verified: Mapping[str, Any], task: Mapping[str, Any],
+    ) -> None:
         selected = dict((verified.get("case") or {}).get("linter") or {})
         expected_path = str(selected.get("cp2k_executable_path") or "")
         expected_sha = str(selected.get("cp2k_executable_sha256") or "").lower()
-        if not expected_path or not re.fullmatch(r"[0-9a-f]{64}", expected_sha):
-            raise RealWorkflowUnavailable("USER_SUPPLIED validation report does not bind the remote CP2K executable identity")
-        observed = self.hpc.cp2k_executable_identity()
-        if observed.get("cp2k_executable_path") != expected_path or observed.get("cp2k_executable_sha256") != expected_sha:
-            raise RealWorkflowUnavailable("remote CP2K executable path/SHA-256 changed since user execution confirmation")
+        expected_version = str((verified.get("report") or {}).get("target_cp2k_version") or "")
+        if not expected_path or not re.fullmatch(r"[0-9a-f]{64}", expected_sha) or not expected_version:
+            raise RealWorkflowUnavailable("USER_SUPPLIED validation report does not bind the remote CP2K executable identity/version")
+        validate_input = getattr(self.hpc, "validate_user_supplied_input", None)
+        if not callable(validate_input):
+            raise RealWorkflowUnavailable("selected HPC backend does not expose the native validate_input operation")
+        observed = dict(validate_input(
+            task, verified,
+            resource_profile=str(self.plan.execution.get("resources", {}).get("profile") or ""),
+        ))
+        observed_sha = str(observed.get("cp2k_executable_sha256") or "").lower()
+        observed_version = str(observed.get("cp2k_version") or "")
+        version_pattern = r"[0-9]+(?:\\.[0-9]+){1,2}"
+        observed_version_match = re.search(version_pattern, observed_version)
+        expected_version_match = re.search(version_pattern, expected_version)
+        observed_path = str(observed.get("cp2k_executable_path") or "")
+        expected_exe_name = PurePosixPath(expected_path.replace("\\\\", "/")).name
+        observed_exe_name = observed_path.rsplit("/", 1)[-1]
+        if (
+            observed_sha != expected_sha
+            or not observed_version_match
+            or not expected_version_match
+            or observed_version_match.group(0) != expected_version_match.group(0)
+            or observed_exe_name != expected_exe_name
+            or str(observed.get("cp2k_check_status") or "").lower() != "passed"
+        ):
+            raise RealWorkflowUnavailable(
+                "backend validate_input evidence differs from the exact CP2K executable/version/parser identity approved for this USER_SUPPLIED case"
+            )
 
     def preflight_user_supplied(self, task: Mapping[str, Any], handoff: Mapping[str, Any]) -> Mapping[str, Any]:
         try:
@@ -1443,7 +1469,7 @@ class UserSuppliedRealCP2KWorkflowAdapter(RealCP2KWorkflowAdapter):
             base = self.preflight(task)
             if not base.get("ready"):
                 return base
-            self._assert_confirmed_cp2k_executable(verified)
+            self._assert_confirmed_cp2k_executable(verified, task)
             return {**dict(base), "status": "USER_SUPPLIED_TECHNICAL_PREFLIGHT_PASSED",
                     "source_kind": "USER_SUPPLIED", "scientific_review": "NOT_ASSESSED",
                     "scientific_approval": "NOT_CLAIMED"}
@@ -1466,7 +1492,7 @@ class UserSuppliedRealCP2KWorkflowAdapter(RealCP2KWorkflowAdapter):
         state["user_supplied_input_handoff"] = dict(handoff)
         try:
             verified = self._verify_user_supplied_handoff(task, handoff)
-            self._assert_confirmed_cp2k_executable(verified)
+            self._assert_confirmed_cp2k_executable(verified, task)
         except Exception as exc:
             return ExecutionResult("FAILED_PERMANENT", job_id=existing_job_id,
                 diagnostics=(f"{type(exc).__name__}: {exc}",), execution_mode="real")
