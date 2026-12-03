@@ -1250,7 +1250,14 @@ def _process_text_run(
     semantic_result = None
     semantic_intent = None
     model_selection_result = None
-    if model_selection_path.is_symlink() or (
+    if semantic_path.is_symlink() or (
+        semantic_path.exists() and not semantic_path.is_file()
+    ):
+        blockers.append({
+            "code": "SEMANTIC_INTENT_PROVENANCE_INVALID",
+            "message": "Saved SemanticIntent is not a regular Run-local file.",
+        })
+    elif model_selection_path.is_symlink() or (
         model_selection_path.exists() and not model_selection_path.is_file()
     ):
         blockers.append({
@@ -1262,7 +1269,10 @@ def _process_text_run(
             "code": "SEMANTIC_MODEL_SELECTION_INCOMPLETE",
             "message": "A selected-model sidecar exists without its validated SemanticIntent. Refusing to invoke an LLM again for a partially persisted selection.",
         })
-    if semantic_path.is_file():
+    if (
+        semantic_path.is_file()
+        and not any(item["code"] == "SEMANTIC_INTENT_PROVENANCE_INVALID" for item in blockers)
+    ):
         try:
             semantic_intent = json.loads(semantic_path.read_text(encoding="utf-8"))
             validate_semantic_intent(semantic_intent)
