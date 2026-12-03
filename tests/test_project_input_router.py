@@ -414,3 +414,36 @@ def test_text_input_automatically_reaches_builder_dispatch_boundary(tmp_path):
         assert dispatch.call_args.kwargs["artifact_registrar"] == "registrar"
     finally:
         pipeline.close()
+
+
+def test_structure_resume_returns_typed_blocker_when_official_artifact_reader_is_missing(tmp_path):
+    from pipeline_contracts.project_pipeline import ProjectPipeline
+
+    class ProviderWithoutByteRead:
+        def register_inputs(self, *args, **kwargs):
+            return {}
+
+        def load_artifact_record(self, *args, **kwargs):
+            return {}
+
+        def resolve_artifact_path(self, *args, **kwargs):
+            return tmp_path / "artifact.bin"
+
+        open_artifact = None
+
+    pipeline = _pipeline(tmp_path)
+    try:
+        run_id = pipeline.lifecycle.create("P10", {
+            "intake_source": {"mode": "STRUCTURE_ONLY"},
+        })
+        result = pipeline.resume_input(
+            run_id, mode="STRUCTURE_ONLY",
+            data_analysis_project_root=tmp_path,
+            data_analysis_api=ProviderWithoutByteRead(),
+        )
+        assert result["status"] == "BLOCKED_CAPABILITY"
+        assert result["project_run_id"] == run_id
+        assert result["blockers"][0]["code"] == "DATA_ANALYSIS_ARTIFACT_READBACK_CAPABILITY_MISSING"
+        assert result["scientific_workflow_started"] is False
+    finally:
+        pipeline.close()

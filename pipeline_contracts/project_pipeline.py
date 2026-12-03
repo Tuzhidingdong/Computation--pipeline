@@ -1851,6 +1851,17 @@ class ProjectPipeline:
                 return {"status": "BLOCKED_CAPABILITY" if "API" in exc.code.upper() else "BLOCKED_INPUT",
                         "project_run_id": project_run_id,
                         "blockers": [{"code": exc.code, "message": str(exc)}]}
+            except Exception as exc:
+                return {
+                    "status": "BLOCKED_CAPABILITY" if getattr(exc, "status", None) == "BLOCKED_CAPABILITY" else "BLOCKED_ENVIRONMENT",
+                    "project_run_id": project_run_id,
+                    "input_mode": selected_mode,
+                    "blockers": [{
+                        "code": getattr(exc, "code", "DATA_ANALYSIS_API_UNAVAILABLE"),
+                        "message": str(exc),
+                    }],
+                    "scientific_workflow_started": False,
+                }
         if selected_mode == "RESULT_FILE":
             request_path = self._run_root(project_run_id) / "result_intake_request.json"
             if request_path.is_symlink() or not request_path.is_file():
