@@ -340,6 +340,7 @@ class FakeInformationGapLoop:
     def __init__(self, *, replan_payload=None):
         self.replan_payload = replan_payload or {"status": "NO_NEW_ANSWERS"}
         self.evaluate_calls = []
+        self.replan_calls = []
 
     def evaluate(self, **kwargs):
         self.evaluate_calls.append(kwargs)
@@ -352,6 +353,7 @@ class FakeInformationGapLoop:
         }
 
     def build_replan_request(self, **kwargs):
+        self.replan_calls.append(kwargs)
         return dict(self.replan_payload)
 
 
@@ -414,6 +416,9 @@ def test_stage_policy_scopes_gaps_before_information_gap_loop_and_resume_reuses_
         assert resumed["planning"]["information_gap"]["session_id"] == "IGSYNTHETIC0001"
         assert len(loop.evaluate_calls) == 2
         assert loop.evaluate_calls[1]["project_run_id"] == first["project_run_id"]
+        assert len(loop.replan_calls) == 1
+        assert loop.replan_calls[0]["session_id"] == "IGSYNTHETIC0001"
+        assert loop.replan_calls[0]["planner_result"] == _waiting_policy()["scoped_planner_result"]
 
 
 def test_resume_consumes_verified_user_answer_context_without_writing_answers_into_manifest(tmp_path):
@@ -519,6 +524,8 @@ def test_resume_consumes_verified_user_answer_context_without_writing_answers_in
         assert resumed["planning"]["user_answer_context_status"] == "READY"
         assert resumed["planning"]["user_answer_record_ids"] == ["ctx-answer-001"]
         assert len(builder_calls) == 1
+        assert len(loop.replan_calls) == 1
+        assert loop.replan_calls[0]["planner_result"] == _waiting_policy()["scoped_planner_result"]
         assert validator_calls == [(first["project_run_id"], first["target_id"])]
         assert len(planner_calls) == 2
         assert planner_calls[1]["records"][0]["record_id"] == "ctx-answer-001"
