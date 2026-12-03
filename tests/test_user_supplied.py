@@ -672,8 +672,15 @@ class UserSuppliedPackageTests(unittest.TestCase):
                 report, authorization, runtime_config=runtime,
                 project_root=workspace, artifact_registration=registration,
             )
-            task = tasks[0]
+            # Match the real Workflow run store boundary: task mappings are
+            # serialized to JSON and reloaded before execution/resume.
+            task = json.loads(json.dumps(tasks[0], sort_keys=True))
             task_handoff = task["user_supplied_input_handoff"]
+            persisted_report_path = (
+                package.package_path / "validation_reports"
+                / (str(task_handoff["validation_report_digest"]) + ".json")
+            )
+            persisted_report = json.loads(persisted_report_path.read_text(encoding="utf-8"))
             synthetic_hpc = SyntheticNativeHPC()
             adapter = UserSuppliedRealCP2KWorkflowAdapter(
                 plan, workspace, runtime,
@@ -692,7 +699,8 @@ class UserSuppliedPackageTests(unittest.TestCase):
                 from pipeline_contracts.user_supplied import canonical_sha256
 
                 report_case = next(
-                    item for item in report["cases"] if item["case_id"] == task_handoff["case_id"]
+                    item for item in persisted_report["cases"]
+                    if item["case_id"] == task_handoff["case_id"]
                 )
                 expected_task_id = report_case["case_id"] + "-" + canonical_sha256(
                     {"package": package.package_digest, "case": report_case["case_id"]}
@@ -711,7 +719,7 @@ class UserSuppliedPackageTests(unittest.TestCase):
                     "object_ref_keys": (set(object_ref), {"object_type", "object_id", "schema_version", "sha256"}),
                     "object_ref_type": (object_ref.get("object_type"), "DataAnalysisArtifact"),
                     "object_ref_sha256": (object_ref.get("sha256"), task_handoff.get("structure_sha256")),
-                    "tool_version": (task.get("tool_version"), report.get("target_cp2k_version")),
+                    "tool_version": (task.get("tool_version"), persisted_report.get("target_cp2k_version")),
                     "backend": (task.get("backend"), task_handoff.get("backend_id")),
                     "resource_profile": ((task.get("resources") or {}).get("profile"), task_handoff.get("resource_profile")),
                     "multiplicity": (str(parameters.get("multiplicity")), str(report_case.get("multiplicity"))),
