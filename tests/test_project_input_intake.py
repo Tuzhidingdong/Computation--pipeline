@@ -156,6 +156,11 @@ def test_structure_only_creates_project_run_and_canonical_structure_ref(tmp_path
         assert receipt["mode"] == "STRUCTURE_ONLY"
         assert receipt["project_run_id"].startswith("project-")
         assert receipt["structure"]["validation_status"] == "PASS"
+        assert {
+            "atom_count", "species", "composition", "positions_angstrom",
+            "cell_angstrom", "periodic_boundary_conditions",
+        }.issuperset(receipt["structure"]["parsed_facts"])
+        assert "structure_fingerprint_sha256" not in receipt["structure"]["parsed_facts"]
         assert receipt["structure"]["artifact_ref"]["object_type"] == "DataAnalysisArtifact"
         assert set(receipt["structure"]["artifact_ref"]) == {
             "object_type", "object_id", "schema_version", "sha256"
