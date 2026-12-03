@@ -669,6 +669,73 @@ class BackendCallableHpcAdapter:
             diagnostics=diagnostics,
         )
 
+    def validate_user_supplied_input(
+        self, task: Mapping[str, Any], verified: Mapping[str, Any], *,
+        resource_profile: str,
+    ) -> Mapping[str, Any]:
+        """Run backend-owned read-only CP2K --version/--check for one exact USER_SUPPLIED case."""
+        case = dict(verified.get("case") or {})
+        deck_ref = verified.get("deck_ref")
+        deck_path = verified.get("deck_path")
+        if deck_ref is None or deck_path is None:
+            raise BackendCallableError("USER_SUPPLIED validate_input requires the verified primary deck and Artifact reference")
+        primary = local_file_descriptor(
+            deck_path, role="primary_input", artifact_id=str(deck_ref.artifact_id),
+            format_id="cp2k_input", name=Path(deck_path).name,
+        )
+        dependencies = []
+        for item in verified.get("dependencies", []):
+            path = item.get("path_object")
+            role = str(item.get("path") or "")
+            descriptor = local_file_descriptor(
+                path, role=role, artifact_id=str(item.get("artifact_id") or ""),
+                name=role,
+            )
+            descriptor["reference"] = str(item.get("artifact_id") or "")
+            dependencies.append(descriptor)
+        case_id = str(case.get("case_id") or task.get("task_id") or "case")
+        parent = verified.get("package")
+        parent_digest = str(getattr(parent, "package_digest", "") or "")
+        package = {
+            "source_kind": "USER_SUPPLIED",
+            "package_id": "validate-" + re.sub(r"[^A-Za-z0-9._-]+", "-", case_id)[:72],
+            "parent_package_sha256": parent_digest,
+            "calculation_operation": "cp2k.validate_input",
+            "resource_profile": str(resource_profile),
+            "inputs": [primary],
+            "dependencies": dependencies,
+            "requested_outputs": [],
+        }
+        _, package_sha = package_identity(package)
+        package["package_sha256"] = package_sha
+        pipeline_reference = {
+            "task_id": str(task.get("task_id") or case_id),
+            "workflow_run_id": str(task.get("workflow_run_id") or task.get("task_id") or case_id),
+            "stage_id": str(task.get("stage_id") or "validate-input"),
+        }
+        pipeline_reference["stage_id"] = str(pipeline_reference["stage_id"]) + "-validate-input"
+        idempotency_key = stable_idempotency_key(self.backend_id, pipeline_reference, package_sha)
+        invocation_id = "inv-" + uuid.uuid5(uuid.NAMESPACE_URL, idempotency_key).hex
+        response = self.client.invoke(
+            "validate_input",
+            invocation_id=invocation_id,
+            idempotency_key=idempotency_key,
+            pipeline_reference=pipeline_reference,
+            package=package,
+            package_sha256=package_sha,
+        )
+        if response.state != "VALIDATED":
+            raise BackendCallableBlocked(
+                f"{self.backend_id} validate_input did not return VALIDATED: {response.diagnostics}"
+            )
+        validation = dict((response.raw or {}).get("validation") or {})
+        required = ("cp2k_version", "cp2k_executable_path", "cp2k_executable_sha256", "cp2k_check_status")
+        if any(not validation.get(key) for key in required):
+            raise BackendCallableError("backend validate_input omitted version, executable identity or CP2K --check evidence")
+        if str(validation.get("cp2k_check_status")).lower() != "passed":
+            raise BackendCallableBlocked("backend CP2K --check did not pass")
+        return validation
+
     def attach_task(
         self, manifest: Any, prepared_reference: str | None = None,
         runtime_state: Mapping[str, Any] | None = None,
