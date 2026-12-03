@@ -283,6 +283,82 @@ class BackendCallableContractTests(unittest.TestCase):
             self.assertEqual(runner.request["operation"], "capabilities")
             self.assertNotIn("preflight", argv)
 
+    def test_ucas_known_job_status_uses_backend_local_runtime_settings(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            class StatusRunner:
+                def __init__(self):
+                    self.request = None
+                def __call__(self, argv, **kwargs):
+                    self.request = json.loads(Path(argv[-1]).read_text(encoding="utf-8"))
+                    response = {
+                        "contract_version": "1.0", "backend_id": "ucas_hpc",
+                        "interface_version": "1.0.0", "workflow_revision": "fixture",
+                        "operation": "status",
+                        "invocation_ref": self.request["invocation_ref"],
+                        "pipeline": self.request["pipeline"],
+                        "state": "COMPLETED",
+                        "backend_job_ref": {"kind": "ucas_slurm_job", "value": "778"},
+                        "job_record_ref": "ucas-hpc-job-record:778",
+                        "package_sha256": None, "input_digests": [], "outputs": [],
+                        "diagnostics": [],
+                        "slurm": {"state": "COMPLETED", "exit_code": "0:0"},
+                    }
+                    return subprocess.CompletedProcess(argv, 0, json.dumps(response), "")
+
+            runner = StatusRunner()
+            client = BackendCallableClient(
+                "ucas",
+                {
+                    "protocol": "ucas_hpc_cli_v1",
+                    "command": ["python.exe", "ucas_hpc_cli.py"],
+                    "job_record_project_root": tmp,
+                    "connection_alias": "hpc",
+                },
+                runner=runner,
+            )
+            result = client.invoke(
+                "status", invocation_id="inv-status-778", idempotency_key="idem-778",
+                pipeline_reference={"task_id": "task-778", "workflow_run_id": "run-1"},
+                backend_job_reference={"opaque_id": "778"},
+            )
+            self.assertEqual(result.state, "COMPLETED")
+            self.assertEqual(result.job_reference["opaque_id"], "778")
+            self.assertEqual(runner.request["job"], {"job_id": "778"})
+            self.assertEqual(runner.request["runtime"]["project_root"], tmp)
+            self.assertEqual(runner.request["runtime"]["connection_alias"], "hpc")
+
+    def test_ucas_invocation_only_reconcile_stays_unknown_without_job_guess(self):
+        class ReconcileRunner:
+            def __call__(self, argv, **kwargs):
+                request = json.loads(Path(argv[-1]).read_text(encoding="utf-8"))
+                self.assert_no_job_guess = "job" not in request
+                response = {
+                    "contract_version": "1.0", "backend_id": "ucas_hpc",
+                    "interface_version": "1.0.0", "workflow_revision": "fixture",
+                    "operation": "reconcile", "invocation_ref": request["invocation_ref"],
+                    "pipeline": request["pipeline"], "state": "SUBMISSION_UNKNOWN",
+                    "backend_job_ref": None, "job_record_ref": None,
+                    "package_sha256": None, "input_digests": [], "outputs": [],
+                    "diagnostics": [{"code": "INVOCATION_LOOKUP_NOT_AVAILABLE", "severity": "error", "message": "no safe invocation lookup"}],
+                }
+                return subprocess.CompletedProcess(argv, 5, json.dumps(response), "")
+
+        # A typed SUBMISSION_UNKNOWN response has a non-zero backend exit code.
+        # This current v1 CLI uses EXIT_UNKNOWN=5; it must not be treated as
+        # a second submission or an opaque process failure.
+        runner = ReconcileRunner()
+        client = BackendCallableClient(
+            "ucas",
+            {"protocol": "ucas_hpc_cli_v1", "command": ["python.exe", "ucas_hpc_cli.py"]},
+            runner=runner,
+        )
+        with self.assertRaises(BackendCallableUnavailable):
+            client.invoke(
+                "reconcile", invocation_id="inv-reconcile-1", idempotency_key="idem-1",
+                pipeline_reference={"task_id": "task-1", "workflow_run_id": "run-1"},
+            )
+        self.assertTrue(runner.assert_no_job_guess)
+
     @staticmethod
     def request_backend_id(request):
         return request["backend_id"]
