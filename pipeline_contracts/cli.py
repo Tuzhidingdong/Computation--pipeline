@@ -695,7 +695,7 @@ def _user_supplied_cli(args) -> int:
         })
         return 0
 
-    package = UserSuppliedPackage(args.package)
+    package = None if args.user_action == "resume" else UserSuppliedPackage(args.package)
     if args.user_action == "validate":
         runtime = selected_runtime()
         report = validate_user_supplied_package(
