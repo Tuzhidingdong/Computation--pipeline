@@ -1470,7 +1470,7 @@ def plan_model_recipe_from_context(
             if not scope_inputs_complete and not planning_builder_descriptors:
                 planning_builder_descriptors = registered_scoped_builders
             semantic_operation_descriptors = enumerators + planning_builder_descriptors
-            if len(scoped_builders) == 1:
+            if scope_inputs_complete and len(scoped_builders) == 1:
                 finite_cluster_builder_descriptor = dict(scoped_builders[0])
                 required_capabilities = [
                     item for item in required_capabilities
