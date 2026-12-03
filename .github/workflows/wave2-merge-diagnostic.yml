@@ -1,6 +1,9 @@
 name: Wave 2 merge conflict diagnostic
 
 on:
+  push:
+    branches:
+      - integration/wave2-hpc-callable-20261203
   pull_request:
     branches:
       - integration/issue288-projectpipeline-e2e-20261203
