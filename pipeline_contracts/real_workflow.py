@@ -1444,11 +1444,11 @@ class UserSuppliedRealCP2KWorkflowAdapter(RealCP2KWorkflowAdapter):
         ))
         observed_sha = str(observed.get("cp2k_executable_sha256") or "").lower()
         observed_version = str(observed.get("cp2k_version") or "")
-        version_pattern = r"[0-9]+(?:\\.[0-9]+){1,2}"
+        version_pattern = r"[0-9]+(?:\.[0-9]+){1,2}"
         observed_version_match = re.search(version_pattern, observed_version)
         expected_version_match = re.search(version_pattern, expected_version)
         observed_path = str(observed.get("cp2k_executable_path") or "")
-        expected_exe_name = PurePosixPath(expected_path.replace("\\\\", "/")).name
+        expected_exe_name = PurePosixPath(expected_path.replace("\\", "/")).name
         observed_exe_name = observed_path.rsplit("/", 1)[-1]
         if (
             observed_sha != expected_sha
