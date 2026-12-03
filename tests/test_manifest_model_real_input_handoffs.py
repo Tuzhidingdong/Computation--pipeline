@@ -210,7 +210,12 @@ def _manifest(*, include_model_specifications: bool = True) -> dict[str, Any]:
                 }
     manifest = {
         "schema_version": "1.0.0",
-        "project": {"project_id": "corr_dft_v4_1", "source_format": "docx"},
+        "project": {
+            "project_id": "corr_dft_v4_1",
+            "source_format": "docx",
+            "project_adapter_id": "corr_dft_v4_1",
+            "project_adapter": {"id": "corr_dft_v4_1", "version": "4.1.0", "api_version": "1.0.0"},
+        },
         "systems": [],
         "models": [],
         "method": {},
