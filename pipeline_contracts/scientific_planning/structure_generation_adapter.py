@@ -1329,6 +1329,67 @@ def execute_model_recipe(
                     actual_builder, version, step["arguments"], source_records,
                     validation or plugin_result.get("validation") or plugin_result.get("geometry_validation"),
                 )
+                if valid and structure_artifact_registrar is not None and not record.get("data_analysis_artifact_ref"):
+                    from .structure_builder_handoff import (
+                        StructureBuilderHandoffError,
+                        write_pipeline_generated_structure_handoff,
+                    )
+                    from .structure_builder_runtime import register_structure_artifact
+                    selected_custody_root = getattr(structure_artifact_registrar, "custody_root", None) or (root / "structure-custody")
+                    handoff_project_id = str(model_recipe.get("project_id") or getattr(structure_artifact_registrar, "project_id", "") or "")
+                    handoff_run_id = str(model_recipe.get("project_run_id") or getattr(structure_artifact_registrar, "project_run_id", "") or "")
+                    handoff_target_id = str(model_recipe.get("target_id") or getattr(structure_artifact_registrar, "target_id", "") or "")
+                    if handoff_project_id and handoff_run_id and handoff_target_id:
+                        try:
+                            handoff = write_pipeline_generated_structure_handoff(
+                                record["path"],
+                                custody_root=selected_custody_root,
+                                project_id=handoff_project_id,
+                                project_run_id=handoff_run_id,
+                                target_id=handoff_target_id,
+                                format_id=str(record.get("format_id") or "extxyz"),
+                                expected_composition=record["composition"],
+                                builder_provenance={
+                                    "plugin_id": actual_builder,
+                                    "capability_id": str(step.get("capability") or operation),
+                                    "capability_version": str(version),
+                                    "implementation_sha256": recipe_sha256,
+                                    "parameter_schema_sha256": recipe_sha256,
+                                },
+                                recipe_id=str(model_recipe.get("recipe_id") or ""),
+                                step_id=step["step_id"],
+                            )
+                            record["data_analysis_artifact_ref"] = _jsonable(register_structure_artifact(
+                                structure_artifact_registrar,
+                                handoff["artifact"],
+                                handoff["validation_report"],
+                                handoff["binding"],
+                                custody_root=selected_custody_root,
+                            ))
+                        except StructureBuilderHandoffError as exc:
+                            if (
+                                operation == "build_neb_initial_path"
+                                and "exactly one structure frame" in str(exc)
+                                and hasattr(structure_artifact_registrar, "data_analysis_api")
+                                and hasattr(structure_artifact_registrar, "data_analysis_project_root")
+                            ):
+                                intake = structure_artifact_registrar.data_analysis_api.register_inputs(
+                                    str(structure_artifact_registrar.data_analysis_project_root),
+                                    str(record["path"]),
+                                    source_class="computational_output",
+                                    received_from=f"Project Run {handoff_run_id} {actual_builder}",
+                                )
+                                ids = list(intake.get("artifact_ids") or []) if isinstance(intake, Mapping) else []
+                                if len(ids) != 1:
+                                    raise
+                                record["data_analysis_artifact_ref"] = {
+                                    "object_type": "DataAnalysisArtifact",
+                                    "object_id": str(ids[0]),
+                                    "schema_version": "1.0.0",
+                                    "sha256": str(record["sha256"]),
+                                }
+                            else:
+                                raise
                 records.append(record)
                 step_records.append(record)
                 if not valid:

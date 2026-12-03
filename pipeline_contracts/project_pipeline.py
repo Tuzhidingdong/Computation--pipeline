@@ -5984,9 +5984,16 @@ class ProjectPipeline:
             "project_run_id": run_id,
             "target_id": str((scope_gate.get("target") or {}).get("target_id") or ""),
         }
+        planning_input_project = (
+            (planning_flow.get("planning_input") or {}).get("project")
+            if isinstance(planning_flow.get("planning_input"), Mapping) else {}
+        )
+        if not isinstance(planning_input_project, Mapping):
+            planning_input_project = {}
         actual_recipe_scope = {
-            key: str(recipe.get(key) or "")
-            for key in ("project_id", "project_run_id", "target_id")
+            "project_id": str(recipe.get("project_id") if "project_id" in recipe else (planning_input_project.get("project_id") or "")),
+            "project_run_id": str(recipe.get("project_run_id") if "project_run_id" in recipe else (planning_input_project.get("project_run_id") or "")),
+            "target_id": str(recipe.get("target_id") if "target_id" in recipe else (planning_input_project.get("target_id") or expected_recipe_scope["target_id"])),
         }
         scope_mismatches = {
             key: {"expected": expected, "actual": actual_recipe_scope[key]}
@@ -6129,6 +6136,9 @@ class ProjectPipeline:
                     data_analysis_api=data_analysis_api,
                     data_analysis_project_root=artifact_root,
                 )
+                structure_artifact_registrar.project_id = expected_recipe_scope["project_id"]
+                structure_artifact_registrar.project_run_id = expected_recipe_scope["project_run_id"]
+                structure_artifact_registrar.target_id = expected_recipe_scope["target_id"]
             except Exception as exc:
                 return persist_status(
                     "IMPLEMENTATION_GAP",

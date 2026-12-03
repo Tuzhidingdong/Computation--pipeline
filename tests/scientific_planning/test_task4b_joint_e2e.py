@@ -108,6 +108,7 @@ class RecordingFakeDataAnalysisAPI:
         self.root = project_root.resolve()
         self.root.mkdir(parents=True, exist_ok=True)
         self.files: dict[str, Path] = {}
+        self.records: dict[str, dict] = {}
         self.events: list[dict] = []
         self.registrations: list[dict] = []
         self.source_artifact_id = "SYNTHETIC_TEST-DOCX-ARTIFACT"
@@ -118,24 +119,50 @@ class RecordingFakeDataAnalysisAPI:
 
     def register_inputs(self, project_root, input_path, *, source_class, received_from):
         self._assert_root(project_root)
-        if source_class != "literature_document":
+        if source_class not in {"literature_document", "computational_output", "other"}:
             raise AssertionError(f"unexpected source class: {source_class!r}")
         source = Path(input_path).resolve(strict=True)
+        artifact_id = (
+            self.source_artifact_id
+            if source_class == "literature_document"
+            else f"SYNTHETIC_TEST-STRUCTURE-{len(self.registrations) + 1:03d}"
+        )
         stored = (
             self.root / "data" / "original_received"
-            / self.source_artifact_id / source.name
+            / artifact_id / source.name
         )
         stored.parent.mkdir(parents=True, exist_ok=True)
         stored.write_bytes(source.read_bytes())
-        self.files[self.source_artifact_id] = stored
-        self.events.append({
-            "operation": "register_inputs",
-            "artifact_id": self.source_artifact_id,
-            "sha256": _sha(stored),
+        self.files[artifact_id] = stored
+        digest = _sha(stored)
+        format_id = source.suffix.lstrip(".")
+        record = {
+            "schema_version": "1.0.0",
+            "artifact_id": artifact_id,
+            "size_bytes": stored.stat().st_size,
+            "sha256": digest,
             "source_class": source_class,
+            "format_id": format_id,
+            "format": {"format_id": format_id},
+            "stored_relative_path": stored.relative_to(self.root).as_posix(),
             "received_from": received_from,
-        })
-        return {"batch_id": "SYNTHETIC_TEST-BATCH", "artifact_ids": [self.source_artifact_id]}
+            "custody_class": "original_as_received",
+        }
+        registry_dir = self.root / "registry" / "artifacts"
+        registry_dir.mkdir(parents=True, exist_ok=True)
+        (registry_dir / f"{artifact_id}.json").write_text(
+            json.dumps(record, ensure_ascii=False, sort_keys=True, indent=2) + "\n",
+            encoding="utf-8",
+        )
+        self.records[artifact_id] = record
+        if source_class != "literature_document":
+            self.registrations.append(record)
+        self.events.append({"operation": "register_inputs", **record})
+        return {"batch_id": "SYNTHETIC_TEST-BATCH", "registered_count": 1, "failures": [], "artifact_ids": [artifact_id]}
+
+    def read_artifact_record(self, project_root, artifact_id):
+        self._assert_root(project_root)
+        return dict(self.records[artifact_id])
 
     def register_derived_artifact(
         self, project_root, file_path, *, source_artifact_ids,
@@ -188,6 +215,9 @@ def _new_parent_run(pipeline: ProjectPipeline, root: Path, manifest: dict, froze
             "source_docx": str(frozen_path),
             "source_sha256": _sha(frozen_path),
             "source_size_bytes": frozen_path.stat().st_size,
+            "project_adapter_id": "corr_dft_v4_1",
+            "project_adapter_version": "4.1.0",
+            "project_adapter_api_version": "1.0.0",
         },
     )
     pipeline.lifecycle.transition(run_id, "PLAN_COMPILE", "COMPLETED")
@@ -335,7 +365,12 @@ def _make_manifest_and_endpoints(root: Path):
 
     manifest = {
         "schema_version": "1.0.0",
-        "project": {"project_id": _PROJECT_ID, "source_format": "docx"},
+        "project": {
+            "project_id": _PROJECT_ID,
+            "source_format": "docx",
+            "project_adapter_id": "corr_dft_v4_1",
+            "project_adapter": {"id": "corr_dft_v4_1", "version": "4.1.0", "api_version": "1.0.0"},
+        },
         "source_document": {
             "file_name": docx_name,
             "sha256": frozen_sha,
@@ -603,10 +638,9 @@ class TestTask4BActualJointE2E(unittest.TestCase):
                 # or downstream workflow is created from Builder-only validation.
                 self.assertEqual(len(api.registrations), 1)
                 registration = api.registrations[0]
-                self.assertEqual(registration["parent_artifact_ids"], [api.source_artifact_id])
+                self.assertEqual(registration["source_class"], "computational_output")
                 self.assertEqual(registration["sha256"], _sha(structure_path))
                 self.assertIn("register_inputs", [item["operation"] for item in api.events])
-                self.assertIn("register_derived_artifact", [item["operation"] for item in api.events])
                 self.assertIn("resolve_artifact_path", [item["operation"] for item in api.events])
 
                 child_stages = {item["stage"]: item for item in pipeline.lifecycle.stages(child_run_id)}
@@ -1187,7 +1221,12 @@ class TestTask4BActualJointE2E(unittest.TestCase):
             docx_path.write_bytes(frozen_bytes)
             manifest = {
                 "schema_version": "1.0.0",
-                "project": {"project_id": _PROJECT_ID, "source_format": "docx"},
+                "project": {
+            "project_id": _PROJECT_ID,
+            "source_format": "docx",
+            "project_adapter_id": "corr_dft_v4_1",
+            "project_adapter": {"id": "corr_dft_v4_1", "version": "4.1.0", "api_version": "1.0.0"},
+        },
                 "source_document": {
                     "file_name": docx_path.name, "sha256": frozen_sha,
                     "size_bytes": len(frozen_bytes), "parser": "SYNTHETIC_TEST",
@@ -1208,6 +1247,9 @@ class TestTask4BActualJointE2E(unittest.TestCase):
                     "source_docx": str(child_docx),
                     "source_sha256": frozen_sha,
                     "parent_project_run_id": parent_id,
+                    "project_adapter_id": "corr_dft_v4_1",
+                    "project_adapter_version": "4.1.0",
+                    "project_adapter_api_version": "1.0.0",
                 },
             )
             pipeline.lifecycle.transition(child_id, "PLAN_COMPILE", "COMPLETED")
