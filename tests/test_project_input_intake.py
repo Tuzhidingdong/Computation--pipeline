@@ -472,6 +472,20 @@ def test_stage_policy_scopes_gaps_before_information_gap_loop_and_resume_reuses_
     source.write_text("1\nfixture\nX 0 0 0\n", encoding="utf-8")
     api, data_root = _data_analysis(tmp_path)
     loop = FakeInformationGapLoop()
+
+    def planner(planning_input, *, target_id=None):
+        return {
+            "status": "BLOCKED",
+            "evidence_gaps": [{
+                "code": "MODEL_CONSTRUCTION_INPUT_MISSING",
+                "field_path": "model_recipe.example.required_field",
+            }],
+            "implementation_gaps": [],
+            "owner_decision_requirements": [],
+            "decision_proposals": [],
+            "rejected_capabilities": [],
+        }
+
     intake = ProjectInputIntake(
         tmp_path / "workflow.sqlite",
         tmp_path / "project-runs",
@@ -479,6 +493,7 @@ def test_stage_policy_scopes_gaps_before_information_gap_loop_and_resume_reuses_
         project_profile_resolver=_profile_resolver,
         workflow_plan_adapter=_workflow_plan_adapter,
         information_gap_loop=loop,
+        planner=planner,
     )
     with intake:
         first = intake.intake_structure(
@@ -562,7 +577,10 @@ def test_resume_consumes_verified_user_answer_context_without_writing_answers_in
         if user_answer_context is None:
             return {
                 "status": "BLOCKED",
-                "evidence_gaps": [{"code": "MODEL_CONSTRUCTION_INPUT_MISSING"}],
+                "evidence_gaps": [{
+                    "code": "MODEL_CONSTRUCTION_INPUT_MISSING",
+                    "field_path": "model_recipe.example.required_field",
+                }],
                 "implementation_gaps": [],
                 "decision_proposals": [],
                 "owner_decision_requirements": [],
