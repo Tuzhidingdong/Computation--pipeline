@@ -485,66 +485,110 @@ class BackendCallableContractTests(unittest.TestCase):
         self.assertEqual(runner.calls, [])
 
     def test_ucas_status_and_reconcile_use_shared_opaque_reference_mapping(self):
-        class UcasLifecycleRunner:
-            def __init__(self):
-                self.requests = []
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            primary = root / "cp2k.inp"
+            primary.write_text("CP2K input", encoding="utf-8")
+            package = {
+                "calculation_operation": "cp2k.energy",
+                "resource_profile": "ucas-cpu",
+                "inputs": [local_file_descriptor(
+                    primary, role="primary_input", artifact_id="ART-INPUT",
+                    format_id="cp2k_input",
+                )],
+                "dependencies": [],
+                "requested_outputs": ["cp2k_output"],
+            }
+            package_sha = package_identity(package)[1]
+            package["package_sha256"] = package_sha
 
-            def __call__(self, argv, **kwargs):
-                request = json.loads(Path(argv[-1]).read_text(encoding="utf-8"))
-                self.requests.append(request)
-                operation = argv[-3]
-                if operation == "status":
-                    state = "COMPLETED"
-                    job_reference = {"opaque_id": "778"}
-                    returncode = 0
-                else:
-                    state = "SUBMISSION_UNKNOWN"
-                    job_reference = None
-                    returncode = 5
-                response = {
-                    "contract_id": "pipeline-hpc-call",
-                    "contract_version": "1.0.0",
-                    "backend_id": "ucas",
-                    "operation": operation,
-                    "invocation_id": request["invocation_id"],
-                    "state": state,
-                    "backend_interface_version": "1.1.0",
-                    "backend_workflow_revision": "fixture",
-                    "package_sha256": None,
-                    "job_reference": job_reference,
-                    "outputs": [],
-                    "diagnostics": [],
-                }
-                return subprocess.CompletedProcess(argv, returncode, json.dumps(response), "")
+            class UcasLifecycleRunner:
+                def __init__(self):
+                    self.requests = []
 
-        runner = UcasLifecycleRunner()
-        client = BackendCallableClient(
-            "ucas",
-            {
-                "protocol": "ucas_hpc_cli_v1",
-                "command": ["python.exe", "ucas_hpc_cli.py"],
-            },
-            runner=runner,
-        )
-        status = client.invoke(
-            "status", invocation_id="inv-status-778", idempotency_key="idem-778",
-            pipeline_reference={"task_id": "task-778", "workflow_run_id": "run-1"},
-            backend_job_reference={"opaque_id": "778"},
-        )
-        self.assertEqual(status.state, "COMPLETED")
-        self.assertEqual(status.job_reference["opaque_id"], "778")
-        self.assertEqual(runner.requests[0]["backend_job_reference"], {"opaque_id": "778"})
-        self.assertNotIn("runtime", runner.requests[0])
-        self.assertNotIn("job", runner.requests[0])
+                def __call__(self, argv, **kwargs):
+                    request = json.loads(Path(argv[-1]).read_text(encoding="utf-8"))
+                    self.requests.append(request)
+                    operation = argv[-3]
+                    if operation == "status":
+                        state = "RUNNING"
+                        job_reference = {"opaque_id": "778"}
+                        returncode = 0
+                    else:
+                        state = "SUBMISSION_UNKNOWN"
+                        job_reference = None
+                        returncode = 5
+                    response = {
+                        "contract_id": "pipeline-hpc-call",
+                        "contract_version": "1.0.0",
+                        "backend_id": "ucas",
+                        "operation": operation,
+                        "invocation_id": request["invocation_id"],
+                        "state": state,
+                        "backend_interface_version": "1.1.0",
+                        "backend_workflow_revision": "fixture",
+                        "package_sha256": request["package_sha256"],
+                        "job_reference": job_reference,
+                        "outputs": [],
+                        "diagnostics": [],
+                    }
+                    return subprocess.CompletedProcess(argv, returncode, json.dumps(response), "")
 
-        reconcile = client.invoke(
-            "reconcile", invocation_id="inv-reconcile-1", idempotency_key="idem-reconcile-1",
-            pipeline_reference={"task_id": "task-1", "workflow_run_id": "run-1"},
-            prepared_reference="ucas-prepared:fixture",
-        )
-        self.assertEqual(reconcile.state, "SUBMISSION_UNKNOWN")
-        self.assertEqual(runner.requests[1]["prepared_reference"], "ucas-prepared:fixture")
-        self.assertIsNone(runner.requests[1]["backend_job_reference"])
+            runner = UcasLifecycleRunner()
+            adapter = BackendCallableHpcAdapter(
+                "ucas",
+                {
+                    "protocol": "ucas_hpc_cli_v1",
+                    "command": ["python.exe", "ucas_hpc_cli.py"],
+                },
+                project_root=root,
+                command_runner=runner,
+            )
+            pipeline_reference = {
+                "task_id": "task-778", "workflow_run_id": "run-1", "stage_id": "stage-1",
+            }
+            adapter._tasks["task-778"] = {
+                "invocation_id": "inv-status-778",
+                "idempotency_key": "idem-778",
+                "pipeline_reference": pipeline_reference,
+                "package": package,
+                "prepared_reference": "ucas-prepared:778",
+                "job_reference": {"opaque_id": "778"},
+            }
+            job = type("JobReference", (), {"task_id": "task-778", "job_id": "778"})()
+
+            status = adapter.get_status(job)
+            self.assertEqual(status.state.value, "RUNNING")
+            self.assertEqual(runner.requests[0]["backend_job_reference"], {"opaque_id": "778"})
+            self.assertEqual(runner.requests[0]["package_sha256"], package_sha)
+            self.assertEqual(runner.requests[0]["package"]["inputs"][0]["artifact_id"], "ART-INPUT")
+            self.assertEqual(runner.requests[0]["prepared_reference"], "ucas-prepared:778")
+            self.assertNotIn("runtime", runner.requests[0])
+            self.assertNotIn("job", runner.requests[0])
+
+            reconciled = adapter.reconcile_submission(
+                "inv-status-778", "idem-778", pipeline_reference, package_sha,
+            )
+            self.assertIsNone(reconciled)
+            self.assertEqual(runner.requests[1]["package_sha256"], package_sha)
+            self.assertEqual(runner.requests[1]["package"]["inputs"][0]["artifact_id"], "ART-INPUT")
+            self.assertEqual(runner.requests[1]["prepared_reference"], "ucas-prepared:778")
+            self.assertEqual(runner.requests[1]["backend_job_reference"], {"opaque_id": "778"})
+
+            adapter_without_package = BackendCallableHpcAdapter(
+                "ucas",
+                {
+                    "protocol": "ucas_hpc_cli_v1",
+                    "command": ["python.exe", "ucas_hpc_cli.py"],
+                },
+                project_root=root,
+                command_runner=runner,
+            )
+            with self.assertRaisesRegex(BackendCallableError, "immutable package manifest"):
+                adapter_without_package.reconcile_submission(
+                    "inv-status-778", "idem-778", pipeline_reference, package_sha,
+                )
+            self.assertEqual(len(runner.requests), 2)
 
     def test_ucas_collect_rehashes_local_output_bytes_before_returning_artifact(self):
         with tempfile.TemporaryDirectory() as tmp:
