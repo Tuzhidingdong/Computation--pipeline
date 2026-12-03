@@ -331,24 +331,24 @@ class UserSuppliedCliEndToEndTests(unittest.TestCase):
             (source / "basis").mkdir()
             structure = source / "structure.extxyz"
             structure.write_text(
-                '1\\nLattice="10 0 0 0 10 0 0 0 10" '
-                'Properties=species:S:1:pos:R:3 pbc="F F F"\\n'
-                "X 5.0 5.0 5.0\\n",
+                '1\nLattice="10 0 0 0 10 0 0 0 10" '
+                'Properties=species:S:1:pos:R:3 pbc="F F F"\n'
+                "X 5.0 5.0 5.0\n",
                 encoding="utf-8",
             )
             (source / "includes" / "kind.inc").write_text(
-                "&KIND X\\n"
-                "  ELEMENT X\\n"
-                "  BASIS_SET SYNTHETIC-BASIS\\n"
-                "  POTENTIAL SYNTHETIC-POTENTIAL\\n"
-                "&END KIND\\n",
+                "&KIND X\n"
+                "  ELEMENT X\n"
+                "  BASIS_SET SYNTHETIC-BASIS\n"
+                "  POTENTIAL SYNTHETIC-POTENTIAL\n"
+                "&END KIND\n",
                 encoding="utf-8",
             )
             (source / "basis" / "BASIS_LIBRARY").write_text(
-                "X SYNTHETIC-BASIS\\n", encoding="utf-8",
+                "X SYNTHETIC-BASIS\n", encoding="utf-8",
             )
             (source / "basis" / "POTENTIAL_LIBRARY").write_text(
-                "X SYNTHETIC-POTENTIAL\\n", encoding="utf-8",
+                "X SYNTHETIC-POTENTIAL\n", encoding="utf-8",
             )
             deck = source / "decks" / "case-alpha.inp"
             deck.write_text(CP2K_DECK, encoding="utf-8")
@@ -425,7 +425,7 @@ class UserSuppliedCliEndToEndTests(unittest.TestCase):
                 record_dir.mkdir(parents=True, exist_ok=True)
                 record_path = record_dir / f"{artifact_id}.json"
                 record_path.write_text(
-                    json.dumps(record, ensure_ascii=False, sort_keys=True, indent=2) + "\\n",
+                    json.dumps(record, ensure_ascii=False, sort_keys=True, indent=2) + "\n",
                     encoding="utf-8",
                 )
                 registered_paths[artifact_id] = destination
@@ -441,7 +441,7 @@ class UserSuppliedCliEndToEndTests(unittest.TestCase):
                 record = json.loads(record_path.read_text(encoding="utf-8"))
                 relative = record.get("stored_relative_path")
                 relative_path = Path(str(relative or ""))
-                if relative_path.is_absolute() or "\\\\" in str(relative) or any(
+                if relative_path.is_absolute() or "\\" in str(relative) or any(
                     part in {"", ".", ".."} for part in relative_path.parts
                 ):
                     raise ValueError("synthetic resolver refuses unsafe Artifact paths")
