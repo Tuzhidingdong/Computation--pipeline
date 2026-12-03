@@ -225,6 +225,14 @@ def test_generate_models_blocks_before_any_builder_or_artifact_call(tmp_path, mo
     class SideEffectTrap:
         calls = 0
 
+        def register_inputs(self, *args, **kwargs):
+            self.calls += 1
+            raise AssertionError("SYNTHETIC_TEST Builder/Artifact side effect must not run")
+
+        def read_artifact_record(self, *args, **kwargs):
+            self.calls += 1
+            raise AssertionError("SYNTHETIC_TEST Artifact readback must not run before the gate")
+
         def register_derived_artifact(self, *args, **kwargs):
             self.calls += 1
             raise AssertionError("SYNTHETIC_TEST Builder/Artifact side effect must not run")
@@ -302,6 +310,14 @@ def test_owner_approval_from_another_run_is_rejected_even_when_source_hashes_mat
 def test_changed_frozen_docx_blocks_before_builder_and_records_source_conflict(tmp_path, monkeypatch):
     class SideEffectTrap:
         calls = 0
+
+        def register_inputs(self, *args, **kwargs):
+            self.calls += 1
+            raise AssertionError("SYNTHETIC_TEST Builder/Artifact side effect must not run")
+
+        def read_artifact_record(self, *args, **kwargs):
+            self.calls += 1
+            raise AssertionError("SYNTHETIC_TEST Artifact readback must not run before the gate")
 
         def register_derived_artifact(self, *args, **kwargs):
             self.calls += 1

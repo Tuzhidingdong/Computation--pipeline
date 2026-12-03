@@ -606,12 +606,6 @@ def plan_model_recipe_from_context(
     """
     if not isinstance(planning_input, Mapping):
         raise TypeError("planning_input must be a Mapping")
-    if structure_plugin_registry is None:
-        try:
-            from pipeline_contracts.model_plugins.structure import STRUCTURE_PLUGIN_REGISTRY
-            structure_plugin_registry = STRUCTURE_PLUGIN_REGISTRY
-        except Exception:
-            structure_plugin_registry = None
 
     schema_token = planning_input.get("schema_version") or planning_input.get("schema")
     if schema_token != _INPUT_SCHEMA:
@@ -2604,9 +2598,9 @@ def plan_model_recipe_from_context(
             recipe_status = "READY_FOR_REVIEW"
 
         body = {
-            "project_id": project_id,
-            "project_run_id": project_run_id,
-            "target_id": target_id,
+            **({"project_id": project_id} if isinstance(project_id, str) and project_id else {}),
+            **({"project_run_id": project_run_id} if isinstance(project_run_id, str) and project_run_id else {}),
+            **({"target_id": target_id} if isinstance(target_id, str) and target_id else {}),
             "schema_version": MODEL_RECIPE_DAG_VERSION if model_type == "COORDINATION_COMPLEX" or (model_type == "FINITE_CLUSTER" and isinstance(finite_cluster_dag_result, Mapping) and finite_cluster_dag_result.get("construction_steps")) else PLANNING_SCHEMA_VERSION,
             "recipe_id": "",
             "model_type": model_type,
@@ -2809,7 +2803,13 @@ def plan_model_recipe_from_context(
 
     return {
         "status": status,
-        "model_recipe": recipe,
+        "model_recipe": (
+            None if (
+                structure_builder_model_descriptors
+                and structure_builder_capability_ref is None
+                and (implementation_gaps or evidence_gaps)
+            ) else recipe
+        ),
         # Canonical DecisionRecords are returned independently when a pending
         # model-family choice means no executable ModelRecipe can yet be emitted.
         # Task 4 seals these records into its hash-protected ModelRecipe placeholder.

@@ -402,8 +402,8 @@ def test_real_cu13_plugin_is_invoked_only_through_its_exact_registered_scope(tmp
         "source_sha256": formula_ref["source_sha256"],
         "source_location": formula_ref["locator"],
         "parser": {
-            "name": "synthetic test fixture",
-            "element_validator": "synthetic test fixture",
+            "name": "pymatgen.core.Composition",
+            "element_validator": "pymatgen.core.Element",
             "version": "1.0.0",
             "strict": True,
         },
