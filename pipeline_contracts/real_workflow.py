@@ -1469,79 +1469,108 @@ class UserSuppliedRealCP2KWorkflowAdapter(RealCP2KWorkflowAdapter):
         case = verified["case"]
         stage = self._stage_spec(task)
         deck_relative = str(handoff["deck_path"])
-        deck_path = PurePosixPath(deck_relative)
-        working_directory = "" if str(deck_path.parent) == "." else deck_path.parent.as_posix()
-        input_name = deck_path.name
-        output_dir = working_directory
+        input_name = PurePosixPath(deck_relative).name
         output_files = dict(stage.get("output_files") or {})
-        output_files["cp2k_output"] = (output_dir + "/" if output_dir else "") + "cp2k.out"
-        output_files["slurm_stdout"] = "wcl-JOB_ID.out" if self.backend_id == "beilong" else "slurm-JOB_ID.out"
-        output_files["slurm_stderr"] = "wcl-JOB_ID.err" if self.backend_id == "beilong" else "slurm-JOB_ID.err"
-        if task["operation"] == "cp2k.geo_opt":
-            output_files["optimized_structure"] = (output_dir + "/" if output_dir else "") + "optimized_structure.xyz"
-        local_files = [{"path": str(verified["deck_path"]), "name": deck_relative}]
+        requested_outputs = list(output_files) or ["cp2k_output"]
+        if "cp2k_output" not in requested_outputs:
+            requested_outputs.insert(0, "cp2k_output")
+        if task["operation"] == "cp2k.geo_opt" and "optimized_structure" not in requested_outputs:
+            requested_outputs.append("optimized_structure")
+        local_files = [{
+            "path": str(verified["deck_path"]),
+            "name": deck_relative,
+            "role": "primary_input",
+        }]
         registered_inputs = [
-            {"artifact_id": verified["structure_ref"].artifact_id, "sha256": verified["structure_ref"].sha256,
-             "uri": verified["structure_ref"].uri, "format_id": None},
-            {"artifact_id": verified["deck_ref"].artifact_id, "sha256": verified["deck_ref"].sha256,
-             "uri": verified["deck_ref"].uri, "format_id": "cp2k_input"},
+            {
+                "artifact_id": verified["structure_ref"].artifact_id,
+                "sha256": verified["structure_ref"].sha256,
+                "uri": verified["structure_ref"].uri,
+                "format_id": None,
+            },
+            {
+                "artifact_id": verified["deck_ref"].artifact_id,
+                "sha256": verified["deck_ref"].sha256,
+                "uri": verified["deck_ref"].uri,
+                "format_id": "cp2k_input",
+                "staged_name": deck_relative,
+            },
         ]
+        dependencies = []
         for dependency in verified["dependencies"]:
-            local_files.append({"path": str(dependency["path_object"]), "name": dependency["path"]})
-            registered_inputs.append({
-                "artifact_id": dependency["artifact_id"], "sha256": dependency["sha256"],
-                "uri": dependency["registered_path"].as_uri(), "format_id": None,
+            local_files.append({
+                "path": str(dependency["path_object"]),
+                "name": dependency["path"],
+                "role": str(dependency["path"]),
             })
-        script_name = "job.slurm"
-        script_path = self.active_project_root / ".pipeline" / "staging" / str(task["task_id"]) / script_name
-        runtime_files = dict(self.runtime.get("input_files") or {})
-        cp2k_data_dir = "__WORKDIR__" if runtime_files.get("basis") else None
-        if self.backend_id == "beilong":
-            profile = self.backend_config
-            header = Path(str(profile["privacy_header_template"])).read_text(encoding="utf-8")
-            script = render_beilong_cp2k_script(
-                header, allowed_workspace_root=str(profile["allowed_workspace_root"]),
-                remote_workdir=str((runtime_state or {}).get("remote_workdir") or self.hpc._new_remote_workdir(str(task["task_id"]))),
-                resources=self.resources, module_init_path=str(profile["module_init_path"]),
-                input_name=input_name, output_name="cp2k.out",
-                cp2k_executable=str(profile.get("cp2k_executable", "cp2k.psmp")),
-                cp2k_data_dir=cp2k_data_dir, working_directory=working_directory or None,
-            )
-        else:
-            template = Path(str(self.backend_config["slurm_template"])).read_text(encoding="utf-8")
-            script = render_ucas_cp2k_script(
-                template, resources=self.resources, input_name=input_name,
-                output_name="cp2k.out", cp2k_data_dir=cp2k_data_dir,
-                working_directory=working_directory or None,
-            )
-        script_bytes = script.encode("utf-8")
-        script_path.parent.mkdir(parents=True, exist_ok=True)
-        if script_path.is_symlink():
-            raise RealWorkflowUnavailable("refusing a symlink USER_SUPPLIED job script")
-        if script_path.exists():
-            if not script_path.is_file() or _sha(script_path).lower() != hashlib.sha256(script_bytes).hexdigest():
-                raise RealWorkflowUnavailable("existing USER_SUPPLIED job script differs from confirmed runtime")
-        else:
-            _atomic_new_file(script_path, script_bytes)
-        local_files.append({"path": str(script_path.resolve(strict=True)), "name": script_name})
+            dependency_ref = {
+                "reference": str(dependency["artifact_id"]),
+                "sha256": str(dependency["sha256"]),
+                "format_id": None,
+                "role": str(dependency["path"]),
+                "name": str(dependency["path"]),
+            }
+            dependencies.append(dependency_ref)
+            registered_inputs.append({
+                "artifact_id": dependency["artifact_id"],
+                "sha256": dependency["sha256"],
+                "uri": dependency["registered_path"].as_uri(),
+                "format_id": None,
+                "staged_name": str(dependency["path"]),
+            })
+        package = verified["package"]
+        authorization = verified["authorization"]
+        package_digest = str(package.package_digest)
+        authorization_payload = {
+            "authorization_ref": str(authorization.get("authorization_id") or ""),
+            "authorization_digest": str(authorization.get("authorization_digest") or ""),
+            "authorization_path": str(verified.get("authorization_path") or ""),
+            "package_sha256": package_digest,
+            "calculation_operation": str(task["operation"]),
+            "source_kind": "USER_SUPPLIED",
+        }
         data = {
             "structure_artifact_id": verified["structure_ref"].artifact_id,
             "structure_sha256": verified["structure_ref"].sha256,
             "cp2k_input_artifact_id": verified["deck_ref"].artifact_id,
             "cp2k_input_sha256": verified["deck_ref"].sha256,
             "registered_input_artifacts": registered_inputs,
-            "local_files": local_files, "output_files": output_files,
-            "input_filename": input_name, "job_script_name": script_name,
-            "job_script_sha256": hashlib.sha256(script_bytes).hexdigest(),
-            "resources": self.resources,
-            "python_executable": self.runtime.get("python_executable") or sys.executable,
+            "local_files": local_files,
+            "requested_outputs": requested_outputs,
+            "input_filename": input_name,
+            "calculation_operation": str(task["operation"]),
+            "resource_profile": str(self.plan.execution.get("resources", {}).get("profile") or ""),
+            "resources": {
+                "backend_id": self.backend_id,
+                "profile": str(self.plan.execution.get("resources", {}).get("profile") or ""),
+            },
             "run_type": str(case["run_type"]).upper(),
             "source_kind": "USER_SUPPLIED",
             "user_supplied_input_handoff": dict(handoff),
+            "authorization": authorization_payload,
+            "backend_package": {
+                "package_id": str(package.package_path.name),
+                "package_sha256": package_digest,
+                "calculation_operation": str(task["operation"]),
+                "resource_profile": str(self.plan.execution.get("resources", {}).get("profile") or ""),
+                "inputs": [{
+                    "artifact_id": verified["deck_ref"].artifact_id,
+                    "sha256": verified["deck_ref"].sha256,
+                    "format_id": "cp2k_input",
+                    "role": "primary_input",
+                }],
+                "dependencies": dependencies,
+                "requested_outputs": requested_outputs,
+            },
+            "pipeline_reference": {
+                "project_run_id": str(handoff.get("project_run_id") or ""),
+                "workflow_run_id": str(handoff.get("workflow_run_id") or ""),
+                "task_id": str(task["task_id"]),
+                "stage_id": str(task.get("stage_id") or ""),
+            },
         }
         self._prepared[str(task["task_id"])] = data
         return data
-
 
 class UnavailableWorkflowAdapter:
     execution_mode = "real"
