@@ -778,12 +778,18 @@ class BackendCallableHpcAdapter:
 
     def reconcile_submission(self, invocation_id: str, idempotency_key: str, pipeline_reference: Mapping[str, Any], package_sha256: str):
         context = self._tasks.get(str(pipeline_reference.get("task_id") or ""), {})
+        package = context.get("package")
+        if not isinstance(package, Mapping):
+            raise BackendCallableError("reconcile requires the immutable package manifest from persisted task context")
+        if package.get("package_sha256") != package_sha256:
+            raise BackendCallableError("reconcile package_sha256 differs from the persisted immutable package")
         backend_reference = context.get("job_reference")
         if backend_reference is None and context.get("prepared_reference"):
             backend_reference = {"opaque_id": context["prepared_reference"]}
         response = self.client.invoke(
             "reconcile", invocation_id=invocation_id, idempotency_key=idempotency_key,
-            pipeline_reference=pipeline_reference, package_sha256=package_sha256,
+            pipeline_reference=pipeline_reference, package=package,
+            package_sha256=package_sha256,
             prepared_reference=context.get("prepared_reference"),
             backend_job_reference=backend_reference,
         )
@@ -809,7 +815,9 @@ class BackendCallableHpcAdapter:
             "status", invocation_id=context["invocation_id"],
             idempotency_key=context["idempotency_key"],
             pipeline_reference=context["pipeline_reference"],
+            package=context["package"],
             package_sha256=context["package"]["package_sha256"],
+            prepared_reference=context.get("prepared_reference"),
             backend_job_reference=context.get("job_reference") or {"opaque_id": job_reference.job_id},
         )
         state_map = {
