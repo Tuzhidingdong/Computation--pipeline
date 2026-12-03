@@ -62,14 +62,24 @@ class EnvironmentSemanticProviderRegistry:
     Applications with a broader configured Provider Registry can inject that registry.
     """
 
-    def __init__(self) -> None:
+    def __init__(
+        self,
+        *,
+        timeout_seconds: float | int | str | None = None,
+    ) -> None:
+        self._timeout_seconds = timeout_seconds
         self._transports: dict[str, Any] = {}
         self.diagnostics: dict[str, Any] = {}
 
     def list_available_candidates(self) -> Sequence[Mapping[str, Any]]:
         from .semantic_component_plan import _environment_transport
 
-        transport, missing = _environment_transport()
+        if self._timeout_seconds is None:
+            transport, missing = _environment_transport()
+        else:
+            transport, missing = _environment_transport(
+                timeout_seconds=self._timeout_seconds,
+            )
         self._transports.clear()
         self.diagnostics = {}
         if transport is None:
@@ -552,6 +562,7 @@ def resolve_semantic_model(
     catalog_path: str | os.PathLike[str] | None = None,
     selected_candidate_id: str | None = None,
     make_default: bool | None = None,
+    timeout_seconds: float | int | str | None = None,
 ) -> dict[str, Any]:
     """Resolve a SemanticIntent provider/model without invoking it during selection.
 
@@ -589,7 +600,11 @@ def resolve_semantic_model(
         )
         return _blocked(code, str(exc))
 
-    registry = provider_registry if provider_registry is not None else EnvironmentSemanticProviderRegistry()
+    registry = (
+        provider_registry
+        if provider_registry is not None
+        else EnvironmentSemanticProviderRegistry(timeout_seconds=timeout_seconds)
+    )
     try:
         discovered_raw = registry.list_available_candidates()
         discovered = [_normalize_registry_candidate(item) for item in discovered_raw]
