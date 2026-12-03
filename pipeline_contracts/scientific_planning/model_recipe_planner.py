@@ -221,7 +221,6 @@ def _confirmed_value(record: Mapping[str, Any], evidence_by_id: Mapping[str, dic
 
 def _normalise_model_type(
     value: Any, capability_routes: Mapping[str, Any] | None = None,
-    structure_plugin_registry: Any = None,
 ) -> str | None:
     """Accept only model families backed by a registered capability route."""
     token = str(value or "").strip().upper().replace("-", "_").replace(" ", "_")
@@ -238,16 +237,6 @@ def _normalise_model_type(
             injected = capability_routes.get(token.casefold().replace("_", " "))
     if isinstance(injected, Mapping) or (isinstance(injected, str) and injected.strip()):
         return token
-
-    if structure_plugin_registry is not None:
-        try:
-            from .structure_builder_runtime import builder_model_descriptors
-            if builder_model_descriptors(structure_plugin_registry, token):
-                return token
-        except Exception:
-            # Preserve the recognized family so the later registry-discovery stage
-            # can surface the concrete registry failure as an implementation gap.
-            return token
 
     try:
         from .plugin_registry import MODEL_PLUGIN_REGISTRY
@@ -512,6 +501,8 @@ def plan_model_recipe_from_context(
     capability_routes: Mapping[str, Any] | None = None,
     approved_decisions: Sequence[Mapping[str, Any]] = (),
     target_id: str | None = None,
+    user_answer_context: Mapping[str, Any] | None = None,
+    semantic_intent: Mapping[str, Any] | None = None,
     semantic_context: Mapping[str, Any] | None = None,
     semantic_transport=None,
     fragment_records: Sequence[Mapping[str, Any]] | None = None,
@@ -521,7 +512,6 @@ def plan_model_recipe_from_context(
     resolver_policy: Mapping[str, Any] | None = None,
     ranking_provider=None,
     builder_output_dir: str | None = None,
-    structure_plugin_registry: Any = None,
 ) -> dict:
     """Create a schema-valid ModelRecipe plan from normalized high-level context.
 
@@ -531,12 +521,6 @@ def plan_model_recipe_from_context(
     """
     if not isinstance(planning_input, Mapping):
         raise TypeError("planning_input must be a Mapping")
-    if structure_plugin_registry is None:
-        try:
-            from pipeline_contracts.model_plugins.structure import STRUCTURE_PLUGIN_REGISTRY
-            structure_plugin_registry = STRUCTURE_PLUGIN_REGISTRY
-        except Exception:
-            structure_plugin_registry = None
 
     schema_token = planning_input.get("schema_version") or planning_input.get("schema")
     if schema_token != _INPUT_SCHEMA:
@@ -573,7 +557,7 @@ def plan_model_recipe_from_context(
     )
     if (not project_id or not project_run_id or not _is_sha256(manifest_sha256)
             or not _is_sha256(source_document_sha256)
-            or source_type not in {"document", "owner_intake"}):
+            or source_type not in {"document", "owner_intake", "user_statement"}):
         return {
             "status": "BLOCKED", "model_recipe": None, "decision_proposals": [],
             "evidence_gaps": [evidence_gap(
@@ -584,6 +568,109 @@ def plan_model_recipe_from_context(
             "implementation_gaps": [], "required_capabilities": [],
             "provenance": {"planner": "pipeline.model_recipe_planner/1.0.0"},
         }
+
+    validated_semantic_intent = None
+    embedded_semantic_intent = planning_input.get("semantic_intent")
+    candidate_semantic_intent = semantic_intent if semantic_intent is not None else embedded_semantic_intent
+    if semantic_intent is not None and isinstance(embedded_semantic_intent, Mapping):
+        if canonical_sha256(semantic_intent) != canonical_sha256(embedded_semantic_intent):
+            return {
+                "status": "BLOCKED",
+                "model_recipe": None,
+                "decision_proposals": [],
+                "evidence_gaps": [evidence_gap(
+                    "SEMANTIC_INTENT_PROVENANCE_MISMATCH",
+                    "semantic_intent",
+                    "The supplied SemanticIntent keyword differs from the exact sidecar attached to this Planning Input.",
+                    "Pass the validated SemanticIntent that is bound to this exact Project Run Planning Input; do not substitute a second interpretation.",
+                    [],
+                )],
+                "implementation_gaps": [],
+                "required_capabilities": [],
+                "provenance": {
+                    "project_id": project_id,
+                    "project_run_id": project_run_id,
+                    "manifest_sha256": manifest_sha256,
+                    "source_type": source_type,
+                    "planning_input_sha256": canonical_sha256(planning_input),
+                    "planner": "pipeline.model_recipe_planner/1.0.0",
+                },
+            }
+    if candidate_semantic_intent is not None:
+        try:
+            if not isinstance(candidate_semantic_intent, Mapping):
+                raise ValueError("SemanticIntent sidecar must be a Mapping")
+            from .semantic_intent_frontend import validate_semantic_intent
+            validate_semantic_intent(candidate_semantic_intent)
+            available_evidence = {
+                str(item.get("evidence_id")): item
+                for item in planning_input.get("evidence_refs", [])
+                if isinstance(item, Mapping) and item.get("evidence_id")
+            }
+            for source_ref in candidate_semantic_intent.get("source_evidence_refs", []):
+                if not isinstance(source_ref, Mapping):
+                    raise ValueError("SemanticIntent contains a malformed source EvidenceRef")
+                evidence_id = str(source_ref.get("evidence_id") or "")
+                if (
+                    evidence_id not in available_evidence
+                    or canonical_sha256(available_evidence[evidence_id]) != canonical_sha256(dict(source_ref))
+                ):
+                    raise ValueError("SemanticIntent source EvidenceRef is not bound unchanged to this Planning Input")
+            validated_semantic_intent = deepcopy(dict(candidate_semantic_intent))
+        except (TypeError, ValueError) as exc:
+            return {
+                "status": "BLOCKED",
+                "model_recipe": None,
+                "decision_proposals": [],
+                "evidence_gaps": [evidence_gap(
+                    "SEMANTIC_INTENT_INVALID",
+                    "semantic_intent",
+                    f"The typed SemanticIntent failed schema or source binding validation: {exc}",
+                    "Recompile or reload the SemanticIntent bound to the exact source EvidenceRefs for this Run.",
+                    [],
+                )],
+                "implementation_gaps": [],
+                "required_capabilities": [],
+                "provenance": {
+                    "project_id": project_id,
+                    "project_run_id": project_run_id,
+                    "manifest_sha256": manifest_sha256,
+                    "source_type": source_type,
+                    "planning_input_sha256": canonical_sha256(planning_input),
+                    "planner": "pipeline.model_recipe_planner/1.0.0",
+                },
+            }
+
+    verified_user_answer_context = None
+    if user_answer_context is not None:
+        try:
+            from .user_answer_context import validate_user_answer_context
+            verified_user_answer_context = validate_user_answer_context(
+                user_answer_context, planning_input, target_id=target_id,
+            )
+        except (TypeError, ValueError) as exc:
+            return {
+                "status": "BLOCKED",
+                "model_recipe": None,
+                "decision_proposals": [],
+                "evidence_gaps": [evidence_gap(
+                    "USER_ANSWER_CONTEXT_INVALID",
+                    "user_answer_context",
+                    f"The separately supplied USER_ANSWER context failed validation: {exc}",
+                    "Re-read exact active Context Store records for this Project/Run/target and current Manifest/Planning Input; do not copy answers into Manifest Evidence.",
+                    [],
+                )],
+                "implementation_gaps": [],
+                "required_capabilities": [],
+                "provenance": {
+                    "project_id": project_id,
+                    "project_run_id": project_run_id,
+                    "manifest_sha256": manifest_sha256,
+                    "planning_input_sha256": canonical_sha256(planning_input),
+                    "planner": "pipeline.model_recipe_planner/1.0.0",
+                    "user_answer_context_status": "INVALID",
+                },
+            }
 
     try:
         evidence_refs = _safe_refs(planning_input.get("evidence_refs", []), "evidence_refs")
@@ -731,7 +818,7 @@ def plan_model_recipe_from_context(
     approved_model_type, model_type_options = apply_approval("model_recipe.model_type", model_type_options)
     if approved_model_type is not None:
         model_type_value = approved_model_type
-    model_type = _normalise_model_type(model_type_value, capability_routes, structure_plugin_registry)
+    model_type = _normalise_model_type(model_type_value, capability_routes)
     if (
         (approved_by_subject.get("model_recipe.model_type", {}).get("approval_ref") or {}).get("object_type")
         == "LifecycleOwnerDecisionRecord"
@@ -966,75 +1053,8 @@ def plan_model_recipe_from_context(
             evidence_refs,
         ))
 
-    structure_builder_model_descriptors: list[dict[str, Any]] = []
-    structure_builder_scope_descriptors: list[dict[str, Any]] = []
-    selected_structure_builder_descriptor: dict[str, Any] | None = None
-    structure_builder_capability_ref: dict[str, str] | None = None
-    structure_geometry_value, structure_geometry_options, _ = _unique_confirmed(fields, "geometry_type")
-    if not structure_geometry_options:
-        # Capability descriptors may name their geometry selector as "geometry";
-        # accept that source-backed spelling without inventing a default.
-        structure_geometry_value, structure_geometry_options, _ = _unique_confirmed(fields, "geometry")
-    # Existing specialized DAGs retain their candidate-selection and approval
-    # semantics. Other families may use the neutral scoped Builder registry.
-    if (
-        not existing_structure_input
-        and model_type not in {"FINITE_CLUSTER", "COORDINATION_COMPLEX"}
-        and structure_plugin_registry is not None
-    ):
-        try:
-            from .structure_builder_runtime import builder_model_descriptors, builder_scope_candidates
-            structure_builder_model_descriptors = builder_model_descriptors(
-                structure_plugin_registry, model_type or "",
-            )
-            if structure_builder_model_descriptors:
-                route = {
-                    "status": "SUPPORTED",
-                    "plugin_id": "structure_plugin_registry",
-                    "provider": "StructurePluginRegistry",
-                    "capability_id": "structure.builder.registry_dispatch",
-                    "entrypoint": "invoke_registered_structure_builder",
-                    "required_parameters": [],
-                }
-                route_status = "SUPPORTED"
-                plugin_id = (
-                    structure_builder_model_descriptors[0]["plugin_id"]
-                    if len(structure_builder_model_descriptors) == 1 else "unresolved"
-                )
-                operation = "invoke_registered_structure_builder"
-                if (
-                    isinstance(composition, Mapping)
-                    and len(structure_geometry_options) == 1
-                    and isinstance(structure_geometry_value, str)
-                ):
-                    structure_builder_scope_descriptors = builder_scope_candidates(
-                        structure_plugin_registry,
-                        model_type or "",
-                        composition,
-                        structure_geometry_value,
-                        platform=str(planning_input.get("execution_platform") or planning_input.get("platform") or "") or None,
-                    )
-        except Exception as exc:
-            implementation_gaps.append(evidence_gap(
-                "STRUCTURE_PLUGIN_REGISTRY_UNAVAILABLE",
-                "model_recipe.plugin_id",
-                f"The versioned StructurePluginRegistry could not be queried: {type(exc).__name__}: {exc}",
-                "Restore the trusted Structure plugin catalogue; do not add a Manifest-supplied import path or fallback Builder.",
-                evidence_refs,
-            ))
-
     raw_parameter_fields = route.get("parameter_fields") or []
-    if structure_builder_model_descriptors:
-        parameter_names: set[str] = set()
-        descriptors_for_fields = structure_builder_scope_descriptors or structure_builder_model_descriptors
-        for descriptor in descriptors_for_fields:
-            schema = descriptor.get("parameter_schema")
-            if isinstance(schema, Mapping) and isinstance(schema.get("properties"), Mapping):
-                parameter_names.update(
-                    name for name in schema["properties"] if isinstance(name, str) and name.strip()
-                )
-        raw_parameter_fields = sorted(parameter_names)
-    elif isinstance(raw_parameter_fields, Mapping):
+    if isinstance(raw_parameter_fields, Mapping):
         parameter_schema = route.get("parameter_schema")
         raw_parameter_fields = list(
             (parameter_schema.get("properties") or {}).keys()
@@ -1051,38 +1071,212 @@ def plan_model_recipe_from_context(
     parameter_sources: dict[str, list[dict]] = {}
     parameter_source_rows: dict[str, list[dict[str, Any]]] = {}
     parameter_options: dict[str, list[dict[str, Any]]] = {}
+    user_answer_conflicts: list[dict[str, Any]] = []
+
+    def add_parameter_option(
+        name: str,
+        value: Any,
+        *,
+        field_path: str,
+        source_row: Mapping[str, Any],
+        evidence_refs_for_value: Sequence[Mapping[str, Any]] = (),
+    ) -> None:
+        options = parameter_options.setdefault(name, [])
+        option = next((item for item in options if _equivalent(item["value"], value)), None)
+        if option is None:
+            option = {
+                "value": deepcopy(value),
+                "evidence_refs": [],
+                "field_path": field_path,
+                "source_rows": [],
+            }
+            options.append(option)
+        if not any(
+            _equivalent(existing, dict(source_row))
+            for existing in option["source_rows"]
+        ):
+            option["source_rows"].append(deepcopy(dict(source_row)))
+        known_evidence_ids = {
+            str(item.get("evidence_id"))
+            for item in option["evidence_refs"]
+            if isinstance(item, Mapping) and item.get("evidence_id")
+        }
+        for evidence_ref in evidence_refs_for_value:
+            if isinstance(evidence_ref, Mapping):
+                evidence_id = str(evidence_ref.get("evidence_id") or "")
+                if evidence_id and evidence_id not in known_evidence_ids:
+                    option["evidence_refs"].append(deepcopy(dict(evidence_ref)))
+                    known_evidence_ids.add(evidence_id)
+
     if not existing_structure_input:
         for group, record in records:
             for path, value, parent in _flatten_record(record, group):
                 name = _field_token(path)
                 if name not in parameter_fields or value is None or not _confirmed_value(parent, evidence_by_id):
                     continue
-                options = parameter_options.setdefault(name, [])
-                if not any(_equivalent(item["value"], value) for item in options):
-                    options.append({
-                        "value": deepcopy(value),
-                        "evidence_refs": deepcopy(parent.get("evidence_refs") or _matching_refs(parent, evidence_by_id)),
-                        "field_path": _record_path(parent) or path,
-                    })
+                selected_refs = parent.get("evidence_refs") or _matching_refs(parent, evidence_by_id)
+                add_parameter_option(
+                    name,
+                    value,
+                    field_path=_record_path(parent) or path,
+                    source_row=_parameter_source_row(name, value, selected_refs),
+                    evidence_refs_for_value=selected_refs,
+                )
+
+        # Identify the exact required-parameter gaps before admitting answers.
+        # An answer cannot create a new optional parameter or replace a value
+        # that was already resolved by an existing source/authorized decision.
+        baseline_parameters: dict[str, Any] = {}
+        for name in sorted(parameter_fields):
+            subject = f"model_recipe.construction_steps.parameters.{name}"
+            options = parameter_options.get(name, [])
+            approved_value, _ = apply_approval(subject, options)
+            if approved_value is not None:
+                baseline_parameters[name] = deepcopy(approved_value)
+            elif len(options) == 1:
+                baseline_parameters[name] = deepcopy(options[0]["value"])
+        pre_answer_missing = _required_parameter_gaps(
+            model_type or "", baseline_parameters, evidence_refs, route,
+        )
+        required_missing_names = {
+            str(item.get("field_path") or "").rsplit(".", 1)[-1]
+            for item in pre_answer_missing
+            if item.get("code") == "MODEL_CONSTRUCTION_INPUT_MISSING"
+        }
+
+        # Ordinary answers are accepted only for the exact Builder-parameter
+        # question path. Leaf-name similarity, aliases and adjacent paths do
+        # not authorize applying an answer to another field. A previously
+        # resolved field is not changed; an inconsistent answer remains a
+        # provenance-rich conflict rather than becoming a replacement.
+        if isinstance(verified_user_answer_context, Mapping):
+            parameter_prefix = "model_recipe.construction_steps.parameters."
+            for answer in verified_user_answer_context.get("records", []):
+                if not isinstance(answer, Mapping):
+                    continue
+                field_path = str(answer.get("field_path") or "")
+                if not field_path.startswith(parameter_prefix):
+                    continue
+                parameter_path = field_path[len(parameter_prefix):]
+                if not parameter_path or "." in parameter_path or parameter_path not in parameter_fields:
+                    continue
+                subject = f"model_recipe.construction_steps.parameters.{parameter_path}"
+                if (
+                    parameter_path not in required_missing_names
+                    and not parameter_options.get(parameter_path)
+                    and subject not in approved_by_subject
+                ):
+                    continue
+                answer_value = (
+                    answer.get("normalized_value")
+                    if answer.get("normalized_value") is not None
+                    else answer.get("value")
+                )
+                # Raw prose is preserved in the Context Store; the Planner
+                # never parses or guesses a deterministic value from it.
+                if answer_value is None:
+                    continue
+                source_row = {
+                    "parameter_path": parameter_path,
+                    "source_kind": "USER_ANSWER",
+                    "value_sha256": canonical_sha256(answer_value),
+                    "user_answer_record_id": str(answer["record_id"]),
+                    "user_answer_record_sha256": str(answer["record_sha256"]),
+                    "original_answer": deepcopy(answer.get("original_answer")),
+                    "normalized_value": deepcopy(answer_value),
+                    "unit": answer.get("unit"),
+                    "responder_trust_level": str(answer.get("trust_level")),
+                    "confirmation_status": str(answer.get("confirmation_status")),
+                    "responder_id": answer.get("created_by"),
+                    "source_refs": deepcopy(answer.get("source_refs") or []),
+                    "dependencies": deepcopy(dict(answer.get("dependencies") or {})),
+                }
+                add_parameter_option(
+                    parameter_path,
+                    answer_value,
+                    field_path=field_path,
+                    source_row=source_row,
+                )
 
         # Only the established formal approval resolver may supply an Owner value
-        # without EvidenceRefs. Ordinary prose never becomes an approval record.
+        # without EvidenceRefs. USER_ANSWER remains a distinct ordinary source.
         for name in sorted(parameter_fields):
             options = parameter_options.get(name, [])
             subject = f"model_recipe.construction_steps.parameters.{name}"
+            answer_rows = [
+                row for option in options for row in option.get("source_rows", [])
+                if isinstance(row, Mapping) and row.get("source_kind") == "USER_ANSWER"
+            ]
             selected_value, selected_options = apply_approval(subject, options)
             decision = approved_by_subject.get(subject)
+
+            selected_decision_conflict = (
+                bool(answer_rows)
+                and selected_value is not None
+                and any(not _equivalent(option["value"], selected_value) for option in options)
+            )
+            distinct_conflict = bool(answer_rows) and len(options) > 1
+            if distinct_conflict or selected_decision_conflict:
+                conflict_sources = [
+                    deepcopy(dict(row))
+                    for option in options
+                    for row in option.get("source_rows", [])
+                    if isinstance(row, Mapping)
+                ]
+                if selected_decision_conflict and isinstance(decision, Mapping):
+                    conflict_sources.append({
+                        "parameter_path": name,
+                        "source_kind": "APPROVED_DECISION",
+                        "decision_id": str(decision.get("decision_id") or ""),
+                        "value_sha256": canonical_sha256(selected_value),
+                    })
+                conflict = {
+                    "status": "CONFLICT",
+                    "parameter_path": subject,
+                    "values": [
+                        {
+                            "value": deepcopy(option["value"]),
+                            "source_provenance": deepcopy(option.get("source_rows") or []),
+                        }
+                        for option in options
+                    ],
+                    "sources": conflict_sources,
+                }
+                user_answer_conflicts.append(conflict)
+                evidence_gaps.append(evidence_gap(
+                    "USER_ANSWER_PARAMETER_CONFLICT",
+                    subject,
+                    "An ordinary answer conflicts with another active answer, source-backed value, or formal decision for this exact parameter. No source was selected.",
+                    "Reconcile the exact field through the existing source/authorization workflow; the Planner will not choose by timestamp, priority or last write.",
+                    [
+                        ref
+                        for option in options
+                        for ref in option.get("evidence_refs", [])
+                        if isinstance(ref, Mapping)
+                    ],
+                ))
+                continue
+
             if selected_value is not None:
                 selected_refs = selected_options[0].get("evidence_refs", []) if selected_options else []
                 params[name] = deepcopy(selected_value)
                 parameter_sources[name] = deepcopy(selected_refs)
-                parameter_source_rows[name] = [_parameter_source_row(name, selected_value, selected_refs, decision)]
+                if selected_options:
+                    parameter_source_rows[name] = deepcopy(selected_options[0].get("source_rows") or [])
+                if not parameter_source_rows.get(name):
+                    parameter_source_rows[name] = [
+                        _parameter_source_row(name, selected_value, selected_refs, decision)
+                    ]
             elif subject not in approved_by_subject and len(options) == 1:
                 selected_value = options[0]["value"]
                 selected_refs = options[0].get("evidence_refs") or []
                 params[name] = deepcopy(selected_value)
                 parameter_sources[name] = deepcopy(selected_refs)
-                parameter_source_rows[name] = [_parameter_source_row(name, selected_value, selected_refs)]
+                parameter_source_rows[name] = deepcopy(options[0].get("source_rows") or [])
+                if not parameter_source_rows[name]:
+                    parameter_source_rows[name] = [
+                        _parameter_source_row(name, selected_value, selected_refs)
+                    ]
             elif len(options) > 1:
                 decision_record, proposal = _decision_proposal(
                     field_path=subject,
@@ -1096,7 +1290,7 @@ def plan_model_recipe_from_context(
                 decision_records.append(decision_record)
                 decision_proposals.append(proposal)
 
-    missing_parameters = [] if (existing_structure_input or structure_builder_model_descriptors) else _required_parameter_gaps(
+    missing_parameters = [] if existing_structure_input else _required_parameter_gaps(
         model_type or "", params, evidence_refs, route,
     )
     evidence_gaps.extend(missing_parameters)
@@ -1142,90 +1336,6 @@ def plan_model_recipe_from_context(
                 parameter_source_rows["element"] = [_parameter_source_row(
                     "element", composition_element, composition_source_refs,
                 )]
-
-    if structure_builder_model_descriptors and not existing_structure_input:
-        composition_is_normalized = (
-            isinstance(composition, Mapping) and bool(composition)
-            and all(
-                isinstance(symbol, str) and symbol.strip()
-                and isinstance(count, int) and not isinstance(count, bool) and count > 0
-                for symbol, count in composition.items()
-            )
-        )
-        if not composition_is_normalized:
-            evidence_gaps.append(evidence_gap(
-                "MODEL_BUILDER_COMPOSITION_REQUIRED",
-                "model_recipe.composition",
-                "The registered Structure Builder requires an exact source-backed element -> positive atom-count mapping.",
-                "Provide the target model composition from accepted source evidence; a descriptive formula is not a normalized atom inventory.",
-                composition_refs or evidence_refs,
-            ))
-        elif len(structure_geometry_options) != 1 or not isinstance(structure_geometry_value, str) or not structure_geometry_value.strip():
-            evidence_gaps.append(evidence_gap(
-                "MODEL_BUILDER_GEOMETRY_REQUIRED",
-                "model_recipe.geometry_type",
-                "No single confirmed geometry matches the registered Structure Builder scope.",
-                "Specify the intended geometry from accepted source evidence or an Owner DecisionRecord; the Planner will not choose a default.",
-                evidence_refs,
-            ))
-        else:
-            from .structure_builder_runtime import builder_scope_candidates, select_structure_builder
-            structure_builder_scope_descriptors = builder_scope_candidates(
-                structure_plugin_registry,
-                model_type or "",
-                composition,
-                structure_geometry_value,
-                platform=str(planning_input.get("execution_platform") or planning_input.get("platform") or "") or None,
-            )
-            if not structure_builder_scope_descriptors:
-                implementation_gaps.append(evidence_gap(
-                    "MODEL_BUILDER_SCOPE_UNAVAILABLE",
-                    "model_recipe.plugin_id",
-                    "No available, verified registered Builder covers the exact model family, composition, geometry and execution platform.",
-                    "Register or select a Builder whose declared scope covers this exact target; do not change its composition or geometry to force a match.",
-                    evidence_refs,
-                ))
-            else:
-                try:
-                    selected_structure_builder_descriptor, structure_builder_capability_ref = select_structure_builder(
-                        structure_plugin_registry,
-                        model_type=model_type or "",
-                        composition=composition,
-                        geometry=structure_geometry_value,
-                        parameters=params,
-                        platform=str(planning_input.get("execution_platform") or planning_input.get("platform") or "") or None,
-                    )
-                    properties = selected_structure_builder_descriptor["parameter_schema"].get("properties") or {}
-                    params = {key: deepcopy(value) for key, value in params.items() if key in properties}
-                    parameter_sources = {key: deepcopy(value) for key, value in parameter_sources.items() if key in properties}
-                    parameter_source_rows = {key: deepcopy(value) for key, value in parameter_source_rows.items() if key in properties}
-                    plugin_id = str(selected_structure_builder_descriptor["plugin_id"])
-                    route = {
-                        "status": "SUPPORTED",
-                        "plugin_id": plugin_id,
-                        "provider": plugin_id,
-                        "capability_id": str(selected_structure_builder_descriptor["capability_id"]),
-                        "entrypoint": "invoke_registered_structure_builder",
-                        "required_parameters": [],
-                    }
-                    route_status = "SUPPORTED"
-                    operation = "invoke_registered_structure_builder"
-                except ValueError as exc:
-                    evidence_gaps.append(evidence_gap(
-                        "MODEL_BUILDER_PARAMETERS_INCOMPLETE",
-                        "model_recipe.construction_steps.parameters",
-                        str(exc),
-                        "Supply the missing or corrected values required by the selected capability's JSON Schema from accepted evidence or an explicit Owner DecisionRecord.",
-                        evidence_refs,
-                    ))
-                except LookupError as exc:
-                    implementation_gaps.append(evidence_gap(
-                        "MODEL_BUILDER_CAPABILITY_AMBIGUOUS",
-                        "model_recipe.plugin_id",
-                        str(exc),
-                        "Resolve the plugin catalogue ambiguity; the Planner will not choose a Builder by file order or name similarity.",
-                        evidence_refs,
-                    ))
 
     required_capabilities: list[dict] = []
     rejected_capabilities: list[dict] = []
@@ -1283,12 +1393,6 @@ def plan_model_recipe_from_context(
                 "entrypoint": operation,
                 "route_status": route_status,
                 "reason": route.get("reason"),
-                **({
-                    "plugin_id": str(selected_structure_builder_descriptor["plugin_id"]),
-                    "capability_version": str(selected_structure_builder_descriptor["capability_version"]),
-                    "implementation_sha256": structure_builder_capability_ref["implementation_sha256"],
-                    "parameter_schema_sha256": structure_builder_capability_ref["parameter_schema_sha256"],
-                } if selected_structure_builder_descriptor and structure_builder_capability_ref else {}),
             })
             if not existing_structure_input and route_status in {"UNSUPPORTED", "NOT_SUPPORTED", "TOOL_UNAVAILABLE", "MISSING"}:
                 unavailable_code = "FINITE_CLUSTER_BUILDER_UNAVAILABLE" if model_type == "FINITE_CLUSTER" else "MODEL_BUILDER_UNAVAILABLE"
@@ -2102,20 +2206,6 @@ def plan_model_recipe_from_context(
                 },
                 "expected_artifacts": ["verified_input_structure", "source_readback_provenance"],
             })
-        elif structure_builder_capability_ref is not None and not existing_structure_input:
-            construction_steps.append({
-                "step_id": "construct-model-001",
-                "operation_id": "invoke_registered_structure_builder",
-                "inputs": ["confirmed_high_level_requirements", "source_artifacts_when_required"],
-                "parameters": deepcopy(params),
-                "parameter_sources": [
-                    deepcopy(row)
-                    for name in sorted(parameter_source_rows)
-                    for row in parameter_source_rows[name]
-                ],
-                "builder_capability_ref": deepcopy(structure_builder_capability_ref),
-                "expected_artifacts": ["candidate_structure", "builder_provenance", "readback_validation"],
-            })
         elif (
             operation and not existing_structure_input and not implementation_gaps
             and not evidence_gaps and not decision_proposals and not missing_parameters
@@ -2149,18 +2239,12 @@ def plan_model_recipe_from_context(
             recipe_status = "READY_FOR_REVIEW"
 
         body = {
-            **({"project_id": project_id} if isinstance(project_id, str) and project_id.strip() else {}),
             "project_run_id": project_run_id,
-            **({"target_id": target_id} if isinstance(target_id, str) and target_id.strip() else {}),
             "schema_version": MODEL_RECIPE_DAG_VERSION if model_type == "COORDINATION_COMPLEX" or (model_type == "FINITE_CLUSTER" and isinstance(finite_cluster_dag_result, Mapping) and finite_cluster_dag_result.get("construction_steps")) else PLANNING_SCHEMA_VERSION,
             "recipe_id": "",
             "model_type": model_type,
             "plugin_id": plugin_id,
-            "plugin_version": (
-                str(selected_structure_builder_descriptor["capability_version"])
-                if selected_structure_builder_descriptor is not None
-                else MODEL_RECIPE_DAG_VERSION if model_type == "COORDINATION_COMPLEX" or (model_type == "FINITE_CLUSTER" and isinstance(finite_cluster_dag_result, Mapping) and finite_cluster_dag_result.get("construction_steps")) else "1.0.0"
-            ),
+            "plugin_version": MODEL_RECIPE_DAG_VERSION if model_type == "COORDINATION_COMPLEX" or (model_type == "FINITE_CLUSTER" and isinstance(finite_cluster_dag_result, Mapping) and finite_cluster_dag_result.get("construction_steps")) else "1.0.0",
             "input_artifact_refs": input_artifact_refs,
             "source_artifact_refs": source_artifact_refs,
             "target_definition": {
@@ -2272,7 +2356,11 @@ def plan_model_recipe_from_context(
             source_evidence_refs=evidence_refs,
             upstream_sha256s={
                 "manifest": manifest_sha256,
-                "frozen_docx" if source_type == "document" else "owner_intake": source_document_sha256,
+                (
+                    "frozen_docx" if source_type == "document"
+                    else "owner_intake" if source_type == "owner_intake"
+                    else "user_statement"
+                ): source_document_sha256,
             },
             selection_records=decision_records,
             missing_items=evidence_gaps + implementation_gaps,
@@ -2340,6 +2428,59 @@ def plan_model_recipe_from_context(
         "decision_proposals": decision_proposals,
         "evidence_gaps": evidence_gaps,
         "implementation_gaps": implementation_gaps,
+        "user_answer_context": {
+            "status": (
+                "CONFLICT" if user_answer_conflicts
+                else "CONSUMED" if isinstance(verified_user_answer_context, Mapping)
+                and any(
+                    isinstance(row, Mapping) and row.get("source_kind") == "USER_ANSWER"
+                    for rows in parameter_source_rows.values() for row in rows
+                )
+                else "VALIDATED_NOT_APPLIED" if isinstance(verified_user_answer_context, Mapping)
+                else "NOT_PROVIDED"
+            ),
+            "schema": (
+                verified_user_answer_context.get("schema")
+                if isinstance(verified_user_answer_context, Mapping) else None
+            ),
+            "schema_version": (
+                verified_user_answer_context.get("schema_version")
+                if isinstance(verified_user_answer_context, Mapping) else None
+            ),
+            "consumed_record_ids": [
+                str(row["user_answer_record_id"])
+                for rows in parameter_source_rows.values()
+                for row in rows
+                if isinstance(row, Mapping) and row.get("source_kind") == "USER_ANSWER"
+            ],
+            "record_provenance": [
+                {
+                    "record_id": str(record.get("record_id") or ""),
+                    "record_sha256": str(record.get("record_sha256") or ""),
+                    "source_kind": "USER_ANSWER",
+                    "field_path": str(record.get("field_path") or ""),
+                    "original_answer": deepcopy(record.get("original_answer")),
+                    "normalized_value": deepcopy(
+                        record.get("normalized_value")
+                        if record.get("normalized_value") is not None else record.get("value")
+                    ),
+                    "unit": record.get("unit"),
+                    "responder_trust_level": record.get("trust_level"),
+                    "responder_id": record.get("created_by"),
+                    "source_refs": deepcopy(record.get("source_refs") or []),
+                    "dependencies": deepcopy(dict(record.get("dependencies") or {})),
+                    "lifecycle_state": record.get("lifecycle_state"),
+                }
+                for record in (
+                    verified_user_answer_context.get("records", [])
+                    if isinstance(verified_user_answer_context, Mapping) else []
+                )
+                if isinstance(record, Mapping)
+            ],
+            "conflicts": deepcopy(user_answer_conflicts),
+            "user_answers_are_not_evidence": True,
+            "user_answers_are_not_owner_approval": True,
+        },
         "required_capabilities": required_capabilities,
         "rejected_capabilities": rejected_capabilities,
         "component_plan_result": deepcopy(semantic_component_plan_result)
@@ -2363,6 +2504,14 @@ def plan_model_recipe_from_context(
         ),
         "semantic_provider": deepcopy(semantic_component_plan_result.get("provider"))
         if isinstance(semantic_component_plan_result, Mapping) else {"status": "NOT_REQUESTED"},
+        "semantic_intent": (
+            {
+                "intent_id": validated_semantic_intent.get("intent_id"),
+                "intent_sha256": validated_semantic_intent.get("intent_sha256"),
+                "status": validated_semantic_intent.get("status"),
+            }
+            if isinstance(validated_semantic_intent, Mapping) else None
+        ),
         "provenance": {
             "project_id": project_id,
             "project_run_id": project_run_id,
@@ -2370,6 +2519,11 @@ def plan_model_recipe_from_context(
             "frozen_docx_sha256": frozen_docx_sha256 or None,
             "source_document_sha256": source_document_sha256,
             "source_type": source_type,
+            **({
+                "semantic_intent_id": validated_semantic_intent.get("intent_id"),
+                "semantic_intent_sha256": validated_semantic_intent.get("intent_sha256"),
+                "semantic_intent_status": validated_semantic_intent.get("status"),
+            } if isinstance(validated_semantic_intent, Mapping) else {}),
             "source_evidence_refs": evidence_refs,
             "pipeline_decision_ids": [item["decision_id"] for item in decision_records],
             "builder_derived_data": "NONE; no builder is invoked by this planner",

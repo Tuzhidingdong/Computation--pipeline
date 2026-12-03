@@ -180,6 +180,15 @@ def _retained_manifest_source(
         expected_sha = str(source_document.get("sha256") or "").lower()
         source_value = ingest_outputs.get("source_docx")
         label = "Frozen DOCX"
+    elif source_type == "user_statement":
+        expected_sha = str(source_document.get("sha256") or "").lower()
+        source_value = ingest_outputs.get("source_user_text")
+        label = "User text statement"
+        if source_document.get("source_type") != "user_statement":
+            raise ValueError("Manifest.source_document.source_type must be user_statement")
+        provenance = manifest.get("user_request_provenance")
+        if not isinstance(provenance, Mapping) or str(provenance.get("content_sha256") or "").lower() != expected_sha:
+            raise ValueError("user-request provenance digest does not match the retained source SHA-256")
     else:
         raise ValueError(f"unsupported retained Project Run source_type: {source_type}")
 
@@ -1314,6 +1323,49 @@ class ProjectPipeline:
             compilation=compilation,
             compiler=compiler,
             project_adapter_id=project_adapter_id,
+        )
+
+
+    def start_text(
+        self, text: str, *, project_id: str, submitted_by: str | None = None,
+        profile_path: str | Path | None = None, profile_resolver=None,
+        project_profile_adapter=None, project_root: str | Path | None = None,
+        information_gap_loop=None, workflow_plan_adapter=None,
+        request_mode="NEXT_STEP", context_store=None, semantic_transport=None,
+        provider_registry=None, selected_model_candidate_id=None, model_catalog_path=None, planner=None,
+    ) -> dict:
+        """Create one persistent Project Run from exact user-supplied UTF-8 text."""
+        from .text_intake import start_text_project_run
+        return start_text_project_run(
+            self, text, project_id=project_id, submitted_by=submitted_by,
+            explicit_profile_path=profile_path, profile_resolver=profile_resolver,
+            project_profile_adapter=project_profile_adapter, project_root=project_root,
+            information_gap_loop=information_gap_loop,
+            workflow_plan_adapter=workflow_plan_adapter,
+            request_mode=request_mode, context_store=context_store, semantic_transport=semantic_transport,
+            provider_registry=provider_registry, selected_model_candidate_id=selected_model_candidate_id,
+            model_catalog_path=model_catalog_path, planner=planner,
+        )
+
+    def resume_text(
+        self, run_id: str, *, profile_path: str | Path | None = None,
+        profile_resolver=None, project_profile_adapter=None,
+        project_root: str | Path | None = None,
+        information_gap_loop=None, workflow_plan_adapter=None,
+        request_mode="NEXT_STEP", context_store=None, semantic_transport=None, provider_registry=None,
+        selected_model_candidate_id=None, model_catalog_path=None, planner=None,
+    ) -> dict:
+        """Resume text-originated planning in the same immutable Project Run."""
+        from .text_intake import resume_text_project_run
+        return resume_text_project_run(
+            self, run_id, explicit_profile_path=profile_path,
+            profile_resolver=profile_resolver,
+            project_profile_adapter=project_profile_adapter, project_root=project_root,
+            information_gap_loop=information_gap_loop,
+            workflow_plan_adapter=workflow_plan_adapter,
+            request_mode=request_mode, context_store=context_store, semantic_transport=semantic_transport,
+            provider_registry=provider_registry, selected_model_candidate_id=selected_model_candidate_id,
+            model_catalog_path=model_catalog_path, planner=planner,
         )
 
     def start_from_compilation(

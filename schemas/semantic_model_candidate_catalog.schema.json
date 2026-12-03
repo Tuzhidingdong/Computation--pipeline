@@ -1,0 +1,54 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "pipeline.semantic_model_candidate_catalog/1.0.0",
+  "title": "Local Semantic Model Candidate Catalogue",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "updated_at", "candidates"],
+  "properties": {
+    "schema_version": {"const": "1.0.0"},
+    "updated_at": {"type": "string", "format": "date-time"},
+    "candidates": {
+      "type": "array",
+      "items": {"$ref": "#/$defs/candidate"}
+    }
+  },
+  "$defs": {
+    "candidate": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "candidate_id", "provider_id", "model_id", "display_name", "capabilities",
+        "required_capabilities", "credential_profile_ref", "availability_status", "availability_checked_at",
+        "availability_reason", "first_seen_at", "last_selected_at", "last_invoked_at",
+        "last_success_at", "use_count", "is_default"
+      ],
+      "properties": {
+        "candidate_id": {"type": "string", "pattern": "^model-[a-f0-9]{24}$"},
+        "provider_id": {"type": "string", "minLength": 1, "maxLength": 256},
+        "model_id": {"type": "string", "minLength": 1, "maxLength": 256},
+        "display_name": {"type": "string", "minLength": 1, "maxLength": 256},
+        "capabilities": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {"type": "string", "pattern": "^[a-z][a-z0-9_.-]{0,63}$"}
+        },
+        "required_capabilities": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {"type": "string", "pattern": "^[a-z][a-z0-9_.-]{0,63}$"}
+        },
+        "credential_profile_ref": {"type": "string", "minLength": 1, "maxLength": 256},
+        "availability_status": {"enum": ["AVAILABLE", "UNAVAILABLE"]},
+        "availability_checked_at": {"type": "string", "format": "date-time"},
+        "availability_reason": {"type": ["string", "null"], "maxLength": 256},
+        "first_seen_at": {"type": "string", "format": "date-time"},
+        "last_selected_at": {"type": ["string", "null"], "format": "date-time"},
+        "last_invoked_at": {"type": ["string", "null"], "format": "date-time"},
+        "last_success_at": {"type": ["string", "null"], "format": "date-time"},
+        "use_count": {"type": "integer", "minimum": 0},
+        "is_default": {"type": "boolean"}
+      }
+    }
+  }
+}

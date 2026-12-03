@@ -912,3 +912,411 @@ def test_finite_cluster_planner_recipe_runs_unchanged_through_real_ase_builder_w
         if summary_path:
             with Path(summary_path).open("a", encoding="utf-8") as summary:
                 summary.write("### Synthetic finite-cluster Planner to ASE Builder\n\n" + receipt_line + "\n")
+
+
+def _user_answer_record(planning_input, *, value, record_id="scr-answer-001",
+                        field_path="model_recipe.construction_steps.parameters.random_seed",
+                        target_id="target-1"):
+    from pipeline_contracts.scientific_planning.bundle import canonical_sha256
+
+    payload = {
+        "record_id": record_id,
+        "schema_version": "1.0.0",
+        "project_id": planning_input["project"]["project_id"],
+        "project_run_id": planning_input["project"]["project_run_id"],
+        "target_id": target_id,
+        "field_path": field_path,
+        "value": value,
+        "original_answer": f"The user explicitly answered: {value}",
+        "unit": None,
+        "data_type": None,
+        "source_kind": "USER_ANSWER",
+        "source_ref": None,
+        "source_refs": [{"kind": "clarification_question", "ref": "question-synthetic"}],
+        "source_sha256": None,
+        "locator": None,
+        "source_metadata": {"question_id": "question-synthetic"},
+        "trust_level": "UNVERIFIED",
+        "confirmation_status": "UNCONFIRMED",
+        "generated_by": None,
+        "stage": None,
+        "created_at": "2026-12-02T00:00:00Z",
+        "created_by": None,
+        "dependencies": {
+            "parent_manifest_sha256": MANIFEST_SHA,
+            "parent_planning_input_sha256": canonical_sha256(planning_input),
+            "profile_sha256": "5" * 64,
+            "target_id": target_id,
+        },
+        "dependency_summary": None,
+        "version": 1,
+        "supersedes_record_id": None,
+    }
+    return {
+        **payload,
+        "record_sha256": canonical_sha256(payload),
+        "lifecycle_state": "ACTIVE",
+    }
+
+
+def test_valid_user_answer_closes_only_the_exact_missing_builder_parameter():
+    from pipeline_contracts.scientific_planning.user_answer_context import (
+        build_user_answer_context,
+    )
+
+    planning_input = _planning_input()
+    planning_input["model_requirements"] = [
+        _claim("model_requirements.smiles", "CCO"),
+    ]
+    record = _user_answer_record(planning_input, value=2718)
+    user_answer_context = build_user_answer_context(
+        planning_input,
+        target_id="target-1",
+        records=[record],
+    )
+
+    result = plan_model_recipe_from_context(
+        planning_input,
+        capability_routes=_supported_molecule_route(),
+        target_id="target-1",
+        user_answer_context=user_answer_context,
+    )
+
+    assert result["status"] == "READY", {
+        "evidence_gaps": result.get("evidence_gaps"),
+        "implementation_gaps": result.get("implementation_gaps"),
+        "decision_proposals": result.get("decision_proposals"),
+        "user_answer_context": result.get("user_answer_context"),
+        "model_recipe": result.get("model_recipe"),
+    }
+    recipe = result["model_recipe"]
+    assert recipe["construction_steps"][0]["parameters"] == {
+        "smiles": "CCO",
+        "random_seed": 2718,
+    }
+    answer_source = next(
+        row for row in recipe["construction_steps"][0]["parameter_sources"]
+        if row["source_kind"] == "USER_ANSWER"
+    )
+    assert answer_source["parameter_path"] == "random_seed"
+    assert answer_source["user_answer_record_id"] == record["record_id"]
+    assert answer_source["user_answer_record_sha256"] == record["record_sha256"]
+    assert answer_source["original_answer"] == record["original_answer"]
+    assert answer_source["normalized_value"] == 2718
+    assert answer_source["responder_trust_level"] == "UNVERIFIED"
+    assert answer_source["confirmation_status"] == "UNCONFIRMED"
+    assert answer_source["responder_id"] is None
+    assert result["user_answer_context"]["status"] == "CONSUMED"
+    assert result["user_answer_context"]["user_answers_are_not_evidence"] is True
+    assert result["user_answer_context"]["user_answers_are_not_owner_approval"] is True
+
+
+def test_distinct_active_user_answers_return_conflict_with_all_record_provenance():
+    from pipeline_contracts.scientific_planning.user_answer_context import (
+        build_user_answer_context,
+    )
+
+    planning_input = _planning_input()
+    planning_input["model_requirements"] = [
+        _claim("model_requirements.smiles", "CCO"),
+    ]
+    records = [
+        _user_answer_record(planning_input, value=11, record_id="scr-answer-a"),
+        _user_answer_record(planning_input, value=12, record_id="scr-answer-b"),
+    ]
+    context = build_user_answer_context(
+        planning_input, target_id="target-1", records=records,
+    )
+
+    result = plan_model_recipe_from_context(
+        planning_input,
+        capability_routes=_supported_molecule_route(),
+        target_id="target-1",
+        user_answer_context=context,
+    )
+
+    assert result["status"] == "BLOCKED"
+    assert result["user_answer_context"]["status"] == "CONFLICT"
+    conflict = result["user_answer_context"]["conflicts"][0]
+    assert conflict["status"] == "CONFLICT"
+    assert {
+        source["user_answer_record_id"]
+        for source in conflict["sources"]
+        if source["source_kind"] == "USER_ANSWER"
+    } == {"scr-answer-a", "scr-answer-b"}
+    assert result["decision_proposals"] == []
+
+
+def test_user_answer_conflicting_with_manifest_value_is_not_selected():
+    from pipeline_contracts.scientific_planning.user_answer_context import (
+        build_user_answer_context,
+    )
+
+    planning_input = _planning_input()
+    record = _user_answer_record(planning_input, value=999)
+    context = build_user_answer_context(
+        planning_input, target_id="target-1", records=[record],
+    )
+
+    result = plan_model_recipe_from_context(
+        planning_input,
+        capability_routes=_supported_molecule_route(),
+        target_id="target-1",
+        user_answer_context=context,
+    )
+
+    assert result["status"] == "BLOCKED"
+    assert result["user_answer_context"]["status"] == "CONFLICT"
+    assert result["user_answer_context"]["conflicts"]
+    conflict_sources = result["user_answer_context"]["conflicts"][0]["sources"]
+    assert any(row["source_kind"] == "USER_ANSWER" for row in conflict_sources)
+    assert any(row["source_kind"] == "MANIFEST_EVIDENCE" for row in conflict_sources)
+    assert result["decision_proposals"] == []
+
+
+def test_user_answer_cannot_replace_model_family_or_other_non_parameter_decisions():
+    from pipeline_contracts.scientific_planning.user_answer_context import (
+        build_user_answer_context,
+    )
+
+    planning_input = _planning_input()
+    record = _user_answer_record(
+        planning_input,
+        value="SURFACE",
+        field_path="model_recipe.model_type",
+    )
+    context = build_user_answer_context(
+        planning_input, target_id="target-1", records=[record],
+    )
+
+    result = plan_model_recipe_from_context(
+        planning_input,
+        capability_routes=_supported_molecule_route(),
+        target_id="target-1",
+        user_answer_context=context,
+    )
+
+    assert result["model_recipe"]["model_type"] == "MOLECULE"
+    assert result["user_answer_context"]["consumed_record_ids"] == []
+    assert result["user_answer_context"]["status"] == "VALIDATED_NOT_APPLIED"
+
+
+def test_user_answer_does_not_clear_registered_builder_implementation_blocker():
+    from pipeline_contracts.scientific_planning.user_answer_context import (
+        build_user_answer_context,
+    )
+
+    planning_input = _planning_input()
+    planning_input["model_requirements"] = [
+        _claim("model_requirements.smiles", "CCO"),
+    ]
+    record = _user_answer_record(planning_input, value=2718)
+    context = build_user_answer_context(
+        planning_input, target_id="target-1", records=[record],
+    )
+    unavailable = _supported_molecule_route()
+    unavailable["MOLECULE"]["status"] = "UNSUPPORTED"
+
+    result = plan_model_recipe_from_context(
+        planning_input,
+        capability_routes=unavailable,
+        target_id="target-1",
+        user_answer_context=context,
+    )
+
+    assert result["status"] in {"IMPLEMENTATION_GAP", "TOOL_UNAVAILABLE"}
+    assert result["implementation_gaps"]
+    assert result["user_answer_context"]["status"] == "CONSUMED"
+
+
+def test_user_statement_remains_a_distinct_primary_upstream_source():
+    planning_input = _planning_input()
+    planning_input["provenance"] = {
+        "manifest_sha256": MANIFEST_SHA,
+        "source_type": "user_statement",
+        "source_document_sha256": "6" * 64,
+    }
+
+    result = plan_model_recipe_from_context(
+        planning_input,
+        capability_routes=_supported_molecule_route(),
+    )
+
+    assert result["status"] == "READY"
+    assert result["provenance"]["source_type"] == "user_statement"
+    upstream = result["model_recipe"]["planning_metadata"]["upstream_sha256s"]
+    assert upstream["user_statement"] == "6" * 64
+    assert "owner_intake" not in upstream
+
+
+def test_semantic_intent_keyword_is_additive_and_must_match_input_sidecar():
+    planning_input = _planning_input()
+    planning_input["semantic_intent"] = {
+        "intent_id": "intent-input",
+        "intent_sha256": "a" * 64,
+    }
+    supplied = {
+        "intent_id": "intent-different",
+        "intent_sha256": "b" * 64,
+    }
+
+    result = plan_model_recipe_from_context(
+        planning_input,
+        capability_routes=_supported_molecule_route(),
+        semantic_intent=supplied,
+    )
+
+    assert result["status"] == "BLOCKED"
+    assert any(
+        item["code"] == "SEMANTIC_INTENT_PROVENANCE_MISMATCH"
+        for item in result["evidence_gaps"]
+    )
+
+
+def test_valid_typed_semantic_intent_sidecar_is_accepted_with_exact_input_evidence():
+    from pipeline_contracts.scientific_planning.semantic_intent_frontend import (
+        compile_semantic_intent,
+    )
+
+    planning_input = _planning_input()
+    evidence_ref = planning_input["evidence_refs"][0]
+    prompt = "Please plan from the supplied context."
+    quote = "plan from the supplied context"
+    proposal = {
+        "component_roles": [],
+        "source_facts": [{
+            "field_path": "structure.intent",
+            "raw_value": quote,
+            "evidence_quote": quote,
+            "evidence_ids": [evidence_ref["evidence_id"]],
+        }],
+        "interpretations": [{
+            "field_path": "target.role",
+            "candidate_value": "general planning role",
+            "rationale": "This remains an interpretation rather than a source fact.",
+            "evidence_ids": [evidence_ref["evidence_id"]],
+        }],
+        "constraints": [],
+        "declared_unknowns": [],
+        "unresolved_slots": [],
+    }
+    semantic_result = compile_semantic_intent(
+        [{"evidence_ref": evidence_ref, "excerpt": prompt}],
+        intent_request=prompt,
+        transport=lambda _request: proposal,
+    )
+    assert semantic_result["intent"] is not None, semantic_result
+    semantic_intent = semantic_result["intent"]
+    planning_input["semantic_intent"] = semantic_intent
+
+    result = plan_model_recipe_from_context(
+        planning_input,
+        capability_routes=_supported_molecule_route(),
+        semantic_intent=semantic_intent,
+    )
+
+    assert result["status"] == "READY", result
+    assert result["semantic_intent"]["intent_id"] == semantic_intent["intent_id"]
+    assert result["semantic_intent"]["intent_sha256"] == semantic_intent["intent_sha256"]
+    assert result["provenance"]["semantic_intent_status"] == semantic_intent["status"]
+
+
+def test_text_intake_run_adapter_consumes_exact_information_gap_replan_envelope():
+    from pipeline_contracts.scientific_planning.bundle import canonical_sha256
+    from pipeline_contracts.scientific_planning.user_answer_context import (
+        USER_ANSWER_CONTEXT_SCHEMA,
+        build_user_answer_context_for_run,
+    )
+
+    planning_input = _planning_input()
+    planning_input["model_requirements"] = [
+        _claim("model_requirements.smiles", "CCO"),
+    ]
+    record = _user_answer_record(planning_input, value=314159)
+
+    class Store:
+        def get_records(
+            self, *, project_id, project_run_id, target_id,
+            source_kind, field_paths=None, include_superseded=True,
+        ):
+            assert project_id == "synthetic-project"
+            assert project_run_id == "synthetic-run-001"
+            assert target_id == "target-1"
+            assert source_kind == "USER_ANSWER"
+            assert field_paths is None
+            assert include_superseded is True
+            return (record,)
+
+    information_gap_result = {
+        "schema_version": "information-gap-replan/v1",
+        "status": "READY",
+        "planning_input": deepcopy(planning_input),
+        "planning_input_sha256": canonical_sha256(planning_input),
+        "user_answer_context": [{
+            "record_id": record["record_id"],
+            "record_sha256": record["record_sha256"],
+            "source_kind": "USER_ANSWER",
+            "field_path": record["field_path"],
+            "original_answer": record["original_answer"],
+            "normalized_value": record["value"],
+            "unit": record["unit"],
+            "target_id": record["target_id"],
+            "dependencies": deepcopy(record["dependencies"]),
+        }],
+        "preserve_manifest_and_evidence_bytes": True,
+        "user_answers_are_not_evidence": True,
+        "user_answers_are_not_owner_approval": True,
+    }
+    context = build_user_answer_context_for_run(
+        project_id="synthetic-project",
+        project_run_id="synthetic-run-001",
+        target_id="target-1",
+        planning_input=planning_input,
+        planning_input_sha256=canonical_sha256(planning_input),
+        context_store=Store(),
+        information_gap_result=information_gap_result,
+    )
+
+    assert context["status"] == "READY"
+    assert context["schema"] == USER_ANSWER_CONTEXT_SCHEMA
+    assert context["schema_version"] == 1
+    assert context["records"][0]["record_id"] == record["record_id"]
+    assert context["records"][0]["trust_level"] == "UNVERIFIED"
+    assert context["records"][0]["created_by"] is None
+
+
+def test_user_answer_cannot_satisfy_a_formal_owner_model_family_decision():
+    from pipeline_contracts.scientific_planning.user_answer_context import (
+        build_user_answer_context,
+    )
+
+    planning_input = _planning_input()
+    planning_input["systems"] = []
+    record = _user_answer_record(
+        planning_input,
+        value="MOLECULE",
+        field_path="model_recipe.model_type",
+    )
+    context = build_user_answer_context(
+        planning_input,
+        target_id="target-1",
+        records=[record],
+    )
+
+    result = plan_model_recipe_from_context(
+        planning_input,
+        capability_routes=_supported_molecule_route(),
+        target_id="target-1",
+        user_answer_context=context,
+    )
+
+    assert result["model_recipe"] is None
+    assert result["user_answer_context"]["consumed_record_ids"] == []
+    assert result["user_answer_context"]["status"] == "VALIDATED_NOT_APPLIED"
+    assert any(
+        item["decision_key"] == "model_recipe.model_type"
+        and item["status"] == "NEEDS_OWNER_DECISION"
+        for item in result["owner_decision_requirements"]
+    )
+    assert result["decision_records"] == []
+    assert result["decision_proposals"] == []

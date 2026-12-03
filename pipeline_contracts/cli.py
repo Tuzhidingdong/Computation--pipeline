@@ -43,6 +43,25 @@ def _runtime_path(plan, supplied):
     )
 
 
+
+def _load_semantic_provider_registry(spec: str | None):
+    """Instantiate an explicitly configured existing Provider Registry for CLI use."""
+    if spec is None or not str(spec).strip():
+        return None
+    from .text_intake import load_callable_spec
+
+    factory = load_callable_spec(spec)
+    registry = factory()
+    if not callable(getattr(registry, "list_available_candidates", None)) or not callable(
+        getattr(registry, "create_transport", None)
+    ):
+        raise TypeError(
+            "--semantic-provider-registry must resolve to a zero-argument factory returning "
+            "an object with list_available_candidates() and create_transport(candidate)"
+        )
+    return registry
+
+
 def _project_cli(args) -> int:
     from .project_pipeline import ProjectPipeline, load_integration_factory
 
@@ -66,6 +85,38 @@ def _project_cli(args) -> int:
                 compiler=args.compiler,
                 plan_version=args.plan_version,
                 project_adapter_id=args.project_adapter_id,
+            )
+
+        elif args.project_action == "start-text":
+            from .text_intake import load_callable_spec
+            semantic_provider_registry = _load_semantic_provider_registry(args.semantic_provider_registry)
+            text_value = (
+                Path(args.text_file).expanduser().resolve(strict=True).read_bytes().decode("utf-8", errors="strict")
+                if args.text_file else args.text
+            )
+            result = pipeline.start_text(
+                text_value, project_id=args.project_id, submitted_by=args.submitted_by,
+                profile_path=args.project_profile,
+                profile_resolver=load_callable_spec(args.profile_resolver),
+                project_profile_adapter=load_callable_spec(args.project_profile_adapter),
+                project_root=args.project_root,
+                provider_registry=semantic_provider_registry,
+                workflow_plan_adapter=load_callable_spec(args.workflow_plan_adapter),
+                request_mode=args.request_mode,
+                selected_model_candidate_id=args.selected_model_candidate_id,
+            )
+        elif args.project_action == "resume-text":
+            from .text_intake import load_callable_spec
+            semantic_provider_registry = _load_semantic_provider_registry(args.semantic_provider_registry)
+            result = pipeline.resume_text(
+                args.project_run_id, profile_path=args.project_profile,
+                profile_resolver=load_callable_spec(args.profile_resolver),
+                project_profile_adapter=load_callable_spec(args.project_profile_adapter),
+                project_root=args.project_root,
+                provider_registry=semantic_provider_registry,
+                workflow_plan_adapter=load_callable_spec(args.workflow_plan_adapter),
+                request_mode=args.request_mode,
+                selected_model_candidate_id=args.selected_model_candidate_id,
             )
         elif args.project_action == "start-resolved":
             result = pipeline.start_from_resolved_manifest(
@@ -407,6 +458,41 @@ def main(argv=None):
     )
     p.add_argument("--plan-version"); p.add_argument("--state-db",required=True)
     p.add_argument("--output-root",required=True)
+
+    p=project_sub.add_parser(
+        "start-text",
+        help="retain exact UTF-8 user text and start a Project Run through SemanticIntent",
+    )
+    text_source = p.add_mutually_exclusive_group(required=True)
+    text_source.add_argument("--text", help="exact user text as one shell-quoted argument")
+    text_source.add_argument("--text-file", help="path to a UTF-8 text file; bytes are retained and SHA-256 verified")
+    p.add_argument("--project-id", required=True)
+    p.add_argument("--submitted-by", help="optional user-supplied identity label; not an approval")
+    p.add_argument("--project-profile", help="explicit Project Profile path passed to the injected resolver")
+    p.add_argument("--project-root", help="Project-owned root directory passed to the Profile resolver")
+    p.add_argument("--profile-resolver", help="optional module:function implementing the #278 public resolver contract")
+    p.add_argument("--project-profile-adapter", help="optional module:function for the #278 read-only ProjectAdapter bridge")
+    p.add_argument("--semantic-provider-registry", help="optional module:function zero-arg factory for an existing multi-provider SemanticIntent Registry")
+    p.add_argument("--workflow-plan-adapter", help="module:function returning #284 WorkflowPlan and RunStageState for the active Project Run")
+    p.add_argument("--request-mode", choices=("NEXT_STEP", "FULL_WORKFLOW"), default="NEXT_STEP")
+    p.add_argument("--selected-model-candidate-id", help="resume this Project Run with one of the returned model candidate IDs")
+    p.add_argument("--state-db", required=True)
+    p.add_argument("--output-root", required=True)
+    p=project_sub.add_parser(
+        "resume-text",
+        help="resume text-originated planning in an existing Project Run without creating another Run",
+    )
+    p.add_argument("project_run_id")
+    p.add_argument("--project-profile", help="explicit Project Profile path passed to the injected resolver")
+    p.add_argument("--project-root", help="Project-owned root directory passed to the Profile resolver")
+    p.add_argument("--profile-resolver", help="optional module:function implementing the #278 public resolver contract")
+    p.add_argument("--project-profile-adapter", help="optional module:function for the #278 read-only ProjectAdapter bridge")
+    p.add_argument("--semantic-provider-registry", help="optional module:function zero-arg factory for an existing multi-provider SemanticIntent Registry")
+    p.add_argument("--workflow-plan-adapter", help="module:function returning #284 WorkflowPlan and RunStageState for the active Project Run")
+    p.add_argument("--request-mode", choices=("NEXT_STEP", "FULL_WORKFLOW"), default="NEXT_STEP")
+    p.add_argument("--selected-model-candidate-id", help="select a SemanticIntent model while resuming this Project Run")
+    p.add_argument("--state-db", required=True)
+    p.add_argument("--output-root", required=True)
     p=project_sub.add_parser(
         "start-resolved",
         help="create an immutable Project Run from a verified resolved Manifest, its parent Manifest and Frozen DOCX",

@@ -47,7 +47,7 @@ _KNOWN_MANIFEST_KEYS = {
     "profile_field_provenance", "profile_reconciliation", "evidence", "evidence_sources",
     "diagnostics", "compilation_status", "source_document", "confirmations",
     "intake_source", "intake_decision_records", "confirmed_resolutions",
-    "project_decision_records", "wp1_plan",
+    "project_decision_records", "wp1_plan", "user_request_provenance",
     "secondary_evidence_target_bindings", "secondary_evidence_unresolved_claims",
 }
 
@@ -159,7 +159,7 @@ def _build_evidence_refs(
     source_document = manifest.get("source_document")
     source_document = source_document if isinstance(source_document, Mapping) else {}
     primary_record = intake_source if source_type == "owner_intake" else source_document
-    primary_uri = primary_record.get("file_name")
+    primary_uri = primary_record.get("source_uri") or primary_record.get("file_name")
     primary_uri = primary_uri if isinstance(primary_uri, str) and primary_uri.strip() else None
     primary_size = primary_record.get("size_bytes")
     primary_parser = primary_record.get("parser")
@@ -543,7 +543,11 @@ def _build_evidence_refs(
             })
             continue
         if selected_sha is None:
-            label = "Frozen DOCX SHA-256" if selected_type == "document" else "Owner Intake TOML SHA-256"
+            label = {
+                "document": "Frozen DOCX SHA-256",
+                "owner_intake": "Owner Intake TOML SHA-256",
+                "user_statement": "User statement SHA-256",
+            }.get(selected_type, "Source SHA-256")
             unresolved.append({
                 "source_manifest_path": path,
                 "raw_value": deepcopy(dict(raw)),
@@ -625,6 +629,7 @@ def _build_evidence_refs(
             ref["scope"] = (
                 "Owner TOML Intake field" if selected_type == "owner_intake"
                 else "Frozen DOCX source block" if selected_type == "document"
+                else "User-provided natural-language request text" if selected_type == "user_statement"
                 else "Manifest-declared secondary source block"
             )
             ref["notes"] = f"Manifest evidence block kind: {block_kind}"
@@ -774,7 +779,7 @@ def adapt_manifest_for_scientific_planning(
     intake_source = intake_source if isinstance(intake_source, Mapping) else {}
     source_type = (
         str(intake_source.get("source_type") or "owner_intake")
-        if intake_source else "document"
+        if intake_source else str(source_document.get("source_type") or "document")
     )
     source_sha256 = _sha256(
         intake_source.get("sha256") if intake_source else source_document.get("sha256"),
@@ -783,8 +788,10 @@ def adapt_manifest_for_scientific_planning(
     )
     if source_type == "owner_intake" and not intake_source:
         raise ValueError("owner_intake source_type requires a retained intake_source record")
-    if source_type not in {"document", "owner_intake"}:
+    if source_type not in {"document", "owner_intake", "user_statement"}:
         raise ValueError(f"unsupported retained Manifest source_type: {source_type}")
+    if source_type == "user_statement" and intake_source:
+        raise ValueError("user_statement primary input must not be represented as Owner Intake")
     frozen_docx_sha256 = source_sha256 if source_type == "document" else None
     evidence_refs, evidence_by_id, unresolved, evidence_sources = _build_evidence_refs(
         manifest, source_type, source_sha256

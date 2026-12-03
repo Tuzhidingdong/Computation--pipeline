@@ -22,6 +22,7 @@ from .dft_config_library import (
     infer_system_family,
     resolve_dft_configuration,
 )
+from .information_gap_loop import InformationGapLoop
 
 
 def _sha(path: str | Path) -> str:
@@ -2499,6 +2500,7 @@ def prepare_manifest_model_planning(
     builder_context: Mapping[str, Any] | None = None,
     resolver_policy: Mapping[str, Any] | None = None,
     ranking_provider=None,
+    scientific_context_store=None,
 ) -> dict:
     """Run Task 1 -> Task 2 and persist the existing seven-object PlanningBundle.
 
@@ -2940,10 +2942,63 @@ def prepare_manifest_model_planning(
             raise ValueError("persisted ModelRecipe planner result differs from the current immutable core result")
     else:
         write_immutable_json(core_result_path, core_planner_result)
+    # The clarification service shares the exact ProjectLifecycle WorkflowStore
+    # connection. Its tables index questions only; USER_ANSWER values stay in the
+    # injected Scientific Context Store and never become Evidence/Owner decisions.
+    information_gap_result = {
+        "status": "NOT_EVALUATED",
+        "replan_status": "NOT_EVALUATED",
+        "pending_questions": [],
+        "answered_questions": [],
+        "blocking_software_gaps": [],
+    }
+    try:
+        current_profile, _, current_profile_sha = _load_profile(
+            project_id, run_root, profile_path,
+        )
+        context_store = scientific_context_store
+        if context_store is None:
+            context_store = getattr(pipeline, "scientific_context_store", None)
+        recipe_for_gap_check = planner_result.get("model_recipe")
+        recipe_for_gap_check = recipe_for_gap_check if isinstance(recipe_for_gap_check, Mapping) else {}
+        bound_artifacts = list(recipe_for_gap_check.get("input_artifact_refs") or [])
+        information_gap_result = InformationGapLoop(
+            pipeline.lifecycle.store, context_store=context_store,
+        ).evaluate(
+            project_id=project_id,
+            project_run_id=run_id,
+            target_id=selected_target_id,
+            planning_input=planning_input,
+            planner_result=core_planner_result,
+            profile=current_profile,
+            profile_sha256=current_profile_sha,
+            bound_artifacts=bound_artifacts,
+            # This call is already pinned to the exact Project Run selected by
+            # ProjectLifecycle; explicitly allow only that Run/Profile context
+            # to be inherited by this one selected target.
+            allow_run_scoped_sources=True,
+        )
+    except Exception as exc:
+        # Keep the original Planner result intact while reporting the exact
+        # technical integration blocker. Do not turn service failures into questions.
+        information_gap_result = {
+            "schema_version": "scientific-information-gap-loop/v1",
+            "status": "BLOCKED",
+            "replan_status": "BLOCKED_TECHNICAL",
+            "pending_questions": [],
+            "answered_questions": [],
+            "blocking_software_gaps": [],
+            "blocking_technical_failures": [{
+                "code": "INFORMATION_GAP_LOOP_ADAPTER_FAILURE",
+                "error_type": type(exc).__name__,
+                "message": str(exc),
+            }],
+        }
     return {
         "status": planner_status,
         "planning": planning_result,
         "planning_input": planning_input,
+        "information_gap": information_gap_result,
         "planning_input_path": str(run_root / "manifest_planning_input.json"),
         "planning_input_sha256": canonical_sha256(planning_input),
         "model_recipe_planner_result": planner_result,

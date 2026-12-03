@@ -168,6 +168,24 @@ def validate_operation_descriptor_provenance(recipe: Mapping[str,Any]) -> None:
                 if (decision is None or decision.get("status")!="APPROVED_BY_USER"
                     or decision.get("subject")!=expected_subject or decision.get("selected_value")!=value):
                     raise ValueError(f"{path} does not resolve to a matching approved DecisionRecord subject/value")
+            elif kind == "USER_ANSWER":
+                answer_digest = row.get("user_answer_record_sha256")
+                if (
+                    not isinstance(row.get("user_answer_record_id"), str)
+                    or not row.get("user_answer_record_id")
+                    or not isinstance(answer_digest, str)
+                    or len(answer_digest) != 64
+                    or any(character not in "0123456789abcdefABCDEF" for character in answer_digest)
+                    or not isinstance(row.get("original_answer"), str)
+                    or not row.get("original_answer").strip()
+                    or "normalized_value" not in row
+                    or canonical_sha256(row.get("normalized_value")) != canonical_sha256(value)
+                    or row.get("responder_trust_level") != "UNVERIFIED"
+                    or row.get("confirmation_status") != "UNCONFIRMED"
+                    or row.get("responder_id") is not None
+                    or not isinstance(row.get("dependencies"), Mapping)
+                ):
+                    raise ValueError(f"{path} USER_ANSWER provenance is incomplete or does not match the parameter value")
             elif kind not in {"MANIFEST_EVIDENCE","PROJECT_PROFILE","ARTIFACT_METADATA","APPROVED_POLICY"}:
                 raise ValueError(f"{path} has unsupported parameter source_kind {kind!r}")
 
