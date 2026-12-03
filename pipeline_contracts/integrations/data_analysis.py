@@ -6,6 +6,7 @@ created here.
 """
 from __future__ import annotations
 
+from contextlib import contextmanager
 from dataclasses import dataclass
 import hashlib
 import importlib
@@ -14,9 +15,10 @@ import json
 import os
 from pathlib import Path
 import re
+import stat
 import subprocess
 import sys
-from typing import Any, Mapping
+from typing import Any, Iterator, Mapping
 
 EXPECTED_DATA_ANALYSIS_COMMIT = "1edf2d28ee7d16df02ebceeeaae53d3c43c8cc11"
 EXPECTED_DATA_ANALYSIS_REPOSITORY = "Tuzhidingdong/Data_analysis"
@@ -102,6 +104,8 @@ class DataAnalysisArtifactAPI:
     checkout_root: Path
     checkout_commit: str
     module_origins: Mapping[str, str]
+    load_artifact_record_function: Any | None = None
+    open_artifact_function: Any | None = None
 
     def register_inputs(self, project_root: str | Path, input_path: str | Path, **kwargs) -> dict:
         return self.register_inputs_function(project_root, input_path, **kwargs)
@@ -199,21 +203,52 @@ class DataAnalysisArtifactAPI:
         return record, resolved
 
     def load_artifact_record(self, project_root: str | Path, artifact_id: str) -> dict[str, Any]:
-        """Read an Artifact record only after the official resolver verifies its bytes."""
+        """Load an Artifact record through the upstream API when available, then verify it."""
+        if self.load_artifact_record_function is not None:
+            upstream_record = self.load_artifact_record_function(project_root, artifact_id)
+            if not isinstance(upstream_record, Mapping):
+                raise ValueError(f"Data_analysis load_artifact_record returned an invalid record: {artifact_id}")
+            record, _ = self._load_artifact_and_path(project_root, artifact_id)
+            if dict(upstream_record) != record:
+                raise ValueError(f"Data_analysis Artifact record changed across public read-back: {artifact_id}")
+            return record
         record, _ = self._load_artifact_and_path(project_root, artifact_id)
         return record
 
+    @contextmanager
     def open_artifact(
-        self, project_root: str | Path, artifact_id: str, mode: str = "rb",
-        *, encoding: str = "utf-8",
-    ):
-        """Open an Artifact read-only after record, containment, symlink and SHA checks."""
-        if mode not in {"rb", "r"}:
-            raise ValueError("Data_analysis Artifacts may only be opened in read-only binary or text mode")
-        _, resolved = self._load_artifact_and_path(project_root, artifact_id)
-        if mode == "rb":
-            return resolved.open("rb")
-        return resolved.open("r", encoding=encoding)
+        self, project_root: str | Path, artifact_id: str,
+    ) -> Iterator[Any]:
+        """Open one Artifact read-only using the upstream API or a verified fallback.
+
+        The compatibility fallback is needed only for the older pinned checkout
+        that predates its public load_artifact_record/open_artifact exports. It
+        resolves through the official resolver, rejects symlink/path escapes,
+        verifies the opened descriptor's size/SHA and exposes only a read-only
+        binary stream. Newer checkouts delegate to the official context manager.
+        """
+        if self.open_artifact_function is not None:
+            with self.open_artifact_function(project_root, artifact_id) as stream:
+                yield stream
+            return
+
+        record, resolved = self._load_artifact_and_path(project_root, artifact_id)
+        flags = os.O_RDONLY | getattr(os, "O_BINARY", 0) | getattr(os, "O_NOFOLLOW", 0)
+        descriptor = os.open(resolved, flags)
+        with os.fdopen(descriptor, "rb") as stream:
+            before = os.fstat(stream.fileno())
+            if not stat.S_ISREG(before.st_mode) or before.st_size != record.get("size_bytes"):
+                raise ValueError(f"Data_analysis Artifact changed before opening: {artifact_id}")
+            digest = hashlib.sha256()
+            for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+                digest.update(chunk)
+            after = os.fstat(stream.fileno())
+            if before.st_size != after.st_size or before.st_mtime_ns != after.st_mtime_ns:
+                raise ValueError(f"Data_analysis Artifact changed while opening: {artifact_id}")
+            if digest.hexdigest().lower() != str(record.get("sha256", "")).lower():
+                raise ValueError(f"Data_analysis Artifact SHA-256 mismatch during open: {artifact_id}")
+            stream.seek(0)
+            yield stream
 
     def integration_info(self) -> dict[str, Any]:
         return {
@@ -289,6 +324,8 @@ def build_data_analysis_integration(
         get_dft_operation = getattr(dft_operation_module, "get_dft_operation")
         run_dft_operation = getattr(dft_operation_module, "run_dft_operation")
         dft_capabilities = getattr(dft_operation_module, "dft_capabilities")
+        load_artifact_record = getattr(artifact_module, "load_artifact_record", None)
+        open_artifact = getattr(artifact_module, "open_artifact", None)
     except (ImportError, AttributeError) as exc:
         raise DataAnalysisIntegrationUnavailable(
             f"pinned Data_analysis public API import failed: {type(exc).__name__}"
@@ -311,12 +348,26 @@ def build_data_analysis_integration(
                        ("operation_id",))
     _require_signature(dft_capabilities, "data_analysis.dft_operations.dft_capabilities",
                        ("format_id",))
+    if load_artifact_record is not None:
+        _require_signature(load_artifact_record, "data_analysis.artifact_store.load_artifact_record",
+                           ("project_root", "artifact_id"))
+    if open_artifact is not None:
+        _require_signature(open_artifact, "data_analysis.artifact_store.open_artifact",
+                           ("project_root", "artifact_id"))
     origins = {
         "data_analysis.register": str(Path(inspect.getsourcefile(register_inputs)).resolve()),
         "data_analysis.artifact_store": str(Path(inspect.getsourcefile(register_derived)).resolve()),
         "data_analysis.dft_readers": str(Path(inspect.getsourcefile(list_dft_readers)).resolve()),
         "data_analysis.dft_operations": str(Path(inspect.getsourcefile(run_dft_operation)).resolve()),
     }
+    if load_artifact_record is not None:
+        origins["data_analysis.artifact_store.load_artifact_record"] = str(
+            Path(inspect.getsourcefile(load_artifact_record)).resolve()
+        )
+    if open_artifact is not None:
+        origins["data_analysis.artifact_store.open_artifact"] = str(
+            Path(inspect.getsourcefile(open_artifact)).resolve()
+        )
     if any(not _inside(Path(value), package_root) for value in origins.values()):
         raise DataAnalysisIntegrationUnavailable(
             "one or more Data_analysis API functions were imported outside the pinned checkout"
@@ -326,6 +377,7 @@ def build_data_analysis_integration(
         list_dft_readers, list_dft_operations, get_dft_operation,
         run_dft_operation, dft_capabilities,
         checkout, actual_commit, origins,
+        load_artifact_record, open_artifact,
     )
     return {
         "data_analysis_api": api,
