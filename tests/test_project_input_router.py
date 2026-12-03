@@ -262,7 +262,7 @@ def test_docx_resume_uses_lifecycle_frontier_and_keeps_owner_authorization_separ
         resumed = pipeline.resume_input(run_id, mode="DOCX", request_mode="NEXT_STEP")
         assert resumed["status"] == "BLOCKED_CAPABILITY"
         assert resumed["next_step"]["next_step_id"] == "manifest-model-recipe-planning"
-        assert resumed["blockers"][0]["code"] == "CAPABILITY_NOT_AVAILABLE"
+        assert resumed["blockers"][0]["code"] == "CAPABILITY_UNAVAILABLE"
         assert any(
             item["code"] == "DOCX_MODEL_RECIPE_DISPATCH_NOT_WIRED"
             for item in resumed["blockers"]
