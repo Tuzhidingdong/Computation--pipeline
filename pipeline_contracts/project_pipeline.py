@@ -1209,6 +1209,7 @@ def _legacy_docx_review_is_complete(
 class ProjectPipeline:
     """Persistent end-to-end orchestration using one WorkflowStore database."""
     def __init__(self, state_db: str | Path, output_root: str | Path):
+        self.state_db_path = state_db
         self.store = WorkflowStore(state_db)
         self.lifecycle = ProjectLifecycle(self.store)
         self.output_root = Path(output_root).expanduser().resolve()
@@ -1367,6 +1368,397 @@ class ProjectPipeline:
             provider_registry=provider_registry, selected_model_candidate_id=selected_model_candidate_id,
             model_catalog_path=model_catalog_path, planner=planner,
         )
+
+
+    def start_input(
+        self,
+        mode: str,
+        *,
+        project_id: str,
+        source_path: str | Path | None = None,
+        text: str | None = None,
+        structure_path: str | Path | None = None,
+        source_root: str | Path | None = None,
+        structure_file: str | Path | None = None,
+        input_files: Sequence[str | Path] | None = None,
+        artifact_id: str | None = None,
+        result_file: str | Path | None = None,
+        expected_sha256: str | None = None,
+        format_id: str | None = None,
+        source_type: str = "computational_output",
+        data_analysis_api=None,
+        data_analysis_project_root: str | Path | None = None,
+        target_id: str | None = None,
+        imported_by: str | None = None,
+        request_mode: str = "NEXT_STEP",
+        profile_path: str | Path | None = None,
+        profile_resolver=None,
+        project_profile_adapter=None,
+        project_root: str | Path | None = None,
+        information_gap_loop=None,
+        workflow_plan_adapter=None,
+        context_store=None,
+        semantic_transport=None,
+        provider_registry=None,
+        selected_model_candidate_id=None,
+        model_catalog_path=None,
+        planner=None,
+    ) -> dict:
+        """Route one explicitly-declared input mode through its owning intake contract.
+
+        The router does not infer a scientific input type from a filename. Result
+        and structure intake retain their own official Artifact/API boundaries.
+        """
+        selected_mode = str(mode or "").strip().upper().replace("-", "_")
+        if selected_mode not in {
+            "DOCX", "TEXT", "STRUCTURE_ONLY", "STRUCTURE_AND_INPUTS", "RESULT_FILE",
+        }:
+            return {
+                "status": "BLOCKED_INPUT",
+                "project_id": project_id,
+                "input_mode": selected_mode or None,
+                "blockers": [{
+                    "code": "PROJECT_INPUT_MODE_UNSUPPORTED",
+                    "message": "mode must be one of DOCX, TEXT, STRUCTURE_ONLY, STRUCTURE_AND_INPUTS or RESULT_FILE.",
+                }],
+            }
+        selected_request_mode = str(request_mode or "NEXT_STEP").strip().upper()
+        if selected_request_mode not in {"NEXT_STEP", "FULL_WORKFLOW"}:
+            return {
+                "status": "BLOCKED_INPUT", "project_id": project_id,
+                "input_mode": selected_mode,
+                "blockers": [{
+                    "code": "PROJECT_REQUEST_MODE_INVALID",
+                    "message": "request_mode must be NEXT_STEP or FULL_WORKFLOW.",
+                }],
+            }
+
+        if selected_mode == "DOCX":
+            if source_path is None:
+                return {"status": "BLOCKED_INPUT", "blockers": [{
+                    "code": "DOCX_SOURCE_REQUIRED", "message": "DOCX mode requires source_path.",
+                }]}
+            result = self.start_docx(source_path, project_id=project_id)
+            return {**dict(result), "input_mode": selected_mode}
+
+        if selected_mode == "TEXT":
+            if not isinstance(text, str) or not text.strip():
+                return {"status": "BLOCKED_INPUT", "project_id": project_id, "input_mode": selected_mode,
+                        "blockers": [{"code": "USER_TEXT_REQUIRED", "message": "TEXT mode requires non-empty exact user text."}]}
+            result = self.start_text(
+                text, project_id=project_id, profile_path=profile_path,
+                profile_resolver=profile_resolver,
+                project_profile_adapter=project_profile_adapter,
+                project_root=project_root,
+                information_gap_loop=information_gap_loop,
+                workflow_plan_adapter=workflow_plan_adapter,
+                request_mode=selected_request_mode,
+                context_store=context_store,
+                semantic_transport=semantic_transport,
+                provider_registry=provider_registry,
+                selected_model_candidate_id=selected_model_candidate_id,
+                model_catalog_path=model_catalog_path,
+                planner=planner,
+            )
+            return {**dict(result), "input_mode": selected_mode}
+
+        if selected_mode in {"STRUCTURE_ONLY", "STRUCTURE_AND_INPUTS"}:
+            from .project_input_intake import ProjectInputIntake, ProjectInputIntakeError
+
+            if data_analysis_project_root is None:
+                return {"status": "BLOCKED_CAPABILITY", "project_id": project_id, "input_mode": selected_mode,
+                        "blockers": [{"code": "DATA_ANALYSIS_PROJECT_ROOT_REQUIRED",
+                                      "message": "Structure intake requires the configured Data_analysis project root."}]}
+            try:
+                with ProjectInputIntake(
+                    self.state_db_path, self.output_root,
+                    project_root=project_root,
+                    project_profile_resolver=profile_resolver,
+                    project_profile_adapter=project_profile_adapter,
+                    context_store=context_store,
+                    workflow_plan_adapter=workflow_plan_adapter,
+                    information_gap_loop=information_gap_loop,
+                    planner=planner,
+                    request_mode=selected_request_mode,
+                ) as intake:
+                    if selected_mode == "STRUCTURE_ONLY":
+                        if structure_path is None:
+                            raise ProjectInputIntakeError("STRUCTURE_SOURCE_REQUIRED", "STRUCTURE_ONLY requires structure_path.")
+                        result = intake.intake_structure(
+                            structure_path, project_id=project_id,
+                            data_analysis_api=data_analysis_api,
+                            data_analysis_project_root=data_analysis_project_root,
+                            target_id=target_id, imported_by=imported_by,
+                        )
+                    else:
+                        if source_root is None or structure_file is None or not input_files:
+                            raise ProjectInputIntakeError(
+                                "STRUCTURE_AND_INPUTS_REQUIRED",
+                                "STRUCTURE_AND_INPUTS requires source_root, structure_file and at least one input_file.",
+                            )
+                        result = intake.intake_structure_with_inputs(
+                            source_root, structure_file=structure_file, input_files=input_files,
+                            project_id=project_id, imported_by=imported_by or "project-input-router",
+                            data_analysis_api=data_analysis_api,
+                            data_analysis_project_root=data_analysis_project_root,
+                            target_id=target_id,
+                        )
+                return {**dict(result), "input_mode": selected_mode}
+            except ProjectInputIntakeError as exc:
+                capability = any(token in exc.code.upper() for token in ("API_UNAVAILABLE", "CAPABILITY", "PROJECT_ROOT"))
+                return {
+                    "status": "BLOCKED_CAPABILITY" if capability else "BLOCKED_INPUT",
+                    "project_id": project_id,
+                    "input_mode": selected_mode,
+                    "blockers": [{"code": exc.code, "message": str(exc)}],
+                    "scientific_workflow_started": False,
+                }
+
+        # RESULT_FILE: one immutable Project Run is keyed by exact bytes (or the
+        # existing Artifact ID), declared source class, format and Project scope.
+        from .project_result_intake import ProjectResultIntakeRequest, ProjectResultIntakeService
+
+        if bool(artifact_id) == bool(result_file):
+            return {"status": "BLOCKED_INPUT", "project_id": project_id, "input_mode": selected_mode,
+                    "blockers": [{"code": "RESULT_SOURCE_AMBIGUOUS",
+                                  "message": "Provide exactly one of artifact_id or result_file."}]}
+        if data_analysis_project_root is None:
+            return {"status": "BLOCKED_CAPABILITY", "project_id": project_id, "input_mode": selected_mode,
+                    "blockers": [{"code": "DATA_ANALYSIS_PROJECT_ROOT_REQUIRED",
+                                  "message": "Result intake requires the configured Data_analysis project root."}]}
+
+        resolved_input = None
+        actual_sha = expected_sha256.lower() if isinstance(expected_sha256, str) else None
+        actual_size = None
+        original_name = None
+        if result_file is not None:
+            raw_path = Path(result_file).expanduser()
+            current = raw_path.absolute()
+            for parent in (current, *current.parents):
+                if parent.is_symlink():
+                    return {"status": "BLOCKED_INPUT", "project_id": project_id, "input_mode": selected_mode,
+                            "blockers": [{"code": "RESULT_SOURCE_SYMLINK",
+                                          "message": "Result source must not traverse a symlink."}]}
+            try:
+                resolved_input = raw_path.resolve(strict=True)
+                if not resolved_input.is_file():
+                    raise ValueError("result_file must be a regular file")
+                payload = resolved_input.read_bytes()
+                digest = hashlib.sha256(payload).hexdigest()
+                if actual_sha and actual_sha != digest:
+                    raise ValueError("result_file bytes do not match expected_sha256")
+                actual_sha, actual_size = digest, len(payload)
+                original_name = resolved_input.name
+            except Exception as exc:
+                return {"status": "BLOCKED_INPUT", "project_id": project_id, "input_mode": selected_mode,
+                        "blockers": [{"code": "RESULT_SOURCE_INVALID",
+                                      "message": f"{type(exc).__name__}: {exc}"}]}
+
+        key_material = {
+            "project_id": project_id,
+            "mode": selected_mode,
+            "artifact_id": artifact_id,
+            "source_sha256": actual_sha,
+            "source_type": source_type,
+            "format_id": format_id,
+        }
+        request_sha = hashlib.sha256(json.dumps(
+            key_material, ensure_ascii=False, sort_keys=True, separators=(",", ":"), allow_nan=False,
+        ).encode("utf-8")).hexdigest()
+        run_id = None
+        run_created = False
+        rows = self.lifecycle.db.execute(
+            "SELECT project_run_id, manifest_json FROM project_lifecycle_runs WHERE project_id=? ORDER BY created_at",
+            (project_id,),
+        ).fetchall()
+        for row in rows:
+            try:
+                manifest = json.loads(row["manifest_json"] or "{}")
+            except (TypeError, ValueError):
+                continue
+            prior = manifest.get("project_input") if isinstance(manifest.get("project_input"), Mapping) else {}
+            if prior.get("request_sha256") == request_sha:
+                run_id = str(row["project_run_id"])
+                break
+        if run_id is None:
+            manifest = {
+                "schema_version": "project-input-run/1.0.0",
+                "project": {"project_id": project_id},
+                "project_input": {
+                    "mode": selected_mode,
+                    "request_sha256": request_sha,
+                    "source_type": source_type,
+                    "format_id": format_id,
+                    "artifact_id": artifact_id,
+                    "source_sha256": actual_sha,
+                    "source_size_bytes": actual_size,
+                    "original_name": original_name,
+                },
+            }
+            run_id = self.lifecycle.create(project_id, manifest)
+            run_created = True
+        run_root = self._run_root(run_id)
+        run_root.mkdir(parents=True, exist_ok=True)
+        request_record = {
+            "schema_version": "project-result-intake-request/1.0.0",
+            "project_id": project_id,
+            "project_run_id": run_id,
+            "request_sha256": request_sha,
+            "artifact_id": artifact_id,
+            "input_path": str(resolved_input) if resolved_input else None,
+            "expected_sha256": actual_sha,
+            "format_id": format_id,
+            "source_type": source_type,
+        }
+        request_path = run_root / "result_intake_request.json"
+        if not request_path.exists():
+            _write_json(request_path, request_record)
+        request = ProjectResultIntakeRequest(
+            project_root=data_analysis_project_root,
+            artifact_id=artifact_id,
+            input_path=str(resolved_input) if resolved_input else None,
+            expected_sha256=actual_sha,
+            format_id=format_id,
+            source_type=source_type,
+            project_id=project_id,
+            project_run_id=run_id,
+        )
+        receipt = ProjectResultIntakeService(
+            api=data_analysis_api, workflow_store=self.store,
+        ).intake(request)
+        receipt_dict = receipt.to_dict()
+        self.store.event(run_id, None, "PROJECT_RESULT_INTAKE_RECEIPT", {
+            "request_sha256": request_sha,
+            "status": receipt_dict.get("status"),
+            "artifact_id": (receipt_dict.get("artifact") or {}).get("artifact_id"),
+            "analysis_request_id": receipt_dict.get("analysis_request_id"),
+            "analysis_response_id": receipt_dict.get("analysis_response_id"),
+            "blockers": receipt_dict.get("blockers") or [],
+        })
+        return {
+            "status": receipt_dict.get("status", "BLOCKED_ENVIRONMENT"),
+            "project_id": project_id,
+            "project_run_id": run_id,
+            "project_run_created": run_created,
+            "input_mode": selected_mode,
+            "request_sha256": request_sha,
+            "result_intake": receipt_dict,
+            "result_delivery_status": "NOT_STARTED",
+        }
+
+    def resume_input(
+        self,
+        project_run_id: str,
+        *,
+        mode: str | None = None,
+        data_analysis_api=None,
+        data_analysis_project_root: str | Path | None = None,
+        request_mode: str = "NEXT_STEP",
+        profile_path: str | Path | None = None,
+        profile_resolver=None,
+        project_profile_adapter=None,
+        project_root: str | Path | None = None,
+        information_gap_loop=None,
+        workflow_plan_adapter=None,
+        context_store=None,
+        semantic_transport=None,
+        provider_registry=None,
+        selected_model_candidate_id=None,
+        model_catalog_path=None,
+        planner=None,
+    ) -> dict:
+        """Resume the same Run through its owning intake contract; never fork a new Run."""
+        run = self.lifecycle.run_info(project_run_id)
+        manifest = run.get("manifest") if isinstance(run.get("manifest"), Mapping) else {}
+        project_id = str(run.get("project_id") or "")
+        project_input = manifest.get("project_input") if isinstance(manifest.get("project_input"), Mapping) else {}
+        selected_mode = str(mode or project_input.get("mode") or "").strip().upper().replace("-", "_")
+        if not selected_mode:
+            intake = manifest.get("intake_source") if isinstance(manifest.get("intake_source"), Mapping) else {}
+            if intake.get("mode") in {"STRUCTURE_ONLY", "STRUCTURE_AND_CALCULATION_INPUTS"}:
+                selected_mode = "STRUCTURE_AND_INPUTS" if intake.get("mode") == "STRUCTURE_AND_CALCULATION_INPUTS" else "STRUCTURE_ONLY"
+            elif manifest.get("source_document", {}).get("source_type") == "user_statement":
+                selected_mode = "TEXT"
+            else:
+                selected_mode = "DOCX"
+
+        if selected_mode == "TEXT":
+            return self.resume_text(
+                project_run_id, profile_path=profile_path,
+                profile_resolver=profile_resolver,
+                project_profile_adapter=project_profile_adapter,
+                project_root=project_root,
+                information_gap_loop=information_gap_loop,
+                workflow_plan_adapter=workflow_plan_adapter,
+                request_mode=request_mode,
+                context_store=context_store,
+                semantic_transport=semantic_transport,
+                provider_registry=provider_registry,
+                selected_model_candidate_id=selected_model_candidate_id,
+                model_catalog_path=model_catalog_path,
+                planner=planner,
+            )
+        if selected_mode in {"STRUCTURE_ONLY", "STRUCTURE_AND_INPUTS"}:
+            from .project_input_intake import ProjectInputIntake, ProjectInputIntakeError
+            if data_analysis_project_root is None:
+                return {"status": "BLOCKED_CAPABILITY", "project_run_id": project_run_id,
+                        "blockers": [{"code": "DATA_ANALYSIS_PROJECT_ROOT_REQUIRED",
+                                      "message": "Structure resume requires the configured Data_analysis project root."}]}
+            try:
+                with ProjectInputIntake(
+                    self.state_db_path, self.output_root,
+                    project_root=project_root,
+                    project_profile_resolver=profile_resolver,
+                    project_profile_adapter=project_profile_adapter,
+                    context_store=context_store,
+                    workflow_plan_adapter=workflow_plan_adapter,
+                    information_gap_loop=information_gap_loop,
+                    planner=planner,
+                    request_mode=request_mode,
+                ) as intake:
+                    receipt = intake.resume(
+                        project_run_id, data_analysis_api=data_analysis_api,
+                        data_analysis_project_root=data_analysis_project_root, replan=True,
+                    )
+                return {**dict(receipt), "project_run_id": project_run_id, "input_mode": selected_mode}
+            except ProjectInputIntakeError as exc:
+                return {"status": "BLOCKED_CAPABILITY" if "API" in exc.code.upper() else "BLOCKED_INPUT",
+                        "project_run_id": project_run_id,
+                        "blockers": [{"code": exc.code, "message": str(exc)}]}
+        if selected_mode == "RESULT_FILE":
+            request_path = self._run_root(project_run_id) / "result_intake_request.json"
+            if request_path.is_symlink() or not request_path.is_file():
+                return {"status": "BLOCKED_INPUT", "project_run_id": project_run_id,
+                        "blockers": [{"code": "RESULT_INTAKE_REQUEST_MISSING",
+                                      "message": "The original result-intake request receipt is missing or unsafe."}]}
+            record = _load_json(request_path)
+            if record.get("project_run_id") != project_run_id or record.get("project_id") != project_id:
+                return {"status": "BLOCKED_INPUT", "project_run_id": project_run_id,
+                        "blockers": [{"code": "RESULT_INTAKE_REQUEST_SCOPE_MISMATCH",
+                                      "message": "Stored result-intake request does not match the Project/Run identity."}]}
+            return self.start_input(
+                "RESULT_FILE", project_id=project_id,
+                artifact_id=record.get("artifact_id"), result_file=record.get("input_path"),
+                expected_sha256=record.get("expected_sha256"), format_id=record.get("format_id"),
+                source_type=record.get("source_type") or "computational_output",
+                data_analysis_api=data_analysis_api,
+                data_analysis_project_root=data_analysis_project_root,
+            )
+        if selected_mode == "DOCX":
+            status = self.status(project_run_id)
+            return {
+                "status": "CONTINUATION_ADAPTER_REQUIRED",
+                "project_run_id": project_run_id,
+                "input_mode": selected_mode,
+                "current_status": status,
+                "blockers": [{
+                    "code": "DOCX_NEXT_STEP_RESUME_NOT_YET_ADAPTED",
+                    "message": "The existing DOCX lifecycle exposes stage-specific operations but no shared NEXT_STEP resume adapter; this route reports the existing Run without invoking the Mock workflow.",
+                }],
+            }
+        return {"status": "BLOCKED_INPUT", "project_run_id": project_run_id,
+                "blockers": [{"code": "PROJECT_INPUT_MODE_UNSUPPORTED",
+                              "message": f"Cannot resume input mode {selected_mode!r}."}]}
 
     def start_from_compilation(
         self,
