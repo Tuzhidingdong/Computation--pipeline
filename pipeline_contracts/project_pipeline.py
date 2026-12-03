@@ -1620,6 +1620,12 @@ class ProjectPipeline:
             or planning_flow.get("diagnostics")
             or []
         )
+        next_step = dict(policy_result) if policy_result is not None else None
+        if next_step is not None:
+            policy_decision = next_step.get("policy_decision")
+            if isinstance(policy_decision, Mapping):
+                next_step.setdefault("next_step_id", policy_decision.get("next_step_id"))
+                next_step.setdefault("decision_status", policy_decision.get("status"))
         return {
             "status": planning_flow.get("status", "BLOCKED_TECHNICAL"),
             "project_run_id": project_run_id,
@@ -1627,7 +1633,7 @@ class ProjectPipeline:
             "request_mode": normalized_mode,
             "current_status": self.status(project_run_id),
             "planning_flow": planning_flow,
-            "next_step": dict(policy_result) if policy_result is not None else None,
+            "next_step": next_step,
             "blockers": diagnostics,
             "user_answer_context_status": planning_flow.get("user_answer_context_status", "NOT_USED"),
             "information_gap": planning_flow.get("information_gap"),
