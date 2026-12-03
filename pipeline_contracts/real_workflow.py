@@ -1585,7 +1585,10 @@ class UserSuppliedRealCP2KWorkflowAdapter(RealCP2KWorkflowAdapter):
             "backend_package": {
                 "source_kind": "USER_SUPPLIED",
                 "package_id": str(package.package_path.name),
-                "package_sha256": package_digest,
+                # Parent package digest is the user-confirmed authorization
+                # scope. BackendCallableHpcAdapter derives a separate
+                # execution-package digest from this case's deck/dependencies.
+                "parent_package_sha256": package_digest,
                 "calculation_operation": str(task["operation"]),
                 "resource_profile": str(self.plan.execution.get("resources", {}).get("profile") or ""),
                 "inputs": [{
