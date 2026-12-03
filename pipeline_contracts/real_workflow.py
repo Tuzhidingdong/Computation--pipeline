@@ -5,10 +5,11 @@ import hashlib
 import importlib
 import json
 import os
+import re
 import shutil
 import sys
 import uuid
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Any, Callable, Mapping
 
 from .hpc_callable import (
@@ -44,6 +45,48 @@ def _sha(path: Path) -> str:
         for chunk in iter(lambda: stream.read(1024 * 1024), b""):
             digest.update(chunk)
     return digest.hexdigest()
+
+
+def _read_structure_custody_json(
+    custody_root: str | Path,
+    relative_path: str,
+    *,
+    digest_field: str,
+    expected_digest: str,
+    label: str,
+) -> dict[str, Any]:
+    """Read one immutable StructureArtifact envelope without following symlinks or path escapes."""
+    supplied_root = Path(custody_root).expanduser()
+    if supplied_root.is_symlink():
+        raise RealWorkflowUnavailable(f"USER_SUPPLIED {label} custody root must not be a symlink")
+    try:
+        root = supplied_root.resolve(strict=True)
+    except OSError as exc:
+        raise RealWorkflowUnavailable(f"USER_SUPPLIED {label} custody root is unavailable") from exc
+    if not root.is_dir() or not isinstance(relative_path, str) or not relative_path or "\\" in relative_path:
+        raise RealWorkflowUnavailable(f"USER_SUPPLIED {label} custody reference is invalid")
+    pure = PurePosixPath(relative_path)
+    if pure.is_absolute() or any(part in {"", ".", ".."} for part in pure.parts):
+        raise RealWorkflowUnavailable(f"USER_SUPPLIED {label} custody path contains unsafe components")
+    current = root
+    for part in pure.parts:
+        current = current / part
+        if current.is_symlink():
+            raise RealWorkflowUnavailable(f"USER_SUPPLIED {label} custody path traverses a symlink")
+    try:
+        resolved = current.resolve(strict=True)
+        resolved.relative_to(root)
+    except (OSError, ValueError) as exc:
+        raise RealWorkflowUnavailable(f"USER_SUPPLIED {label} custody file is missing or escapes its root") from exc
+    if not resolved.is_file():
+        raise RealWorkflowUnavailable(f"USER_SUPPLIED {label} custody reference is not a regular file")
+    try:
+        value = json.loads(resolved.read_text(encoding="utf-8"))
+    except (OSError, UnicodeError, json.JSONDecodeError) as exc:
+        raise RealWorkflowUnavailable(f"USER_SUPPLIED {label} custody JSON is invalid") from exc
+    if not isinstance(value, dict) or value.get(digest_field) != expected_digest:
+        raise RealWorkflowUnavailable(f"USER_SUPPLIED {label} custody digest reference is stale or inconsistent")
+    return value
 
 
 def _file_uri_path(uri: str) -> Path:
