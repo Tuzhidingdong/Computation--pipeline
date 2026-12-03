@@ -181,7 +181,7 @@ def test_wrong_target_missing_source_and_unregistered_authority_are_rejected(tmp
                 rationale="SYNTHETIC_TEST", source_evidence_ids=["SYNTHETIC_TEST_EVIDENCE"],
                 owner_authorizer=_authorized,
             )
-        with pytest.raises(ValueError, match="at least one exact same-Run"):
+        with pytest.raises(ValueError, match="exact same-Run source EvidenceRef"):
             pipeline.submit_owner_scientific_decision(
                 run_id, target_id=TARGET,
                 decision_key="model_recipe.model_type", decision_value="FINITE_CLUSTER",
@@ -455,15 +455,12 @@ def test_owner_can_supply_registered_builder_parameter_via_verified_lifecycle_re
             "source_artifact_refs": [],
             "unresolved_or_unmapped": [],
         }
+        from pipeline_contracts.scientific_planning.plugin_registry import MODEL_PLUGIN_REGISTRY
+
         capability_routes = {
             "MOLECULE": {
+                **MODEL_PLUGIN_REGISTRY.route("MOLECULE"),
                 "status": "SUPPORTED",
-                "plugin_id": "synthetic_rdkit_conformer",
-                "provider": "synthetic test capability",
-                "entrypoint": "build_molecule_conformer_from_smiles",
-                "builder_operation_id": "build_molecule_conformer_from_smiles",
-                "parameter_fields": ["smiles", "random_seed"],
-                "required_parameters": ["smiles", "random_seed"],
             }
         }
         result = plan_model_recipe_from_context(
