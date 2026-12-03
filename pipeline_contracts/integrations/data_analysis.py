@@ -96,14 +96,14 @@ class DataAnalysisArtifactAPI:
     register_inputs_function: Any
     register_derived_artifact_function: Any
     resolve_artifact_path_function: Any
+    checkout_root: Path
+    checkout_commit: str
+    module_origins: Mapping[str, str]
     list_dft_readers_function: Any | None = None
     list_dft_operations_function: Any | None = None
     get_dft_operation_function: Any | None = None
     run_dft_operation_function: Any | None = None
     dft_capabilities_function: Any | None = None
-    checkout_root: Path
-    checkout_commit: str
-    module_origins: Mapping[str, str]
     load_artifact_record_function: Any | None = None
     open_artifact_function: Any | None = None
 
@@ -411,11 +411,19 @@ def build_data_analysis_integration(
             "one or more Data_analysis API functions were imported outside the pinned checkout"
         )
     api = DataAnalysisArtifactAPI(
-        register_inputs, register_derived, resolver,
-        list_dft_readers, list_dft_operations, get_dft_operation,
-        run_dft_operation, dft_capabilities,
-        checkout, actual_commit, origins,
-        load_artifact_record, open_artifact,
+        register_inputs_function=register_inputs,
+        register_derived_artifact_function=register_derived,
+        resolve_artifact_path_function=resolver,
+        checkout_root=checkout,
+        checkout_commit=actual_commit,
+        module_origins=origins,
+        list_dft_readers_function=list_dft_readers,
+        list_dft_operations_function=list_dft_operations,
+        get_dft_operation_function=get_dft_operation,
+        run_dft_operation_function=run_dft_operation,
+        dft_capabilities_function=dft_capabilities,
+        load_artifact_record_function=load_artifact_record,
+        open_artifact_function=open_artifact,
     )
     return {
         "data_analysis_api": api,
