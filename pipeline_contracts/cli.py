@@ -87,6 +87,66 @@ def _project_cli(args) -> int:
                 project_adapter_id=args.project_adapter_id,
             )
 
+
+        elif args.project_action == "start-input":
+            from .text_intake import load_callable_spec
+            text_value = args.text
+            if args.text_file:
+                text_value = Path(args.text_file).expanduser().resolve(strict=True).read_bytes().decode("utf-8", errors="strict")
+            semantic_provider_registry = _load_semantic_provider_registry(args.semantic_provider_registry)
+            integrations = {}
+            if args.integration_factory:
+                if not args.data_analysis_project_root:
+                    raise ValueError("--integration-factory requires --data-analysis-project-root")
+                data_root = Path(args.data_analysis_project_root).expanduser().resolve(strict=True)
+                integrations = load_integration_factory(
+                    args.integration_factory, project_root=data_root, run_root=data_root,
+                )
+            result = pipeline.start_input(
+                args.mode, project_id=args.project_id,
+                source_path=args.source_path, text=text_value,
+                structure_path=args.structure_path,
+                source_root=args.source_root, structure_file=args.structure_file,
+                input_files=args.input_file or [],
+                artifact_id=args.artifact_id, result_file=args.result_file,
+                expected_sha256=args.expected_sha256, format_id=args.format_id,
+                source_type=args.source_type,
+                data_analysis_api=integrations.get("data_analysis_api"),
+                data_analysis_project_root=args.data_analysis_project_root,
+                target_id=args.target_id, imported_by=args.imported_by,
+                request_mode=args.request_mode,
+                profile_path=args.project_profile,
+                profile_resolver=load_callable_spec(args.profile_resolver),
+                project_profile_adapter=load_callable_spec(args.project_profile_adapter),
+                project_root=args.project_root,
+                workflow_plan_adapter=load_callable_spec(args.workflow_plan_adapter),
+                provider_registry=semantic_provider_registry,
+                selected_model_candidate_id=args.selected_model_candidate_id,
+            )
+        elif args.project_action == "resume-input":
+            from .text_intake import load_callable_spec
+            semantic_provider_registry = _load_semantic_provider_registry(args.semantic_provider_registry)
+            integrations = {}
+            if args.integration_factory:
+                if not args.data_analysis_project_root:
+                    raise ValueError("--integration-factory requires --data-analysis-project-root")
+                data_root = Path(args.data_analysis_project_root).expanduser().resolve(strict=True)
+                integrations = load_integration_factory(
+                    args.integration_factory, project_root=data_root, run_root=data_root,
+                )
+            result = pipeline.resume_input(
+                args.project_run_id, mode=args.mode,
+                data_analysis_api=integrations.get("data_analysis_api"),
+                data_analysis_project_root=args.data_analysis_project_root,
+                request_mode=args.request_mode,
+                profile_path=args.project_profile,
+                profile_resolver=load_callable_spec(args.profile_resolver),
+                project_profile_adapter=load_callable_spec(args.project_profile_adapter),
+                project_root=args.project_root,
+                workflow_plan_adapter=load_callable_spec(args.workflow_plan_adapter),
+                provider_registry=semantic_provider_registry,
+                selected_model_candidate_id=args.selected_model_candidate_id,
+            )
         elif args.project_action == "start-text":
             from .text_intake import load_callable_spec
             semantic_provider_registry = _load_semantic_provider_registry(args.semantic_provider_registry)
@@ -458,6 +518,62 @@ def main(argv=None):
     )
     p.add_argument("--plan-version"); p.add_argument("--state-db",required=True)
     p.add_argument("--output-root",required=True)
+
+
+    p=project_sub.add_parser(
+        "start-input",
+        help="unified explicit router for DOCX, text, structure, structure+inputs and result-file intake",
+    )
+    p.add_argument("--mode", required=True,
+                   choices=("DOCX", "TEXT", "STRUCTURE_ONLY", "STRUCTURE_AND_INPUTS", "RESULT_FILE"))
+    p.add_argument("--project-id", required=True)
+    p.add_argument("--source-path", help="DOCX source path")
+    text_source = p.add_mutually_exclusive_group()
+    text_source.add_argument("--text", help="exact user text")
+    text_source.add_argument("--text-file", help="UTF-8 file containing exact user text")
+    p.add_argument("--structure-path")
+    p.add_argument("--source-root")
+    p.add_argument("--structure-file")
+    p.add_argument("--input-file", action="append", help="repeat for each CP2K input deck")
+    result_source = p.add_mutually_exclusive_group()
+    result_source.add_argument("--artifact-id", help="existing Data_analysis Artifact ID")
+    result_source.add_argument("--result-file", help="original computational result file")
+    p.add_argument("--expected-sha256")
+    p.add_argument("--format-id")
+    p.add_argument("--source-type", default="computational_output")
+    p.add_argument("--data-analysis-project-root")
+    p.add_argument("--integration-factory", help="explicit module:function factory for the existing Data_analysis API")
+    p.add_argument("--target-id")
+    p.add_argument("--imported-by")
+    p.add_argument("--request-mode", choices=("NEXT_STEP", "FULL_WORKFLOW"), default="NEXT_STEP")
+    p.add_argument("--project-profile")
+    p.add_argument("--project-root")
+    p.add_argument("--profile-resolver")
+    p.add_argument("--project-profile-adapter")
+    p.add_argument("--semantic-provider-registry")
+    p.add_argument("--workflow-plan-adapter")
+    p.add_argument("--selected-model-candidate-id")
+    p.add_argument("--state-db", required=True)
+    p.add_argument("--output-root", required=True)
+
+    p=project_sub.add_parser(
+        "resume-input",
+        help="resume an existing Project Run using its input-specific owner contract",
+    )
+    p.add_argument("project_run_id")
+    p.add_argument("--mode", choices=("DOCX", "TEXT", "STRUCTURE_ONLY", "STRUCTURE_AND_INPUTS", "RESULT_FILE"))
+    p.add_argument("--data-analysis-project-root")
+    p.add_argument("--integration-factory", help="explicit module:function factory for the existing Data_analysis API")
+    p.add_argument("--request-mode", choices=("NEXT_STEP", "FULL_WORKFLOW"), default="NEXT_STEP")
+    p.add_argument("--project-profile")
+    p.add_argument("--project-root")
+    p.add_argument("--profile-resolver")
+    p.add_argument("--project-profile-adapter")
+    p.add_argument("--semantic-provider-registry")
+    p.add_argument("--workflow-plan-adapter")
+    p.add_argument("--selected-model-candidate-id")
+    p.add_argument("--state-db", required=True)
+    p.add_argument("--output-root", required=True)
 
     p=project_sub.add_parser(
         "start-text",
