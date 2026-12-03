@@ -1,0 +1,53 @@
+{
+  "schema_version": "structure_plugin_capability/1.0.0",
+  "plugin_id": "synthetic_mixed_pair_builder",
+  "plugin_type": "BUILDER",
+  "capability_id": "structure.builder.synthetic_mixed_pair",
+  "capability_version": "1.0.0",
+  "model_type_scope": "MODEL_SCOPED",
+  "model_types": [
+    "SYNTHETIC_MIXED_CLUSTER"
+  ],
+  "supported_elements": [
+    "Ni",
+    "Co"
+  ],
+  "supported_compositions": [
+    {
+      "Ni": 1,
+      "Co": 1
+    }
+  ],
+  "geometry_types": [
+    "synthetic_pair"
+  ],
+  "supported_formats": [],
+  "parameter_schema": {
+    "type": "object",
+    "required": [
+      "geometry_type",
+      "bond_distance_angstrom"
+    ],
+    "properties": {
+      "geometry_type": {
+        "const": "synthetic_pair"
+      },
+      "bond_distance_angstrom": {
+        "type": "number",
+        "minimum": 1,
+        "maximum": 4
+      }
+    },
+    "additionalProperties": false
+  },
+  "platforms": [
+    "linux",
+    "win32",
+    "darwin"
+  ],
+  "applicability_status": "VERIFIED_FOR_SCOPE",
+  "execution_status": "AVAILABLE",
+  "entrypoint": "pipeline_contracts.model_plugins.structure.testing.synthetic_mixed_builder:build_synthetic_mixed_pair",
+  "description": "Synthetic two-atom Ni-Co pair used only to test composition-neutral Builder resolution and execution; not a scientific model.",
+  "output_format": "extxyz"
+}

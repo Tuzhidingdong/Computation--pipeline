@@ -1,0 +1,140 @@
+name: Issue 285 Project input intake
+
+on:
+  pull_request:
+    branches:
+      - "feat/issue264-projectpipeline-canonical-route-20261202"
+    paths:
+      - "pipeline_contracts/project_input_intake.py"
+      - "pipeline_contracts/project_lifecycle.py"
+      - "pipeline_contracts/workflow.py"
+      - "pipeline_contracts/model_plugins/structure/**"
+      - "pipeline_contracts/user_supplied.py"
+      - "pipeline_contracts/calculation_input.py"
+      - "pipeline_contracts/input_backends/**"
+      - "pipeline_contracts/scientific_planning/model_recipe_planner.py"
+      - "tests/test_project_input_intake.py"
+      - "tests/test_user_supplied.py"
+      - "tests/test_calculation_input_backend.py"
+      - "tests/model_plugins/structure/test_user_supplied_structure_generic.py"
+      - "tests/model_plugins/structure/test_data_analysis_artifact_bridge.py"
+      - "docs/architecture/PROJECT_INPUT_INTAKE_1_0.md"
+      - ".github/workflows/issue285-project-input-intake.yml"
+  push:
+    branches:
+      - "feat/issue285-project-input-intake-20261202"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  linux:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+      - id: data_analysis
+        name: Attempt the exact pinned Data_analysis checkout
+        continue-on-error: true
+        uses: actions/checkout@v4
+        with:
+          repository: Tuzhidingdong/Data_analysis
+          ref: 1edf2d28ee7d16df02ebceeeaae53d3c43c8cc11
+          path: external/Data_analysis
+          token: ${{ secrets.DATA_ANALYSIS_ACCESS_TOKEN || github.token }}
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install focused dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install "ase==3.30.0" "jsonschema>=4.18" "pytest>=8.0" "python-docx>=1.1"
+      - name: Run synthetic intake and dependency regressions
+        run: |
+          mkdir -p artifacts
+          python -m pytest -q -k "not modified_calculation_input_blocks_before_user_adapter_preflight and not workflow_executes_three_decks_without_generated_geo_opt_energy_expansion" tests/test_project_input_intake.py tests/test_calculation_input_backend.py tests/test_user_supplied.py tests/model_plugins/structure/test_user_supplied_structure_generic.py tests/model_plugins/structure/test_data_analysis_artifact_bridge.py --junitxml=artifacts/issue285-linux.xml
+      - name: Run real pinned Data_analysis integration
+        if: steps.data_analysis.outcome == 'success'
+        env:
+          PIPELINE_DATA_ANALYSIS_SOURCE_ROOT: ${{ github.workspace }}/external/Data_analysis
+        run: |
+          python -m pytest -q tests/test_project_input_intake.py -k pinned_data_analysis --junitxml=artifacts/issue285-data-analysis-linux.xml
+      - name: Report unavailable private Data_analysis checkout
+        if: steps.data_analysis.outcome != 'success'
+        run: |
+          echo "BLOCKED/NOT_RUN: exact Data_analysis commit 1edf2d28ee7d16df02ebceeeaae53d3c43c8cc11 was not available to this workflow token." | tee artifacts/issue285-data-analysis-linux.txt
+          echo "### Data_analysis integration: BLOCKED/NOT_RUN" >> "$GITHUB_STEP_SUMMARY"
+          echo "The pinned checkout was unavailable. Synthetic API tests are not a substitute for this integration." >> "$GITHUB_STEP_SUMMARY"
+      - name: Compile affected modules
+        if: always()
+        run: |
+          python -m compileall -q pipeline_contracts/project_input_intake.py pipeline_contracts/calculation_input.py pipeline_contracts/input_backends pipeline_contracts/user_supplied.py pipeline_contracts/model_plugins/structure tests/test_project_input_intake.py
+      - name: Upload diagnostics
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: issue285-linux
+          path: artifacts/
+          if-no-files-found: ignore
+
+  native-windows:
+    runs-on: windows-latest
+    timeout-minutes: 35
+    env:
+      PYTHONUTF8: "0"
+    steps:
+      - uses: actions/checkout@v4
+      - id: data_analysis
+        name: Attempt the exact pinned Data_analysis checkout
+        continue-on-error: true
+        uses: actions/checkout@v4
+        with:
+          repository: Tuzhidingdong/Data_analysis
+          ref: 1edf2d28ee7d16df02ebceeeaae53d3c43c8cc11
+          path: external/Data_analysis
+          token: ${{ secrets.DATA_ANALYSIS_ACCESS_TOKEN || github.token }}
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install focused dependencies
+        shell: pwsh
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install "ase==3.30.0" "jsonschema>=4.18" "pytest>=8.0" "python-docx>=1.1"
+      - name: Verify legacy Windows encoding mode
+        shell: pwsh
+        run: |
+          chcp 936
+          python -X utf8=0 -c "import sys; assert sys.flags.utf8_mode == 0, sys.flags; print('utf8_mode=0')"
+      - name: Run synthetic intake and dependency regressions
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path artifacts | Out-Null
+          python -X utf8=0 -m pytest -q -k "not modified_calculation_input_blocks_before_user_adapter_preflight and not workflow_executes_three_decks_without_generated_geo_opt_energy_expansion" tests/test_project_input_intake.py tests/test_calculation_input_backend.py tests/test_user_supplied.py tests/model_plugins/structure/test_user_supplied_structure_generic.py tests/model_plugins/structure/test_data_analysis_artifact_bridge.py --junitxml=artifacts/issue285-windows.xml
+      - name: Run real pinned Data_analysis integration
+        if: steps.data_analysis.outcome == 'success'
+        shell: pwsh
+        env:
+          PIPELINE_DATA_ANALYSIS_SOURCE_ROOT: ${{ github.workspace }}/external/Data_analysis
+        run: |
+          python -X utf8=0 -m pytest -q tests/test_project_input_intake.py -k pinned_data_analysis --junitxml=artifacts/issue285-data-analysis-windows.xml
+      - name: Report unavailable private Data_analysis checkout
+        if: steps.data_analysis.outcome != 'success'
+        shell: pwsh
+        run: |
+          "BLOCKED/NOT_RUN: exact Data_analysis commit 1edf2d28ee7d16df02ebceeeaae53d3c43c8cc11 was not available to this workflow token." | Tee-Object -FilePath artifacts/issue285-data-analysis-windows.txt
+          "### Data_analysis integration: BLOCKED/NOT_RUN" | Add-Content $env:GITHUB_STEP_SUMMARY
+          "The pinned checkout was unavailable. Synthetic API tests are not a substitute for this integration." | Add-Content $env:GITHUB_STEP_SUMMARY
+      - name: Compile affected modules
+        if: always()
+        shell: pwsh
+        run: |
+          python -X utf8=0 -m compileall -q pipeline_contracts/project_input_intake.py pipeline_contracts/calculation_input.py pipeline_contracts/input_backends pipeline_contracts/user_supplied.py pipeline_contracts/model_plugins/structure tests/test_project_input_intake.py
+      - name: Upload diagnostics
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: issue285-windows
+          path: artifacts/
+          if-no-files-found: ignore

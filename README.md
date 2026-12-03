@@ -1,39 +1,178 @@
-- **Detailed Agent execution prompt:** [Upstream remediation task instructions](docs/AGENT_EXECUTION_PROMPT_UPSTREAM_REMEDIATION_v1.0.0.md)
-
 # Coordination DFT Publication Pipeline
 
-An independent, reusable Skill and deterministic workflow engine for coordinating atomistic model review, CP2K DFT calculations on HPC systems, reproducible numerical analysis, publication-quality figures, transferable visualization data, and manuscript-ready computational reports.
+Reusable scientific-computing orchestration for approved atomistic structures and deterministic CP2K calculation protocols.
 
-## Project status
+## Governing objective
 
-The governing development baseline is [`TASK_PLAN_v1.0.0.md`](TASK_PLAN_v1.0.0.md). Execution progress belongs in [`STATUS.md`](STATUS.md).
+TASK_PLAN_v1.0.0.md remains unchanged and authoritative. The target lifecycle is:
 
-Architecture ownership is defined in [`docs/ARCHITECTURE_OWNERSHIP.md`](docs/ARCHITECTURE_OWNERSHIP.md). The current source-level findings are in [`docs/EXISTING_SKILL_CAPABILITY_AUDIT.md`](docs/EXISTING_SKILL_CAPABILITY_AUDIT.md). Before building the workflow engine, the Agent must follow [`docs/UPSTREAM_SKILL_GAP_REMEDIATION_TASK_v1.0.0.md`](docs/UPSTREAM_SKILL_GAP_REMEDIATION_TASK_v1.0.0.md) and track progress in [`docs/UPSTREAM_REMEDIATION_STATUS.md`](docs/UPSTREAM_REMEDIATION_STATUS.md). External tool choices are recorded in [`docs/EXTERNAL_TOOL_SELECTION.md`](docs/EXTERNAL_TOOL_SELECTION.md).
+**CalculationPlan → task DAG → CP2K input generation → existing HPC Skill → monitoring/retrieval → CST validation → Data_analysis → result-driven next tasks → complete report.**
 
-The first validation workflow is a user-frozen CO-reduction ketene-selectivity protocol (v4.1). Its chemistry and numerical settings must remain in a separate validation-project configuration; they are not generic defaults of this Skill.
+The original synchronous PipelineRunner remains the foundational post-processing node.
 
-## Design principles
+## Implemented in Agent B branch
 
-- Reuse the user's existing `chem-scitoolkit`, `BeiLong_HPC`, `UCAS_hpc`, and `Data_analysis` Skills through audited interfaces.
-- Present one complete model-review package before production calculations.
-- Freeze approved models by SHA256.
-- Use deterministic scripts for calculations, numerical analysis, QC, and plotting.
-- Orchestrate HPC jobs through existing backends with bounded submission, provenance, and recovery.
-- Do not silently change scientific methods or thresholds.
-- Deliver publication figures together with transferable data and regeneration scripts.
-- Generate manuscript text only from validated execution records and results.
+- Versioned CalculationPlan v1.0 with required scientific method, input, runtime, output and QC validation.
+- Stable GEO_OPT task identity includes the SHA-256 of the resolved input Artifact bytes.
+- SQLite Workflow Run, task, attempt, submission-intent, Job ID, event and recovery state.
+- Dynamic ENERGY creation only after CST confirms GEO_OPT convergence and a registered optimized-structure Artifact exists.
+- Real adapter factory and local-only runtime configuration; Real execution never falls back to Mock.
+- BeiLong_HPC and UCAS_hpc adapters using their existing SSH/SCP conventions, Slurm templates and Job Record scripts.
+- Existing Data_analysis APIs for input intake, Artifact resolution, derived Artifact registration, Analysis Run and Evidence Package.
+- CLI: plan, validate, preflight, run, status, resume and report.
+- Explicit Fake/Mock adapter tests, including the Real adapter lifecycle from GEO_OPT to ENERGY and Data_analysis Evidence.
 
-## Planned user-facing deliverables
+**Real adapter code is implemented, but it has not been run against a live cluster or a real CP2K calculation.** Passing injected tests does not certify the user's local installation, credentials, cluster status or scientific results.
 
-1. Article-ready Computational Details.
-2. Publication-ready figures and their transferable data/scripts.
-3. Article-ready Results and Discussion.
-4. Supplementary numerical tables, QC reports, and provenance package.
+Detailed local setup, backend configuration, read-only checks, recovery semantics and limitations: [docs/REAL_CP2K_HPC_INTEGRATION.md](docs/REAL_CP2K_HPC_INTEGRATION.md).
 
-## Agent handoff
+## Frozen plan compilation and v4.1 model lifecycle
 
-Start with [`AGENT_START_HERE.md`](AGENT_START_HERE.md). The current prerequisite is to remediate the scoped gaps in the existing Skills and produce reviewable upstream PRs before beginning the workflow engine.
+The independent development branch `agent-b/plan-compiler-v41-model-plugin-20261127` adds:
+- `pipeline_contracts.plan_compiler`: standard-library DOCX extraction with paragraph/table source locations, evidence-backed claims, and conflict diagnostics.
+- `projects.corr_dft_v4_1.plan_compiler.compile_v41_docx()`: project-profile injection and v4.1 planning blockers.
+- `projects.corr_dft_v4_1.model_plugin`: explicit atom/bond graph contract, deterministic coordinate-transform candidate generation, structure validation, Data_analysis Artifact registration bridge, review package and hash-pinned approval.
+- `pipeline_contracts.project_lifecycle.ProjectLifecycle`: pre-model stages persisted in the existing WorkflowStore SQLite database; approved Artifact ID/SHA handoff into the existing CalculationPlan controller.
 
-## Development
+Known v4.1 blockers are intentionally reported rather than guessed: the scope of the 15 WP1 orientations is unresolved, and the detailed isolated-fragment spin list contains six candidates while the summary says four. The project profile preserves both statements. Model construction also requires the actual frozen source definitions, explicit chemical topology/donor assignments and reproducible 3D construction constraints; formulas alone are not treated as a structure.
 
-Implementation must follow the phases and acceptance criteria in `TASK_PLAN_v1.0.0.md`. Do not treat the presence of a script as proof that its scientific function is validated.
+The current builder transforms a fully specified atom graph. It is not yet a topology inference engine or a substitute for a missing v4.1 atom graph. No real v4.1 model candidate has been claimed or approved.
+
+### Plan compiler CLI
+
+```bash
+computation-pipeline compile-v41-docx frozen-plan.docx --plan-version v4.1 --output project-manifest.json
+computation-pipeline confirm-manifest project-manifest.json --evidence-id docx-block-000012 --confirmed-by "project owner" --rationale "Confirmed against frozen source table" --output confirmed-manifest.json
+computation-pipeline resolve-v41-planning confirmed-manifest.json --orientation-scope per_catalyst --fragment-spin-resolution preserve_detailed_six_correct_summary --confirmed-by "project owner" --rationale "Preserve all six detailed spin cases and correct the summary" --output resolved-manifest.json
+computation-pipeline compile-calculation-plan resolved-manifest.json approved-calculation-plan.json
+```
+
+The two v4.1 resolutions above are explicit owner decisions; the CLI never applies them automatically.
+
+The v4.1 model plugin exposes `generate_validate_review()` to run deterministic candidate generation, validation, Data_analysis Artifact registration and review. It stops at `AWAITING_APPROVAL`; call `approve_candidate()` only after the owner has reviewed the package. `ProjectLifecycle.create_calculation_run()` then verifies the immutable approval and hands the exact Artifact ID/SHA to the existing CalculationPlan DAG.
+
+## Owner Intake secondary Evidence registration
+
+An Owner Intake Project Run keeps its TOML as the immutable primary source. DOCX/PDF
+sources already registered in the pinned Data_analysis Artifact Registry can be
+attached to that exact Run with an append-only, hash-chained binding revision.
+The official binding API can now produce Evidence rows from `claim_bindings`;
+callers no longer need to invent Manifest Evidence IDs for secondary paragraphs or
+pages.
+
+The request contains Artifact IDs and explicit target/field relationships only.
+It does not contain document bytes, excerpts, parser locators, local paths or
+caller-supplied claim values:
+
+```json
+{
+  "sources": [
+    {
+      "source_id": "frozen-plan-docx",
+      "source_type": "document",
+      "artifact_id": "ART-0123456789ABCDEF",
+      "claim_bindings": [
+        {
+          "target_id": "target-id-from-this-run-inventory",
+          "field_path": "systems.Cu-20.cluster.shape"
+        }
+      ]
+    },
+    {
+      "source_id": "supporting-literature-pdf",
+      "source_type": "document",
+      "artifact_id": "ART-FEDCBA9876543210",
+      "claim_bindings": [
+        {
+          "target_id": "target-id-from-this-run-inventory",
+          "field_path": "systems.Cu-20.cluster.atom_count"
+        }
+      ]
+    }
+  ]
+}
+```
+
+The `target_id` must come from the pre-binding Inventory of the same Run. The
+expected claim value and target composition are read from that exact Inventory;
+they are not accepted from the request. DOCX paragraphs/table cells are parsed by
+the Pipeline's deterministic DOCX reader. PDF pages are parsed with PyMuPDF
+(`PyMuPDF` is listed in `requirements-literature-acquisition.txt`). A row is emitted only
+when the exact target value and composition occur together in a parser-derived
+block/page and the value is not locally negated. IDs are stable over Artifact,
+locator, target and claim field, and never alias legacy `docx-art-*` names or
+`docx-block-*` compiler IDs.
+
+Build the initial Inventory first so the request can name its target IDs, then
+register sources and rebuild the formal review and Inventory:
+
+    python -m pipeline_contracts.cli project structure-inventory PROJECT_RUN_ID --state-db STATE_DB --output-root RUNS_ROOT
+    python -m pipeline_contracts.cli project bind-secondary-evidence PROJECT_RUN_ID --state-db STATE_DB --output-root RUNS_ROOT --binding-json secondary-evidence.json --expected-manifest-sha256 MANIFEST_SHA256 --data-analysis-source-root DATA_ANALYSIS_CHECKOUT --data-analysis-project-root DATA_ANALYSIS_PROJECT
+    python -m pipeline_contracts.cli project evidence-review PROJECT_RUN_ID --state-db STATE_DB --output-root RUNS_ROOT
+    python -m pipeline_contracts.cli project structure-inventory PROJECT_RUN_ID --state-db STATE_DB --output-root RUNS_ROOT
+
+Every EvidenceRef is tied to a real `original_as_received` Data_analysis Artifact
+record, its public resolver path, basename, size and SHA-256, and the actual parser
+locator. Generated rows and target/claim bindings are stored only in the immutable
+Run-local `secondary_evidence_bindings/binding_revision_NNNN.json` chain and are
+replayed into the in-memory Manifest overlay. The retained TOML, Manifest bytes
+and Manifest SHA are not modified.
+
+A matching row is attached only to the Inventory `target_id` and claim explicitly
+bound to it. Unrelated DOCX paragraphs and PDF pages are not attached. If no
+parsed block/page contains the exact value and composition, the registry retains
+`SOURCE_EVIDENCE_MISSING`, creates no EvidenceRef for that claim, and the target
+becomes `MISSING_SOURCE_EVIDENCE`. Do not generate a CandidateSet or attempt
+Selection for that blocked target. When support exists, regenerate the
+CandidateSet from the updated target's exact `source_evidence_refs`; the existing
+CandidateSet-bound Selection gate still requires exact EvidenceRef equality.
+
+The legacy `evidence_ids` input remains supported for already-existing Manifest
+rows. It is not a parser shortcut: each ID must already resolve exactly once in
+the same Run and its locator/source identity must pass the same custody checks.
+Historical DOCX-only and Owner Intake-only Runs are not rewritten. The operation
+does not register another Artifact, make Owner decisions, invoke a Builder, or
+approve/freeze a scientific model.
+
+
+**Compatibility boundary:** caller-supplied `evidence_rows` are not accepted. Use `claim_bindings` for new parser-backed claim Evidence; use `evidence_ids` only for rows already present in the retained Manifest. See [Issue #239 integration and migration notes](docs/architecture/ISSUE_239_SECONDARY_EVIDENCE_OWNER_DAG_INTEGRATION.md).
+
+## Quick start
+
+    python -m pipeline_contracts.cli plan .\calculation-plan.json
+    python -m pipeline_contracts.cli validate .\calculation-plan.json
+    python -m pipeline_contracts.cli preflight .\calculation-plan.json --runtime-config .\.pipeline\runtime.local.json
+    python -m pipeline_contracts.cli run .\calculation-plan.json --mock
+    python -m pipeline_contracts.cli run .\calculation-plan.json --runtime-config .\.pipeline\runtime.local.json
+
+Copy .pipeline/runtime.local.example.json to .pipeline/runtime.local.json inside the Data_analysis project root. Fill in local Skill paths, OpenSSH paths, existing SSH aliases, private backend workspace references, resource-profile values, and local basis/pseudopotential paths. The populated file is Git-ignored and must not be committed.
+
+The CalculationPlan project_root must match data_analysis.project_root in the runtime config. The example plan contains illustrative settings only; replace them with the user's approved scientific method and resources.
+
+## Resume and reporting
+
+    python -m pipeline_contracts.cli status WORKFLOW_RUN_ID --state-db STATE_DB_PATH
+    python -m pipeline_contracts.cli resume WORKFLOW_RUN_ID --state-db STATE_DB_PATH --runtime-config .\.pipeline\runtime.local.json
+    python -m pipeline_contracts.cli report WORKFLOW_RUN_ID --state-db STATE_DB_PATH --output workflow_report.json
+
+Resume queries a known Job ID and never resubmits that task. A lost sbatch response is reconciled using the persisted opaque remote work directory; unresolved submission state becomes SUBMISSION_UNKNOWN. FAILED_PERMANENT, FAILED_INFRASTRUCTURE and CANCELLED are not restarted by ordinary resume. Monitoring is one remote status check per resume invocation, not a resident background poller.
+
+## Ownership boundaries
+
+- Computation--pipeline: CalculationPlan, task DAG, workflow state, routing, recovery and report.
+- chem-scitoolkit: CP2K input generation and CP2K input/output validation.
+- BeiLong_HPC / UCAS_hpc: cluster-specific SSH/SCP/Slurm, templates, permitted paths and Job Record lifecycle.
+- Data_analysis: Artifact intake/resolution, derived Artifact registration, Analysis Runs, provenance and Evidence.
+
+No second Artifact Store, parser, SSH/SCP client, scheduler or persistent service is introduced. Upstream HPC repositories and Data_analysis remain read-only dependencies.
+
+## External workflow library decision
+
+jobflow was evaluated for dynamic Flow expansion. It was not adopted because persistent storage and remote execution would introduce another store/manager stack without directly binding the existing HPC Skills. The focused controller uses SQLite for workflow-control state only. See [docs/WORKFLOW_ENGINE_MVP.md](docs/WORKFLOW_ENGINE_MVP.md).
+
+## Verification
+
+    python -m unittest discover -s tests -v
+    python -m compileall -q pipeline_contracts tests examples
+
+Latest GitHub Actions evidence: 74 tests, 72 passed, 2 optional live upstream tests skipped; compileall passed. CI does not connect to either HPC system or run production calculations. See STATUS.md.

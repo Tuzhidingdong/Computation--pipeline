@@ -1,0 +1,445 @@
+"""Trusted, version-pinned dispatch for versioned Structure plugin Builders.
+
+The Manifest supplies scientific values only. It never supplies an import path,
+callable name, or module to import. Entrypoints are loaded exclusively from the
+validated, packaged StructurePluginRegistry catalogue.
+"""
+from __future__ import annotations
+
+import hashlib
+import importlib
+import importlib.util
+import json
+import math
+from pathlib import Path
+import platform as platform_module
+import re
+from typing import Any, Callable, Mapping, Sequence
+
+
+_REF_SCHEMA = "structure_builder_capability_ref/1.0.0"
+_TRUSTED_MODULE_PREFIX = "pipeline_contracts.model_plugins.structure."
+_SAFE_FUNCTION = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
+
+
+def _canonical_sha(value: Any) -> str:
+    payload = json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=False, allow_nan=False)
+    return hashlib.sha256(payload.encode("utf-8")).hexdigest()
+
+
+def _host_platform() -> str:
+    value = platform_module.system().casefold()
+    return {"windows": "win32", "linux": "linux", "darwin": "darwin"}.get(value, value)
+
+
+def _normal_composition(value: Any) -> dict[str, int]:
+    if not isinstance(value, Mapping) or not value:
+        raise ValueError("ModelRecipe.composition must be an exact non-empty element-count mapping")
+    result: dict[str, int] = {}
+    for element, count in value.items():
+        if not isinstance(element, str) or not element.strip():
+            raise ValueError("composition element symbols must be non-empty strings")
+        if isinstance(count, bool) or not isinstance(count, int) or count < 1:
+            raise ValueError("composition counts must be positive integers")
+        result[element] = count
+    return dict(sorted(result.items()))
+
+
+def builder_scope_candidates(
+    registry: Any,
+    model_type: str,
+    composition: Mapping[str, int] | None,
+    geometry: str | None,
+    *,
+    platform: str | None = None,
+) -> list[dict[str, Any]]:
+    """Return available Builders matching the exact declared model/composition/geometry scope."""
+    if not isinstance(model_type, str) or not model_type.strip():
+        return []
+    if not isinstance(composition, Mapping) or not composition or not isinstance(geometry, str) or not geometry.strip():
+        return []
+    wanted = _normal_composition(composition)
+    host = platform or _host_platform()
+    selected = []
+    for row in registry.descriptors("BUILDER"):
+        if model_type.upper() not in {str(x).upper() for x in row.get("model_types", [])}:
+            continue
+        if not set(wanted).issubset(set(row.get("supported_elements") or [])):
+            continue
+        supported = [
+            _normal_composition(item)
+            for item in row.get("supported_compositions", [])
+            if isinstance(item, Mapping)
+        ]
+        if wanted not in supported:
+            continue
+        if geometry not in (row.get("geometry_types") or []):
+            continue
+        if host not in (row.get("platforms") or []):
+            continue
+        if row.get("applicability_status") != "VERIFIED_FOR_SCOPE":
+            continue
+        if row.get("execution_status") != "AVAILABLE":
+            continue
+        selected.append(dict(row))
+    return selected
+
+
+def builder_model_descriptors(registry: Any, model_type: str) -> list[dict[str, Any]]:
+    """List available family declarations to expose their schema fields to the Planner."""
+    return [
+        dict(row) for row in registry.descriptors("BUILDER")
+        if model_type.upper() in {str(x).upper() for x in row.get("model_types", [])}
+        and row.get("applicability_status") == "VERIFIED_FOR_SCOPE"
+        and row.get("execution_status") == "AVAILABLE"
+    ]
+
+
+def _implementation(row: Mapping[str, Any]) -> tuple[str, str, str]:
+    entrypoint = row.get("entrypoint")
+    if not isinstance(entrypoint, str) or entrypoint.count(":") != 1:
+        raise ValueError("registered Builder entrypoint must be a trusted module:function declaration")
+    module_name, function_name = entrypoint.split(":", 1)
+    if (
+        not module_name.startswith(_TRUSTED_MODULE_PREFIX)
+        or not _SAFE_FUNCTION.fullmatch(function_name)
+        or ".." in module_name.split(".")
+    ):
+        raise ValueError("registered Builder entrypoint is outside the trusted Structure plugin package")
+    spec = importlib.util.find_spec(module_name)
+    if spec is None or not isinstance(spec.origin, str):
+        raise LookupError(f"registered Builder module {module_name!r} cannot be resolved")
+    module_path = Path(spec.origin).resolve()
+    package_root = Path(__file__).resolve().parents[1]
+    try:
+        module_path.relative_to(package_root)
+    except ValueError as exc:
+        raise ValueError("registered Builder module resolves outside pipeline_contracts") from exc
+    if not module_path.is_file():
+        raise LookupError("registered Builder module has no readable source file")
+    digest = hashlib.sha256(module_path.read_bytes()).hexdigest()
+    return module_name, function_name, digest
+
+
+def make_builder_capability_ref(row: Mapping[str, Any]) -> dict[str, str]:
+    """Pin descriptor identity, implementation bytes, and the parameter schema digest."""
+    _, _, implementation_sha = _implementation(row)
+    parameter_schema = row.get("parameter_schema")
+    if not isinstance(parameter_schema, Mapping):
+        raise ValueError("registered Builder parameter_schema must be an object")
+    return {
+        "schema_version": _REF_SCHEMA,
+        "plugin_id": str(row["plugin_id"]),
+        "capability_id": str(row["capability_id"]),
+        "capability_version": str(row["capability_version"]),
+        "implementation_version": "sha256:" + implementation_sha,
+        "implementation_sha256": implementation_sha,
+        "parameter_schema_sha256": _canonical_sha(parameter_schema),
+    }
+
+
+def select_structure_builder(
+    registry: Any,
+    *,
+    model_type: str,
+    composition: Mapping[str, int],
+    geometry: str,
+    parameters: Mapping[str, Any],
+    platform: str | None = None,
+    pinned_ref: Mapping[str, Any] | None = None,
+) -> tuple[dict[str, Any], dict[str, str]]:
+    """Resolve exactly one scope- and JSON-Schema-compatible registered Builder."""
+    if not isinstance(parameters, Mapping):
+        raise TypeError("Builder parameters must be a Mapping")
+    scope = builder_scope_candidates(
+        registry, model_type, composition, geometry, platform=platform,
+    )
+    if pinned_ref is not None:
+        if not isinstance(pinned_ref, Mapping) or pinned_ref.get("schema_version") != _REF_SCHEMA:
+            raise ValueError("builder_capability_ref has an unsupported schema_version")
+        scope = [row for row in scope if (
+            row.get("plugin_id") == pinned_ref.get("plugin_id")
+            and row.get("capability_id") == pinned_ref.get("capability_id")
+            and row.get("capability_version") == pinned_ref.get("capability_version")
+        )]
+        if not scope:
+            raise LookupError("pinned Builder capability no longer resolves in the trusted registry for this exact target scope")
+    if not scope:
+        raise LookupError("no available, verified Structure Builder covers the exact model type, composition, geometry and platform")
+    try:
+        import jsonschema
+    except ImportError as exc:
+        raise RuntimeError("jsonschema is required for Structure Builder resolution") from exc
+    accepted: list[dict[str, Any]] = []
+    rejected: list[str] = []
+    for row in scope:
+        properties = row["parameter_schema"].get("properties") or {}
+        candidate_parameters = {
+            key: value for key, value in parameters.items() if key in properties
+        }
+        errors = sorted(
+            jsonschema.Draft202012Validator(row["parameter_schema"]).iter_errors(candidate_parameters),
+            key=lambda error: (list(error.absolute_path), error.message),
+        )
+        if errors:
+            rejected.append(
+                row["plugin_id"] + ": " + "; ".join(
+                    f"{'.'.join(map(str, error.absolute_path)) or '<root>'}: {error.message}"
+                    for error in errors[:6]
+                )
+            )
+        else:
+            accepted.append(row)
+    if len(accepted) != 1:
+        if not accepted:
+            detail = " | ".join(rejected) or "no descriptor passed its parameter schema"
+            raise ValueError("Builder parameters do not satisfy a unique registered capability: " + detail)
+        raise LookupError(
+            "Builder selection is ambiguous after exact scope and parameter-schema validation: "
+            + ", ".join(str(row.get("plugin_id")) for row in accepted)
+        )
+    row = accepted[0]
+    reference = make_builder_capability_ref(row)
+    if pinned_ref is not None and dict(pinned_ref) != reference:
+        raise ValueError("builder_capability_ref is stale or has been altered; descriptor, implementation or parameter schema changed")
+    return row, reference
+
+
+def _format_extension(format_id: str) -> str:
+    return {"extxyz": ".extxyz", "xyz": ".xyz", "cif": ".cif", "poscar": ".vasp"}.get(format_id, "")
+
+
+def _readback(path: Path, expected_composition: Mapping[str, int]) -> dict[str, Any]:
+    try:
+        from ase.io import read
+    except ImportError as exc:
+        raise RuntimeError("ASE is required for independent Structure Builder read-back") from exc
+    frames = read(str(path), index=":")
+    if not isinstance(frames, list):
+        frames = [frames]
+    if len(frames) != 1:
+        raise ValueError(f"Builder output must contain exactly one structure frame; got {len(frames)}")
+    atoms = frames[0]
+    if len(atoms) < 1:
+        raise ValueError("Builder output contains no atoms")
+    positions = atoms.positions
+    if not all(math.isfinite(float(value)) for value in positions.reshape(-1)):
+        raise ValueError("Builder output contains non-finite Cartesian coordinates")
+    cell = atoms.cell.array
+    if not all(math.isfinite(float(value)) for value in cell.reshape(-1)):
+        raise ValueError("Builder output contains a non-finite cell")
+    observed: dict[str, int] = {}
+    for symbol in atoms.get_chemical_symbols():
+        observed[symbol] = observed.get(symbol, 0) + 1
+    observed = dict(sorted(observed.items()))
+    expected = dict(sorted(dict(expected_composition).items()))
+    if observed != expected:
+        raise ValueError(f"Builder read-back composition mismatch: expected {expected}, received {observed}")
+    return {
+        "status": "PASS",
+        "validator_id": "structure_builder_runtime.ase_readback",
+        "frame_count": len(frames),
+        "atom_count": len(atoms),
+        "composition": observed,
+        "coordinates_finite": True,
+        "cell_finite": True,
+        "pbc": [bool(value) for value in atoms.pbc.tolist()],
+    }
+
+
+def invoke_registered_structure_builder(
+    recipe: Mapping[str, Any],
+    step: Mapping[str, Any],
+    *,
+    output_dir: str | Path,
+    registry: Any,
+    custody_root: str | Path | None = None,
+) -> dict[str, Any]:
+    """Invoke the exact pinned registered Builder and preserve its original output bytes."""
+    model_type = str(recipe.get("model_type") or "")
+    composition = _normal_composition(recipe.get("composition"))
+    parameters = step.get("parameters")
+    if not isinstance(parameters, Mapping):
+        raise ValueError("construction step parameters must be an object")
+    geometry = parameters.get("geometry_type", parameters.get("geometry"))
+    if not isinstance(geometry, str) or not geometry.strip():
+        raise ValueError("Builder parameters must include the source-backed geometry selector (geometry_type or geometry)")
+    descriptor, pin = select_structure_builder(
+        registry,
+        model_type=model_type,
+        composition=composition,
+        geometry=geometry,
+        parameters=parameters,
+        pinned_ref=step.get("builder_capability_ref"),
+    )
+    module_name, function_name, implementation_sha = _implementation(descriptor)
+    module = importlib.import_module(module_name)
+    builder = getattr(module, function_name, None)
+    if not callable(builder):
+        raise TypeError("registered Builder entrypoint does not resolve to a callable")
+    format_id = descriptor.get("output_format")
+    if not isinstance(format_id, str) or not format_id:
+        raise ValueError("registered Builder descriptor must declare output_format")
+    extension = _format_extension(format_id)
+    if not extension:
+        raise ValueError(f"no safe filename extension is registered for Builder format {format_id!r}")
+    root = Path(output_dir).expanduser().resolve()
+    root.mkdir(parents=True, exist_ok=True)
+    target = root / ("structure" + extension)
+    if target.exists():
+        raise FileExistsError("Builder output path already exists; existing files are never overwritten")
+    result = builder(recipe=recipe, output_path=target)
+    if not isinstance(result, Mapping):
+        raise TypeError("registered Builder must return a Mapping")
+    status = str(result.get("status") or "").upper()
+    if status not in {"STRUCTURE_BUILT_FOR_REVIEW", "STRUCTURE_BUILT", "VALIDATED_INITIAL_STRUCTURE"}:
+        raise RuntimeError(
+            f"registered Builder {descriptor['plugin_id']} did not return a successful structure status: "
+            f"{status or result.get('errors') or result.get('reason')}"
+        )
+    output_record = result.get("output_record")
+    if not isinstance(output_record, Mapping):
+        raise ValueError("registered Builder result must include output_record with path and sha256")
+    output_path_value = output_record.get("path")
+    if not isinstance(output_path_value, str) or not output_path_value.strip():
+        raise ValueError("Builder output_record.path is required")
+    declared_output_path = Path(output_path_value).expanduser()
+    if target.is_symlink() or declared_output_path.is_symlink():
+        raise ValueError("Builder output path must not be a symlink")
+    actual_path = declared_output_path.resolve()
+    try:
+        actual_path.relative_to(root)
+    except ValueError as exc:
+        raise ValueError("Builder output path escaped its assigned step directory") from exc
+    if actual_path != target.resolve() or not actual_path.is_file():
+        raise ValueError("Builder must write the exact output path assigned by the Pipeline")
+    actual_sha = hashlib.sha256(actual_path.read_bytes()).hexdigest()
+    declared_hashes = [
+        output_record.get("sha256"),
+        (result.get("provenance") or {}).get("output_sha256")
+        if isinstance(result.get("provenance"), Mapping) else None,
+    ]
+    declared_hashes = [value.lower() for value in declared_hashes if isinstance(value, str)]
+    if not declared_hashes or any(value != actual_sha for value in declared_hashes):
+        raise ValueError("Builder output SHA-256 is missing or does not match the exact output bytes")
+    returned_format = output_record.get("format_id")
+    if not isinstance(returned_format, str) or returned_format != format_id:
+        raise ValueError("Builder output_record must declare the exact registered output_format")
+    declared_size = output_record.get("size_bytes")
+    if isinstance(declared_size, bool) or not isinstance(declared_size, int) or declared_size != actual_path.stat().st_size:
+        raise ValueError("Builder output_record.size_bytes does not match the exact output bytes")
+    independent_readback = _readback(actual_path, composition)
+    plugin_validation = result.get("validation")
+    if isinstance(plugin_validation, Mapping) and str(plugin_validation.get("status") or "").upper() in {"FAIL", "FAILED", "ERROR"}:
+        raise ValueError("registered Builder's own validation report indicates failure")
+    from .structure_builder_handoff import write_pipeline_generated_structure_handoff
+    handoff = write_pipeline_generated_structure_handoff(
+        actual_path,
+        custody_root=custody_root or (root / "structure-custody"),
+        project_id=recipe.get("project_id"),
+        project_run_id=recipe.get("project_run_id"),
+        target_id=recipe.get("target_id"),
+        format_id=returned_format,
+        expected_composition=composition,
+        recipe_id=str(recipe.get("recipe_id") or ""),
+        step_id=str(step.get("step_id") or ""),
+        builder_provenance={
+            "plugin_id": str(descriptor["plugin_id"]),
+            "capability_id": str(descriptor["capability_id"]),
+            "capability_version": str(descriptor["capability_version"]),
+            "implementation_sha256": implementation_sha,
+            "parameter_schema_sha256": pin["parameter_schema_sha256"],
+        },
+    )
+    return {
+        **handoff,
+        "builder_output_path": str(actual_path),
+        "builder_result": dict(result),
+        "builder_capability_ref": pin,
+        "descriptor": dict(descriptor),
+        "independent_readback": independent_readback,
+    }
+
+
+def register_structure_artifact(
+    registrar: Callable[..., Mapping[str, Any]],
+    artifact: Mapping[str, Any],
+    validation_report: Mapping[str, Any],
+    run_binding: Mapping[str, Any],
+    *,
+    custody_root: str | Path,
+) -> dict[str, Any]:
+    """Invoke the public #256 registrar with the immutable three-Mapping contract."""
+    if not callable(registrar):
+        raise TypeError("structure_artifact_registrar must be callable")
+    if not all(isinstance(value, Mapping) for value in (artifact, validation_report, run_binding)):
+        raise TypeError("#256 requires StructureArtifact, validation report and Run/target binding Mappings")
+    from .structure_builder_handoff import verify_structure_builder_handoff
+    expected_scope = {
+        "project_id": artifact.get("project_id"),
+        "project_run_id": artifact.get("project_run_id"),
+        "target_id": artifact.get("target_id"),
+    }
+    verified = verify_structure_builder_handoff(
+        artifact, validation_report, run_binding,
+        custody_root=custody_root, expected_scope=expected_scope,
+    )
+    details_method = getattr(registrar, "register_with_provenance", None)
+    if callable(details_method):
+        details = details_method(
+            verified["artifact"], verified["validation_report"], verified["binding"]
+        )
+        if not isinstance(details, Mapping):
+            raise TypeError("#256 register_with_provenance must return a Mapping")
+        reference = details.get("object_ref")
+        provenance = details.get("provenance")
+        expected_provenance = {
+            **verified["scope"],
+            "source_type": verified["artifact"]["source_type"],
+            "structure_artifact_id": verified["artifact"]["artifact_id"],
+            "source_sha256": verified["artifact"]["sha256"],
+            "validation_report_id": verified["validation_report"]["report_id"],
+            "validation_report_sha256": verified["validation_report"]["report_sha256"],
+            "binding_id": verified["binding"]["binding_id"],
+            "binding_sha256": verified["binding"]["binding_sha256"],
+            "derived_structure_sha256": verified["validation_report"]["derived_structure_sha256"],
+            "structure_fingerprint_sha256": verified["validation_report"]["structure_fingerprint_sha256"],
+        }
+        if not isinstance(provenance, Mapping) or any(
+            provenance.get(key) != value for key, value in expected_provenance.items()
+        ):
+            raise ValueError("#256 registrar provenance does not preserve the exact custody/report/Run identity")
+    else:
+        details = None
+        reference = registrar(
+            verified["artifact"], verified["validation_report"], verified["binding"]
+        )
+    required = {"object_type", "object_id", "schema_version", "sha256"}
+    if not isinstance(reference, Mapping) or set(reference) != required:
+        raise ValueError("#256 registrar must return exactly the canonical four-field DataAnalysisArtifact ObjectRef")
+    if (
+        reference.get("object_type") != "DataAnalysisArtifact"
+        or not isinstance(reference.get("object_id"), str) or not reference["object_id"].strip()
+        or not isinstance(reference.get("schema_version"), str) or not reference["schema_version"].strip()
+        or reference.get("sha256") != verified["artifact"]["sha256"]
+    ):
+        raise ValueError("#256 registrar ObjectRef does not identify the exact original StructureArtifact bytes")
+    # The #256 callable already performs this resolver read-back. Recheck the exposed
+    # public API when available; this validates only and never registers a second copy.
+    api = getattr(registrar, "data_analysis_api", None)
+    project_root = getattr(registrar, "data_analysis_project_root", None)
+    if api is not None and project_root is not None:
+        record = api.read_artifact_record(project_root, reference["object_id"])
+        path = Path(api.resolve_artifact_path(project_root, reference["object_id"])).expanduser().resolve(strict=True)
+        path.relative_to(Path(project_root).expanduser().resolve(strict=True))
+        if (
+            not isinstance(record, Mapping)
+            or record.get("artifact_id") != reference["object_id"]
+            or record.get("sha256") != verified["artifact"]["sha256"]
+            or record.get("size_bytes") != verified["artifact"]["size_bytes"]
+            or not path.is_file()
+            or path.stat().st_size != verified["artifact"]["size_bytes"]
+            or hashlib.sha256(path.read_bytes()).hexdigest() != verified["artifact"]["sha256"]
+        ):
+            raise ValueError("#256 canonical ObjectRef failed independent Data_analysis record/byte read-back")
+    return dict(reference)

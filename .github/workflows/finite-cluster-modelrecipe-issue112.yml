@@ -1,0 +1,79 @@
+name: FINITE_CLUSTER ModelRecipe 1.1 integration (#112)
+
+on:
+  push:
+    branches:
+      - "feat/finite-cluster-modelrecipe-integration-20261130"
+    paths:
+      - "pipeline_contracts/scientific_planning/**"
+      - "pipeline_contracts/model_plugins/structure/**"
+      - "schemas/component_plan.schema.json"
+      - "docs/architecture/schemas/scientific-planning.schema.json"
+      - "tests/scientific_planning/**"
+      - "tests/model_plugins/structure/**"
+      - "tests/test_v41_intake_compiler.py"
+      - "pipeline_contracts/project_pipeline.py"
+      - "pipeline_contracts/cli.py"
+      - "pipeline_contracts/scientific_planning/manifest_adapter.py"
+      - "projects/corr_dft_v4_1/**"
+      - "requirements-finite-cluster-modelrecipe.txt"
+      - ".github/workflows/finite-cluster-modelrecipe-issue112.yml"
+  pull_request:
+    paths:
+      - "pipeline_contracts/scientific_planning/**"
+      - "pipeline_contracts/model_plugins/structure/**"
+      - "schemas/component_plan.schema.json"
+      - "docs/architecture/schemas/scientific-planning.schema.json"
+      - "tests/scientific_planning/**"
+      - "tests/model_plugins/structure/**"
+      - "tests/test_v41_intake_compiler.py"
+      - "pipeline_contracts/project_pipeline.py"
+      - "pipeline_contracts/cli.py"
+      - "pipeline_contracts/scientific_planning/manifest_adapter.py"
+      - "projects/corr_dft_v4_1/**"
+      - "requirements-finite-cluster-modelrecipe.txt"
+      - ".github/workflows/finite-cluster-modelrecipe-issue112.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  owner-intake-to-modelrecipe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Check out tested commit
+        uses: actions/checkout@v4
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+          cache-dependency-path: requirements-finite-cluster-modelrecipe.txt
+      - name: Install deterministic chemistry, geometry and contract dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements-finite-cluster-modelrecipe.txt
+      - name: Run candidate, resolver, operation policy and integrated Planner tests
+        run: |
+          python -m pytest -q \
+            tests/scientific_planning/test_finite_cluster_candidates.py \
+            tests/scientific_planning/structure_sources/test_lattice_reference.py \
+            tests/scientific_planning/test_finite_cluster_planning.py \
+            tests/scientific_planning/test_semantic_component_plan.py \
+            tests/scientific_planning/test_finite_cluster_operation_policy.py \
+            tests/model_plugins/structure/test_finite_cluster_operation_policy.py \
+            tests/scientific_planning/test_model_recipe_planner.py \
+            tests/scientific_planning/test_structure_inventory.py \
+            tests/scientific_planning/test_manifest_adapter.py \
+            tests/scientific_planning/test_structure_generation_adapter.py \
+            tests/test_v41_intake_compiler.py
+      - name: Compile modified runtime modules and tests
+        if: always()
+        run: |
+          python -m compileall -q \
+            pipeline_contracts/scientific_planning \
+            pipeline_contracts/model_plugins/structure \
+            tests/scientific_planning \
+            tests/model_plugins/structure

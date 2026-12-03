@@ -1,0 +1,233 @@
+"""Fail-closed adapter for the pinned Data_analysis PR #11 public Artifact API.
+
+The Data_analysis checkout and its artifact project workspace are deliberately
+separate inputs. No local registry, fake API, or fallback implementation is
+created here.
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass
+import importlib
+import inspect
+import json
+import os
+from pathlib import Path
+import re
+import subprocess
+import sys
+from typing import Any, Mapping
+
+EXPECTED_DATA_ANALYSIS_COMMIT = "1edf2d28ee7d16df02ebceeeaae53d3c43c8cc11"
+EXPECTED_DATA_ANALYSIS_REPOSITORY = "Tuzhidingdong/Data_analysis"
+
+
+class DataAnalysisIntegrationUnavailable(RuntimeError):
+    code = "DATA_ANALYSIS_API_UNAVAILABLE"
+
+    def __init__(self, reason: str):
+        self.reason = str(reason)
+        super().__init__(f"{self.code}: {self.reason}")
+
+
+def _git_commit(checkout: Path) -> str:
+    try:
+        result = subprocess.run(
+            ["git", "-C", str(checkout), "rev-parse", "HEAD"],
+            check=True, capture_output=True, text=True, timeout=10,
+        )
+    except (OSError, subprocess.SubprocessError) as exc:
+        raise DataAnalysisIntegrationUnavailable(
+            f"cannot verify Data_analysis checkout revision: {type(exc).__name__}"
+        ) from exc
+    return result.stdout.strip().lower()
+
+
+def _require_clean_checkout(checkout: Path) -> None:
+    try:
+        result = subprocess.run(
+            ["git", "-C", str(checkout), "status", "--porcelain"],
+            check=True, capture_output=True, text=True, timeout=10,
+        )
+    except (OSError, subprocess.SubprocessError) as exc:
+        raise DataAnalysisIntegrationUnavailable(
+            f"cannot verify Data_analysis checkout cleanliness: {type(exc).__name__}"
+        ) from exc
+    if result.stdout.strip():
+        raise DataAnalysisIntegrationUnavailable(
+            "Data_analysis checkout is not clean; use the unmodified pinned PR #11 commit"
+        )
+
+
+def _require_signature(function: Any, name: str, required: tuple[str, ...]) -> None:
+    try:
+        signature = inspect.signature(function)
+    except (TypeError, ValueError) as exc:
+        raise DataAnalysisIntegrationUnavailable(f"{name} has no inspectable public signature") from exc
+    parameters = signature.parameters
+    accepts_kwargs = any(p.kind == inspect.Parameter.VAR_KEYWORD for p in parameters.values())
+    missing = [item for item in required if item not in parameters and not accepts_kwargs]
+    if missing:
+        raise DataAnalysisIntegrationUnavailable(
+            f"{name} signature is incompatible; missing parameters: {', '.join(missing)}"
+        )
+
+
+def _inside(path: Path, root: Path) -> bool:
+    try:
+        path.resolve().relative_to(root.resolve())
+        return True
+    except ValueError:
+        return False
+
+
+@dataclass(frozen=True)
+class DataAnalysisArtifactAPI:
+    """Thin bound facade over Data_analysis's existing public functions."""
+
+    register_inputs_function: Any
+    register_derived_artifact_function: Any
+    resolve_artifact_path_function: Any
+    checkout_root: Path
+    checkout_commit: str
+    module_origins: Mapping[str, str]
+
+    def register_inputs(self, project_root: str | Path, input_path: str | Path, **kwargs) -> dict:
+        return self.register_inputs_function(project_root, input_path, **kwargs)
+
+    def register_derived_artifact(self, project_root: str | Path, file_path: str | Path, **kwargs) -> dict:
+        return self.register_derived_artifact_function(project_root, file_path, **kwargs)
+
+    def resolve_artifact_path(self, project_root: str | Path, artifact_id: str) -> Path:
+        return Path(self.resolve_artifact_path_function(project_root, artifact_id))
+
+    def read_artifact_record(self, project_root: str | Path, artifact_id: str) -> dict[str, Any]:
+        """Read one canonical Artifact registry record without bypassing the public resolver.
+
+        The record is read only from Data_analysis's existing registry layout. Callers
+        must also use resolve_artifact_path() to validate the stored path and bytes.
+        """
+        if not isinstance(artifact_id, str) or not re.fullmatch(r"ART-[A-F0-9]{16}", artifact_id):
+            raise ValueError("unsafe Data_analysis Artifact ID")
+        root = Path(project_root).expanduser().resolve(strict=True)
+        registry_root = root / "registry"
+        artifact_dir = registry_root / "artifacts"
+        record_path = artifact_dir / f"{artifact_id}.json"
+        if registry_root.is_symlink() or artifact_dir.is_symlink() or record_path.is_symlink():
+            raise ValueError("Data_analysis Artifact registry paths must not contain symlinks")
+        resolved_record = record_path.resolve(strict=True)
+        try:
+            resolved_record.relative_to(root)
+        except ValueError as exc:
+            raise ValueError("Data_analysis Artifact record escapes its project root") from exc
+        if not resolved_record.is_file():
+            raise FileNotFoundError(f"Data_analysis Artifact record is not a regular file: {artifact_id}")
+        try:
+            value = json.loads(resolved_record.read_text(encoding="utf-8"))
+        except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+            raise ValueError(f"Data_analysis Artifact registry record is not valid UTF-8 JSON: {artifact_id}") from exc
+        if not isinstance(value, dict) or value.get("artifact_id") != artifact_id:
+            raise ValueError("Data_analysis Artifact registry record identity mismatch")
+        return value
+
+    def integration_info(self) -> dict[str, Any]:
+        return {
+            "status": "AVAILABLE",
+            "api_repository": EXPECTED_DATA_ANALYSIS_REPOSITORY,
+            "api_commit": self.checkout_commit,
+            "expected_commit": EXPECTED_DATA_ANALYSIS_COMMIT,
+            "module_origins": dict(self.module_origins),
+        }
+
+
+def build_data_analysis_integration(
+    project_root: str | Path,
+    run_root: str | Path,
+    *,
+    source_root: str | Path | None = None,
+    data_analysis_project_root: str | Path | None = None,
+) -> dict[str, Any]:
+    """Load only the exact Data_analysis checkout and validate its public API.
+
+    source_root is the Data_analysis Git checkout containing src/.
+    data_analysis_project_root is the existing Data_analysis project whose
+    Artifact Registry will be reused. It is never inferred from Pipeline run data.
+    """
+    del project_root, run_root  # Required by the generic Pipeline factory contract.
+    supplied = source_root or os.environ.get("PIPELINE_DATA_ANALYSIS_SOURCE_ROOT")
+    if not supplied:
+        raise DataAnalysisIntegrationUnavailable(
+            "set --data-analysis-source-root to the Data_analysis PR #11 checkout"
+        )
+    checkout = Path(supplied).expanduser().resolve(strict=True)
+    package_root = checkout / "src"
+    if not (package_root / "data_analysis" / "__init__.py").is_file():
+        raise DataAnalysisIntegrationUnavailable(
+            "source_root must be the Data_analysis repository root containing src/data_analysis"
+        )
+    actual_commit = _git_commit(checkout)
+    if actual_commit != EXPECTED_DATA_ANALYSIS_COMMIT:
+        raise DataAnalysisIntegrationUnavailable(
+            f"Data_analysis checkout revision mismatch: expected {EXPECTED_DATA_ANALYSIS_COMMIT}, got {actual_commit}"
+        )
+    _require_clean_checkout(checkout)
+    workspace = data_analysis_project_root or os.environ.get("PIPELINE_DATA_ANALYSIS_PROJECT_ROOT")
+    if not workspace:
+        raise DataAnalysisIntegrationUnavailable(
+            "set --data-analysis-project-root to an existing Data_analysis project workspace"
+        )
+    workspace_path = Path(workspace).expanduser().resolve(strict=True)
+    if not workspace_path.is_dir():
+        raise DataAnalysisIntegrationUnavailable("Data_analysis project root is not a directory")
+
+    cached = sys.modules.get("data_analysis")
+    if cached is not None:
+        cached_file = getattr(cached, "__file__", None)
+        if not cached_file or not _inside(Path(cached_file), package_root):
+            raise DataAnalysisIntegrationUnavailable(
+                f"data_analysis is already imported from a different checkout: {cached_file or 'unknown origin'}"
+            )
+    path_text = str(package_root)
+    if path_text not in sys.path:
+        sys.path.insert(0, path_text)
+    importlib.invalidate_caches()
+    try:
+        register_module = importlib.import_module("data_analysis.register")
+        artifact_module = importlib.import_module("data_analysis.artifact_store")
+        register_inputs = getattr(register_module, "register_inputs")
+        register_derived = getattr(artifact_module, "register_derived_artifact")
+        resolver = getattr(artifact_module, "resolve_artifact_path")
+    except (ImportError, AttributeError) as exc:
+        raise DataAnalysisIntegrationUnavailable(
+            f"pinned Data_analysis public API import failed: {type(exc).__name__}"
+        ) from exc
+
+    _require_signature(register_inputs, "data_analysis.register.register_inputs",
+                       ("project_root", "input_path", "source_class", "received_from"))
+    _require_signature(register_derived, "data_analysis.artifact_store.register_derived_artifact",
+                       ("project_root", "file_path", "source_artifact_ids", "format_id",
+                        "source_class", "parser_id", "parser_version", "provenance",
+                        "parse_status", "parse_assurance", "limitations"))
+    _require_signature(resolver, "data_analysis.artifact_store.resolve_artifact_path",
+                       ("project_root", "artifact_id"))
+    origins = {
+        "data_analysis.register": str(Path(inspect.getsourcefile(register_inputs)).resolve()),
+        "data_analysis.artifact_store": str(Path(inspect.getsourcefile(register_derived)).resolve()),
+    }
+    if any(not _inside(Path(value), package_root) for value in origins.values()):
+        raise DataAnalysisIntegrationUnavailable(
+            "one or more Data_analysis API functions were imported outside the pinned checkout"
+        )
+    api = DataAnalysisArtifactAPI(
+        register_inputs, register_derived, resolver, checkout, actual_commit, origins,
+    )
+    return {
+        "data_analysis_api": api,
+        "data_analysis_project_root": str(workspace_path),
+        "data_analysis_integration": api.integration_info(),
+    }
+
+
+__all__ = [
+    "EXPECTED_DATA_ANALYSIS_COMMIT", "DataAnalysisArtifactAPI",
+    "DataAnalysisIntegrationUnavailable", "build_data_analysis_integration",
+]

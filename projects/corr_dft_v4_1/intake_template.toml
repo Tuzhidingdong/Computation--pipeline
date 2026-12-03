@@ -1,0 +1,500 @@
+# CORR DFT v4.1 — owner-facing Intake template
+# UTF-8 TOML; edit with Windows Notepad; parser target: Python 3.11+ tomllib.
+#
+# This file intentionally contains no scientific values copied from Project Profile.
+# Only fixed intake identity metadata is populated below. All other value slots are
+# comments/pending until the owner provides source-backed input.
+# Do not enter TBD, empty-string stand-ins, guessed zeroes, inferred formulas,
+# unverified atom graphs, donor IDs, charge/spin, or invented coordinates.
+# Omitted catalog fields are pending by catalog rule. Add [[pending_fields]] only
+# when a human-readable reason is useful. A filled value is not an approval.
+
+intake_schema_version = "1.0.0"
+project_id = "corr_dft_v4_1"
+# plan_version is optional and pending unless the owner supplies a source-backed value.
+# plan_version = "<owner-provided plan version>"
+
+# Catalog path coverage: 190 canonical fields (catalog SHA-256/blob pinned by #113).
+# Every catalog field below is represented as an exact-path commented slot.
+# plan_version [string] — 字段 plan_version 的负责人输入值；应与项目 Profile 和来源证据逐项对账，不得以常识补值。; unit=无; owner_confirmation=否; stage=intake; missing=pending
+# plan_version = "<填写有来源依据的文本>"
+
+[method]
+# method.basis_sensitivity [string] — 字段 method.basis_sensitivity 的负责人输入值；应与项目 Profile 和来源证据逐项对账，不得以常识补值。; unit=无; owner_confirmation=是; stage=calculation; applicability=["project"]; missing=pending
+# basis_sensitivity = "<填写有来源依据的文本>"
+# method.cell_sizes_angstrom [integer_array] — 字段 method.cell_sizes_angstrom 的负责人输入值；应与项目 Profile 和来源证据逐项对账，不得以常识补值。; unit=Å; owner_confirmation=是; stage=calculation; applicability=["project"]; missing=pending
+# cell_sizes_angstrom = [<整数项>]
+# method.cutoff_ry [integer] — 字段 method.cutoff_ry 的负责人输入值；应与项目 Profile 和来源证据逐项对账，不得以常识补值。; unit=Ry; owner_confirmation=是; stage=calculation; applicability=["project"]; missing=pending
+# cutoff_ry = <整数>
+# method.dispersion [string] — 字段 method.dispersion 的负责人输入值；应与项目 Profile 和来源证据逐项对账，不得以常识补值。; unit=无; owner_confirmation=是; stage=calculation; applicability=["project"]; missing=pending
+# dispersion = "<填写有来源依据的文本>"
+# method.engine [string] — 字段 method.engine 的负责人输入值；应与项目 Profile 和来源证据逐项对账，不得以常识补值。; unit=无; owner_confirmation=是; stage=calculation; applicability=["project"]; missing=pending
+# engine = "<填写有来源依据的文本>"
+# method.force_threshold_ev_per_angstrom [number] — 字段 method.force_threshold_ev_per_angstrom 的负责人输入值；应与项目 Profile 和来源证据逐项对账，不得以常识补值。; unit=eV/Å; owner_confirmation=是; stage=calculation; applicability=["project"]; missing=pending
+# force_threshold_ev_per_angstrom = <数值>
+# method.periodicity [string] — 字段 method.periodicity 的负责人输入值；应与项目 Profile 和来源证据逐项对账，不得以常识补值。; unit=无; owner_confirmation=是; stage=calculation; applicability=["project"]; missing=pending
+# periodicity = "<填写有来源依据的文本>"
+# method.poisson_solver [string] — 字段 method.poisson_solver 的负责人输入值；应与项目 Profile 和来源证据逐项对账，不得以常识补值。; unit=无; owner_confirmation=是; stage=calculation; applicability=["project"]; missing=pending
+# poisson_solver = "<填写有来源依据的文本>"
+# method.rel_cutoff_ry [integer] — 字段 method.rel_cutoff_ry 的负责人输入值；应与项目 Profile 和来源证据逐项对账，不得以常识补值。; unit=Ry; owner_confirmation=是; stage=calculation; applicability=["project"]; missing=pending
+# rel_cutoff_ry = <整数>
+# method.sccs_dielectric [number] — 字段 method.sccs_dielectric 的负责人输入值；应与项目 Profile 和来源证据逐项对账，不得以常识补值。; unit=无; owner_confirmation=是; stage=calculation; applicability=["project"]; missing=pending
+# sccs_dielectric = <数值>
+# method.smearing_temperature_K [integer] — 字段 method.smearing_temperature_K 的负责人输入值；应与项目 Profile 和来源证据逐项对账，不得以常识补值。; unit=K; owner_confirmation=是; stage=calculation; applicability=["project"]; missing=pending
+# smearing_temperature_K = <整数>
+# method.spin_polarized [boolean] — 字段 method.spin_polarized 的负责人输入值；应与项目 Profile 和来源证据逐项对账，不得以常识补值。; unit=无; owner_confirmation=是; stage=calculation; applicability=["project"]; missing=pending
+# spin_polarized = <true 或 false；仅按来源填写>
+# method.xc [string] — 字段 method.xc 的负责人输入值；应与项目 Profile 和来源证据逐项对账，不得以常识补值。; unit=无; owner_confirmation=是; stage=calculation; applicability=["project"]; missing=pending
+# xc = "<填写有来源依据的文本>"
+
+[model_recipe]
+# model_recipe.model_type [string] — 字段 model_recipe.model_type 的负责人输入值；应与项目 Profile 和来源证据逐项对账，不得以常识补值。; unit=无; owner_confirmation=是; stage=selection; applicability=["model_recipe"]; missing=stage_blocker; allowed=["MOLECULE","CONFORMER","CRYSTAL","SURFACE","SLAB","ADSORPTION","INTERFACE","EXPLICIT_SOLVENT","IMPLICIT_SOLVATION_CONTEXT","TRANSITION_STATE_PATH","FINITE_CLUSTER"]
+# model_type = "<填写有来源依据的文本>"
+# model_recipe.parameters [object] — 字段 model_recipe.parameters 的负责人输入值；应与项目 Profile 和来源证据逐项对账，不得以常识补值。; unit=无; owner_confirmation=是; stage=construction; applicability=["model_recipe"]; missing=stage_blocker
+# parameters = { <目录/编译器明确定义的键> = <值> }
+# model_recipe.scientific_role [string] — 字段 model_recipe.scientific_role 的负责人输入值；应与项目 Profile 和来源证据逐项对账，不得以常识补值。; unit=无; owner_confirmation=是; stage=selection; applicability=["model_recipe"]; missing=stage_blocker
+# scientific_role = "<填写有来源依据的文本>"
+
+[project]
+# project.model_family [string] — 字段 project.model_family 的负责人输入值；应与项目 Profile 和来源证据逐项对账，不得以常识补值。; unit=无; owner_confirmation=是; stage=selection; applicability=["project"]; missing=stage_blocker
+# model_family = "<填写有来源依据的文本>"
+# project.model_type [string] — 现有 ModelRecipe Planner 支持的模型类型。; unit=无; owner_confirmation=是; stage=selection; applicability=["project"]; missing=stage_blocker; allowed=["MOLECULE","CONFORMER","CRYSTAL","SURFACE","SLAB","ADSORPTION","INTERFACE","EXPLICIT_SOLVENT","IMPLICIT_SOLVATION_CONTEXT","TRANSITION_STATE_PATH","FINITE_CLUSTER"]
+# model_type = "<填写有来源依据的文本>"
+# project.research_goal [string] — 研究目标/问题的明确表述；不从标题或 Profile 自动推断。; unit=无; owner_confirmation=是; stage=planning; applicability=["project"]; missing=pending
+# research_goal = "<填写有来源依据的文本>"
+# project.scientific_role [string] — 说明希望生成或研究的模型在科学问题中的具体角色。; unit=无; owner_confirmation=是; stage=selection; applicability=["project"]; missing=stage_blocker
+# scientific_role = "<填写有来源依据的文本>"
+
+[scientific_scope]
+# scientific_scope.prohibited [string_array] — 字段 scientific_scope.prohibited 的负责人输入值；应与项目 Profile 和来源证据逐项对账，不得以常识补值。; unit=无; owner_confirmation=是; stage=planning; applicability=["project"]; missing=pending
+# prohibited = ["<字符串项>"]
+# scientific_scope.protonation_products [string_array] — 字段 scientific_scope.protonation_products 的负责人输入值；应与项目 Profile 和来源证据逐项对账，不得以常识补值。; unit=无; owner_confirmation=是; stage=planning; applicability=["project"]; missing=pending
+# protonation_products = ["<字符串项>"]
+# scientific_scope.reaction_intermediate [string] — 字段 scientific_scope.reaction_intermediate 的负责人输入值；应与项目 Profile 和来源证据逐项对账，不得以常识补值。; unit=无; owner_confirmation=是; stage=planning; applicability=["project"]; missing=pending
+# reaction_intermediate = "<填写有来源依据的文本>"
+# scientific_scope.thermodynamic_only [boolean] — 是否将研究范围明确限定为热力学分析。; unit=无; owner_confirmation=是; stage=planning; applicability=["project"]; missing=pending
+# thermodynamic_only = <true 或 false；仅按来源填写>
+
+[topology_requirements]
+# topology_requirements.explicit_3d_construction_constraints [boolean] — 是否已提供可复现的 3D 构建约束。; unit=无; owner_confirmation=是; stage=construction; applicability=["model_construction"]; missing=stage_blocker
+# explicit_3d_construction_constraints = <true 或 false；仅按来源填写>
+# topology_requirements.explicit_atom_ids [boolean] — 是否已提供可追溯的原子 ID 清单；true 不能代替实际 atom_ids。; unit=无; owner_confirmation=是; stage=construction; applicability=["model_construction"]; missing=stage_blocker
+# explicit_atom_ids = <true 或 false；仅按来源填写>
+# topology_requirements.explicit_coordination_bonds [boolean] — 是否已提供逐原子配位键。; unit=无; owner_confirmation=是; stage=construction; applicability=["model_construction"]; missing=stage_blocker
+# explicit_coordination_bonds = <true 或 false；仅按来源填写>
+# topology_requirements.explicit_covalent_bonds_and_orders [boolean] — 是否已提供逐原子共价键及键级。; unit=无; owner_confirmation=是; stage=construction; applicability=["model_construction"]; missing=stage_blocker
+# explicit_covalent_bonds_and_orders = <true 或 false；仅按来源填写>
+# topology_requirements.explicit_donor_atoms [boolean] — 是否已提供 donor atom IDs。; unit=无; owner_confirmation=是; stage=construction; applicability=["model_construction"]; missing=stage_blocker
+# explicit_donor_atoms = <true 或 false；仅按来源填写>
+# topology_requirements.explicit_elements [boolean] — 是否已提供逐原子元素映射；true 不能代替实际 elements。; unit=无; owner_confirmation=是; stage=construction; applicability=["model_construction"]; missing=stage_blocker
+# explicit_elements = <true 或 false；仅按来源填写>
+# topology_requirements.explicit_formal_charges [boolean] — 是否已提供逐原子形式电荷。; unit=无; owner_confirmation=是; stage=construction; applicability=["model_construction"]; missing=stage_blocker
+# explicit_formal_charges = <true 或 false；仅按来源填写>
+# topology_requirements.explicit_spin_candidates [boolean] — 是否已提供有明确对象 scope 的自旋候选。; unit=无; owner_confirmation=是; stage=construction; applicability=["model_construction"]; missing=stage_blocker
+# explicit_spin_candidates = <true 或 false；仅按来源填写>
+# topology_requirements.formula_alone_is_insufficient [boolean] — 字段 topology_requirements.formula_alone_is_insufficient 的负责人输入值；应与项目 Profile 和来源证据逐项对账，不得以常识补值。; unit=无; owner_confirmation=是; stage=construction; applicability=["model_construction"]; missing=stage_blocker
+# formula_alone_is_insufficient = <true 或 false；仅按来源填写>
+
+[method.che]
+# method.che.potential_v_vs_rhe [integer] — 字段 method.che.potential_v_vs_rhe 的负责人输入值；应与项目 Profile 和来源证据逐项对账，不得以常识补值。; unit=V vs RHE; owner_confirmation=是; stage=calculation; applicability=["project"]; missing=pending
+# potential_v_vs_rhe = <整数>
+# method.che.temperature_K [number] — 字段 method.che.temperature_K 的负责人输入值；应与项目 Profile 和来源证据逐项对账，不得以常识补值。; unit=K; owner_confirmation=是; stage=calculation; applicability=["project"]; missing=pending
+# temperature_K = <数值>
+
+[method.local_hessian]
+# method.local_hessian.displacement_angstrom [number] — 字段 method.local_hessian.displacement_angstrom 的负责人输入值；应与项目 Profile 和来源证据逐项对账，不得以常识补值。; unit=Å; owner_confirmation=是; stage=calculation; applicability=["project"]; missing=pending
+# displacement_angstrom = <数值>
+# method.local_hessian.frozen_support_and_Cu13 [boolean] — 字段 method.local_hessian.frozen_support_and_Cu13 的负责人输入值；应与项目 Profile 和来源证据逐项对账，不得以常识补值。; unit=无; owner_confirmation=是; stage=calculation; applicability=["project"]; missing=pending
+# frozen_support_and_Cu13 = <true 或 false；仅按来源填写>
+
+[method.scf]
+# method.scf.geometry_optimization [number] — 字段 method.scf.geometry_optimization 的负责人输入值；应与项目 Profile 和来源证据逐项对账，不得以常识补值。; unit=Ha; owner_confirmation=是; stage=calculation; applicability=["project"]; missing=pending
+# geometry_optimization = <数值>
+# method.scf.local_hessian_force [number] — 字段 method.scf.local_hessian_force 的负责人输入值；应与项目 Profile 和来源证据逐项对账，不得以常识补值。; unit=Ha; owner_confirmation=是; stage=calculation; applicability=["project"]; missing=pending
+# local_hessian_force = <数值>
+
+[resources.WP1]
+# resources.WP1.cpus [integer] — resources.WP1.cpus：对应工作包资源需求。; unit=无; owner_confirmation=是; stage=planning; applicability=["work_package:WP1"]; missing=pending
+# cpus = <整数>
+# resources.WP1.gpu [string] — resources.WP1.gpu：对应工作包资源需求。; unit=无; owner_confirmation=是; stage=planning; applicability=["work_package:WP1"]; missing=pending
+# gpu = "<填写有来源依据的文本>"
+# resources.WP1.memory_gb [integer] — resources.WP1.memory_gb：对应工作包资源需求。; unit=GB; owner_confirmation=是; stage=planning; applicability=["work_package:WP1"]; missing=pending
+# memory_gb = <整数>
+# resources.WP1.nodes [integer] — resources.WP1.nodes：对应工作包资源需求。; unit=无; owner_confirmation=是; stage=planning; applicability=["work_package:WP1"]; missing=pending
+# nodes = <整数>
+# resources.WP1.partition [string] — resources.WP1.partition：对应工作包资源需求。; unit=无; owner_confirmation=是; stage=planning; applicability=["work_package:WP1"]; missing=pending
+# partition = "<填写有来源依据的文本>"
+# resources.WP1.threads_per_task [integer] — resources.WP1.threads_per_task：对应工作包资源需求。; unit=无; owner_confirmation=是; stage=planning; applicability=["work_package:WP1"]; missing=pending
+# threads_per_task = <整数>
+# resources.WP1.walltime_minutes [integer] — resources.WP1.walltime_minutes：对应工作包资源需求。; unit=min; owner_confirmation=是; stage=planning; applicability=["work_package:WP1"]; missing=pending
+# walltime_minutes = <整数>
+
+[resources.WP2]
+# resources.WP2.cpus [integer] — resources.WP2.cpus：对应工作包资源需求。; unit=无; owner_confirmation=是; stage=planning; applicability=["work_package:WP2"]; missing=pending
+# cpus = <整数>
+# resources.WP2.gpu [string] — resources.WP2.gpu：对应工作包资源需求。; unit=无; owner_confirmation=是; stage=planning; applicability=["work_package:WP2"]; missing=pending
+# gpu = "<填写有来源依据的文本>"
+# resources.WP2.memory_gb [integer] — resources.WP2.memory_gb：对应工作包资源需求。; unit=GB; owner_confirmation=是; stage=planning; applicability=["work_package:WP2"]; missing=pending
+# memory_gb = <整数>
+# resources.WP2.nodes [integer] — resources.WP2.nodes：对应工作包资源需求。; unit=无; owner_confirmation=是; stage=planning; applicability=["work_package:WP2"]; missing=pending
+# nodes = <整数>
+# resources.WP2.partition [string] — resources.WP2.partition：对应工作包资源需求。; unit=无; owner_confirmation=是; stage=planning; applicability=["work_package:WP2"]; missing=pending
+# partition = "<填写有来源依据的文本>"
+# resources.WP2.threads_per_task [integer] — resources.WP2.threads_per_task：对应工作包资源需求。; unit=无; owner_confirmation=是; stage=planning; applicability=["work_package:WP2"]; missing=pending
+# threads_per_task = <整数>
+# resources.WP2.walltime_minutes [integer] — resources.WP2.walltime_minutes：对应工作包资源需求。; unit=min; owner_confirmation=是; stage=planning; applicability=["work_package:WP2"]; missing=pending
+# walltime_minutes = <整数>
+
+[resources.WP3]
+# resources.WP3.cpus [integer] — resources.WP3.cpus：对应工作包资源需求。; unit=无; owner_confirmation=是; stage=planning; applicability=["work_package:WP3"]; missing=pending
+# cpus = <整数>
+# resources.WP3.gpu [string] — resources.WP3.gpu：对应工作包资源需求。; unit=无; owner_confirmation=是; stage=planning; applicability=["work_package:WP3"]; missing=pending
+# gpu = "<填写有来源依据的文本>"
+# resources.WP3.memory_gb [integer] — resources.WP3.memory_gb：对应工作包资源需求。; unit=GB; owner_confirmation=是; stage=planning; applicability=["work_package:WP3"]; missing=pending
+# memory_gb = <整数>
+# resources.WP3.nodes [integer] — resources.WP3.nodes：对应工作包资源需求。; unit=无; owner_confirmation=是; stage=planning; applicability=["work_package:WP3"]; missing=pending
+# nodes = <整数>
+# resources.WP3.partition [string] — resources.WP3.partition：对应工作包资源需求。; unit=无; owner_confirmation=是; stage=planning; applicability=["work_package:WP3"]; missing=pending
+# partition = "<填写有来源依据的文本>"
+# resources.WP3.threads_per_task [integer] — resources.WP3.threads_per_task：对应工作包资源需求。; unit=无; owner_confirmation=是; stage=planning; applicability=["work_package:WP3"]; missing=pending
+# threads_per_task = <整数>
+# resources.WP3.walltime_minutes [integer] — resources.WP3.walltime_minutes：对应工作包资源需求。; unit=min; owner_confirmation=是; stage=planning; applicability=["work_package:WP3"]; missing=pending
+# walltime_minutes = <整数>
+
+[resources.WP4]
+# resources.WP4.cpus [integer] — resources.WP4.cpus：对应工作包资源需求。; unit=无; owner_confirmation=是; stage=planning; applicability=["work_package:WP4"]; missing=pending
+# cpus = <整数>
+# resources.WP4.gpu [string] — resources.WP4.gpu：对应工作包资源需求。; unit=无; owner_confirmation=是; stage=planning; applicability=["work_package:WP4"]; missing=pending
+# gpu = "<填写有来源依据的文本>"
+# resources.WP4.memory_gb [integer] — resources.WP4.memory_gb：对应工作包资源需求。; unit=GB; owner_confirmation=是; stage=planning; applicability=["work_package:WP4"]; missing=pending
+# memory_gb = <整数>
+# resources.WP4.nodes [integer] — resources.WP4.nodes：对应工作包资源需求。; unit=无; owner_confirmation=是; stage=planning; applicability=["work_package:WP4"]; missing=pending
+# nodes = <整数>
+# resources.WP4.partition [string] — resources.WP4.partition：对应工作包资源需求。; unit=无; owner_confirmation=是; stage=planning; applicability=["work_package:WP4"]; missing=pending
+# partition = "<填写有来源依据的文本>"
+# resources.WP4.threads_per_task [integer] — resources.WP4.threads_per_task：对应工作包资源需求。; unit=无; owner_confirmation=是; stage=planning; applicability=["work_package:WP4"]; missing=pending
+# threads_per_task = <整数>
+# resources.WP4.walltime_minutes [integer] — resources.WP4.walltime_minutes：对应工作包资源需求。; unit=min; owner_confirmation=是; stage=planning; applicability=["work_package:WP4"]; missing=pending
+# walltime_minutes = <整数>
+
+[resources.WP5]
+# resources.WP5.cpus [integer] — resources.WP5.cpus：对应工作包资源需求。; unit=无; owner_confirmation=是; stage=planning; applicability=["work_package:WP5"]; missing=pending
+# cpus = <整数>
+# resources.WP5.gpu [string] — resources.WP5.gpu：对应工作包资源需求。; unit=无; owner_confirmation=是; stage=planning; applicability=["work_package:WP5"]; missing=pending
+# gpu = "<填写有来源依据的文本>"
+# resources.WP5.memory_gb [integer] — resources.WP5.memory_gb：对应工作包资源需求。; unit=GB; owner_confirmation=是; stage=planning; applicability=["work_package:WP5"]; missing=pending
+# memory_gb = <整数>
+# resources.WP5.nodes [integer] — resources.WP5.nodes：对应工作包资源需求。; unit=无; owner_confirmation=是; stage=planning; applicability=["work_package:WP5"]; missing=pending
+# nodes = <整数>
+# resources.WP5.partition [string] — resources.WP5.partition：对应工作包资源需求。; unit=无; owner_confirmation=是; stage=planning; applicability=["work_package:WP5"]; missing=pending
+# partition = "<填写有来源依据的文本>"
+# resources.WP5.threads_per_task [integer] — resources.WP5.threads_per_task：对应工作包资源需求。; unit=无; owner_confirmation=是; stage=planning; applicability=["work_package:WP5"]; missing=pending
+# threads_per_task = <整数>
+# resources.WP5.walltime_minutes [integer] — resources.WP5.walltime_minutes：对应工作包资源需求。; unit=min; owner_confirmation=是; stage=planning; applicability=["work_package:WP5"]; missing=pending
+# walltime_minutes = <整数>
+
+[systems."Cu-20"]
+# Canonical path: systems.Cu-20.system_id; fixed scope identity, not a chemical claim.
+system_id = "Cu-20" # fixed scope identifier; not a chemical claim
+
+[systems."SnCu-20"]
+# Canonical path: systems.SnCu-20.system_id; fixed scope identity, not a chemical claim.
+system_id = "SnCu-20" # fixed scope identifier; not a chemical claim
+
+[tasks.unscoped]
+# tasks.unscoped.adsorbate_atom_counts_per_catalyst [object] — 吸附物原子数及其催化剂对应关系；现有来源未确认 WP 归属。; unit=无; owner_confirmation=是; stage=planning; applicability=["work_package:unscoped"]; missing=pending
+# adsorbate_atom_counts_per_catalyst = { <目录/编译器明确定义的键> = <值> }
+
+[tasks.WP1]
+# tasks.WP1.isolated_fragment_spin_candidate_count [integer] — WP1 独立片段自旋候选总数，需与详细列表核对。; unit=无; owner_confirmation=是; stage=planning; applicability=["work_package:WP1"]; missing=pending
+# isolated_fragment_spin_candidate_count = <整数>
+# tasks.WP1.mace_fmax_ev_per_angstrom [number] — 字段 tasks.WP1.mace_fmax_ev_per_angstrom 的负责人输入值；应与项目 Profile 和来源证据逐项对账，不得以常识补值。; unit=eV/Å; owner_confirmation=是; stage=planning; applicability=["work_package:WP1"]; missing=pending
+# mace_fmax_ev_per_angstrom = <数值>
+# tasks.WP1.orientation_count [integer] — WP1 cluster-support 初始取向数量；scope 必须单独填写。; unit=orientations; owner_confirmation=是; stage=planning; applicability=["work_package:WP1"]; missing=pending
+# orientation_count = <整数>
+# tasks.WP1.orientation_scope [string] — 15 个初始取向的计数范围；仅允许 per_catalyst 或 across_both_systems。字段填写不等于 Owner 决策批准。; unit=无; owner_confirmation=是; stage=planning; applicability=["work_package:WP1"]; missing=pending; allowed=["per_catalyst","across_both_systems"]
+# Allowed values are scalar strings. This field records the proposed scope only; the separate decision_records entry below must record Owner confirmation and evidence.
+# tasks.WP1.retained_structurally_distinct_candidates_per_catalyst [object] — 字段 tasks.WP1.retained_structurally_distinct_candidates_per_catalyst 的负责人输入值；应与项目 Profile 和来源证据逐项对账，不得以常识补值。; unit=无; owner_confirmation=是; stage=planning; applicability=["work_package:WP1"]; missing=pending
+# retained_structurally_distinct_candidates_per_catalyst = { <目录/编译器明确定义的键> = <值> }
+# tasks.WP1.summary_fragment_single_point_count [integer] — WP1 摘要中声明的片段单点计算数量，不自动等于已批准执行数。; unit=无; owner_confirmation=是; stage=planning; applicability=["work_package:WP1"]; missing=pending
+# summary_fragment_single_point_count = <整数>
+
+[tasks.WP2]
+# tasks.WP2.cell_sizes_angstrom [integer_array] — 字段 tasks.WP2.cell_sizes_angstrom 的负责人输入值；应与项目 Profile 和来源证据逐项对账，不得以常识补值。; unit=Å; owner_confirmation=是; stage=planning; applicability=["work_package:WP2"]; missing=pending
+# cell_sizes_angstrom = [<整数项>]
+# tasks.WP2.representative_sncu20_models [integer] — 字段 tasks.WP2.representative_sncu20_models 的负责人输入值；应与项目 Profile 和来源证据逐项对账，不得以常识补值。; unit=无; owner_confirmation=是; stage=planning; applicability=["work_package:WP2"]; missing=pending
+# representative_sncu20_models = <整数>
+
+[tasks.WP3]
+# tasks.WP3.gas_references [string_array] — 字段 tasks.WP3.gas_references 的负责人输入值；应与项目 Profile 和来源证据逐项对账，不得以常识补值。; unit=无; owner_confirmation=是; stage=planning; applicability=["work_package:WP3"]; missing=pending
+# gas_references = ["<字符串项>"]
+# tasks.WP3.hcco_candidates_per_catalyst [integer] — 字段 tasks.WP3.hcco_candidates_per_catalyst 的负责人输入值；应与项目 Profile 和来源证据逐项对账，不得以常识补值。; unit=无; owner_confirmation=是; stage=planning; applicability=["work_package:WP3"]; missing=pending
+# hcco_candidates_per_catalyst = <整数>
+# tasks.WP3.protonation_products_per_catalyst [integer] — 字段 tasks.WP3.protonation_products_per_catalyst 的负责人输入值；应与项目 Profile 和来源证据逐项对账，不得以常识补值。; unit=无; owner_confirmation=是; stage=planning; applicability=["work_package:WP3"]; missing=pending
+# protonation_products_per_catalyst = <整数>
+
+[tasks.WP4]
+# tasks.WP4.adsorbate_atom_counts_per_catalyst [integer_array] — 字段 tasks.WP4.adsorbate_atom_counts_per_catalyst 的负责人输入值；应与项目 Profile 和来源证据逐项对账，不得以常识补值。; unit=无; owner_confirmation=是; stage=planning; applicability=["work_package:WP4"]; missing=pending
+# adsorbate_atom_counts_per_catalyst = [<整数项>]
+# tasks.WP4.adsorbed_state_hessians [integer] — 字段 tasks.WP4.adsorbed_state_hessians 的负责人输入值；应与项目 Profile 和来源证据逐项对账，不得以常识补值。; unit=无; owner_confirmation=是; stage=planning; applicability=["work_package:WP4"]; missing=pending
+# adsorbed_state_hessians = <整数>
+# tasks.WP4.total_force_evaluations [integer] — 字段 tasks.WP4.total_force_evaluations 的负责人输入值；应与项目 Profile 和来源证据逐项对账，不得以常识补值。; unit=无; owner_confirmation=是; stage=planning; applicability=["work_package:WP4"]; missing=pending
+# total_force_evaluations = <整数>
+
+[tasks.WP5]
+# tasks.WP5.optional_alternative_sn_coordination_models_max [integer] — 字段 tasks.WP5.optional_alternative_sn_coordination_models_max 的负责人输入值；应与项目 Profile 和来源证据逐项对账，不得以常识补值。; unit=无; owner_confirmation=是; stage=planning; applicability=["work_package:WP5"]; missing=pending
+# optional_alternative_sn_coordination_models_max = <整数>
+# tasks.WP5.sccs_single_points [integer] — 字段 tasks.WP5.sccs_single_points 的负责人输入值；应与项目 Profile 和来源证据逐项对账，不得以常识补值。; unit=无; owner_confirmation=是; stage=planning; applicability=["work_package:WP5"]; missing=pending
+# sccs_single_points = <整数>
+# tasks.WP5.tzv2p_single_points [integer] — 字段 tasks.WP5.tzv2p_single_points 的负责人输入值；应与项目 Profile 和来源证据逐项对账，不得以常识补值。; unit=无; owner_confirmation=是; stage=planning; applicability=["work_package:WP5"]; missing=pending
+# tzv2p_single_points = <整数>
+
+[systems."Cu-20".cluster]
+# systems.Cu-20.cluster.atom_count [integer] — 字段 systems.Cu-20.cluster.atom_count 的负责人输入值；应与项目 Profile 和来源证据逐项对账，不得以常识补值。; unit=无; owner_confirmation=是; stage=selection; applicability=["system:Cu-20"]; missing=pending
+# atom_count = <整数>
+# systems.Cu-20.cluster.atom_ids [string_array] — 字段 systems.Cu-20.cluster.atom_ids 的负责人输入值；应与项目 Profile 和来源证据逐项对账，不得以常识补值。; unit=无; owner_confirmation=是; stage=construction; applicability=["system:Cu-20"]; missing=stage_blocker
+# atom_ids = ["<字符串项>"]
+# systems.Cu-20.cluster.charge [integer] — 字段 systems.Cu-20.cluster.charge 的负责人输入值；应与项目 Profile 和来源证据逐项对账，不得以常识补值。; unit=无; owner_confirmation=是; stage=selection; applicability=["system:Cu-20"]; missing=pending
+# charge = <整数>
+# systems.Cu-20.cluster.construction_constraints [object] — 字段 systems.Cu-20.cluster.construction_constraints 的负责人输入值；应与项目 Profile 和来源证据逐项对账，不得以常识补值。; unit=无; owner_confirmation=是; stage=construction; applicability=["system:Cu-20"]; missing=stage_blocker
+# construction_constraints = { <目录/编译器明确定义的键> = <值> }
+# systems.Cu-20.cluster.coordinates_angstrom [object] — 字段 systems.Cu-20.cluster.coordinates_angstrom 的负责人输入值；应与项目 Profile 和来源证据逐项对账，不得以常识补值。; unit=Å; owner_confirmation=是; stage=construction; applicability=["system:Cu-20"]; missing=stage_blocker
+# coordinates_angstrom = { <目录/编译器明确定义的键> = <值> }
+# systems.Cu-20.cluster.coordination_bonds [object] — 字段 systems.Cu-20.cluster.coordination_bonds 的负责人输入值；应与项目 Profile 和来源证据逐项对账，不得以常识补值。; unit=无; owner_confirmation=是; stage=construction; applicability=["system:Cu-20"]; missing=stage_blocker
+# coordination_bonds = { <目录/编译器明确定义的键> = <值> }
+# systems.Cu-20.cluster.covalent_bonds [object] — 字段 systems.Cu-20.cluster.covalent_bonds 的负责人输入值；应与项目 Profile 和来源证据逐项对账，不得以常识补值。; unit=无; owner_confirmation=是; stage=construction; applicability=["system:Cu-20"]; missing=stage_blocker
+# covalent_bonds = { <目录/编译器明确定义的键> = <值> }
+# systems.Cu-20.cluster.donor_atom_ids [string_array] — 字段 systems.Cu-20.cluster.donor_atom_ids 的负责人输入值；应与项目 Profile 和来源证据逐项对账，不得以常识补值。; unit=无; owner_confirmation=是; stage=construction; applicability=["system:Cu-20"]; missing=stage_blocker
+# donor_atom_ids = ["<字符串项>"]
+# systems.Cu-20.cluster.elements [string_array] — 字段 systems.Cu-20.cluster.elements 的负责人输入值；应与项目 Profile 和来源证据逐项对账，不得以常识补值。; unit=无; owner_confirmation=是; stage=construction; applicability=["system:Cu-20"]; missing=stage_blocker
+# elements = ["<字符串项>"]
+# systems.Cu-20.cluster.formal_charges [object] — 字段 systems.Cu-20.cluster.formal_charges 的负责人输入值；应与项目 Profile 和来源证据逐项对账，不得以常识补值。; unit=无; owner_confirmation=是; stage=construction; applicability=["system:Cu-20"]; missing=stage_blocker
+# formal_charges = { <目录/编译器明确定义的键> = <值> }
+# systems.Cu-20.cluster.formula [string] — Cu-20 体系中独立 Cu 团簇对象的化学式。; unit=无; owner_confirmation=是; stage=selection; applicability=["system:Cu-20"]; missing=pending
+# formula = "<填写有来源依据的文本>"
+# systems.Cu-20.cluster.multiplicities [integer_array] — Cu-20 独立团簇对象的自旋多重度候选；不能代替 support 或 complete_model 的自旋。; unit=无; owner_confirmation=是; stage=selection; applicability=["system:Cu-20"]; missing=pending
+# multiplicities = [<整数项>]
+# systems.Cu-20.cluster.spin_candidates [object] — 字段 systems.Cu-20.cluster.spin_candidates 的负责人输入值；应与项目 Profile 和来源证据逐项对账，不得以常识补值。; unit=无; owner_confirmation=是; stage=construction; applicability=["system:Cu-20"]; missing=stage_blocker
+# spin_candidates = { <目录/编译器明确定义的键> = <值> }
+
+[systems."Cu-20".complete_model]
+# systems.Cu-20.complete_model.atom_count [integer] — 字段 systems.Cu-20.complete_model.atom_count 的负责人输入值；应与项目 Profile 和来源证据逐项对账，不得以常识补值。; unit=无; owner_confirmation=是; stage=selection; applicability=["system:Cu-20"]; missing=pending
+# atom_count = <整数>
+# systems.Cu-20.complete_model.atom_ids [string_array] — 字段 systems.Cu-20.complete_model.atom_ids 的负责人输入值；应与项目 Profile 和来源证据逐项对账，不得以常识补值。; unit=无; owner_confirmation=是; stage=construction; applicability=["system:Cu-20"]; missing=stage_blocker
+# atom_ids = ["<字符串项>"]
+# systems.Cu-20.complete_model.charge [integer] — 字段 systems.Cu-20.complete_model.charge 的负责人输入值；应与项目 Profile 和来源证据逐项对账，不得以常识补值。; unit=无; owner_confirmation=是; stage=selection; applicability=["system:Cu-20"]; missing=pending
+# charge = <整数>
+# systems.Cu-20.complete_model.construction_constraints [object] — 字段 systems.Cu-20.complete_model.construction_constraints 的负责人输入值；应与项目 Profile 和来源证据逐项对账，不得以常识补值。; unit=无; owner_confirmation=是; stage=construction; applicability=["system:Cu-20"]; missing=stage_blocker
+# construction_constraints = { <目录/编译器明确定义的键> = <值> }
+# systems.Cu-20.complete_model.coordinates_angstrom [object] — 字段 systems.Cu-20.complete_model.coordinates_angstrom 的负责人输入值；应与项目 Profile 和来源证据逐项对账，不得以常识补值。; unit=Å; owner_confirmation=是; stage=construction; applicability=["system:Cu-20"]; missing=stage_blocker
+# coordinates_angstrom = { <目录/编译器明确定义的键> = <值> }
+# systems.Cu-20.complete_model.coordination_bonds [object] — 字段 systems.Cu-20.complete_model.coordination_bonds 的负责人输入值；应与项目 Profile 和来源证据逐项对账，不得以常识补值。; unit=无; owner_confirmation=是; stage=construction; applicability=["system:Cu-20"]; missing=stage_blocker
+# coordination_bonds = { <目录/编译器明确定义的键> = <值> }
+# systems.Cu-20.complete_model.covalent_bonds [object] — 字段 systems.Cu-20.complete_model.covalent_bonds 的负责人输入值；应与项目 Profile 和来源证据逐项对账，不得以常识补值。; unit=无; owner_confirmation=是; stage=construction; applicability=["system:Cu-20"]; missing=stage_blocker
+# covalent_bonds = { <目录/编译器明确定义的键> = <值> }
+# systems.Cu-20.complete_model.donor_atom_ids [string_array] — 字段 systems.Cu-20.complete_model.donor_atom_ids 的负责人输入值；应与项目 Profile 和来源证据逐项对账，不得以常识补值。; unit=无; owner_confirmation=是; stage=construction; applicability=["system:Cu-20"]; missing=stage_blocker
+# donor_atom_ids = ["<字符串项>"]
+# systems.Cu-20.complete_model.elements [string_array] — 字段 systems.Cu-20.complete_model.elements 的负责人输入值；应与项目 Profile 和来源证据逐项对账，不得以常识补值。; unit=无; owner_confirmation=是; stage=construction; applicability=["system:Cu-20"]; missing=stage_blocker
+# elements = ["<字符串项>"]
+# systems.Cu-20.complete_model.explicit_valence_electrons [integer] — 字段 systems.Cu-20.complete_model.explicit_valence_electrons 的负责人输入值；应与项目 Profile 和来源证据逐项对账，不得以常识补值。; unit=无; owner_confirmation=是; stage=selection; applicability=["system:Cu-20"]; missing=pending
+# explicit_valence_electrons = <整数>
+# systems.Cu-20.complete_model.formal_charges [object] — 字段 systems.Cu-20.complete_model.formal_charges 的负责人输入值；应与项目 Profile 和来源证据逐项对账，不得以常识补值。; unit=无; owner_confirmation=是; stage=construction; applicability=["system:Cu-20"]; missing=stage_blocker
+# formal_charges = { <目录/编译器明确定义的键> = <值> }
+# systems.Cu-20.complete_model.formula [string] — 字段 systems.Cu-20.complete_model.formula 的负责人输入值；应与项目 Profile 和来源证据逐项对账，不得以常识补值。; unit=无; owner_confirmation=是; stage=selection; applicability=["system:Cu-20"]; missing=pending
+# formula = "<填写有来源依据的文本>"
+# systems.Cu-20.complete_model.multiplicities [integer_array] — Cu-20 完整模型对象的自旋多重度候选。; unit=无; owner_confirmation=是; stage=selection; applicability=["system:Cu-20"]; missing=pending
+# multiplicities = [<整数项>]
+# systems.Cu-20.complete_model.spin_candidates [object] — 字段 systems.Cu-20.complete_model.spin_candidates 的负责人输入值；应与项目 Profile 和来源证据逐项对账，不得以常识补值。; unit=无; owner_confirmation=是; stage=construction; applicability=["system:Cu-20"]; missing=stage_blocker
+# spin_candidates = { <目录/编译器明确定义的键> = <值> }
+
+[systems."Cu-20".construction]
+# systems.Cu-20.construction.element [string] — 字段 systems.Cu-20.construction.element 的负责人输入值；应与项目 Profile 和来源证据逐项对账，不得以常识补值。; unit=无; owner_confirmation=是; stage=construction; applicability=["system:Cu-20"]; missing=stage_blocker
+# element = "<填写有来源依据的文本>"
+# systems.Cu-20.construction.lattice_constant_angstrom [number] — 字段 systems.Cu-20.construction.lattice_constant_angstrom 的负责人输入值；应与项目 Profile 和来源证据逐项对账，不得以常识补值。; unit=Å; owner_confirmation=是; stage=construction; applicability=["system:Cu-20"]; missing=stage_blocker
+# lattice_constant_angstrom = <数值>
+# systems.Cu-20.construction.model_type [string] — 字段 systems.Cu-20.construction.model_type 的负责人输入值；应与项目 Profile 和来源证据逐项对账，不得以常识补值。; unit=无; owner_confirmation=是; stage=construction; applicability=["system:Cu-20"]; missing=stage_blocker; allowed=["FINITE_CLUSTER","CRYSTAL","SURFACE","ADSORPTION"]
+# model_type = "<填写有来源依据的文本>"
+# systems.Cu-20.construction.shape [string] — 字段 systems.Cu-20.construction.shape 的负责人输入值；应与项目 Profile 和来源证据逐项对账，不得以常识补值。; unit=无; owner_confirmation=是; stage=construction; applicability=["system:Cu-20"]; missing=stage_blocker
+# shape = "<填写有来源依据的文本>"
+# systems.Cu-20.construction.shape_parameters [object] — 字段 systems.Cu-20.construction.shape_parameters 的负责人输入值；应与项目 Profile 和来源证据逐项对账，不得以常识补值。; unit=无; owner_confirmation=是; stage=construction; applicability=["system:Cu-20"]; missing=stage_blocker
+# shape_parameters = { <目录/编译器明确定义的键> = <值> }
+# systems.Cu-20.construction.vacuum_angstrom [number] — 字段 systems.Cu-20.construction.vacuum_angstrom 的负责人输入值；应与项目 Profile 和来源证据逐项对账，不得以常识补值。; unit=Å; owner_confirmation=是; stage=construction; applicability=["system:Cu-20"]; missing=stage_blocker
+# vacuum_angstrom = <数值>
+
+[systems."Cu-20".support]
+# systems.Cu-20.support.atom_count [integer] — 字段 systems.Cu-20.support.atom_count 的负责人输入值；应与项目 Profile 和来源证据逐项对账，不得以常识补值。; unit=无; owner_confirmation=是; stage=selection; applicability=["system:Cu-20"]; missing=pending
+# atom_count = <整数>
+# systems.Cu-20.support.atom_ids [string_array] — 字段 systems.Cu-20.support.atom_ids 的负责人输入值；应与项目 Profile 和来源证据逐项对账，不得以常识补值。; unit=无; owner_confirmation=是; stage=construction; applicability=["system:Cu-20"]; missing=stage_blocker
+# atom_ids = ["<字符串项>"]
+# systems.Cu-20.support.charge [integer] — 字段 systems.Cu-20.support.charge 的负责人输入值；应与项目 Profile 和来源证据逐项对账，不得以常识补值。; unit=无; owner_confirmation=是; stage=selection; applicability=["system:Cu-20"]; missing=pending
+# charge = <整数>
+# systems.Cu-20.support.construction_constraints [object] — 字段 systems.Cu-20.support.construction_constraints 的负责人输入值；应与项目 Profile 和来源证据逐项对账，不得以常识补值。; unit=无; owner_confirmation=是; stage=construction; applicability=["system:Cu-20"]; missing=stage_blocker
+# construction_constraints = { <目录/编译器明确定义的键> = <值> }
+# systems.Cu-20.support.coordinates_angstrom [object] — 字段 systems.Cu-20.support.coordinates_angstrom 的负责人输入值；应与项目 Profile 和来源证据逐项对账，不得以常识补值。; unit=Å; owner_confirmation=是; stage=construction; applicability=["system:Cu-20"]; missing=stage_blocker
+# coordinates_angstrom = { <目录/编译器明确定义的键> = <值> }
+# systems.Cu-20.support.coordination_bonds [object] — 字段 systems.Cu-20.support.coordination_bonds 的负责人输入值；应与项目 Profile 和来源证据逐项对账，不得以常识补值。; unit=无; owner_confirmation=是; stage=construction; applicability=["system:Cu-20"]; missing=stage_blocker
+# coordination_bonds = { <目录/编译器明确定义的键> = <值> }
+# systems.Cu-20.support.covalent_bonds [object] — 字段 systems.Cu-20.support.covalent_bonds 的负责人输入值；应与项目 Profile 和来源证据逐项对账，不得以常识补值。; unit=无; owner_confirmation=是; stage=construction; applicability=["system:Cu-20"]; missing=stage_blocker
+# covalent_bonds = { <目录/编译器明确定义的键> = <值> }
+# systems.Cu-20.support.donor_atom_ids [string_array] — 字段 systems.Cu-20.support.donor_atom_ids 的负责人输入值；应与项目 Profile 和来源证据逐项对账，不得以常识补值。; unit=无; owner_confirmation=是; stage=construction; applicability=["system:Cu-20"]; missing=stage_blocker
+# donor_atom_ids = ["<字符串项>"]
+# systems.Cu-20.support.elements [string_array] — 字段 systems.Cu-20.support.elements 的负责人输入值；应与项目 Profile 和来源证据逐项对账，不得以常识补值。; unit=无; owner_confirmation=是; stage=construction; applicability=["system:Cu-20"]; missing=stage_blocker
+# elements = ["<字符串项>"]
+# systems.Cu-20.support.formal_charges [object] — 字段 systems.Cu-20.support.formal_charges 的负责人输入值；应与项目 Profile 和来源证据逐项对账，不得以常识补值。; unit=无; owner_confirmation=是; stage=construction; applicability=["system:Cu-20"]; missing=stage_blocker
+# formal_charges = { <目录/编译器明确定义的键> = <值> }
+# systems.Cu-20.support.formula [string] — 字段 systems.Cu-20.support.formula 的负责人输入值；应与项目 Profile 和来源证据逐项对账，不得以常识补值。; unit=无; owner_confirmation=是; stage=selection; applicability=["system:Cu-20"]; missing=pending
+# formula = "<填写有来源依据的文本>"
+# systems.Cu-20.support.multiplicities [integer_array] — Cu-20 support 对象的自旋多重度候选。; unit=无; owner_confirmation=是; stage=selection; applicability=["system:Cu-20"]; missing=pending
+# multiplicities = [<整数项>]
+# systems.Cu-20.support.spin_candidates [object] — 字段 systems.Cu-20.support.spin_candidates 的负责人输入值；应与项目 Profile 和来源证据逐项对账，不得以常识补值。; unit=无; owner_confirmation=是; stage=construction; applicability=["system:Cu-20"]; missing=stage_blocker
+# spin_candidates = { <目录/编译器明确定义的键> = <值> }
+
+[systems."SnCu-20".cluster]
+# systems.SnCu-20.cluster.atom_ids [string_array] — 字段 systems.SnCu-20.cluster.atom_ids 的负责人输入值；应与项目 Profile 和来源证据逐项对账，不得以常识补值。; unit=无; owner_confirmation=是; stage=construction; applicability=["system:SnCu-20"]; missing=stage_blocker
+# atom_ids = ["<字符串项>"]
+# systems.SnCu-20.cluster.charge [integer] — 字段 systems.SnCu-20.cluster.charge 的负责人输入值；应与项目 Profile 和来源证据逐项对账，不得以常识补值。; unit=无; owner_confirmation=是; stage=selection; applicability=["system:SnCu-20"]; missing=pending
+# charge = <整数>
+# systems.SnCu-20.cluster.construction_constraints [object] — 字段 systems.SnCu-20.cluster.construction_constraints 的负责人输入值；应与项目 Profile 和来源证据逐项对账，不得以常识补值。; unit=无; owner_confirmation=是; stage=construction; applicability=["system:SnCu-20"]; missing=stage_blocker
+# construction_constraints = { <目录/编译器明确定义的键> = <值> }
+# systems.SnCu-20.cluster.coordinates_angstrom [object] — 字段 systems.SnCu-20.cluster.coordinates_angstrom 的负责人输入值；应与项目 Profile 和来源证据逐项对账，不得以常识补值。; unit=Å; owner_confirmation=是; stage=construction; applicability=["system:SnCu-20"]; missing=stage_blocker
+# coordinates_angstrom = { <目录/编译器明确定义的键> = <值> }
+# systems.SnCu-20.cluster.coordination_bonds [object] — 字段 systems.SnCu-20.cluster.coordination_bonds 的负责人输入值；应与项目 Profile 和来源证据逐项对账，不得以常识补值。; unit=无; owner_confirmation=是; stage=construction; applicability=["system:SnCu-20"]; missing=stage_blocker
+# coordination_bonds = { <目录/编译器明确定义的键> = <值> }
+# systems.SnCu-20.cluster.covalent_bonds [object] — 字段 systems.SnCu-20.cluster.covalent_bonds 的负责人输入值；应与项目 Profile 和来源证据逐项对账，不得以常识补值。; unit=无; owner_confirmation=是; stage=construction; applicability=["system:SnCu-20"]; missing=stage_blocker
+# covalent_bonds = { <目录/编译器明确定义的键> = <值> }
+# systems.SnCu-20.cluster.donor_atom_ids [string_array] — 字段 systems.SnCu-20.cluster.donor_atom_ids 的负责人输入值；应与项目 Profile 和来源证据逐项对账，不得以常识补值。; unit=无; owner_confirmation=是; stage=construction; applicability=["system:SnCu-20"]; missing=stage_blocker
+# donor_atom_ids = ["<字符串项>"]
+# systems.SnCu-20.cluster.elements [string_array] — 字段 systems.SnCu-20.cluster.elements 的负责人输入值；应与项目 Profile 和来源证据逐项对账，不得以常识补值。; unit=无; owner_confirmation=是; stage=construction; applicability=["system:SnCu-20"]; missing=stage_blocker
+# elements = ["<字符串项>"]
+# systems.SnCu-20.cluster.formal_charges [object] — 字段 systems.SnCu-20.cluster.formal_charges 的负责人输入值；应与项目 Profile 和来源证据逐项对账，不得以常识补值。; unit=无; owner_confirmation=是; stage=construction; applicability=["system:SnCu-20"]; missing=stage_blocker
+# formal_charges = { <目录/编译器明确定义的键> = <值> }
+# systems.SnCu-20.cluster.spin_candidates [object] — 字段 systems.SnCu-20.cluster.spin_candidates 的负责人输入值；应与项目 Profile 和来源证据逐项对账，不得以常识补值。; unit=无; owner_confirmation=是; stage=construction; applicability=["system:SnCu-20"]; missing=stage_blocker
+# spin_candidates = { <目录/编译器明确定义的键> = <值> }
+
+[systems."SnCu-20".complete_model]
+# systems.SnCu-20.complete_model.atom_count [integer] — 字段 systems.SnCu-20.complete_model.atom_count 的负责人输入值；应与项目 Profile 和来源证据逐项对账，不得以常识补值。; unit=无; owner_confirmation=是; stage=selection; applicability=["system:SnCu-20"]; missing=pending
+# atom_count = <整数>
+# systems.SnCu-20.complete_model.atom_ids [string_array] — 字段 systems.SnCu-20.complete_model.atom_ids 的负责人输入值；应与项目 Profile 和来源证据逐项对账，不得以常识补值。; unit=无; owner_confirmation=是; stage=construction; applicability=["system:SnCu-20"]; missing=stage_blocker
+# atom_ids = ["<字符串项>"]
+# systems.SnCu-20.complete_model.charge [integer] — 字段 systems.SnCu-20.complete_model.charge 的负责人输入值；应与项目 Profile 和来源证据逐项对账，不得以常识补值。; unit=无; owner_confirmation=是; stage=selection; applicability=["system:SnCu-20"]; missing=pending
+# charge = <整数>
+# systems.SnCu-20.complete_model.conditional_multiplicity [integer] — 字段 systems.SnCu-20.complete_model.conditional_multiplicity 的负责人输入值；应与项目 Profile 和来源证据逐项对账，不得以常识补值。; unit=无; owner_confirmation=是; stage=selection; applicability=["system:SnCu-20"]; missing=pending
+# conditional_multiplicity = <整数>
+# systems.SnCu-20.complete_model.construction_constraints [object] — 字段 systems.SnCu-20.complete_model.construction_constraints 的负责人输入值；应与项目 Profile 和来源证据逐项对账，不得以常识补值。; unit=无; owner_confirmation=是; stage=construction; applicability=["system:SnCu-20"]; missing=stage_blocker
+# construction_constraints = { <目录/编译器明确定义的键> = <值> }
+# systems.SnCu-20.complete_model.coordinates_angstrom [object] — 字段 systems.SnCu-20.complete_model.coordinates_angstrom 的负责人输入值；应与项目 Profile 和来源证据逐项对账，不得以常识补值。; unit=Å; owner_confirmation=是; stage=construction; applicability=["system:SnCu-20"]; missing=stage_blocker
+# coordinates_angstrom = { <目录/编译器明确定义的键> = <值> }
+# systems.SnCu-20.complete_model.coordination_bonds [object] — 字段 systems.SnCu-20.complete_model.coordination_bonds 的负责人输入值；应与项目 Profile 和来源证据逐项对账，不得以常识补值。; unit=无; owner_confirmation=是; stage=construction; applicability=["system:SnCu-20"]; missing=stage_blocker
+# coordination_bonds = { <目录/编译器明确定义的键> = <值> }
+# systems.SnCu-20.complete_model.covalent_bonds [object] — 字段 systems.SnCu-20.complete_model.covalent_bonds 的负责人输入值；应与项目 Profile 和来源证据逐项对账，不得以常识补值。; unit=无; owner_confirmation=是; stage=construction; applicability=["system:SnCu-20"]; missing=stage_blocker
+# covalent_bonds = { <目录/编译器明确定义的键> = <值> }
+# systems.SnCu-20.complete_model.donor_atom_ids [string_array] — 字段 systems.SnCu-20.complete_model.donor_atom_ids 的负责人输入值；应与项目 Profile 和来源证据逐项对账，不得以常识补值。; unit=无; owner_confirmation=是; stage=construction; applicability=["system:SnCu-20"]; missing=stage_blocker
+# donor_atom_ids = ["<字符串项>"]
+# systems.SnCu-20.complete_model.elements [string_array] — 字段 systems.SnCu-20.complete_model.elements 的负责人输入值；应与项目 Profile 和来源证据逐项对账，不得以常识补值。; unit=无; owner_confirmation=是; stage=construction; applicability=["system:SnCu-20"]; missing=stage_blocker
+# elements = ["<字符串项>"]
+# systems.SnCu-20.complete_model.explicit_valence_electrons [integer] — 字段 systems.SnCu-20.complete_model.explicit_valence_electrons 的负责人输入值；应与项目 Profile 和来源证据逐项对账，不得以常识补值。; unit=无; owner_confirmation=是; stage=selection; applicability=["system:SnCu-20"]; missing=pending
+# explicit_valence_electrons = <整数>
+# systems.SnCu-20.complete_model.formal_charges [object] — 字段 systems.SnCu-20.complete_model.formal_charges 的负责人输入值；应与项目 Profile 和来源证据逐项对账，不得以常识补值。; unit=无; owner_confirmation=是; stage=construction; applicability=["system:SnCu-20"]; missing=stage_blocker
+# formal_charges = { <目录/编译器明确定义的键> = <值> }
+# systems.SnCu-20.complete_model.formula [string] — 字段 systems.SnCu-20.complete_model.formula 的负责人输入值；应与项目 Profile 和来源证据逐项对账，不得以常识补值。; unit=无; owner_confirmation=是; stage=selection; applicability=["system:SnCu-20"]; missing=pending
+# formula = "<填写有来源依据的文本>"
+# systems.SnCu-20.complete_model.multiplicities [integer_array] — SnCu-20 完整模型对象的自旋多重度候选。; unit=无; owner_confirmation=是; stage=selection; applicability=["system:SnCu-20"]; missing=pending
+# multiplicities = [<整数项>]
+# systems.SnCu-20.complete_model.spin_candidates [object] — 字段 systems.SnCu-20.complete_model.spin_candidates 的负责人输入值；应与项目 Profile 和来源证据逐项对账，不得以常识补值。; unit=无; owner_confirmation=是; stage=construction; applicability=["system:SnCu-20"]; missing=stage_blocker
+# spin_candidates = { <目录/编译器明确定义的键> = <值> }
+
+[systems."SnCu-20".construction]
+# systems.SnCu-20.construction.element [string] — 字段 systems.SnCu-20.construction.element 的负责人输入值；应与项目 Profile 和来源证据逐项对账，不得以常识补值。; unit=无; owner_confirmation=是; stage=construction; applicability=["system:SnCu-20"]; missing=stage_blocker
+# element = "<填写有来源依据的文本>"
+# systems.SnCu-20.construction.lattice_constant_angstrom [number] — 字段 systems.SnCu-20.construction.lattice_constant_angstrom 的负责人输入值；应与项目 Profile 和来源证据逐项对账，不得以常识补值。; unit=Å; owner_confirmation=是; stage=construction; applicability=["system:SnCu-20"]; missing=stage_blocker
+# lattice_constant_angstrom = <数值>
+# systems.SnCu-20.construction.model_type [string] — 字段 systems.SnCu-20.construction.model_type 的负责人输入值；应与项目 Profile 和来源证据逐项对账，不得以常识补值。; unit=无; owner_confirmation=是; stage=construction; applicability=["system:SnCu-20"]; missing=stage_blocker; allowed=["FINITE_CLUSTER","CRYSTAL","SURFACE","ADSORPTION"]
+# model_type = "<填写有来源依据的文本>"
+# systems.SnCu-20.construction.shape [string] — 字段 systems.SnCu-20.construction.shape 的负责人输入值；应与项目 Profile 和来源证据逐项对账，不得以常识补值。; unit=无; owner_confirmation=是; stage=construction; applicability=["system:SnCu-20"]; missing=stage_blocker
+# shape = "<填写有来源依据的文本>"
+# systems.SnCu-20.construction.shape_parameters [object] — 字段 systems.SnCu-20.construction.shape_parameters 的负责人输入值；应与项目 Profile 和来源证据逐项对账，不得以常识补值。; unit=无; owner_confirmation=是; stage=construction; applicability=["system:SnCu-20"]; missing=stage_blocker
+# shape_parameters = { <目录/编译器明确定义的键> = <值> }
+# systems.SnCu-20.construction.vacuum_angstrom [number] — 字段 systems.SnCu-20.construction.vacuum_angstrom 的负责人输入值；应与项目 Profile 和来源证据逐项对账，不得以常识补值。; unit=Å; owner_confirmation=是; stage=construction; applicability=["system:SnCu-20"]; missing=stage_blocker
+# vacuum_angstrom = <数值>
+
+[systems."SnCu-20".support]
+# systems.SnCu-20.support.atom_count [integer] — 字段 systems.SnCu-20.support.atom_count 的负责人输入值；应与项目 Profile 和来源证据逐项对账，不得以常识补值。; unit=无; owner_confirmation=是; stage=selection; applicability=["system:SnCu-20"]; missing=pending
+# atom_count = <整数>
+# systems.SnCu-20.support.atom_ids [string_array] — 字段 systems.SnCu-20.support.atom_ids 的负责人输入值；应与项目 Profile 和来源证据逐项对账，不得以常识补值。; unit=无; owner_confirmation=是; stage=construction; applicability=["system:SnCu-20"]; missing=stage_blocker
+# atom_ids = ["<字符串项>"]
+# systems.SnCu-20.support.charge [integer] — 字段 systems.SnCu-20.support.charge 的负责人输入值；应与项目 Profile 和来源证据逐项对账，不得以常识补值。; unit=无; owner_confirmation=是; stage=selection; applicability=["system:SnCu-20"]; missing=pending
+# charge = <整数>
+# systems.SnCu-20.support.construction_constraints [object] — 字段 systems.SnCu-20.support.construction_constraints 的负责人输入值；应与项目 Profile 和来源证据逐项对账，不得以常识补值。; unit=无; owner_confirmation=是; stage=construction; applicability=["system:SnCu-20"]; missing=stage_blocker
+# construction_constraints = { <目录/编译器明确定义的键> = <值> }
+# systems.SnCu-20.support.coordinates_angstrom [object] — 字段 systems.SnCu-20.support.coordinates_angstrom 的负责人输入值；应与项目 Profile 和来源证据逐项对账，不得以常识补值。; unit=Å; owner_confirmation=是; stage=construction; applicability=["system:SnCu-20"]; missing=stage_blocker
+# coordinates_angstrom = { <目录/编译器明确定义的键> = <值> }
+# systems.SnCu-20.support.coordination_bonds [object] — 字段 systems.SnCu-20.support.coordination_bonds 的负责人输入值；应与项目 Profile 和来源证据逐项对账，不得以常识补值。; unit=无; owner_confirmation=是; stage=construction; applicability=["system:SnCu-20"]; missing=stage_blocker
+# coordination_bonds = { <目录/编译器明确定义的键> = <值> }
+# systems.SnCu-20.support.covalent_bonds [object] — 字段 systems.SnCu-20.support.covalent_bonds 的负责人输入值；应与项目 Profile 和来源证据逐项对账，不得以常识补值。; unit=无; owner_confirmation=是; stage=construction; applicability=["system:SnCu-20"]; missing=stage_blocker
+# covalent_bonds = { <目录/编译器明确定义的键> = <值> }
+# systems.SnCu-20.support.donor_atom_ids [string_array] — 字段 systems.SnCu-20.support.donor_atom_ids 的负责人输入值；应与项目 Profile 和来源证据逐项对账，不得以常识补值。; unit=无; owner_confirmation=是; stage=construction; applicability=["system:SnCu-20"]; missing=stage_blocker
+# donor_atom_ids = ["<字符串项>"]
+# systems.SnCu-20.support.elements [string_array] — 字段 systems.SnCu-20.support.elements 的负责人输入值；应与项目 Profile 和来源证据逐项对账，不得以常识补值。; unit=无; owner_confirmation=是; stage=construction; applicability=["system:SnCu-20"]; missing=stage_blocker
+# elements = ["<字符串项>"]
+# systems.SnCu-20.support.formal_charges [object] — 字段 systems.SnCu-20.support.formal_charges 的负责人输入值；应与项目 Profile 和来源证据逐项对账，不得以常识补值。; unit=无; owner_confirmation=是; stage=construction; applicability=["system:SnCu-20"]; missing=stage_blocker
+# formal_charges = { <目录/编译器明确定义的键> = <值> }
+# systems.SnCu-20.support.formula [string] — 字段 systems.SnCu-20.support.formula 的负责人输入值；应与项目 Profile 和来源证据逐项对账，不得以常识补值。; unit=无; owner_confirmation=是; stage=selection; applicability=["system:SnCu-20"]; missing=pending
+# formula = "<填写有来源依据的文本>"
+# systems.SnCu-20.support.multiplicities [integer_array] — SnCu-20 support 对象的自旋多重度候选。; unit=无; owner_confirmation=是; stage=selection; applicability=["system:SnCu-20"]; missing=pending
+# multiplicities = [<整数项>]
+# systems.SnCu-20.support.spin_candidates [object] — 字段 systems.SnCu-20.support.spin_candidates 的负责人输入值；应与项目 Profile 和来源证据逐项对账，不得以常识补值。; unit=无; owner_confirmation=是; stage=construction; applicability=["system:SnCu-20"]; missing=stage_blocker
+# spin_candidates = { <目录/编译器明确定义的键> = <值> }
+
+[tasks.WP1.isolated_fragment_spin_candidates]
+# tasks.WP1.isolated_fragment_spin_candidates.Cu13 [integer_array] — Cu13 独立片段的多重度候选。; unit=无; owner_confirmation=是; stage=planning; applicability=["work_package:WP1"]; missing=pending
+# Cu13 = [<整数项>]
+# tasks.WP1.isolated_fragment_spin_candidates.Cu20_support [integer_array] — Cu-20 support 独立片段的多重度候选。; unit=无; owner_confirmation=是; stage=planning; applicability=["work_package:WP1"]; missing=pending
+# Cu20_support = [<整数项>]
+# tasks.WP1.isolated_fragment_spin_candidates.SnCu20_support [integer_array] — SnCu-20 support 独立片段的多重度候选。; unit=无; owner_confirmation=是; stage=planning; applicability=["work_package:WP1"]; missing=pending
+# SnCu20_support = [<整数项>]
+
+# ---------------------------------------------------------------------------
+# Human-readable pending reasons; these do not supply scientific values.
+# Each field remains absent from owner claims until explicitly filled above.
+# ---------------------------------------------------------------------------
+[[pending_fields]]
+field_path = "tasks.WP1.orientation_scope"
+reason = "Owner 尚未在 per_catalyst（每个催化剂分别计数）与 across_both_systems（两个体系合计计数）之间作出并记录选择；不得自动猜选。填入字段值后仍需独立 DecisionRecord 确认。"
+
+[[pending_fields]]
+field_path = "tasks.WP1.isolated_fragment_spin_candidate_count"
+reason = "负责人尚未提交候选总数；Profile 值仅为独立参考来源，不是 owner input。"
+
+[[pending_fields]]
+field_path = "tasks.unscoped.adsorbate_atom_counts_per_catalyst"
+reason = "来源未确认 WP 归属，按 unscoped 保留，不擅自归入 WP3 或 WP4。"
+
+[[pending_fields]]
+field_path = "systems.Cu-20.cluster.atom_ids"
+reason = "尚无可核验的原子编号清单；需要从有来源的结构记录迁移。"
+
+[[pending_fields]]
+field_path = "systems.SnCu-20.complete_model.coordinates_angstrom"
+reason = "尚无来源支持的完整模型三维坐标；不得推测或合成。"
+
+[[pending_fields]]
+field_path = "model_recipe.parameters"
+reason = "字段目录要求 object，但尚无 model-specific 参数和来源证据；保持待补。"
+
+# Decision values are separate audit records. These pending records do not approve
+# or resolve the associated fields. Keep confirmed_by blank until the owner signs.
+[[decision_records]]
+decision_id = "wp1-orientation-scope"
+decision = "tasks.WP1.orientation_scope" # canonical owner field path; meaning described by this DecisionRecord
+status = "pending"
+confirmed_by = ""
+rationale = ""
+evidence_refs = []
+
+[[decision_records]]
+decision_id = "wp1-fragment-spin-retention"
+decision = "wp1_fragment_spin_count_resolution" # existing v4.1 Resolver decision key; not a field value
+status = "pending"
+confirmed_by = ""
+rationale = ""
+evidence_refs = []

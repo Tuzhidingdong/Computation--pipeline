@@ -1,0 +1,1657 @@
+"""Independent, provenance-bound structure validators for ModelRecipe.
+
+Validators re-open source Artifacts and Builder sidecars. Builder validation
+flags are claims to compare against bytes, never independent validation results.
+This module is dispatched by the existing ModelPluginRegistry.
+"""
+from __future__ import annotations
+
+import hashlib
+import importlib.metadata
+import io
+import json
+import math
+import re
+from pathlib import Path
+from typing import Any, Mapping, Sequence
+
+VALIDATION_SCHEMA_VERSION = "StructureValidationReport/1.0.0"
+VALIDATOR_VERSION = "1.0.0"
+_SHA256 = re.compile(r"^[0-9a-fA-F]{64}$")
+
+
+class _Blocked(Exception):
+    """A required input, policy, or maintained optional dependency is absent."""
+
+
+def canonical_json(value: Any) -> str:
+    return json.dumps(
+        value, ensure_ascii=False, sort_keys=True, separators=(",", ":"),
+        allow_nan=False,
+    )
+
+
+def canonical_sha256(value: Any) -> str:
+    return hashlib.sha256(canonical_json(value).encode("utf-8")).hexdigest()
+
+
+def _sha(value: Any) -> str | None:
+    return value.lower() if isinstance(value, str) and _SHA256.fullmatch(value) else None
+
+
+def _mapping(value: Any) -> Mapping[str, Any]:
+    return value if isinstance(value, Mapping) else {}
+
+
+def _file_bytes(path: Path) -> tuple[bytes, str]:
+    if not path.is_file():
+        raise FileNotFoundError(f"required file does not exist: {path}")
+    payload = path.read_bytes()
+    return payload, hashlib.sha256(payload).hexdigest()
+
+
+def _check(
+    checks: list[dict[str, Any]], violations: list[dict[str, Any]],
+    check_id: str, passed: bool, message: str, *,
+    observed: Any = None, expected: Any = None,
+) -> None:
+    row = {
+        "check_id": check_id,
+        "status": "PASS" if passed else "FAIL",
+        "message": message,
+    }
+    if observed is not None:
+        row["observed"] = observed
+    if expected is not None:
+        row["expected"] = expected
+    checks.append(row)
+    if not passed:
+        violations.append({
+            "code": check_id.upper(), "message": message,
+            "observed": observed, "expected": expected,
+        })
+
+
+def _report(
+    validator_id: str,
+    request: Mapping[str, Any],
+    checks: list[dict[str, Any]],
+    violations: list[dict[str, Any]],
+    blockers: list[dict[str, Any]],
+    warnings: list[str],
+    *,
+    input_sha256s: Mapping[str, Any] | None = None,
+    output_sha256s: Mapping[str, Any] | None = None,
+    candidate_id: str | None = None,
+    builder_request_id: str | None = None,
+    source_artifact_ids: Sequence[str] | None = None,
+    policy: Mapping[str, Any] | None = None,
+    parser_versions: Mapping[str, str] | None = None,
+) -> dict[str, Any]:
+    status = "FAIL" if violations else (
+        "BLOCKED" if blockers else ("PASS" if checks else "NOT_ASSESSED")
+    )
+    policy_value = dict(policy) if isinstance(policy, Mapping) else {}
+    source_ids = sorted(set(str(item) for item in (source_artifact_ids or []) if item))
+    body: dict[str, Any] = {
+        "schema_version": VALIDATION_SCHEMA_VERSION,
+        "validator_id": validator_id,
+        "validator_version": VALIDATOR_VERSION,
+        "operation_id": validator_id,
+        "status": status,
+        "candidate_id": candidate_id or request.get("candidate_id"),
+        "builder_request_id": builder_request_id or request.get("builder_request_id"),
+        "input_ids": {
+            "source_artifact_ids": source_ids,
+            "candidate_id": candidate_id or request.get("candidate_id"),
+            "builder_request_id": builder_request_id or request.get("builder_request_id"),
+        },
+        "input_sha256s": dict(input_sha256s or {}),
+        "output_sha256s": dict(output_sha256s or {}),
+        "policy_ref": policy_value.get("policy_ref") or policy_value.get("policy_id"),
+        "policy_sha256": canonical_sha256(policy_value) if policy_value else None,
+        "parser_versions": dict(parser_versions or {}),
+        "checks": checks,
+        "violations": violations,
+        "blockers": blockers,
+        "warnings": warnings,
+        "provenance": {
+            "validator_id": validator_id,
+            "validator_version": VALIDATOR_VERSION,
+            "source_artifact_ids": source_ids,
+            "candidate_id": candidate_id or request.get("candidate_id"),
+            "builder_request_id": builder_request_id or request.get("builder_request_id"),
+            "policy_sha256": canonical_sha256(policy_value) if policy_value else None,
+        },
+    }
+    body["report_id"] = f"validation-report-{canonical_sha256(body)[:24]}"
+    body["output_report_sha256"] = canonical_sha256(body)
+    return body
+
+
+def _persist(report: dict[str, Any], output_dir: str | Path | None) -> dict[str, Any]:
+    if output_dir is None:
+        return report
+    root = Path(output_dir)
+    root.mkdir(parents=True, exist_ok=True)
+    path = root / f"{report['operation_id']}.json"
+    payload = canonical_json(report).encode("utf-8")
+    if path.exists():
+        if path.read_bytes() != payload:
+            raise FileExistsError(f"Refusing to overwrite a different immutable validator report: {path}")
+    else:
+        temporary = path.with_suffix(path.suffix + ".tmp")
+        temporary.write_bytes(payload)
+        temporary.replace(path)
+    report["report_path"] = str(path.resolve())
+    report["report_file_sha256"] = hashlib.sha256(payload).hexdigest()
+    return report
+
+
+def _candidate(request: Mapping[str, Any]) -> Mapping[str, Any]:
+    direct = request.get("candidate")
+    if isinstance(direct, Mapping):
+        return direct
+    candidate_set = request.get("candidate_set")
+    if isinstance(candidate_set, Mapping):
+        rows = candidate_set.get("candidates")
+        if isinstance(rows, list):
+            wanted = request.get("candidate_id")
+            matches = [
+                item for item in rows
+                if isinstance(item, Mapping) and (not wanted or item.get("candidate_id") == wanted)
+            ]
+            if len(matches) == 1:
+                return matches[0]
+            if len(matches) > 1:
+                raise _Blocked("candidate_id is ambiguous in StructureCandidateSet")
+    raise _Blocked("a typed StructureCandidateSet candidate is required")
+
+
+def _candidate_sha(candidate: Mapping[str, Any]) -> str:
+    # Exact content projection published by StructureCandidateSet/1.0.0.
+    excluded = {"candidate_id", "candidate_sha256", "status", "approval", "builder_request"}
+    return canonical_sha256({key: value for key, value in candidate.items() if key not in excluded})
+
+
+def _fragment_graph_sha(fragment: Mapping[str, Any]) -> str:
+    atoms, bonds = fragment.get("atoms"), fragment.get("bonds")
+    if not isinstance(atoms, list) or not isinstance(bonds, list):
+        raise _Blocked("FragmentRecord atoms and bonds are required to recompute its graph hash")
+    graph = {
+        "schema_version": fragment.get("schema_version"),
+        "fragment_id": fragment.get("fragment_id"),
+        "atom_ids": list(fragment.get("atom_ids") or []),
+        "atoms": [
+            {"source_atom_id": item.get("source_atom_id"), "element": item.get("element")}
+            for item in atoms if isinstance(item, Mapping)
+        ],
+        "connectivity_status": fragment.get("connectivity_status"),
+        "bonds": [
+            {
+                "atom1_source_atom_id": item.get("atom1_source_atom_id"),
+                "atom2_source_atom_id": item.get("atom2_source_atom_id"),
+                "bond_order": item.get("bond_order"),
+                "provenance": dict(item.get("provenance") or {}),
+            }
+            for item in bonds if isinstance(item, Mapping)
+        ],
+        "donor_atom_ids": list(fragment.get("donor_atom_ids") or []),
+    }
+    return canonical_sha256(graph)
+
+
+def _artifact_reader(request: Mapping[str, Any]):
+    reader = request.get("artifact_reader")
+    if callable(reader):
+        return reader
+    try:
+        # The #104 adapter is the public Pipeline-side bridge to the official
+        # Data_analysis Artifact API. It is imported lazily to avoid a parallel store.
+        from .structure_sources.artifact_custody import read_verified_source_artifact
+    except ImportError as exc:
+        raise _Blocked(
+            "Data_analysis Artifact custody adapter is absent; "
+            "the #104 read_verified_source_artifact hook is required"
+        ) from exc
+    return read_verified_source_artifact
+
+
+def _artifact_bytes(
+    request: Mapping[str, Any], artifact_ref: Mapping[str, Any],
+) -> tuple[bytes, str, str]:
+    artifact_id = str(artifact_ref.get("artifact_id") or "").strip()
+    expected = _sha(artifact_ref.get("sha256") or artifact_ref.get("source_sha256"))
+    project_root = request.get("project_root") or artifact_ref.get("project_root")
+    if not artifact_id or not expected:
+        raise _Blocked("Artifact ID and expected raw-byte SHA-256 are required")
+    if project_root is None:
+        raise _Blocked(f"project_root is required to re-open Artifact {artifact_id!r} by ID")
+    reader = _artifact_reader(request)
+    # The public #104 API accepts expected_sha256; test doubles must expose the
+    # same callable contract so TypeErrors inside the adapter are not masked.
+    resolved = reader(project_root, artifact_id, expected_sha256=expected)
+    returned_sha = None
+    returned_size = None
+    read_back_verified = None
+    if isinstance(resolved, (bytes, bytearray, memoryview)):
+        # Raw bytes are accepted only as an explicit injected test seam; the
+        # production #104 adapter returns a typed Artifact result with identity.
+        if not callable(request.get("artifact_reader")):
+            raise _Blocked("production Artifact reader must return a typed verified Artifact result")
+        payload, returned_id = bytes(resolved), artifact_id
+    else:
+        value = _mapping(resolved)
+        returned_id = str(value.get("artifact_id") or getattr(resolved, "artifact_id", "") or "")
+        returned_sha = value.get("sha256", getattr(resolved, "sha256", None))
+        returned_size = value.get("byte_size", value.get("size_bytes", getattr(resolved, "byte_size", getattr(resolved, "size_bytes", None))))
+        read_back_verified = value.get("read_back_verified", getattr(resolved, "read_back_verified", None))
+        read_back_record = value.get("read_back_verification", getattr(resolved, "read_back_verification", None))
+        raw = next(
+            (value.get(key) for key in ("content_bytes", "raw_bytes", "bytes", "data", "content")
+             if isinstance(value.get(key), (bytes, bytearray, memoryview, str))),
+            None,
+        )
+        if raw is None:
+            for key in ("content_bytes", "raw_bytes", "bytes", "data", "content"):
+                candidate = getattr(resolved, key, None)
+                if isinstance(candidate, (bytes, bytearray, memoryview, str)):
+                    raw = candidate
+                    break
+        if raw is None:
+            raise _Blocked("Artifact reader did not return re-opened raw bytes")
+        payload = raw.encode("utf-8") if isinstance(raw, str) else bytes(raw)
+    digest = hashlib.sha256(payload).hexdigest()
+    if not returned_id:
+        raise _Blocked("Artifact reader did not return the Artifact ID it re-opened")
+    if returned_id != artifact_id:
+        raise ValueError(f"Artifact reader returned {returned_id!r} for requested Artifact {artifact_id!r}")
+    if returned_sha is not None and _sha(returned_sha) != digest:
+        raise ValueError(f"Artifact {artifact_id!r} reported SHA-256 differs from independently read bytes")
+    if returned_size is not None and int(returned_size) != len(payload):
+        raise ValueError(f"Artifact {artifact_id!r} reported byte size differs from independently read bytes")
+    if read_back_verified is False:
+        raise ValueError(f"Artifact {artifact_id!r} reader did not certify its registry read-back")
+    if isinstance(read_back_record, Mapping) and read_back_record.get("verified") is not True:
+        raise ValueError(f"Artifact {artifact_id!r} registry read-back record is not verified")
+    if digest != expected:
+        raise ValueError(f"Artifact {artifact_id!r} raw byte SHA-256 mismatch: {digest} != {expected}")
+    expected_size = artifact_ref.get("byte_size", artifact_ref.get("size_bytes"))
+    if expected_size is not None and int(expected_size) != len(payload):
+        raise ValueError(f"Artifact {artifact_id!r} raw byte size differs from the source reference")
+    return payload, digest, artifact_id
+
+
+def _parse_source_atoms(payload: bytes, source_path: str, format_hint: str | None = None):
+    suffix = (format_hint or Path(source_path).suffix.lstrip(".")).lower()
+    if suffix in {"cif", "mmcif"}:
+        try:
+            # Reuse #83's existing parser: it retains original atom-site
+            # loop rows, labels, occupancy/disorder and source row indices.
+            from .structure_sources.cod import _parse_cif
+            _, parsed, _ = _parse_cif(payload)
+            version = str(_mapping(parsed.get("parser")).get("version") or importlib.metadata.version("ase"))
+        except ImportError as exc:
+            raise _Blocked("ASE is required to independently parse CIF atom-site identity") from exc
+        except Exception as exc:
+            raise ValueError(f"the existing COD/ASE source CIF parser rejected the source bytes: {exc}") from exc
+        sites = parsed.get("occupancy_sites")
+        if not isinstance(sites, list) or not sites:
+            raise _Blocked("CIF parser did not preserve original source atom-site rows")
+        source_ids = [str(item.get("site_id") or "") for item in sites if isinstance(item, Mapping)]
+        if len(source_ids) != len(sites) or any(not item for item in source_ids):
+            raise _Blocked("CIF source atom-site rows lack stable source IDs")
+        if len(source_ids) != len(set(source_ids)):
+            raise ValueError("CIF source atom-site labels are duplicated or ambiguous")
+        return (
+            [str(item["element"]) for item in sites],
+            {"name": "ASE/COD source atom-site parser", "version": version, "license": "LGPL-2.1-or-later"},
+            None,
+            source_ids,
+        )
+    if suffix in {"sdf", "mol", "molfile"}:
+        try:
+            from rdkit import Chem
+            version = importlib.metadata.version("rdkit")
+        except (ImportError, importlib.metadata.PackageNotFoundError) as exc:
+            raise _Blocked("RDKit is required to independently parse SDF/MOL source atom order") from exc
+        molecule = Chem.MolFromMolBlock(
+            payload.decode("utf-8"), sanitize=False, removeHs=False, strictParsing=True,
+        )
+        if molecule is None:
+            raise ValueError("RDKit could not parse source SDF/MOL bytes")
+        source_bonds = [
+            (
+                int(bond.GetBeginAtomIdx()),
+                int(bond.GetEndAtomIdx()),
+                float(bond.GetBondTypeAsDouble()),
+            )
+            for bond in molecule.GetBonds()
+        ]
+        return [atom.GetSymbol() for atom in molecule.GetAtoms()], {
+            "name": "RDKit", "version": version, "license": "BSD-3-Clause",
+        }, source_bonds, None
+    raise _Blocked(
+        f"source format {suffix or '<unknown>'!r} is not in the independently tested parser set; "
+        "use RDKit for SDF/MOL or the existing COD/ASE parser for CIF"
+    )
+
+
+def _source_index(atom: Mapping[str, Any], fragment: Mapping[str, Any], position: int) -> int:
+    for key in ("source_atom_index", "source_index", "atom_index"):
+        value = atom.get(key)
+        if isinstance(value, int) and value >= 0:
+            return value
+    extraction = _mapping(fragment.get("extraction"))
+    atom_id = str(atom.get("source_atom_id") or "")
+    by_id = extraction.get("source_atom_index_by_id")
+    if isinstance(by_id, Mapping) and isinstance(by_id.get(atom_id), int):
+        return int(by_id[atom_id])
+    indices = extraction.get("source_atom_indices")
+    if isinstance(indices, list) and len(indices) == len(fragment.get("atoms") or []):
+        value = indices[position]
+        if isinstance(value, int) and value >= 0:
+            return value
+    raise _Blocked(f"FragmentRecord atom {atom_id!r} lacks an explicit source atom index mapping")
+
+
+def _fragment_list(request: Mapping[str, Any]) -> list[Mapping[str, Any]]:
+    raw = request.get("fragment_records")
+    if isinstance(raw, Mapping):
+        raw = [raw]
+    if not isinstance(raw, list) or not raw:
+        raise _Blocked("one or more source-backed FragmentRecord/1.0.0 records are required")
+    rows = [item for item in raw if isinstance(item, Mapping)]
+    if len(rows) != len(raw):
+        raise _Blocked("fragment_records must contain only objects")
+    return rows
+
+
+def _source_records(request: Mapping[str, Any], fragments: Sequence[Mapping[str, Any]]):
+    hashes: dict[str, str] = {}
+    ids: list[str] = []
+    parser_versions: dict[str, str] = {}
+    parsed: dict[str, dict[str, Any]] = {}
+    for fragment in fragments:
+        source = _mapping(fragment.get("source"))
+        payload, digest, artifact_id = _artifact_bytes(request, source)
+        if source.get("artifact_id") != artifact_id:
+            raise ValueError(f"FragmentRecord {fragment.get('fragment_id')!r} Artifact ID mismatch")
+        if _sha(source.get("sha256")) != digest:
+            raise ValueError(f"FragmentRecord {fragment.get('fragment_id')!r} source SHA mismatch")
+        fragment_id = str(fragment.get("fragment_id") or "")
+        if not fragment_id:
+            raise _Blocked("FragmentRecord.fragment_id is required")
+        hint = source.get("format_id") or source.get("format") or source.get("path") or ""
+        if isinstance(hint, Mapping):
+            hint = hint.get("extension") or hint.get("file_extension") or hint.get("format_id") or hint.get("mime_type") or ""
+        if not isinstance(hint, str) or not hint or hint.lower() == "unknown":
+            hint = Path(str(source.get("path") or "")).suffix.lstrip(".")
+        hint = hint.lower().lstrip(".")
+        if "/" in hint:
+            mime_extensions = {
+                "chemical/x-mdl-sdfile": "sdf",
+                "chemical/x-mdl-molfile": "mol",
+                "chemical/x-cif": "cif",
+                "chemical/x-mmcif": "cif",
+                "chemical/x-pdb": "pdb",
+            }
+            hint = mime_extensions.get(hint, Path(str(source.get("path") or "")).suffix.lstrip("."))
+        symbols, parser, bonds, source_ids = _parse_source_atoms(payload, str(source.get("path") or ""), str(hint) or None)
+        hashes[f"source:{artifact_id}"] = digest
+        ids.append(artifact_id)
+        parsed[fragment_id] = {
+            "symbols": symbols, "bonds": bonds, "source_ids": source_ids,
+            "parser_name": parser["name"],
+        }
+        parser_versions[parser["name"]] = parser["version"]
+    return hashes, sorted(set(ids)), parsed, parser_versions
+
+
+def _candidate_atom_index(candidate: Mapping[str, Any]):
+    atoms = candidate.get("atoms")
+    if not isinstance(atoms, list) or not atoms:
+        raise _Blocked("candidate.atoms must be a non-empty list")
+    by_id: dict[str, Mapping[str, Any]] = {}
+    by_source: dict[tuple[str, str], Mapping[str, Any]] = {}
+    for item in atoms:
+        if not isinstance(item, Mapping):
+            raise _Blocked("candidate atom entries must be objects")
+        atom_id = str(item.get("atom_id") or "")
+        source_atom_id = str(item.get("source_atom_id") or "")
+        artifact_id = str(item.get("source_artifact_id") or "")
+        if not atom_id or not source_atom_id or not artifact_id:
+            raise _Blocked("candidate atoms require atom_id, source_artifact_id and source_atom_id")
+        key = (artifact_id, source_atom_id)
+        if atom_id in by_id or key in by_source:
+            raise ValueError("candidate contains duplicate atom IDs or duplicate source atom mappings")
+        by_id[atom_id] = item
+        by_source[key] = item
+    return by_id, by_source
+
+
+def _builder_paths(request: Mapping[str, Any]):
+    builder = _mapping(request.get("builder_output"))
+    artifacts = builder.get("artifacts") if isinstance(builder.get("artifacts"), list) else []
+    paths = [
+        Path(str(item.get("path")))
+        for item in artifacts if isinstance(item, Mapping) and item.get("path")
+    ]
+    structure = request.get("structure_path") or builder.get("structure_path")
+    sidecar = request.get("sidecar_path") or builder.get("sidecar_path")
+    if structure is None:
+        structure = next((str(p) for p in paths if p.suffix.lower() in {".xyz", ".extxyz", ".cif", ".pdb"}), None)
+    if sidecar is None:
+        sidecar = next((str(p) for p in paths if p.suffix.lower() == ".json" and "topology" in p.name.lower()), None)
+    return Path(str(structure)) if structure else None, Path(str(sidecar)) if sidecar else None, builder
+
+
+def _builder_sidecar(request: Mapping[str, Any]):
+    structure_path, sidecar_path, builder = _builder_paths(request)
+    if structure_path is None or sidecar_path is None:
+        raise _Blocked("Builder structure and topology sidecar paths are required")
+    sidecar_bytes, sidecar_sha = _file_bytes(sidecar_path)
+    try:
+        sidecar = json.loads(sidecar_bytes.decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+        raise ValueError("Builder topology sidecar is not valid UTF-8 JSON") from exc
+    structure_bytes, structure_sha = _file_bytes(structure_path)
+    declared_structure_sha = _sha(_mapping(sidecar.get("derived_structure")).get("sha256"))
+    if declared_structure_sha != structure_sha:
+        raise ValueError("Builder sidecar derived_structure.sha256 differs from independently re-read structure bytes")
+    claimed_sidecar = request.get("expected_sidecar_sha256")
+    if claimed_sidecar and _sha(claimed_sidecar) != sidecar_sha:
+        raise ValueError("Builder topology sidecar SHA-256 differs from expected output SHA")
+    expected_structure = request.get("expected_structure_sha256")
+    if expected_structure and _sha(expected_structure) != structure_sha:
+        raise ValueError("Builder structure SHA-256 differs from expected output SHA")
+    # Builder.validation.status is intentionally never consulted.
+    claimed_builder_sha = _mapping(builder.get("validation")).get("provider_structure_sha256")
+    if claimed_builder_sha and _sha(claimed_builder_sha) != structure_sha:
+        raise ValueError("Builder provider_structure_sha256 differs from output bytes")
+    return structure_path, sidecar_path, sidecar, structure_sha, sidecar_sha, structure_bytes
+
+
+def _validate_builder_mapping(request: Mapping[str, Any], candidate: Mapping[str, Any]):
+    structure_path, sidecar_path, sidecar, structure_sha, sidecar_sha, _ = _builder_sidecar(request)
+    mapping = sidecar.get("source_atom_mapping")
+    if not isinstance(mapping, list):
+        raise _Blocked("Builder sidecar source_atom_mapping is required")
+    indices: list[int] = []
+    output_ids: list[str] = []
+    for item in mapping:
+        if not isinstance(item, Mapping):
+            raise ValueError("Builder source_atom_mapping entries must be objects")
+        index, output_id, source_id = item.get("output_atom_index"), str(item.get("output_atom_id") or ""), str(item.get("source_atom_id") or "")
+        if not isinstance(index, int) or index < 0 or not output_id or not source_id:
+            raise ValueError("Builder source atom mapping requires output index, output atom ID and source atom ID")
+        indices.append(index)
+        output_ids.append(output_id)
+    if sorted(indices) != list(range(len(mapping))) or len(output_ids) != len(set(output_ids)):
+        raise ValueError("Builder output atom indices or output atom IDs are missing/duplicated")
+    ordered = sorted(mapping, key=lambda item: item["output_atom_index"])
+    try:
+        from ase.io import read as ase_read
+        atoms = ase_read(str(structure_path), index=0)
+    except ImportError as exc:
+        raise _Blocked("ASE is required to independently re-open Builder XYZ/EXTXYZ/CIF output") from exc
+    except Exception as exc:
+        raise ValueError(f"ASE could not re-open Builder structure: {exc}") from exc
+    actual_ids = atoms.arrays.get("atom_id")
+    if actual_ids is None:
+        raise _Blocked("Builder structure lacks stable atom_id array")
+    if [str(x) for x in actual_ids.tolist()] != [str(x.get("output_atom_id")) for x in ordered]:
+        raise ValueError("Builder structure atom_id order differs from sidecar output_atom_index mapping")
+    actual_elements = atoms.get_chemical_symbols()
+    expected_elements = [str(item.get("element") or "") for item in ordered]
+    if actual_elements != expected_elements:
+        raise ValueError("Builder structure element sequence differs from its source atom mapping sidecar")
+    by_id, _ = _candidate_atom_index(candidate)
+    candidate_keys = {
+        (str(atom.get("source_artifact_id")), str(atom.get("source_atom_id")))
+        for atom in by_id.values()
+    }
+    source_key_rows: list[tuple[str, str] | None] = []
+    for item in ordered:
+        artifact_id, source_id = str(item.get("source_artifact_id") or ""), str(item.get("source_atom_id") or "")
+        if not artifact_id:
+            options = [key for key in candidate_keys if key[1] == source_id]
+            if len(options) == 1:
+                artifact_id = options[0][0]
+        key = (artifact_id, source_id)
+        source_key_rows.append(key if key in candidate_keys else None)
+    mapped = [key for key in source_key_rows if key is not None]
+    if len(mapped) != len(set(mapped)):
+        raise ValueError("Builder output duplicates candidate source atom mappings")
+    missing = candidate_keys - set(mapped)
+    transformations = request.get("atom_transformations") or candidate.get("atom_transformations") or []
+    transform_by_output = {
+        str(item.get("output_atom_id")): item
+        for item in transformations if isinstance(item, Mapping)
+    }
+    extras = [item for item, key in zip(ordered, source_key_rows) if key is None]
+    for item in extras:
+        transform = transform_by_output.get(str(item.get("output_atom_id")))
+        if not isinstance(transform, Mapping) or transform.get("kind") not in {"ADD_ATOM", "EXPLICIT_HYDROGEN_ADDITION"}:
+            raise ValueError("added Builder atom lacks an explicit transformation record")
+        if not (transform.get("evidence_ref_ids") or transform.get("decision_record_ids")):
+            raise ValueError("added Builder atom transformation lacks EvidenceRef/DecisionRecord provenance")
+    if missing:
+        raise ValueError(f"Builder output lost candidate source atoms: {sorted(missing)}")
+    source_key_to_output_id: dict[tuple[str, str], str] = {}
+    for item, key in zip(ordered, source_key_rows):
+        if key is not None:
+            source_key_to_output_id[key] = str(item.get("output_atom_id"))
+    candidate_atom_to_output_atom: dict[str, str] = {}
+    for candidate_atom_id, atom in by_id.items():
+        key = (str(atom.get("source_artifact_id")), str(atom.get("source_atom_id")))
+        if key not in source_key_to_output_id:
+            raise ValueError(f"Builder mapping does not contain candidate atom {candidate_atom_id!r}")
+        candidate_atom_to_output_atom[candidate_atom_id] = source_key_to_output_id[key]
+    return {
+        "sidecar": sidecar, "structure_path": str(structure_path.resolve()),
+        "sidecar_path": str(sidecar_path.resolve()), "structure_sha256": structure_sha,
+        "sidecar_sha256": sidecar_sha, "atom_count": len(mapping),
+        "source_atom_ids": [str(item.get("source_atom_id")) for item in ordered],
+        "mapping": ordered,
+        "candidate_atom_to_output_atom": candidate_atom_to_output_atom,
+        "output_atom_elements": [str(item.get("element") or "") for item in ordered],
+        "output_atom_ids": [str(item.get("output_atom_id") or "") for item in ordered],
+    }
+
+
+def validate_source_structure_provenance(
+    request: Mapping[str, Any], *, output_dir: str | Path | None = None,
+) -> dict[str, Any]:
+    checks, violations, blockers = [], [], []
+    hashes: dict[str, str] = {}
+    ids: list[str] = []
+    refs = request.get("source_artifact_refs") or request.get("artifacts")
+    if isinstance(refs, Mapping):
+        refs = [refs]
+    if not isinstance(refs, list) or not refs:
+        blockers.append({"code": "SOURCE_ARTIFACTS_MISSING", "message": "source_artifact_refs is required"})
+    else:
+        for ref in refs:
+            if not isinstance(ref, Mapping):
+                violations.append({"code": "SOURCE_ARTIFACT_REF_INVALID", "message": "Artifact reference must be an object"})
+                continue
+            try:
+                _, digest, artifact_id = _artifact_bytes(request, ref)
+                ids.append(artifact_id)
+                hashes[f"source:{artifact_id}"] = digest
+                _check(checks, violations, "source_artifact_sha256", True,
+                       f"Artifact {artifact_id} was re-opened by ID and raw-byte SHA-256 recomputed.",
+                       observed=digest, expected=_sha(ref.get("sha256") or ref.get("source_sha256")))
+            except _Blocked as exc:
+                blockers.append({"code": "ARTIFACT_READ_BLOCKED", "message": str(exc)})
+            except Exception as exc:
+                violations.append({"code": "SOURCE_ARTIFACT_INTEGRITY_FAILED", "message": str(exc)})
+    return _persist(_report(
+        "validate_source_structure_provenance", request, checks, violations, blockers, [],
+        input_sha256s=hashes, source_artifact_ids=ids,
+    ), output_dir)
+
+
+def validate_fragment_atom_provenance(
+    request: Mapping[str, Any], *, output_dir: str | Path | None = None,
+) -> dict[str, Any]:
+    checks, violations, blockers = [], [], []
+    hashes: dict[str, str] = {}
+    parser_versions: dict[str, str] = {}
+    artifact_ids: list[str] = []
+    candidate_id = None
+    builder_request_id = None
+    try:
+        fragments = _fragment_list(request)
+        candidate = _candidate(request)
+        candidate_id = str(candidate.get("candidate_id") or "")
+        builder_request_id = str(_mapping(candidate.get("builder_request")).get("request_id") or "") or None
+        digest = _candidate_sha(candidate)
+        _check(checks, violations, "candidate_sha256_recomputed",
+               _sha(candidate.get("candidate_sha256")) == digest,
+               "Candidate SHA-256 was recomputed from the published v1.0.0 content projection.",
+               observed=digest, expected=_sha(candidate.get("candidate_sha256")))
+        hashes["candidate"] = digest
+        source_hashes, artifact_ids, parsed, parser_versions = _source_records(request, fragments)
+        hashes.update(source_hashes)
+        candidate_atoms, _ = _candidate_atom_index(candidate)
+        expected_order: list[tuple[str, str]] = []
+        # The candidate engine sorts fragments by fragment_id before
+        # materializing atoms; mirror that published deterministic ordering.
+        for fragment in sorted(fragments, key=lambda item: str(item.get("fragment_id") or "")):
+            if fragment.get("schema_version") != "fragment_record/1.0.0":
+                raise _Blocked(f"FragmentRecord {fragment.get('fragment_id')!r} schema version is unsupported")
+            fragment_id = str(fragment.get("fragment_id") or "")
+            artifact_id = str(_mapping(fragment.get("source")).get("artifact_id") or "")
+            atoms = fragment.get("atoms")
+            atom_ids = fragment.get("atom_ids")
+            if not isinstance(atoms, list) or not isinstance(atom_ids, list):
+                raise _Blocked(f"FragmentRecord {fragment_id!r} atoms and atom_ids are required")
+            record_ids = [str(item.get("source_atom_id") or "") for item in atoms if isinstance(item, Mapping)]
+            if len(record_ids) != len(atoms) or record_ids != [str(item) for item in atom_ids]:
+                raise ValueError(f"FragmentRecord {fragment_id!r} atom_ids do not exactly preserve atom record order")
+            if len(record_ids) != len(set(record_ids)):
+                raise ValueError(f"FragmentRecord {fragment_id!r} duplicates source atom IDs")
+            source_record = parsed.get(fragment_id, {})
+            source_symbols = source_record.get("symbols", [])
+            source_bonds = source_record.get("bonds")
+            source_ids = source_record.get("source_ids")
+            source_index_by_id: dict[str, int] = {}
+            for pos, atom in enumerate(atoms):
+                if not isinstance(atom, Mapping):
+                    raise _Blocked("FragmentRecord atom entries must be objects")
+                source_index = _source_index(atom, fragment, pos)
+                source_id = str(atom.get("source_atom_id") or "")
+                if source_index >= len(source_symbols):
+                    raise ValueError(f"FragmentRecord {fragment_id!r} source atom index {source_index} is outside the Artifact")
+                if source_symbols[source_index] != atom.get("element"):
+                    raise ValueError(f"FragmentRecord {fragment_id!r} element mismatch for {source_id}")
+                if source_ids is not None and source_ids[source_index] != source_id:
+                    raise ValueError(
+                        f"FragmentRecord {fragment_id!r} source atom ID {source_id!r} "
+                        f"does not match CIF source atom-site label {source_ids[source_index]!r} at row {source_index}"
+                    )
+                expected_order.append((artifact_id, source_id))
+                source_index_by_id[source_id] = source_index
+            if fragment.get("connectivity_status") == "EXPLICIT":
+                if source_bonds is None:
+                    if source_record.get("parser_name") != "ASE/COD source atom-site parser":
+                        raise _Blocked(
+                            f"FragmentRecord {fragment_id!r} format has no tested source-authoritative graph parser"
+                        )
+                    # CIF atom-site coordinates are not a bond graph. An
+                    # explicit FragmentRecord graph is accepted only when each
+                    # bond points to a supplied source EvidenceRef or an
+                    # approved DecisionRecord; no distance-derived edge is used.
+                    evidence_index: dict[str, Mapping[str, Any]] = {}
+                    for evidence in (
+                        request.get("source_evidence_refs")
+                        or request.get("evidence_refs")
+                        or candidate.get("source_evidence_refs")
+                        or []
+                    ):
+                        if isinstance(evidence, Mapping) and evidence.get("evidence_id"):
+                            evidence_index[str(evidence["evidence_id"])] = evidence
+                    if isinstance(fragment.get("evidence_ref"), Mapping) and fragment["evidence_ref"].get("evidence_id"):
+                        evidence_index.setdefault(str(fragment["evidence_ref"]["evidence_id"]), fragment["evidence_ref"])
+                    decision_index = {
+                        str(item.get("decision_id") or item.get("record_id")): item
+                        for item in request.get("decision_records") or []
+                        if isinstance(item, Mapping) and (item.get("decision_id") or item.get("record_id"))
+                    }
+                    for bond in fragment.get("bonds") or []:
+                        if not isinstance(bond, Mapping):
+                            raise _Blocked("CIF FragmentRecord bond entries must be objects")
+                        provenance = _mapping(bond.get("provenance"))
+                        evidence_ids = [str(item) for item in provenance.get("evidence_ref_ids") or []]
+                        decision_ids = [str(item) for item in provenance.get("decision_record_ids") or []]
+                        valid_evidence = [item for item in evidence_ids if item in evidence_index]
+                        valid_decisions = [
+                            item for item in decision_ids
+                            if item in decision_index and decision_index[item].get("status") == "APPROVED_BY_USER"
+                        ]
+                        if not valid_evidence and not valid_decisions:
+                            raise ValueError(
+                                f"CIF FragmentRecord {fragment_id!r} bond lacks a supplied source EvidenceRef "
+                                "or approved DecisionRecord; CIF distances are not connectivity evidence"
+                            )
+                        order = bond.get("bond_order")
+                        if order is None:
+                            raise ValueError("CIF explicit bond lacks a declared bond-order value")
+                    hashes[f"source_graph_authority:{fragment_id}"] = canonical_sha256({
+                        "bonds": list(fragment.get("bonds") or []),
+                        "connectivity_status": fragment.get("connectivity_status"),
+                    })
+                    selected_source_edges = None
+                else:
+                    selected_source_edges = {
+                    (
+                        *sorted((left, right)),
+                        order,
+                    )
+                    for left, right, order in source_bonds
+                    for left_id, left_index in source_index_by_id.items()
+                    if left_index == left
+                    for right_id, right_index in source_index_by_id.items()
+                    if right_index == right
+                }
+                declared_fragment_edges = set()
+                for bond in fragment.get("bonds") or []:
+                    if not isinstance(bond, Mapping):
+                        raise _Blocked("FragmentRecord bond entries must be objects")
+                    left_id = str(bond.get("atom1_source_atom_id") or "")
+                    right_id = str(bond.get("atom2_source_atom_id") or "")
+                    if left_id not in source_index_by_id or right_id not in source_index_by_id:
+                        raise ValueError(f"FragmentRecord {fragment_id!r} bond refers to an unmapped source atom")
+                    order = bond.get("bond_order")
+                    if order is None:
+                        raise _Blocked("source SDF connectivity requires an explicit FragmentRecord bond order")
+                    declared_fragment_edges.add((
+                        *sorted((source_index_by_id[left_id], source_index_by_id[right_id])),
+                        float(order),
+                    ))
+                if selected_source_edges is not None and declared_fragment_edges != selected_source_edges:
+                    raise ValueError(
+                        f"FragmentRecord {fragment_id!r} internal edges/bond orders differ from the parsed source connection table"
+                    )
+            graph_sha = _fragment_graph_sha(fragment)
+            declared = _sha(fragment.get("fragment_graph_sha256"))
+            if declared and declared != graph_sha:
+                raise ValueError(f"FragmentRecord {fragment_id!r} graph SHA-256 mismatch")
+            hashes[f"fragment_graph:{fragment_id}"] = graph_sha
+            _check(checks, violations, "fragment_source_atom_order", True,
+                   f"FragmentRecord {fragment_id} atom IDs/elements match the re-opened source Artifact in declared source order.")
+            _check(checks, violations, "fragment_graph_sha256_recomputed", True,
+                   f"FragmentRecord {fragment_id} graph hash was recomputed.",
+                   observed=graph_sha, expected=declared or graph_sha)
+        candidate_order = [
+            (str(atom.get("source_artifact_id")), str(atom.get("source_atom_id")))
+            for atom in candidate_atoms.values()
+        ]
+        if candidate_order != expected_order:
+            raise ValueError("candidate source atom order differs from the explicit FragmentRecord source order")
+        if len(candidate_order) != len(set(candidate_order)):
+            raise ValueError("candidate duplicates a source atom mapping")
+        _check(checks, violations, "source_to_candidate_atom_bijection", True,
+               "Every retained source atom maps to exactly one candidate atom in declared order.",
+               observed=len(candidate_order), expected=len(expected_order))
+        if request.get("builder_output") or request.get("structure_path") or request.get("sidecar_path"):
+            mapped = _validate_builder_mapping(request, candidate)
+            hashes["builder_structure"] = mapped["structure_sha256"]
+            hashes["builder_topology_sidecar"] = mapped["sidecar_sha256"]
+            _check(checks, violations, "candidate_to_builder_atom_bijection", True,
+                   "Builder structure bytes and sidecar mapping preserve candidate source atoms exactly once.",
+                   observed=mapped["atom_count"], expected=len(candidate_order))
+    except _Blocked as exc:
+        blockers.append({"code": "FRAGMENT_VALIDATION_BLOCKED", "message": str(exc)})
+    except Exception as exc:
+        violations.append({"code": "FRAGMENT_ATOM_PROVENANCE_FAILED", "message": str(exc)})
+    return _persist(_report(
+        "validate_fragment_atom_provenance", request, checks, violations, blockers, [],
+        input_sha256s=hashes, candidate_id=candidate_id,
+        builder_request_id=builder_request_id, source_artifact_ids=artifact_ids,
+        parser_versions=parser_versions,
+    ), output_dir)
+
+
+def _provenance_ids(value: Any):
+    prov = _mapping(value)
+    return (
+        sorted(set(str(item) for item in (prov.get("evidence_ref_ids") or []))),
+        sorted(set(str(item) for item in (prov.get("decision_record_ids") or []))),
+    )
+
+
+def _validate_topology(
+    request: Mapping[str, Any], *, operation_id: str,
+    output_dir: str | Path | None = None,
+) -> dict[str, Any]:
+    checks, violations, blockers = [], [], []
+    hashes: dict[str, str] = {}
+    candidate_id = None
+    builder_request_id = None
+    artifact_ids: list[str] = []
+    parser_versions: dict[str, str] = {}
+    policy = _mapping(request.get("topology_policy"))
+    try:
+        candidate = _candidate(request)
+        candidate_id = str(candidate.get("candidate_id") or "")
+        builder_request_id = str(_mapping(candidate.get("builder_request")).get("request_id") or "") or None
+        digest = _candidate_sha(candidate)
+        if _sha(candidate.get("candidate_sha256")) != digest:
+            raise ValueError("candidate content SHA-256 does not match recomputed canonical content")
+        hashes["candidate"] = digest
+        fragments = _fragment_list(request)
+        source_hashes, artifact_ids, _, parser_versions = _source_records(request, fragments)
+        hashes.update(source_hashes)
+        by_id, _ = _candidate_atom_index(candidate)
+        source_to_candidate = {
+            (str(atom.get("fragment_id")), str(atom.get("source_atom_id"))): str(atom.get("atom_id"))
+            for atom in by_id.values()
+        }
+        by_fragment = {str(item.get("fragment_id")): item for item in fragments}
+        expected_bonds = {}
+        for fragment_id, fragment in by_fragment.items():
+            if fragment.get("connectivity_status") != "EXPLICIT":
+                raise _Blocked(f"FragmentRecord {fragment_id!r} connectivity is unresolved")
+            for bond in fragment.get("bonds") or []:
+                if not isinstance(bond, Mapping):
+                    raise _Blocked("FragmentRecord bond entries must be objects")
+                left, right = str(bond.get("atom1_source_atom_id") or ""), str(bond.get("atom2_source_atom_id") or "")
+                if not left or not right or left == right:
+                    raise ValueError(f"FragmentRecord {fragment_id!r} contains an invalid internal edge")
+                key = (fragment_id, *sorted((left, right)))
+                expected_bonds[key] = (bond.get("bond_order"), _provenance_ids(bond.get("provenance")))
+        observed_bonds = {}
+        candidate_bonds = candidate.get("internal_bonds")
+        if not isinstance(candidate_bonds, list):
+            raise _Blocked("candidate.internal_bonds is required")
+        for bond in candidate_bonds:
+            if not isinstance(bond, Mapping):
+                raise _Blocked("candidate internal_bonds entries must be objects")
+            left_id, right_id = str(bond.get("atom1_id") or ""), str(bond.get("atom2_id") or "")
+            if left_id not in by_id or right_id not in by_id:
+                raise ValueError("candidate internal bond refers to unknown atom ID")
+            left, right = by_id[left_id], by_id[right_id]
+            if left.get("fragment_id") != right.get("fragment_id"):
+                raise ValueError("candidate internal bond crosses fragments without an explicit connection record")
+            status = str(bond.get("bond_order_status") or "").upper()
+            order = bond.get("bond_order")
+            if order is None and status not in {"UNKNOWN", "UNRESOLVED", "NOT_REPORTED"}:
+                raise ValueError("unknown bond order must retain UNKNOWN/UNRESOLVED status")
+            if order is not None and status not in {"EXPLICIT", "SOURCE_EXPLICIT", "CONFIRMED", "ESTABLISHED"}:
+                raise ValueError("bond order lacks explicit/confirmed provenance status")
+            provenance = _provenance_ids(bond.get("provenance"))
+            if not provenance[0] and not provenance[1]:
+                raise ValueError("candidate bond lacks EvidenceRef/DecisionRecord provenance")
+            key = (str(left.get("fragment_id")), *sorted((
+                str(left.get("source_atom_id")), str(right.get("source_atom_id")),
+            )))
+            if key in observed_bonds:
+                raise ValueError("candidate duplicates an internal bond")
+            observed_bonds[key] = (order, provenance)
+        if observed_bonds != expected_bonds:
+            raise ValueError("candidate internal connectivity/bond-order provenance differs from source FragmentRecords")
+        _check(checks, violations, "internal_connectivity_and_bond_order", True,
+               "Candidate internal edges and bond-order provenance match source FragmentRecords.",
+               observed=len(observed_bonds), expected=len(expected_bonds))
+
+        donor_ids = {
+            (fragment_id, str(atom_id))
+            for fragment_id, fragment in by_fragment.items()
+            for atom_id in (fragment.get("donor_atom_ids") or [])
+        }
+        coordination = candidate.get("coordination_edges")
+        if not isinstance(coordination, list):
+            raise _Blocked("candidate.coordination_edges must be a list")
+        expected_edges = []
+        for edge in coordination:
+            if not isinstance(edge, Mapping):
+                raise _Blocked("candidate coordination edge entries must be objects")
+            metal = (str(edge.get("metal_fragment_id")), str(edge.get("source_metal_atom_id")))
+            donor = (str(edge.get("ligand_fragment_id")), str(edge.get("source_donor_atom_id")))
+            if donor not in donor_ids:
+                raise ValueError(f"coordination donor {donor} is not declared by its source FragmentRecord")
+            if metal not in source_to_candidate or donor not in source_to_candidate:
+                raise ValueError("coordination edge refers to atom absent from candidate")
+            provenance = _provenance_ids(edge.get("provenance"))
+            if not provenance[0] and not provenance[1]:
+                raise ValueError("coordination edge lacks EvidenceRef/DecisionRecord provenance")
+            expected_edges.append((metal[1], donor[1]))
+        if len(expected_edges) != len(set(expected_edges)):
+            raise ValueError("candidate coordination edges are duplicated")
+        _check(checks, violations, "explicit_coordination_edges", True,
+               "Metal–donor edges use only explicit candidate and source-declared donor identities.",
+               observed=sorted(expected_edges))
+
+        mapping_result = _validate_builder_mapping(request, candidate)
+        hashes["builder_structure"] = mapping_result["structure_sha256"]
+        hashes["builder_topology_sidecar"] = mapping_result["sidecar_sha256"]
+        output_graph = _mapping(mapping_result["sidecar"].get("coordination_graph"))
+        output_edges = output_graph.get("edges")
+        if not isinstance(output_edges, list):
+            raise _Blocked("Builder topology sidecar lacks coordination_graph.edges")
+        actual_edges = []
+        for edge in output_edges:
+            if not isinstance(edge, Mapping):
+                raise ValueError("Builder coordination graph edge is not an object")
+            metal_id = str(edge.get("metal_atom_id") or edge.get("source_metal_atom_id") or "")
+            donor_id = str(edge.get("ligand_atom_id") or edge.get("source_donor_atom_id") or "")
+            if not metal_id or not donor_id:
+                raise ValueError("Builder coordination edge lacks source atom IDs")
+            actual_edges.append((metal_id, donor_id))
+        if sorted(actual_edges) != sorted(expected_edges):
+            raise ValueError("Builder-written metal–donor graph differs from explicit CandidateSet edges")
+        _check(checks, violations, "builder_coordination_graph_identity", True,
+               "Builder-written coordination edges match explicit CandidateSet edges.",
+               observed=sorted(actual_edges), expected=sorted(expected_edges))
+        _check(checks, violations, "builder_sidecar_reopened", True,
+               "Builder structure and sidecar bytes were independently re-opened and SHA-256 recomputed.",
+               observed={"structure_sha256": mapping_result["structure_sha256"],
+                         "sidecar_sha256": mapping_result["sidecar_sha256"]})
+        # Disconnected components and isolated reference atoms are permitted.
+    except _Blocked as exc:
+        blockers.append({"code": "TOPOLOGY_VALIDATION_BLOCKED", "message": str(exc)})
+    except Exception as exc:
+        violations.append({"code": "COORDINATION_TOPOLOGY_FAILED", "message": str(exc)})
+    report = _report(
+        operation_id, request, checks, violations, blockers,
+        ["No geometry optimization, energy calculation, or scientific approval was performed."],
+        input_sha256s=hashes, output_sha256s={
+            key: value for key, value in hashes.items() if key.startswith("builder_")
+        },
+        candidate_id=candidate_id, builder_request_id=builder_request_id,
+        source_artifact_ids=artifact_ids, policy=policy, parser_versions=parser_versions,
+    )
+    return _persist(report, output_dir)
+
+
+def validate_coordination_topology(
+    request: Mapping[str, Any], *, output_dir: str | Path | None = None,
+) -> dict[str, Any]:
+    return _validate_topology(request, operation_id="validate_coordination_topology", output_dir=output_dir)
+
+
+def validate_candidate_topology(
+    request: Mapping[str, Any], *, output_dir: str | Path | None = None,
+) -> dict[str, Any]:
+    # ModelRecipe DAG stage callable; its receipt is checked independently by
+    # validate_topology_report_lineage.
+    return _validate_topology(request, operation_id="validate_candidate_topology", output_dir=output_dir)
+
+
+def validate_candidate_geometry(
+    request: Mapping[str, Any], *, output_dir: str | Path | None = None,
+) -> dict[str, Any]:
+    checks, violations, blockers, warnings = [], [], [], []
+    hashes: dict[str, str] = {}
+    candidate_id = None
+    source_artifact_ids: list[str] = []
+    policy = _mapping(request.get("geometry_policy"))
+    parser_versions: dict[str, str] = {}
+    builder_request_id = None
+    try:
+        if not policy or not policy.get("policy_id") or not policy.get("version"):
+            raise _Blocked("an explicit versioned geometry_policy with policy_id and version is required")
+        unit = str(policy.get("coordinate_unit") or "").lower()
+        if unit not in {"angstrom", "angstroms", "å"}:
+            raise _Blocked("geometry_policy.coordinate_unit must explicitly declare Angstrom")
+        candidate = _candidate(request)
+        candidate_id = str(candidate.get("candidate_id") or "")
+        builder_request_id = str(_mapping(candidate.get("builder_request")).get("request_id") or "") or None
+        source_artifact_ids = sorted({
+            str(item.get("artifact_id"))
+            for item in candidate.get("source_artifact_refs", [])
+            if isinstance(item, Mapping) and item.get("artifact_id")
+        })
+        digest = _candidate_sha(candidate)
+        if _sha(candidate.get("candidate_sha256")) != digest:
+            raise ValueError("candidate content SHA-256 mismatch")
+        hashes["candidate"] = digest
+        output_record = _mapping(request.get("output_record") or request.get("record"))
+        structure_path = request.get("structure_path") or output_record.get("path")
+        if not structure_path:
+            structure_path, _, _ = _builder_paths(request)
+        if structure_path is None:
+            raise _Blocked("Builder structure_path is required")
+        path = Path(str(structure_path))
+        payload, actual_sha = _file_bytes(path)
+        expected_sha = _sha(request.get("expected_structure_sha256") or output_record.get("sha256"))
+        if expected_sha is None:
+            raise _Blocked("expected_structure_sha256 or output_record.sha256 is required")
+        hashes["builder_structure"] = actual_sha
+        _check(checks, violations, "builder_structure_sha256", actual_sha == expected_sha,
+               "Builder structure raw bytes were re-opened and SHA-256 recomputed.",
+               observed=actual_sha, expected=expected_sha)
+        try:
+            from ase.io import read as ase_read
+            ase_version = importlib.metadata.version("ase")
+            atoms = ase_read(str(path), index=0)
+        except (ImportError, importlib.metadata.PackageNotFoundError) as exc:
+            raise _Blocked("ASE is required for independent geometry read-back") from exc
+        except Exception as exc:
+            raise ValueError(f"ASE could not parse Builder structure: {exc}") from exc
+        import numpy as np
+        parser_versions["ASE"] = ase_version
+        positions = atoms.get_positions()
+        if not np.isfinite(positions).all():
+            raise ValueError("Builder structure contains non-finite Cartesian coordinates")
+        _check(checks, violations, "finite_coordinates", True, "All re-read Cartesian coordinates are finite.")
+        expected_atoms = candidate.get("atoms") or []
+        output_record = _mapping(request.get("output_record") or request.get("record"))
+        sidecar_available = bool(
+            request.get("sidecar_path") or
+            _mapping(request.get("builder_output")).get("artifacts")
+        )
+        mapping_result = None
+        if sidecar_available:
+            mapping_result = _validate_builder_mapping(request, candidate)
+            expected_ids = mapping_result["output_atom_ids"]
+            expected_elements = mapping_result["output_atom_elements"]
+            hashes["builder_topology_sidecar"] = mapping_result["sidecar_sha256"]
+        else:
+            expected_ids = request.get("expected_output_atom_ids")
+            expected_elements = request.get("expected_output_elements")
+            if not isinstance(expected_ids, list) or not isinstance(expected_elements, list):
+                raise _Blocked(
+                    "an independently verified Builder sidecar or explicit expected_output_atom_ids/"
+                    "expected_output_elements map is required"
+                )
+        observed_ids = atoms.arrays.get("atom_id")
+        if observed_ids is None:
+            raise _Blocked("Builder structure lacks stable atom_id array")
+        observed_ids = [str(item) for item in observed_ids.tolist()]
+        symbols = atoms.get_chemical_symbols()
+        if observed_ids != [str(item) for item in expected_ids]:
+            raise ValueError("Builder stable atom IDs were lost, duplicated or reordered")
+        if symbols != [str(item) for item in expected_elements]:
+            raise ValueError("Builder atom count/composition/order differs from explicit expected atom map")
+        _check(checks, violations, "atom_identity_and_inventory", True,
+               "Atom count, element order and stable atom IDs match the explicit expected atom map.",
+               observed=len(symbols), expected=len(expected_elements))
+        geometry = _mapping(request.get("expected_geometry"))
+        expected_pbc = geometry.get("pbc", policy.get("pbc"))
+        expected_cell = geometry.get("cell_angstrom", policy.get("cell_angstrom"))
+        if not isinstance(expected_pbc, (list, tuple)) or len(expected_pbc) != 3:
+            raise _Blocked("expected_geometry.pbc or geometry_policy.pbc must declare all three axes")
+        if not isinstance(expected_cell, (list, tuple)) or len(expected_cell) != 3:
+            raise _Blocked("expected_geometry.cell_angstrom or geometry_policy.cell_angstrom must declare the cell")
+        actual_pbc = [bool(item) for item in atoms.pbc.tolist()]
+        cell = np.asarray(atoms.cell.array, dtype=float)
+        wanted_cell = np.asarray(expected_cell, dtype=float)
+        if actual_pbc != [bool(item) for item in expected_pbc]:
+            raise ValueError("Builder PBC flags differ from declared geometry contract")
+        if cell.shape != (3, 3) or wanted_cell.shape != (3, 3) or not np.isfinite(cell).all() or not np.allclose(cell, wanted_cell, rtol=0.0, atol=1e-8):
+            raise ValueError("Builder cell differs from declared Angstrom geometry contract")
+        _check(checks, violations, "cell_and_pbc", True,
+               "Cell and periodic boundary flags match the declared geometry contract.",
+               observed={"cell_angstrom": cell.tolist(), "pbc": actual_pbc})
+        minimum_rules = policy.get("minimum_separations") or []
+        if not isinstance(minimum_rules, list):
+            raise _Blocked("geometry_policy.minimum_separations must be a list")
+        index = {str(item): i for i, item in enumerate(expected_ids)}
+        if mapping_result is not None:
+            candidate_to_output = mapping_result["candidate_atom_to_output_atom"]
+        else:
+            explicit_atom_map = request.get("candidate_atom_to_output_atom")
+            if isinstance(explicit_atom_map, Mapping):
+                candidate_to_output = {str(key): str(value) for key, value in explicit_atom_map.items()}
+            else:
+                identity_map = {str(item.get("atom_id")): str(item.get("atom_id")) for item in expected_atoms}
+                candidate_ids = [str(item.get("atom_id")) for item in expected_atoms]
+                if expected_ids != candidate_ids:
+                    raise _Blocked(
+                        "non-identity output atom IDs require a Builder sidecar or an explicit "
+                        "candidate_atom_to_output_atom map"
+                    )
+                candidate_to_output = identity_map
+        bonded_pairs: set[frozenset[int]] = set()
+        for bond in candidate.get("internal_bonds") or []:
+            if isinstance(bond, Mapping):
+                left = candidate_to_output.get(str(bond.get("atom1_id")))
+                right = candidate_to_output.get(str(bond.get("atom2_id")))
+                if left in index and right in index:
+                    bonded_pairs.add(frozenset((index[left], index[right])))
+        for edge in candidate.get("coordination_edges") or []:
+            if isinstance(edge, Mapping):
+                left = candidate_to_output.get(str(edge.get("metal_atom_id")))
+                right = candidate_to_output.get(str(edge.get("donor_atom_id")))
+                if left in index and right in index:
+                    bonded_pairs.add(frozenset((index[left], index[right])))
+        exemptions = policy.get("exempt_declared_bonded_pairs", True)
+        if not isinstance(exemptions, bool):
+            raise _Blocked("geometry_policy.exempt_declared_bonded_pairs must be boolean")
+        distances = []
+        for rule in minimum_rules:
+            if not isinstance(rule, Mapping):
+                raise _Blocked("minimum_separations entries must be objects")
+            elements = rule.get("elements")
+            threshold = rule.get("minimum_distance_angstrom")
+            if not isinstance(elements, list) or len(elements) != 2 or not isinstance(threshold, (int, float)) or not math.isfinite(float(threshold)) or float(threshold) <= 0:
+                raise _Blocked("each minimum-separation rule requires two elements and a positive Angstrom threshold")
+            for left in range(len(atoms)):
+                for right in range(left + 1, len(atoms)):
+                    if exemptions and frozenset((left, right)) in bonded_pairs:
+                        continue
+                    if frozenset((symbols[left], symbols[right])) != frozenset(str(x) for x in elements):
+                        continue
+                    distance = float(atoms.get_distance(left, right, mic=bool(any(actual_pbc))))
+                    passed = distance >= float(threshold)
+                    distances.append({
+                        "atom_ids": [observed_ids[left], observed_ids[right]],
+                        "distance_angstrom": distance,
+                        "minimum_distance_angstrom": float(threshold),
+                        "status": "PASS" if passed else "FAIL",
+                    })
+                    if not passed:
+                        violations.append({
+                            "code": "GEOMETRY_CLASH_POLICY_VIOLATION",
+                            "message": "non-bonded pair violates explicitly supplied minimum-separation policy",
+                            "observed": distance, "expected": float(threshold),
+                            "atom_ids": [observed_ids[left], observed_ids[right]],
+                        })
+        checks.append({
+            "check_id": "policy_minimum_separations",
+            "status": "FAIL" if any(item["status"] == "FAIL" for item in distances) else "PASS",
+            "message": "Only explicit versioned separation rules were applied; declared bonded/coordination pairs were exempted.",
+            "observed": distances,
+        })
+        _check(checks, violations, "geometry_policy_applied", True,
+               "The explicit geometry policy was applied without universal cutoffs.",
+               observed={"policy_id": policy.get("policy_id"), "version": policy.get("version"),
+                         "coordinate_unit": unit})
+    except _Blocked as exc:
+        blockers.append({"code": "GEOMETRY_VALIDATION_BLOCKED", "message": str(exc)})
+    except Exception as exc:
+        violations.append({"code": "CANDIDATE_GEOMETRY_FAILED", "message": str(exc)})
+    result = _report(
+        "validate_candidate_geometry", request, checks, violations, blockers, warnings,
+        input_sha256s=hashes, output_sha256s={"builder_structure": hashes["builder_structure"]} if "builder_structure" in hashes else {},
+        candidate_id=candidate_id, builder_request_id=builder_request_id,
+        source_artifact_ids=source_artifact_ids, policy=policy, parser_versions=parser_versions,
+    )
+    return _persist(result, output_dir)
+
+
+def _report_lineage(
+    request: Mapping[str, Any], *, operation_id: str,
+    expected_report_validator: str, output_dir: str | Path | None = None,
+) -> dict[str, Any]:
+    checks, violations, blockers = [], [], []
+    hashes: dict[str, str] = {}
+    candidate_id = None
+    builder_request_id = None
+    source_ids: list[str] = []
+    policy = _mapping(request.get("policy"))
+    try:
+        record = _mapping(request.get("output_record") or request.get("record"))
+        path_value = request.get("report_path") or record.get("path")
+        if not path_value:
+            raise _Blocked("report_path or output_record.path is required for independent report re-read")
+        raw, raw_sha = _file_bytes(Path(str(path_value)))
+        expected_file_sha = _sha(record.get("sha256") or request.get("expected_report_file_sha256"))
+        if expected_file_sha is None:
+            raise _Blocked("output_record.sha256 or expected_report_file_sha256 is required")
+        _check(checks, violations, "report_file_sha256", raw_sha == expected_file_sha,
+               "Report raw bytes were re-opened and SHA-256 recomputed.",
+               observed=raw_sha, expected=expected_file_sha)
+        try:
+            report = json.loads(raw.decode("utf-8"))
+        except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+            raise ValueError("validation report is not valid UTF-8 JSON") from exc
+        if not isinstance(report, Mapping):
+            raise ValueError("validation report root must be an object")
+        report_body = dict(report)
+        declared_digest = _sha(report_body.pop("output_report_sha256", None))
+        recomputed_digest = canonical_sha256(report_body)
+        _check(checks, violations, "report_content_sha256", declared_digest == recomputed_digest,
+               "Report canonical content SHA-256 was recomputed after re-reading.",
+               observed=recomputed_digest, expected=declared_digest)
+        if report.get("validator_id") != expected_report_validator:
+            raise ValueError(f"report validator_id must be {expected_report_validator!r}")
+        if report.get("status") != "PASS":
+            raise ValueError(f"independent report status is {report.get('status')!r}, not PASS")
+        candidate_id = str(report.get("candidate_id") or "")
+        builder_request_id = str(report.get("builder_request_id") or "") or None
+        source_ids = list(_mapping(report.get("input_ids")).get("source_artifact_ids") or [])
+        provenance = _mapping(record.get("provenance"))
+        expected_candidate = provenance.get("candidate_id") or request.get("candidate_id")
+        if expected_candidate and candidate_id != expected_candidate:
+            raise ValueError("report candidate ID differs from immutable output receipt lineage")
+        expected_builder = provenance.get("builder_request_id") or request.get("builder_request_id")
+        if expected_builder and builder_request_id != expected_builder:
+            raise ValueError("report Builder request ID differs from immutable output receipt lineage")
+        expected_sources = provenance.get("source_artifact_ids") or request.get("source_artifact_ids")
+        if expected_sources is not None and sorted(source_ids) != sorted(str(x) for x in expected_sources):
+            raise ValueError("report source Artifact IDs differ from immutable output receipt lineage")
+        expected_inputs = provenance.get("input_sha256s") or request.get("input_sha256s")
+        if isinstance(expected_inputs, Mapping):
+            for name, digest in expected_inputs.items():
+                if not _sha(digest) or _sha(_mapping(report.get("input_sha256s")).get(name)) != _sha(digest):
+                    raise ValueError(f"report input SHA-256 lineage mismatch for {name!r}")
+        expected_outputs = provenance.get("output_sha256s") or request.get("output_sha256s")
+        if isinstance(expected_outputs, Mapping):
+            for name, digest in expected_outputs.items():
+                if not _sha(digest) or _sha(_mapping(report.get("output_sha256s")).get(name)) != _sha(digest):
+                    raise ValueError(f"report output SHA-256 lineage mismatch for {name!r}")
+        expected_policy = provenance.get("policy_sha256") or request.get("policy_sha256")
+        if expected_policy and _sha(report.get("policy_sha256")) != _sha(expected_policy):
+            raise ValueError("report policy SHA-256 differs from immutable receipt lineage")
+        hashes.update({"validation_report_file": raw_sha, "validation_report_content": recomputed_digest})
+        _check(checks, violations, "report_lineage", True,
+               "Report is bound to its candidate, Builder request, source Artifacts, input SHA and policy.",
+               observed={"candidate_id": candidate_id, "builder_request_id": builder_request_id,
+                         "source_artifact_ids": sorted(source_ids), "policy_sha256": report.get("policy_sha256")})
+    except _Blocked as exc:
+        blockers.append({"code": "REPORT_LINEAGE_BLOCKED", "message": str(exc)})
+    except Exception as exc:
+        violations.append({"code": "REPORT_LINEAGE_FAILED", "message": str(exc)})
+    return _persist(_report(
+        operation_id, request, checks, violations, blockers, [],
+        input_sha256s=hashes, candidate_id=candidate_id,
+        builder_request_id=builder_request_id, source_artifact_ids=source_ids,
+        policy=policy,
+    ), output_dir)
+
+
+def validate_geometry_report_lineage(
+    request: Mapping[str, Any], *, output_dir: str | Path | None = None,
+) -> dict[str, Any]:
+    return _report_lineage(
+        request, operation_id="validate_geometry_report_lineage",
+        expected_report_validator="validate_candidate_geometry", output_dir=output_dir,
+    )
+
+
+def validate_topology_report_lineage(
+    request: Mapping[str, Any], *, output_dir: str | Path | None = None,
+) -> dict[str, Any]:
+    return _report_lineage(
+        request, operation_id="validate_topology_report_lineage",
+        expected_report_validator="validate_candidate_topology", output_dir=output_dir,
+    )
+
+
+
+
+def validate_finite_cluster_build_readback(
+    request: Mapping[str, Any], *, output_dir: str | Path | None = None,
+) -> dict[str, Any]:
+    """Independently reopen and validate a source-backed Cu13 Cartesian seed."""
+    operation_id = "validate_finite_cluster_build_readback"
+    checks: list[dict[str, Any]] = []
+    violations: list[dict[str, Any]] = []
+    blockers: list[dict[str, Any]] = []
+    warnings: list[str] = []
+    input_hashes: dict[str, str] = {}
+    output_hashes: dict[str, str] = {}
+    candidate_id: str | None = None
+    source_ids: list[str] = []
+    parser_versions: dict[str, str] = {}
+    parameters = _mapping(request.get("construction_parameters"))
+    binding = _mapping(request.get("project_run_binding"))
+    output_record = _mapping(request.get("output_record"))
+    candidate_set = _mapping(request.get("geometry_candidate_set"))
+    source_refs: list[dict[str, Any]] = []
+
+    def valid_sha(value: Any) -> bool:
+        return isinstance(value, str) and bool(_sha(value))
+
+    def evidence(value: Any, label: str) -> dict[str, Any]:
+        if not isinstance(value, Mapping):
+            raise _Blocked(f"{label} must be a complete EvidenceRef")
+        ref = dict(value)
+        if not isinstance(ref.get("evidence_id"), str) or not ref["evidence_id"].strip():
+            raise _Blocked(f"{label}.evidence_id is required")
+        if not isinstance(ref.get("source_type"), str) or not ref["source_type"].strip():
+            raise _Blocked(f"{label}.source_type is required")
+        if not isinstance(ref.get("source_uri"), str) or not ref["source_uri"].strip():
+            raise _Blocked(f"{label}.source_uri is required")
+        if not valid_sha(ref.get("source_sha256")):
+            raise _Blocked(f"{label}.source_sha256 must be a 64-character SHA-256")
+        locator = ref.get("locator")
+        if (
+            not isinstance(locator, Mapping)
+            or not isinstance(locator.get("kind"), str) or not locator.get("kind", "").strip()
+            or locator.get("value") in (None, "")
+        ):
+            raise _Blocked(f"{label}.locator must contain an explicit kind and value")
+        return ref
+
+    try:
+        if output_dir is None:
+            raise _Blocked("output_dir is required to persist the independent validation receipt")
+        if parameters.get("schema_version") != "finite_cluster_cartesian_seed/1.0.0":
+            raise _Blocked("unsupported or missing Cartesian seed parameter schema")
+        try:
+            from jsonschema import Draft202012Validator
+            parameter_schema_path = Path(__file__).resolve().parents[2] / "docs" / "architecture" / "schemas" / "finite-cluster-cartesian-seed-parameters.schema.json"
+            parameter_schema = json.loads(parameter_schema_path.read_text(encoding="utf-8"))
+            parameter_errors = list(Draft202012Validator(parameter_schema).iter_errors(dict(parameters)))
+            if parameter_errors:
+                detail = "; ".join(item.message for item in parameter_errors[:10])
+                raise _Blocked("construction_parameters schema validation failed: " + detail)
+        except _Blocked:
+            raise
+        except Exception as exc:
+            raise _Blocked("construction_parameters schema could not be verified: " + type(exc).__name__ + ": " + str(exc)) from exc
+        if parameters.get("geometry") != "icosahedron" or parameters.get("element") != "Cu":
+            raise _Blocked("validator is scoped only to Cu icosahedral seeds")
+        if parameters.get("coordinate_unit") != "angstrom" or parameters.get("number_of_shells") != 2:
+            raise _Blocked("Cartesian seed units or number_of_shells are not explicit")
+        if parameters.get("seed_status") != "IDEALIZED_UNRELAXED_NOT_APPROVED":
+            raise _Blocked("seed must remain explicitly unrelaxed and unapproved")
+        for key in (
+            "center_shell_distance_angstrom",
+            "shell_nearest_neighbor_distance_angstrom",
+            "distance_tolerance_angstrom",
+        ):
+            value = parameters.get(key)
+            if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(float(value)) or float(value) <= 0:
+                raise _Blocked(f"construction_parameters.{key} must be positive and finite")
+        tolerance = float(parameters["distance_tolerance_angstrom"])
+        if tolerance > 0.001:
+            raise _Blocked("distance_tolerance_angstrom exceeds the maximum permitted 0.001 Å")
+        if not math.isclose(float(parameters["center_shell_distance_angstrom"]), 2.322, rel_tol=0.0, abs_tol=1e-9):
+            raise _Blocked("center-shell distance must be the cited 2.322 Å Cu13 literature value")
+        if not math.isclose(float(parameters["shell_nearest_neighbor_distance_angstrom"]), 2.441, rel_tol=0.0, abs_tol=1e-9):
+            raise _Blocked("shell-neighbor distance must be the cited 2.441 Å Cu13 literature value")
+        vacuum = parameters.get("vacuum_padding_per_side_angstrom")
+        if isinstance(vacuum, bool) or not isinstance(vacuum, (int, float)) or not math.isfinite(float(vacuum)) or float(vacuum) < 0:
+            raise _Blocked("vacuum_padding_per_side_angstrom must be explicit and non-negative")
+
+        if candidate_set.get("scope") != "cluster" or candidate_set.get("formula") != "Cu13":
+            raise _Blocked("a source-backed Cu13 finite-cluster candidate set is required")
+        from .finite_cluster_candidates import validate_finite_cluster_candidate_set
+        try:
+            validate_finite_cluster_candidate_set(candidate_set)
+        except Exception as exc:
+            raise _Blocked(f"candidate-set schema/fingerprint verification failed: {type(exc).__name__}: {exc}") from exc
+        if candidate_set.get("composition") != {"Cu": 13} or candidate_set.get("element") != "Cu":
+            raise _Blocked("candidate-set composition must be exactly Cu13")
+        shape_resolution = _mapping(candidate_set.get("shape_resolution"))
+        if shape_resolution.get("explicit_shape") != "icosahedron":
+            raise _Blocked("candidate set lacks an explicit icosahedral source claim")
+        if shape_resolution.get("status") != "EXPLICIT_CONSTRAINT_ONLY_NOT_SELECTED":
+            raise _Blocked("candidate-set shape selection state is invalid")
+        selected_id = request.get("selected_candidate_id")
+        if not isinstance(selected_id, str) or not selected_id.strip():
+            raise _Blocked("selected_candidate_id is required")
+        candidate_id = selected_id
+        rows = candidate_set.get("geometry_candidates")
+        matches = [
+            row for row in (rows if isinstance(rows, list) else [])
+            if isinstance(row, Mapping) and row.get("candidate_id") == selected_id
+        ]
+        if len(matches) != 1:
+            raise _Blocked("selected_candidate_id must match exactly one candidate")
+        candidate = dict(matches[0])
+        if (
+            candidate.get("geometry_family") != "icosahedron"
+            or candidate.get("constructor_shape") != "icosahedron"
+            or candidate.get("constructor") != "ase.cluster.Icosahedron"
+            or candidate.get("parameters") != {"number_of_shells": 2}
+            or candidate.get("composition") != {"Cu": 13}
+            or candidate.get("actual_atom_count") != 13
+            or _mapping(candidate.get("count_probe")).get("coordinates_exported") is not False
+        ):
+            raise _Blocked("selected candidate is not the exact unmaterialized ASE Cu13 shell-count candidate")
+        set_digest = _sha(candidate_set.get("candidate_set_sha256"))
+        if not set_digest:
+            raise _Blocked("candidate_set_sha256 is invalid")
+        input_hashes["candidate_set"] = set_digest
+
+        run_id = binding.get("project_run_id")
+        if not isinstance(run_id, str) or not run_id.strip():
+            raise _Blocked("project_run_binding.project_run_id is required")
+        normalized_binding: dict[str, Any] = {"project_run_id": run_id}
+        for name, id_key in (
+            ("manifest", "manifest_id"), ("inventory", "inventory_id"), ("selection", "selection_id")
+        ):
+            record = binding.get(name)
+            if not isinstance(record, Mapping):
+                raise _Blocked(f"project_run_binding.{name} is required")
+            if not isinstance(record.get(id_key), str) or not record[id_key].strip() or not valid_sha(record.get("sha256")):
+                raise _Blocked(f"project_run_binding.{name} requires {id_key} and valid sha256")
+            if record.get("project_run_id") != run_id:
+                raise ValueError(f"{name} belongs to a different Project Run")
+            normalized_binding[name] = dict(record)
+            input_hashes[name] = str(record["sha256"]).lower()
+        target_id = normalized_binding["selection"].get("selected_target_id")
+        if (
+            not isinstance(target_id, str) or not target_id.strip()
+            or normalized_binding["inventory"].get("selected_target_id") != target_id
+        ):
+            raise ValueError("Inventory and Selection target binding does not match")
+        if normalized_binding["selection"].get("selected_candidate_id") != selected_id:
+            raise ValueError("Selection selected_candidate_id does not match the candidate being validated")
+
+        raw_refs = request.get("source_evidence_refs")
+        if not isinstance(raw_refs, list) or not raw_refs:
+            raise _Blocked("source_evidence_refs collection is required")
+        refs_by_id: dict[str, dict[str, Any]] = {}
+        for index, item in enumerate(raw_refs):
+            ref = evidence(item, f"source_evidence_refs[{index}]")
+            evidence_id = ref["evidence_id"]
+            if evidence_id in refs_by_id and refs_by_id[evidence_id] != ref:
+                raise ValueError(f"conflicting EvidenceRefs share evidence_id {evidence_id!r}")
+            refs_by_id[evidence_id] = ref
+        formula_ref = evidence(
+            _mapping(_mapping(candidate_set.get("source_composition")).get("source_evidence_ref")),
+            "source_composition.source_evidence_ref",
+        )
+        shape_ref = evidence(shape_resolution.get("evidence_ref"), "shape_resolution.evidence_ref")
+        candidate_refs = candidate_set.get("source_evidence_refs")
+        if not isinstance(candidate_refs, list) or not candidate_refs:
+            raise _Blocked("candidate set has no source_evidence_refs collection")
+        for index, raw_ref in enumerate(candidate_refs):
+            candidate_ref = evidence(raw_ref, f"geometry_candidate_set.source_evidence_refs[{index}]")
+            if candidate_ref["evidence_id"] not in refs_by_id:
+                raise _Blocked(f"candidate-set EvidenceRef {candidate_ref['evidence_id']!r} is missing from source_evidence_refs")
+            if refs_by_id.get(candidate_ref["evidence_id"]) != candidate_ref:
+                raise ValueError(f"candidate-set EvidenceRef {candidate_ref['evidence_id']!r} differs from the Run-scoped source evidence")
+        if formula_ref["evidence_id"] not in refs_by_id:
+            raise _Blocked("formula EvidenceRef is missing from source_evidence_refs")
+        if refs_by_id.get(formula_ref["evidence_id"]) != formula_ref:
+            raise ValueError("formula EvidenceRef differs from the supplied Run-scoped source evidence")
+        if shape_ref["evidence_id"] not in refs_by_id:
+            raise _Blocked("shape EvidenceRef is missing from source_evidence_refs")
+        if refs_by_id.get(shape_ref["evidence_id"]) != shape_ref:
+            raise ValueError("shape EvidenceRef differs from the supplied Run-scoped source evidence")
+        distance_refs = _mapping(parameters.get("distance_evidence_refs"))
+        verified_distance_refs = {}
+        for key in ("center_shell_distance", "shell_nearest_neighbor_distance"):
+            ref = evidence(distance_refs.get(key), f"distance_evidence_refs.{key}")
+            if ref["evidence_id"] not in refs_by_id:
+                raise _Blocked(f"{key} EvidenceRef is missing from source_evidence_refs")
+            if refs_by_id.get(ref["evidence_id"]) != ref:
+                raise ValueError(f"{key} EvidenceRef differs from the supplied Run-scoped source evidence")
+            verified_distance_refs[key] = ref
+        for index, ref in enumerate(refs_by_id.values()):
+            input_hashes[f"source_evidence_{index}"] = str(ref["source_sha256"]).lower()
+        source_refs = [refs_by_id[key] for key in sorted(refs_by_id)]
+        source_ids = sorted({
+            str(ref["artifact_id"]) for ref in source_refs
+            if isinstance(ref.get("artifact_id"), str) and ref.get("artifact_id")
+        })
+
+        if output_record.get("format_id") != "extxyz":
+            raise _Blocked("output_record.format_id must explicitly be extxyz")
+        path_value = output_record.get("path")
+        if not isinstance(path_value, str) or not path_value.strip():
+            raise _Blocked("output_record.path is required")
+        structure_path = Path(path_value).expanduser()
+        if not structure_path.is_absolute():
+            root = request.get("output_root") or request.get("project_root")
+            if not isinstance(root, str) or not root.strip():
+                raise _Blocked("relative output_record.path requires output_root or project_root")
+            structure_path = Path(root).expanduser() / structure_path
+        raw, actual_sha = _file_bytes(structure_path.resolve())
+        expected_file_sha = _sha(output_record.get("sha256"))
+        if expected_file_sha is None:
+            raise _Blocked("output_record.sha256 must be a valid 64-character SHA-256")
+        output_hashes["builder_structure"] = actual_sha
+        _check(
+            checks, violations, "builder_structure_sha256", actual_sha == expected_file_sha,
+            "Exact Builder output bytes were reopened and SHA-256 recomputed.",
+            observed=actual_sha, expected=expected_file_sha,
+        )
+        expected_size = output_record.get("size_bytes")
+        if isinstance(expected_size, int) and not isinstance(expected_size, bool):
+            _check(
+                checks, violations, "builder_structure_size",
+                structure_path.stat().st_size == expected_size,
+                "Reopened Builder output size matches its output record.",
+                observed=structure_path.stat().st_size, expected=expected_size,
+            )
+        if not raw:
+            raise ValueError("Builder extxyz output is empty")
+        try:
+            from ase.io import read as ase_read
+            ase_version = importlib.metadata.version("ase")
+            # Reopen the exact Builder bytes with explicit UTF-8 rather than the
+            # Windows locale codec (commonly GBK), which cannot decode Å provenance.
+            with structure_path.open("r", encoding="utf-8", newline="") as stream:
+                atoms = ase_read(stream, index=0, format="extxyz")
+        except (ImportError, importlib.metadata.PackageNotFoundError) as exc:
+            raise _Blocked("pinned ASE is required for independent extxyz read-back") from exc
+        except Exception as exc:
+            raise ValueError(f"ASE failed to reopen Builder extxyz bytes: {type(exc).__name__}: {exc}") from exc
+        if ase_version != "3.30.0" or ase_version != str(_mapping(candidate_set.get("generation")).get("ase_version")):
+            raise _Blocked(f"independent read-back requires the candidate/runtime ASE version 3.30.0; found {ase_version}")
+        parser_versions["ASE"] = ase_version
+        _check(checks, violations, "extxyz_format", True, "Output bytes were parsed independently as extxyz.")
+        symbols = atoms.get_chemical_symbols()
+        _check(
+            checks, violations, "exact_cu13_composition",
+            len(atoms) == 13 and symbols == ["Cu"] * 13,
+            "Independent read-back confirms exactly thirteen Cu atoms.",
+            observed={"atom_count": len(atoms), "composition": {symbol: symbols.count(symbol) for symbol in sorted(set(symbols))}},
+            expected={"atom_count": 13, "composition": {"Cu": 13}},
+        )
+        import numpy as np
+        positions = np.asarray(atoms.get_positions(), dtype=float)
+        _check(
+            checks, violations, "finite_cartesian_coordinates",
+            positions.shape == (13, 3) and bool(np.isfinite(positions).all()),
+            "All thirteen Cartesian coordinate triples are finite.",
+        )
+        actual_pbc = [bool(item) for item in atoms.pbc.tolist()]
+        _check(
+            checks, violations, "isolated_nonperiodic_cluster",
+            actual_pbc == [False, False, False],
+            "The reopened Cu13 cluster has PBC disabled on all axes.",
+            observed=actual_pbc, expected=[False, False, False],
+        )
+        expected_atom_ids = ["Cu13:center"] + [f"Cu13:shell:{index:02d}" for index in range(1, 13)]
+        actual_atom_ids = atoms.arrays.get("atom_id")
+        actual_atom_ids = [str(item) for item in actual_atom_ids.tolist()] if actual_atom_ids is not None else None
+        _check(
+            checks, violations, "stable_atom_identity_and_order",
+            actual_atom_ids == expected_atom_ids,
+            "The explicit center/shell atom identities and ordering survive file serialization.",
+            observed=actual_atom_ids, expected=expected_atom_ids,
+        )
+
+        center_distance = float(parameters["center_shell_distance_angstrom"])
+        edge_distance = float(parameters["shell_nearest_neighbor_distance_angstrom"])
+        phi = (1.0 + math.sqrt(5.0)) / 2.0
+        scale = center_distance / math.sqrt(1.0 + phi * phi)
+        ideal = np.asarray([
+            [0.0, 0.0, 0.0],
+            [0.0, scale, phi * scale], [0.0, scale, -phi * scale],
+            [0.0, -scale, phi * scale], [0.0, -scale, -phi * scale],
+            [scale, phi * scale, 0.0], [scale, -phi * scale, 0.0],
+            [-scale, phi * scale, 0.0], [-scale, -phi * scale, 0.0],
+            [phi * scale, 0.0, scale], [phi * scale, 0.0, -scale],
+            [-phi * scale, 0.0, scale], [-phi * scale, 0.0, -scale],
+        ], dtype=float)
+        vacuum = float(parameters["vacuum_padding_per_side_angstrom"])
+        expected_positions = ideal + (vacuum - ideal.min(axis=0))
+        coordinate_match = positions.shape == (13, 3) and bool(
+            np.allclose(positions, expected_positions, rtol=0.0, atol=1e-7)
+        )
+        _check(
+            checks, violations, "cartesian_seed_coordinates",
+            coordinate_match,
+            "Reopened coordinates match the deterministic idealized Cartesian seed, without lattice-derived scaling.",
+            observed={"max_abs_delta_angstrom": float(np.max(np.abs(positions - expected_positions))) if positions.shape == (13, 3) else None},
+            expected="source-backed ideal Cu13 icosahedral Cartesian seed",
+        )
+        center_distances = [
+            float(np.linalg.norm(positions[index] - positions[0])) for index in range(1, 13)
+        ] if positions.shape == (13, 3) else []
+        center_ok = len(center_distances) == 12 and all(abs(value - center_distance) <= tolerance for value in center_distances)
+        _check(
+            checks, violations, "center_shell_distance",
+            center_ok,
+            "All twelve center-to-shell distances match the source-backed value within the declared tolerance.",
+            observed=center_distances, expected={"distance_angstrom": center_distance, "tolerance_angstrom": tolerance},
+        )
+        shell_pairs = [
+            (left, right, float(np.linalg.norm(positions[left] - positions[right])))
+            for left in range(1, 13) for right in range(left + 1, 13)
+        ] if positions.shape == (13, 3) else []
+        close_edges = [row for row in shell_pairs if abs(row[2] - edge_distance) <= tolerance]
+        degrees = {
+            index: sum(1 for left, right, distance in shell_pairs
+                       if index in (left, right) and abs(distance - edge_distance) <= tolerance)
+            for index in range(1, 13)
+        }
+        edge_ok = len(close_edges) == 30 and all(degree == 5 for degree in degrees.values())
+        _check(
+            checks, violations, "icosahedral_shell_edge_network",
+            edge_ok,
+            "The twelve shell atoms form exactly thirty nearest-neighbor edges with degree five at every vertex.",
+            observed={"matching_edges": len(close_edges), "vertex_degrees": degrees},
+            expected={"matching_edges": 30, "vertex_degree": 5, "distance_angstrom": edge_distance, "tolerance_angstrom": tolerance},
+        )
+        cell = np.asarray(atoms.cell.array, dtype=float)
+        expected_cell = np.diag(ideal.max(axis=0) - ideal.min(axis=0) + (2.0 * vacuum))
+        cell_ok = cell.shape == (3, 3) and bool(np.isfinite(cell).all()) and bool(
+            np.allclose(cell, expected_cell, rtol=0.0, atol=1e-8)
+        )
+        _check(
+            checks, violations, "isolated_cell_padding",
+            cell_ok,
+            "Non-periodic extxyz cell matches the explicitly requested per-side padding.",
+            observed=cell.tolist(), expected=expected_cell.tolist(),
+        )
+
+        embedded = atoms.info.get("pipeline_finite_cluster_provenance_json")
+        if not isinstance(embedded, str):
+            raise ValueError("extxyz lacks embedded finite-cluster provenance JSON")
+        try:
+            embedded_provenance = json.loads(embedded)
+        except json.JSONDecodeError as exc:
+            raise ValueError("embedded finite-cluster provenance is not valid JSON") from exc
+        expected_provenance = {
+            "schema_version": "finite_cluster_build_provenance/1.0.0",
+            "builder_operation_id": "build_finite_metal_cluster",
+            "validator_operation_id": operation_id,
+            "model_family": "FINITE_CLUSTER",
+            "candidate_set_id": candidate_set.get("candidate_set_id"),
+            "candidate_set_sha256": candidate_set.get("candidate_set_sha256"),
+            "selected_candidate_id": selected_id,
+            "composition": {"Cu": 13},
+            "geometry": "icosahedron",
+            "project_run_binding": dict(binding),
+            "source_evidence_refs": source_refs,
+            "construction_parameters": dict(parameters),
+            "ase_version": ase_version,
+            "coordinate_generation": "idealized_cartesian_icosahedron_from_source_backed_distance_scale",
+            "atom_ids": expected_atom_ids,
+            "seed_status": "IDEALIZED_UNRELAXED_NOT_APPROVED",
+            "scientific_approval": False,
+        }
+        _check(
+            checks, violations, "embedded_run_candidate_evidence_lineage",
+            embedded_provenance == expected_provenance
+            and atoms.info.get("pipeline_finite_cluster_state") == "IDEALIZED_UNRELAXED_NOT_APPROVED",
+            "Embedded provenance preserves the selected candidate, Project Run/Manifest/Inventory/Selection, all EvidenceRefs and exact construction parameters.",
+            observed={
+                "candidate_id": embedded_provenance.get("selected_candidate_id") if isinstance(embedded_provenance, Mapping) else None,
+                "project_run_id": _mapping(embedded_provenance.get("project_run_binding")).get("project_run_id") if isinstance(embedded_provenance, Mapping) else None,
+                "seed_status": atoms.info.get("pipeline_finite_cluster_state"),
+            },
+            expected={"candidate_id": selected_id, "project_run_id": run_id, "seed_status": "IDEALIZED_UNRELAXED_NOT_APPROVED"},
+        )
+    except _Blocked as exc:
+        blockers.append({"code": "FINITE_CLUSTER_READBACK_BLOCKED", "message": str(exc)})
+    except Exception as exc:
+        violations.append({"code": "FINITE_CLUSTER_READBACK_FAILED", "message": f"{type(exc).__name__}: {exc}"})
+
+    report = _report(
+        operation_id, request, checks, violations, blockers, warnings,
+        input_sha256s=input_hashes, output_sha256s=output_hashes,
+        candidate_id=candidate_id, source_artifact_ids=source_ids,
+        policy=parameters, parser_versions=parser_versions,
+    )
+    report["input_ids"].update({
+        "project_run_id": binding.get("project_run_id"),
+        "manifest_id": _mapping(binding.get("manifest")).get("manifest_id"),
+        "inventory_id": _mapping(binding.get("inventory")).get("inventory_id"),
+        "selection_id": _mapping(binding.get("selection")).get("selection_id"),
+    })
+    report["provenance"].update({
+        "project_run_binding": dict(binding),
+        "source_evidence_refs": source_refs,
+        "construction_parameters": dict(parameters),
+        "seed_status": "IDEALIZED_UNRELAXED_NOT_APPROVED",
+        "scientific_approval": False,
+    })
+    report["report_id"] = f"validation-report-{canonical_sha256({key: value for key, value in report.items() if key not in {'report_id', 'output_report_sha256'}})[:24]}"
+    report["output_report_sha256"] = canonical_sha256({
+        key: value for key, value in report.items() if key != "output_report_sha256"
+    })
+    return _persist(report, output_dir)
+
+
+__all__ = [
+    "VALIDATION_SCHEMA_VERSION", "VALIDATOR_VERSION", "canonical_json", "canonical_sha256",
+    "validate_source_structure_provenance", "validate_fragment_atom_provenance",
+    "validate_coordination_topology", "validate_candidate_geometry", "validate_candidate_topology",
+    "validate_geometry_report_lineage", "validate_topology_report_lineage",
+    "validate_finite_cluster_build_readback",
+]

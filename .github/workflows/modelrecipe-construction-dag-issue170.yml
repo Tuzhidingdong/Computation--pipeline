@@ -1,0 +1,79 @@
+name: ModelRecipe construction-step DAG runtime — Issue 170
+
+on:
+  push:
+    branches:
+      - "integration/modelrecipe-construction-dag-20261201"
+    paths:
+      - "pipeline_contracts/scientific_planning/construction_step_orchestrator.py"
+      - "pipeline_contracts/scientific_planning/model_recipe_dag_dispatch.py"
+      - "tests/scientific_planning/test_construction_step_orchestrator.py"
+      - "requirements-finite-cluster-modelrecipe.txt"
+      - "docs/architecture/MODELRECIPE_CONSTRUCTION_STEP_DAG_RUNTIME_ISSUE_170.md"
+      - ".github/workflows/modelrecipe-construction-dag-issue170.yml"
+  pull_request:
+    paths:
+      - "pipeline_contracts/scientific_planning/construction_step_orchestrator.py"
+      - "pipeline_contracts/scientific_planning/model_recipe_dag_dispatch.py"
+      - "tests/scientific_planning/test_construction_step_orchestrator.py"
+      - "docs/architecture/MODELRECIPE_CONSTRUCTION_STEP_DAG_RUNTIME_ISSUE_170.md"
+      - ".github/workflows/modelrecipe-construction-dag-issue170.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  construction-step-dag:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Check out the tested head
+        uses: actions/checkout@v4
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install focused test dependencies
+        run: python -m pip install pytest ase jsonschema numpy
+      - name: Run synthetic DAG and fail-closed integration contracts
+        env:
+          MODELRECIPE_ORCHESTRATION_ARTIFACT_DIR: ${{ runner.temp }}/modelrecipe-construction-dag-issue170
+        run: python -m unittest discover -s tests/scientific_planning -p 'test_construction_step_orchestrator.py' -v
+      - name: Compile runtime, dispatcher and tests
+        if: always()
+        run: |
+          python -m compileall -q pipeline_contracts/scientific_planning/construction_step_orchestrator.py
+          python -m compileall -q pipeline_contracts/scientific_planning/model_recipe_dag_dispatch.py
+          python -m compileall -q tests/scientific_planning/test_construction_step_orchestrator.py
+      - name: Upload synthetic receipts and acceptance report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: modelrecipe-construction-dag-issue170-synthetic-acceptance
+          path: ${{ runner.temp }}/modelrecipe-construction-dag-issue170/
+          if-no-files-found: warn
+          retention-days: 14
+  full-regression:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Check out the tested head
+        uses: actions/checkout@v4
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install Packmol
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y packmol
+      - name: Install repository and finite-cluster full-suite test dependencies
+        run: |
+          python -m pip install -r requirements-finite-cluster-modelrecipe.txt
+          python -m pip install -r requirements-literature-acquisition.txt
+      - name: Run full pytest suite on the tested PR head
+        run: python -m pytest -q
+      - name: Compile repository contracts and tests
+        if: always()
+        run: python -m compileall -q pipeline_contracts tests examples projects/corr_dft_v4_1/intake_compiler.py
+

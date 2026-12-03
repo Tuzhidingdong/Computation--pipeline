@@ -1,0 +1,19 @@
+{
+  "schema_version":"structure_plugin_capability/1.0.0",
+  "plugin_id":"ase_user_supplied_structure_reader",
+  "plugin_type":"IMPORTER",
+  "capability_id":"structure.input.user_supplied.ase",
+  "capability_version":"1.0.0",
+  "model_type_scope":"MODEL_NEUTRAL",
+  "model_types":[],
+  "supported_elements":[],
+  "supported_compositions":[],
+  "geometry_types":[],
+  "supported_formats":["xyz","extxyz","cif","poscar"],
+  "parameter_schema":{"type":"object","additionalProperties":false},
+  "platforms":["linux","win32","darwin"],
+  "applicability_status":"MODEL_NEUTRAL_FORMAT_PARSING",
+  "execution_status":"AVAILABLE",
+  "entrypoint":"pipeline_contracts.model_plugins.structure.user_supplied_structure:import_user_supplied_structure",
+  "description":"ASE exact-byte import and technical parsing; no geometry construction or scientific approval."
+}

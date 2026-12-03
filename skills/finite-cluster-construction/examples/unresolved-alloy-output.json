@@ -1,0 +1,48 @@
+{
+  "example_kind": "SCHEMATIC_SYNTHETIC_OUTPUT_NOT_A_RUNTIME_RESULT",
+  "composition_record": {
+    "status": "PARSED",
+    "scope": "cluster",
+    "normalized_formula": "Ag12Au",
+    "normalized_composition": {
+      "Ag": 12,
+      "Au": 1
+    },
+    "is_alloy": true,
+    "source_evidence_ref": {
+      "evidence_id": "SYNTHETIC_TEST_ALLOY_FORMULA",
+      "source_sha256": "<runtime source SHA-256>",
+      "locator": {
+        "kind": "paragraph",
+        "value": "<runtime source locator>"
+      }
+    }
+  },
+  "candidate_pipeline_result": {
+    "status": "ALLOY_ORDERING_UNRESOLVED",
+    "geometry_candidates": [],
+    "selected_candidate_ids": [],
+    "unresolved_slots": [
+      {
+        "field_path": "alloy_site_ordering",
+        "status": "MISSING",
+        "reason": "The unary ASE route cannot assign multi-element site occupancy without a registered ordering provider and complete evidence."
+      }
+    ],
+    "scientific_approval": false
+  },
+  "handoff": {
+    "candidate_space_sidecar_ref": {
+      "semantic_role": "FINITE_CLUSTER_GEOMETRY_CANDIDATES",
+      "candidate_set_ref": null
+    },
+    "model_recipe_dag_input": {
+      "operation_id": "build_finite_metal_cluster",
+      "candidate_ids": [],
+      "selected_candidate_ids": [],
+      "scientific_approval": false,
+      "status": "ALLOY_ORDERING_UNRESOLVED"
+    }
+  },
+  "disposition": "PENDING; do not call the unary Builder and do not invent alloy site ordering."
+}

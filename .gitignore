@@ -11,6 +11,11 @@ config/local*.yaml
 config/local*.yml
 config/private*/
 
+# WebVPN credentials and local literature acquisition configuration
+.pipeline/literature-acquisition.local.json
+.pipeline/webvpn-cookies/
+literature_acquisition/
+
 # Python tooling
 __pycache__/
 *.py[cod]
@@ -51,3 +56,9 @@ project_output/
 Thumbs.db
 .idea/
 .vscode/
+# Local real HPC runtime and workflow execution state
+.pipeline/runtime.local.json
+.pipeline/workflow.sqlite
+.pipeline/workflow.sqlite-shm
+.pipeline/workflow.sqlite-wal
+.pipeline/staging/

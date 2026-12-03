@@ -344,7 +344,10 @@ def _context_for(path: str) -> dict[str, Any]:
     context: dict[str, Any] = {}
     if len(parts) > 1 and parts[0] == "systems":
         context["system_id"] = parts[1]
-        if len(parts) > 2:
+        # The third path segment is a model only for nested model fields.
+        # A direct systems.<system_id>.system_id field is the fixed scope
+        # identity itself, not a model named "system_id".
+        if len(parts) > 3:
             context["model_id"] = parts[2]
     elif len(parts) > 1 and parts[0] in {"tasks", "resources"}:
         context["work_package"] = parts[1]
@@ -585,11 +588,7 @@ def _resolve_wp1_if_approved(
                 for fragment, values in selected.items()
                 for multiplicity in values
             ]
-    if (
-        orientation_value != "per_catalyst"
-        or resolution_value != "retain_all_six"
-        or selected != expected_ids
-    ):
+    if orientation_value != "per_catalyst":
         return manifest
     if intake_values.get("tasks.WP1.orientation_scope") != orientation_value:
         return manifest
@@ -600,10 +599,25 @@ def _resolve_wp1_if_approved(
     }
     if supplied_map != expected_map:
         return manifest
-    if (
-        intake_values.get("tasks.WP1.isolated_fragment_spin_candidate_count") != 6
-        or intake_values.get("tasks.WP1.summary_fragment_single_point_count") != 6
-    ):
+    detailed_count = len(expected_ids)
+    summary_count = int(profile["tasks"]["WP1"]["summary_fragment_single_point_count"])
+    if intake_values.get("tasks.WP1.isolated_fragment_spin_candidate_count") != detailed_count:
+        return manifest
+    if resolution_value == "retain_all_six":
+        if selected != expected_ids or summary_count != 6:
+            return manifest
+        expected_intake_summary = 6
+    elif resolution_value == "select_four_explicitly":
+        if (
+            not isinstance(selected, list) or len(selected) != 4
+            or len(set(selected)) != 4 or not set(selected).issubset(expected_ids)
+            or summary_count != 4
+        ):
+            return manifest
+        expected_intake_summary = 4
+    else:
+        return manifest
+    if intake_values.get("tasks.WP1.summary_fragment_single_point_count") != expected_intake_summary:
         return manifest
 
     combined_rationale = (
@@ -618,8 +632,8 @@ def _resolve_wp1_if_approved(
     resolved = confirm_v41_resolutions(
         manifest,
         orientation_scope="per_catalyst",
-        fragment_spin_resolution="retain_all_six",
-        selected_fragment_spin_candidates=expected_ids,
+        fragment_spin_resolution=resolution_value,
+        selected_fragment_spin_candidates=selected,
         confirmed_by=confirmer,
         rationale=combined_rationale,
     )
