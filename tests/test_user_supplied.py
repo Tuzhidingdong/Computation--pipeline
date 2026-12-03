@@ -274,7 +274,7 @@ class UserSuppliedPackageTests(unittest.TestCase):
             ("relative path", "cp2k.psmp", "c" * 64),
             ("module URI with whitespace", "module://cp2k%2F2025.2/cp2k psmp", "c" * 64),
             ("module URI with parent traversal", "module://cp2k/../2025.2/cp2k.psmp", "c" * 64),
-            ("module URI with control character", "module://cp2k/2025.2/\\x00cp2k.psmp", "c" * 64),
+            ("module URI with control character", "module://cp2k/2025.2/\x00cp2k.psmp", "c" * 64),
             ("missing executable SHA", "module://cp2k%2F2025.2/cp2k.psmp", None),
             ("uppercase executable SHA", "module://cp2k%2F2025.2/cp2k.psmp", "C" * 64),
         )
