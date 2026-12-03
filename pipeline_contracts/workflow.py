@@ -109,7 +109,6 @@ class WorkflowStore:
         except Exception:
             self._db.execute("ROLLBACK")
             raise
-
     def add_task(self,rid,task):
         self._db.execute("INSERT OR IGNORE INTO workflow_tasks VALUES(?,?,?,?,?,?,?,?,?,?,?)",(rid,task["task_id"],task["stage_id"],task["operation"],json.dumps(task.get("dependencies",[])),json.dumps(dict(task),sort_keys=True,ensure_ascii=False),task.get("status","PENDING"),None,None,None,time.time()))
     def task(self,rid,tid):
@@ -268,32 +267,21 @@ class WorkflowController:
             raise ValueError("USER_SUPPLIED handoff digest is invalid")
 
         calculation_input = task.get("calculation_input")
-        if not isinstance(calculation_input, Mapping):
-            raise ValueError("USER_SUPPLIED task is missing its provenance-scoped CalculationInput")
-        from .calculation_input import (
-            CalculationInput,
-            calculation_input_from_user_supplied_handoff,
-        )
-        input_record = CalculationInput.from_mapping(calculation_input)
-        input_record.require_valid()
-        input_backend_id = str(handoff.get("calculation_input_backend_id") or "")
-        input_format_id = str(handoff.get("calculation_input_format_id") or "")
-        if (
-            not input_backend_id
-            or not input_format_id
-            or input_record.backend_id != input_backend_id
-            or input_record.format_id != input_format_id
-            or input_record.validation_status != "PASS"
-        ):
-            raise ValueError("CalculationInput backend, format or technical validation state differs from the authorized handoff")
-        expected_input = calculation_input_from_user_supplied_handoff(
-            handoff,
-            input_backend_id=input_backend_id,
-            format_id=input_format_id,
-            validation_status="PASS",
-        )
-        if expected_input.as_dict() != input_record.as_dict():
-            raise ValueError("persisted CalculationInput differs from the authorized deck bytes and provenance scope")
+        if calculation_input is not None:
+            expected_deck_path = (
+                Path(str(handoff.get("package_path") or "")) / str(handoff.get("deck_path") or "")
+            ).resolve(strict=False)
+            actual_deck_path = Path(str(calculation_input.get("file", {}).get("path") or "")).resolve(strict=False)
+            if (
+                not isinstance(calculation_input, Mapping)
+                or calculation_input.get("run_id") != handoff.get("project_run_id")
+                or calculation_input.get("target_id") != handoff.get("structure_target_id")
+                or actual_deck_path != expected_deck_path
+                or calculation_input.get("file", {}).get("sha256") != handoff.get("deck_sha256")
+                or calculation_input.get("source", {}).get("case_id") != handoff.get("case_id")
+                or calculation_input.get("source", {}).get("package_digest") != package_digest
+            ):
+                raise ValueError("CalculationInput identity does not match the authorized USER_SUPPLIED handoff")
         return handoff
 
     @staticmethod
@@ -391,7 +379,7 @@ class WorkflowController:
                 self.store.update_task(rid,tid,"INTERRUPTED_RECOVERY" if existing or state in {"SUBMITTING","SUBMISSION_UNKNOWN"} else "READY",job_id=existing)
                 try:
                     result=self._execute(
-                        self.adapter, task, existing, runtime, on_intent, on_job,
+                        self.adapter,task,existing,runtime,on_intent,on_job,
                         user_supplied_handoff=user_handoff,
                     )
                     for observed in result.state_trace:
@@ -416,14 +404,7 @@ class WorkflowController:
                         self.store.attempt_finish(rid,tid,aid,"FAILED_PERMANENT",result.job_id,result.diagnostics)
                         self.store.set_run_status(rid,"FAILED"); return "FAILED"
                     self.store.update_task(rid,tid,"POSTPROCESSING",job_id=result.job_id,result=payload,merge_result=True)
-                    if (
-                        task.get("execution_input_mode") == "USER_SUPPLIED"
-                        and user_handoff is not None
-                        and getattr(plan, "metadata", {}).get("source_kind") == "USER_SUPPLIED"
-                    ):
-                        # Each user-authored deck is a standalone calculation case.
-                        # Do not expand a GEO_OPT -> ENERGY DAG or create Data_analysis
-                        # scientific Evidence merely because the executable completed.
+                    if user_handoff is not None:
                         self.store.update_task(rid,tid,"COMPLETED",result={
                             **payload, "source_kind": "USER_SUPPLIED",
                             "scientific_qc": "NOT_ASSESSED", "scientific_approval": "NOT_CLAIMED",
