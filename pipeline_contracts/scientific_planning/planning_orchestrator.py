@@ -2780,6 +2780,7 @@ def prepare_manifest_model_planning(
     user_answer_context = None
     user_answer_context_status = "NOT_USED"
     information_gap_replan_request = None
+    information_gap_replan_summary = None
 
     if normalized_request_mode is not None:
         # The unified DOCX route uses the same WorkflowStore/ScientificContextStore
@@ -2843,7 +2844,7 @@ def prepare_manifest_model_planning(
                 previous_flow = json.loads(previous_flow_path.read_text(encoding="utf-8"))
                 previous_gap = previous_flow.get("information_gap") if isinstance(previous_flow, Mapping) else None
                 previous_session_id = previous_gap.get("session_id") if isinstance(previous_gap, Mapping) else None
-                previous_planner = previous_flow.get("model_recipe_planner_result") if isinstance(previous_flow, Mapping) else None
+                previous_planner = previous_flow.get("information_gap_planner_result") if isinstance(previous_flow, Mapping) else None
                 if (
                     previous_flow.get("project_run_id") != run_id
                     or not isinstance(previous_planner, Mapping)
@@ -2857,6 +2858,19 @@ def prepare_manifest_model_planning(
                         planner_result=deepcopy(dict(previous_planner)),
                     )
                     replan_status = str(information_gap_replan_request.get("status") or "").upper()
+                    answer_summaries = information_gap_replan_request.get("user_answer_context") or []
+                    information_gap_replan_summary = {
+                        "schema_version": information_gap_replan_request.get("schema_version"),
+                        "status": replan_status,
+                        "replan_status": information_gap_replan_request.get("replan_status"),
+                        "planning_input_sha256": information_gap_replan_request.get("planning_input_sha256"),
+                        "suppressed_field_paths": deepcopy(information_gap_replan_request.get("suppressed_field_paths") or []),
+                        "suppressed_question_ids": deepcopy(information_gap_replan_request.get("suppressed_question_ids") or []),
+                        "verified_user_answer_count": len(answer_summaries) if isinstance(answer_summaries, list) else 0,
+                        "preserve_manifest_and_evidence_bytes": information_gap_replan_request.get("preserve_manifest_and_evidence_bytes") is True,
+                        "user_answers_are_not_evidence": information_gap_replan_request.get("user_answers_are_not_evidence") is True,
+                        "user_answers_are_not_owner_approval": information_gap_replan_request.get("user_answers_are_not_owner_approval") is True,
+                    }
                     if replan_status not in {"READY", "NO_NEW_ANSWERS"}:
                         return {
                             "status": "BLOCKED_TECHNICAL",
@@ -2871,7 +2885,7 @@ def prepare_manifest_model_planning(
                             "planning_input": planning_input,
                             "planning_input_path": str(run_root / "manifest_planning_input.json"),
                             "planning_input_sha256": canonical_sha256(planning_input),
-                            "information_gap_replan": information_gap_replan_request,
+                            "information_gap_replan": information_gap_replan_summary,
                             "no_builder_invoked": True,
                             "no_artifact_registered": True,
                             "workflow_created": False,
@@ -2899,7 +2913,7 @@ def prepare_manifest_model_planning(
                                 "planning_input": planning_input,
                                 "planning_input_path": str(run_root / "manifest_planning_input.json"),
                                 "planning_input_sha256": canonical_sha256(planning_input),
-                                "information_gap_replan": information_gap_replan_request,
+                                "information_gap_replan": information_gap_replan_summary,
                                 "no_builder_invoked": True,
                                 "no_artifact_registered": True,
                                 "workflow_created": False,
@@ -3306,6 +3320,7 @@ def prepare_manifest_model_planning(
         "planning_input_path": str(run_root / "manifest_planning_input.json"),
         "planning_input_sha256": canonical_sha256(planning_input),
         "model_recipe_planner_result": planner_result,
+        "information_gap_planner_result": core_planner_result,
         "owner_decision_requirements": deepcopy(planner_result.get("owner_decision_requirements") or []),
         "model_recipe": dict(recipe) if isinstance(recipe, Mapping) else None,
         "model_recipe_sha256": (
