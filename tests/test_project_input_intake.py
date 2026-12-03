@@ -4,7 +4,10 @@ import hashlib
 import json
 from pathlib import Path
 import shutil
+import sys
 import uuid
+from enum import Enum
+from types import SimpleNamespace
 
 import pytest
 
@@ -377,29 +380,94 @@ class FakeInformationGapLoop:
         return dict(self.replan_payload)
 
 
-def _waiting_policy(**kwargs):
+def _install_fake_next_step_policy(monkeypatch):
+    """Typed test double for PR #293's exact public classes/functions."""
+    class Status(str, Enum):
+        READY_TO_EXECUTE_NEXT_STEP = "READY_TO_EXECUTE_NEXT_STEP"
+        WAITING_FOR_NEXT_STEP_INPUT = "WAITING_FOR_NEXT_STEP_INPUT"
+        FULL_WORKFLOW_INPUTS_REQUIRED = "FULL_WORKFLOW_INPUTS_REQUIRED"
+        BLOCKED_TECHNICAL = "BLOCKED_TECHNICAL"
+        BLOCKED_CAPABILITY = "BLOCKED_CAPABILITY"
+
+    class WorkflowPlan:
+        pass
+
+    class RunStageState:
+        def __init__(self, project_id, project_run_id, target_id):
+            self.project_id = project_id
+            self.project_run_id = project_run_id
+            self.target_id = target_id
+
+    class Decision:
+        schema = "pipeline.next_step_decision"
+        schema_version = "1.0.0"
+        status = Status.WAITING_FOR_NEXT_STEP_INPUT
+        next_step_id = "model-recipe-definition"
+        required_field_paths = ("model_recipe.example.required_field",)
+        missing_external_field_paths = ("model_recipe.example.required_field",)
+        generated_by_pipeline_field_paths = ()
+        deferred_field_paths = ()
+        blockers = ()
+        deferred_blockers = ()
+        decision_sha256 = "d" * 64
+        def to_dict(self):
+            return {
+                "schema": self.schema, "schema_version": self.schema_version,
+                "status": self.status.value, "next_step_id": self.next_step_id,
+                "required_field_paths": list(self.required_field_paths),
+                "missing_external_field_paths": list(self.missing_external_field_paths),
+                "generated_by_pipeline_field_paths": list(self.generated_by_pipeline_field_paths),
+                "deferred_field_paths": list(self.deferred_field_paths),
+                "decision_sha256": self.decision_sha256,
+            }
+
+    class Policy:
+        def evaluate(self, workflow, run_state, request_mode):
+            assert isinstance(workflow, WorkflowPlan)
+            assert isinstance(run_state, RunStageState)
+            return Decision()
+
+    class Scoped:
+        should_evaluate = True
+        reason = "SCOPED_TO_POLICY_ACTIONABLE_FIELDS"
+        def __init__(self, planner_result, planning_input, profile):
+            self.planner_result = planner_result
+            self.planning_input = planning_input
+            self.profile = profile
+
+    def scope_planner_result(planner_result, decision, *, planning_input=None, profile=None):
+        scoped = dict(planner_result)
+        scoped["evidence_gaps"] = [{
+            "code": "MODEL_CONSTRUCTION_INPUT_MISSING",
+            "field_path": "model_recipe.example.required_field",
+        }]
+        scoped["implementation_gaps"] = []
+        scoped["owner_decision_requirements"] = []
+        scoped["decision_proposals"] = []
+        return Scoped(scoped, planning_input, profile or {})
+
+    module = SimpleNamespace(
+        DecisionStatus=Status,
+        RequestMode=lambda value: value,
+        WorkflowPlan=WorkflowPlan,
+        RunStageState=RunStageState,
+        NextStepExecutionPolicy=Policy,
+        scope_planner_result_for_information_gap_loop=scope_planner_result,
+    )
+    monkeypatch.setitem(sys.modules, "pipeline_contracts.scientific_planning.next_step_policy", module)
+
+
+def _workflow_plan_adapter(**kwargs):
+    module = sys.modules["pipeline_contracts.scientific_planning.next_step_policy"]
     return {
-        "status": "WAITING_FOR_NEXT_STEP_INPUT",
-        "request_mode": kwargs.get("request_mode", "NEXT_STEP"),
-        "ask_user": True,
-        "required_field_paths": ["model_recipe.example.required_field"],
-        "missing_external_field_paths": ["model_recipe.example.required_field"],
-        "generated_by_pipeline_field_paths": [],
-        "deferred_field_paths": [],
-        "scoped_planner_result": {
-            "status": "BLOCKED",
-            "evidence_gaps": [{
-                "code": "MODEL_CONSTRUCTION_INPUT_MISSING",
-                "field_path": "model_recipe.example.required_field",
-            }],
-            "implementation_gaps": [],
-            "decision_proposals": [],
-        },
-        "blockers": [],
+        "workflow_plan": module.WorkflowPlan(),
+        "run_stage_state": module.RunStageState(
+            kwargs["project_id"], kwargs["project_run_id"], kwargs.get("target_id")
+        ),
     }
 
-
-def test_stage_policy_scopes_gaps_before_information_gap_loop_and_resume_reuses_session(tmp_path):
+def test_stage_policy_scopes_gaps_before_information_gap_loop_and_resume_reuses_session(tmp_path, monkeypatch):
+    _install_fake_next_step_policy(monkeypatch)
     source = tmp_path / "profile-bound.extxyz"
     source.write_text("1\nfixture\nX 0 0 0\n", encoding="utf-8")
     api, data_root = _data_analysis(tmp_path)
@@ -409,7 +477,7 @@ def test_stage_policy_scopes_gaps_before_information_gap_loop_and_resume_reuses_
         tmp_path / "project-runs",
         project_root=tmp_path,
         project_profile_resolver=_profile_resolver,
-        next_step_policy=_waiting_policy,
+        workflow_plan_adapter=_workflow_plan_adapter,
         information_gap_loop=loop,
     )
     with intake:
@@ -438,10 +506,12 @@ def test_stage_policy_scopes_gaps_before_information_gap_loop_and_resume_reuses_
         assert loop.evaluate_calls[1]["project_run_id"] == first["project_run_id"]
         assert len(loop.replan_calls) == 1
         assert loop.replan_calls[0]["session_id"] == "IGSYNTHETIC0001"
-        assert loop.replan_calls[0]["planner_result"] == _waiting_policy()["scoped_planner_result"]
+        persisted_policy = json.loads((tmp_path / "project-runs" / first["project_run_id"] / "next_step_policy_result.json").read_text(encoding="utf-8"))
+        assert loop.replan_calls[0]["planner_result"] == persisted_policy["scoped_planner_result"]
 
 
-def test_resume_consumes_verified_user_answer_context_without_writing_answers_into_manifest(tmp_path):
+def test_resume_consumes_verified_user_answer_context_without_writing_answers_into_manifest(tmp_path, monkeypatch):
+    _install_fake_next_step_policy(monkeypatch)
     source = tmp_path / "answer-resume.extxyz"
     source.write_text("1\nfixture\nX 0 0 0\n", encoding="utf-8")
     api, data_root = _data_analysis(tmp_path)
@@ -512,7 +582,7 @@ def test_resume_consumes_verified_user_answer_context_without_writing_answers_in
         tmp_path / "project-runs",
         project_root=tmp_path,
         project_profile_resolver=_profile_resolver,
-        next_step_policy=_waiting_policy,
+        workflow_plan_adapter=_workflow_plan_adapter,
         information_gap_loop=loop,
         context_store=object(),
         user_answer_context_builder=answer_builder,
@@ -545,7 +615,8 @@ def test_resume_consumes_verified_user_answer_context_without_writing_answers_in
         assert resumed["planning"]["user_answer_record_ids"] == ["ctx-answer-001"]
         assert len(builder_calls) == 1
         assert len(loop.replan_calls) == 1
-        assert loop.replan_calls[0]["planner_result"] == _waiting_policy()["scoped_planner_result"]
+        persisted_policy = json.loads((tmp_path / "project-runs" / first["project_run_id"] / "next_step_policy_result.json").read_text(encoding="utf-8"))
+        assert loop.replan_calls[0]["planner_result"] == persisted_policy["scoped_planner_result"]
         assert validator_calls == [(first["project_run_id"], first["target_id"])]
         assert len(planner_calls) == 2
         assert planner_calls[1]["records"][0]["record_id"] == "ctx-answer-001"
