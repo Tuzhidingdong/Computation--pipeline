@@ -1,0 +1,622 @@
+"""Direct, versioned local-process boundary for native HPC backend CLIs.
+
+Pipeline owns request construction, timeout classification and typed state mapping.
+Backend CLIs own every connection, scheduler, job-record and retrieval operation.
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import re
+import subprocess
+import tempfile
+import uuid
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any, Mapping, Sequence
+
+CONTRACT_ID = "pipeline-hpc-call"
+CONTRACT_VERSION = "1.0.0"
+OPERATIONS = frozenset({"capabilities", "preflight", "prepare", "submit", "status", "reconcile", "collect"})
+STATES = frozenset({
+    "READY", "PREPARED", "SUBMITTED", "QUEUED", "RUNNING",
+    "SUBMISSION_UNKNOWN", "COMPLETED", "FAILED", "BLOCKED", "UNAVAILABLE",
+})
+_HEX_SHA256 = re.compile(r"^[0-9a-f]{64}$")
+
+
+class BackendCallableError(RuntimeError):
+    """A backend invocation failed before a trustworthy lifecycle result was obtained."""
+
+
+class BackendCallableUnavailable(BackendCallableError):
+    """The configured local backend CLI is missing, incompatible or unavailable."""
+
+
+class BackendSubmissionUnknown(BackendCallableError):
+    """Submit may have reached the backend; reconciliation is required, never blind retry."""
+
+    def __init__(self, backend_id: str, invocation_id: str, idempotency_key: str, message: str):
+        self.backend_id = backend_id
+        self.invocation_id = invocation_id
+        self.idempotency_key = idempotency_key
+        super().__init__(message)
+
+
+@dataclass(frozen=True)
+class BackendResponse:
+    backend_id: str
+    operation: str
+    invocation_id: str
+    state: str
+    package_sha256: str | None = None
+    backend_interface_version: str | None = None
+    backend_workflow_revision: str | None = None
+    prepared_reference: str | None = None
+    job_reference: Mapping[str, Any] | None = None
+    outputs: tuple[Mapping[str, Any], ...] = ()
+    diagnostics: tuple[Mapping[str, Any], ...] = ()
+    raw: Mapping[str, Any] | None = None
+
+
+def _canonical_json(value: Any) -> bytes:
+    return json.dumps(
+        value, sort_keys=True, ensure_ascii=False, separators=(",", ":"),
+        allow_nan=False,
+    ).encode("utf-8")
+
+
+def canonical_sha256(value: Any) -> str:
+    return hashlib.sha256(_canonical_json(value)).hexdigest()
+
+
+def package_identity(package: Mapping[str, Any]) -> tuple[str, str]:
+    """Return stable package ID/digest without embedding workstation paths."""
+    if not isinstance(package, Mapping):
+        raise BackendCallableError("package must be an object")
+    inputs = package.get("inputs")
+    dependencies = package.get("dependencies", [])
+    if not isinstance(inputs, list) or not inputs:
+        raise BackendCallableError("package.inputs must be a non-empty array")
+    if not isinstance(dependencies, list):
+        raise BackendCallableError("package.dependencies must be an array")
+    identity = {
+        "calculation_operation": str(package.get("calculation_operation") or ""),
+        "resource_profile": str(package.get("resource_profile") or ""),
+        "requested_outputs": sorted(str(x) for x in package.get("requested_outputs", [])),
+        "inputs": [
+            {k: item.get(k) for k in ("artifact_id", "sha256", "format_id", "role")}
+            for item in inputs if isinstance(item, Mapping)
+        ],
+        "dependencies": [
+            {k: item.get(k) for k in ("reference", "sha256", "format_id", "role", "name")}
+            for item in dependencies if isinstance(item, Mapping)
+        ],
+    }
+    if not identity["calculation_operation"] or not identity["resource_profile"]:
+        raise BackendCallableError("package must declare calculation_operation and resource_profile")
+    for item in identity["inputs"] + identity["dependencies"]:
+        if not isinstance(item.get("sha256"), str) or not _HEX_SHA256.fullmatch(item["sha256"]):
+            raise BackendCallableError("every package input/dependency must carry a lowercase SHA-256")
+    digest = canonical_sha256(identity)
+    return "pkg-" + digest[:24], digest
+
+
+def stable_idempotency_key(backend_id: str, pipeline_reference: Mapping[str, Any], package_sha256: str) -> str:
+    if not _HEX_SHA256.fullmatch(str(package_sha256)):
+        raise BackendCallableError("package_sha256 must be 64 lowercase hexadecimal characters")
+    return canonical_sha256({
+        "backend_id": str(backend_id),
+        "pipeline_reference": dict(pipeline_reference),
+        "package_sha256": str(package_sha256),
+    })
+
+
+def local_file_descriptor(
+    path: str | Path, *, role: str, artifact_id: str | None = None,
+    format_id: str | None = None, name: str | None = None,
+) -> dict[str, Any]:
+    """Build a local-only request descriptor after rejecting symlinks and hashing bytes."""
+    supplied = Path(path).expanduser()
+    if supplied.is_symlink():
+        raise BackendCallableError(f"input file for role {role!r} must not be a symlink")
+    try:
+        resolved = supplied.resolve(strict=True)
+    except OSError as exc:
+        raise BackendCallableError(f"input file for role {role!r} is unavailable") from exc
+    if not resolved.is_file():
+        raise BackendCallableError(f"input file for role {role!r} is not a regular file")
+    digest = hashlib.sha256()
+    with resolved.open("rb") as stream:
+        for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+            digest.update(chunk)
+    descriptor = {
+        "role": str(role),
+        "name": str(name or resolved.name),
+        "local_path": str(resolved),
+        "sha256": digest.hexdigest(),
+        "size_bytes": resolved.stat().st_size,
+    }
+    if artifact_id:
+        descriptor["artifact_id"] = str(artifact_id)
+    if format_id:
+        descriptor["format_id"] = str(format_id)
+    return descriptor
+
+
+class BackendCallableClient:
+    """Invoke one backend's configured native CLI without a shell or hidden fallback."""
+
+    def __init__(
+        self,
+        backend_id: str,
+        config: Mapping[str, Any],
+        *,
+        timeout_seconds: int = 120,
+        runner: Any | None = None,
+        temp_dir: str | Path | None = None,
+    ):
+        self.backend_id = str(backend_id)
+        self.config = dict(config)
+        self.timeout_seconds = max(1, min(int(timeout_seconds), 900))
+        command = self.config.get("command")
+        if not isinstance(command, list) or not command or any(
+            not isinstance(part, str) or not part.strip() for part in command
+        ):
+            raise BackendCallableUnavailable(
+                f"{self.backend_id} native callable is not configured: hpc_backends.{self.backend_id}.command must be a non-empty argv array"
+            )
+        self.command = [part.strip() for part in command]
+        self.runner = runner or subprocess.run
+        self.temp_dir = Path(temp_dir).expanduser().resolve() if temp_dir else None
+
+    def invoke(
+        self,
+        operation: str,
+        *,
+        invocation_id: str,
+        idempotency_key: str,
+        pipeline_reference: Mapping[str, Any],
+        package: Mapping[str, Any] | None = None,
+        package_sha256: str | None = None,
+        authorization: Mapping[str, Any] | None = None,
+        prepared_reference: str | None = None,
+        backend_job_reference: Mapping[str, Any] | None = None,
+    ) -> BackendResponse:
+        operation = str(operation)
+        if operation not in OPERATIONS:
+            raise BackendCallableError(f"unsupported backend operation: {operation}")
+        if not invocation_id or not idempotency_key:
+            raise BackendCallableError("invocation_id and idempotency_key are required")
+        if not isinstance(pipeline_reference, Mapping):
+            raise BackendCallableError("pipeline_reference must be an object")
+        body: dict[str, Any] = {
+            "contract_id": CONTRACT_ID,
+            "contract_version": CONTRACT_VERSION,
+            "backend_id": self.backend_id,
+            "operation": operation,
+            "invocation_id": str(invocation_id),
+            "idempotency_key": str(idempotency_key),
+            "pipeline_reference": dict(pipeline_reference),
+            "package": dict(package) if package is not None else None,
+            "package_sha256": package_sha256,
+            "authorization": dict(authorization) if authorization is not None else None,
+            "prepared_reference": prepared_reference,
+            "backend_job_reference": dict(backend_job_reference) if backend_job_reference is not None else None,
+        }
+        if operation == "submit":
+            if not isinstance(authorization, Mapping):
+                raise BackendCallableError("submit requires an explicit backend authorization reference")
+            if authorization.get("package_sha256") != package_sha256:
+                raise BackendCallableError("submit authorization is not bound to the exact package SHA-256")
+            if not authorization.get("authorization_ref") or not authorization.get("calculation_operation"):
+                raise BackendCallableError("submit authorization_ref and calculation_operation are required")
+
+        request_bytes = _canonical_json(body)
+        try:
+            with tempfile.NamedTemporaryFile(
+                mode="wb", prefix="pipeline-hpc-", suffix=".json",
+                dir=str(self.temp_dir) if self.temp_dir else None, delete=False,
+            ) as stream:
+                request_path = Path(stream.name)
+                stream.write(request_bytes)
+                stream.flush()
+                os.fsync(stream.fileno())
+            try:
+                try:
+                    os.chmod(request_path, 0o600)
+                except OSError:
+                    # Windows ACLs govern access; the file is still created in the user temp directory.
+                    pass
+                argv = [*self.command, operation, "--request", str(request_path)]
+                completed = self.runner(
+                    argv, shell=False, capture_output=True, text=True,
+                    encoding="utf-8", errors="replace", timeout=self.timeout_seconds,
+                    check=False,
+                )
+            except subprocess.TimeoutExpired as exc:
+                if operation == "submit":
+                    raise BackendSubmissionUnknown(
+                        self.backend_id, str(invocation_id), str(idempotency_key),
+                        "Backend submit call timed out; state is SUBMISSION_UNKNOWN. Reconcile this invocation; do not submit again.",
+                    ) from exc
+                raise BackendCallableUnavailable(
+                    f"{self.backend_id} {operation} call timed out"
+                ) from exc
+            except OSError as exc:
+                raise BackendCallableUnavailable(
+                    f"{self.backend_id} native callable could not be started: {type(exc).__name__}: {exc}"
+                ) from exc
+        finally:
+            try:
+                request_path.unlink(missing_ok=True)
+            except (OSError, UnboundLocalError):
+                pass
+
+        stdout = str(getattr(completed, "stdout", "") or "")
+        stderr = str(getattr(completed, "stderr", "") or "")
+        returncode = int(getattr(completed, "returncode", 1))
+        if returncode != 0:
+            if operation == "submit":
+                raise BackendSubmissionUnknown(
+                    self.backend_id, str(invocation_id), str(idempotency_key),
+                    f"{self.backend_id} submit exited {returncode}; reconcile idempotency_key before any further action. {stderr[-1200:]}",
+                )
+            raise BackendCallableUnavailable(
+                f"{self.backend_id} {operation} exited {returncode}: {stderr[-1200:] or stdout[-1200:]}"
+            )
+        try:
+            payload = json.loads(stdout)
+        except json.JSONDecodeError as exc:
+            if operation == "submit":
+                raise BackendSubmissionUnknown(
+                    self.backend_id, str(invocation_id), str(idempotency_key),
+                    "Backend submit returned no valid JSON receipt; reconcile idempotency_key and do not resubmit.",
+                ) from exc
+            raise BackendCallableUnavailable(
+                f"{self.backend_id} {operation} did not return one JSON response object"
+            ) from exc
+        return self._validate_response(payload, operation, invocation_id, package_sha256)
+
+    def _validate_response(
+        self, payload: Any, operation: str, invocation_id: str, package_sha256: str | None,
+    ) -> BackendResponse:
+        if not isinstance(payload, Mapping):
+            raise BackendCallableUnavailable("backend response must be a JSON object")
+        expected = {
+            "contract_id": CONTRACT_ID,
+            "contract_version": CONTRACT_VERSION,
+            "backend_id": self.backend_id,
+            "operation": operation,
+            "invocation_id": str(invocation_id),
+        }
+        for key, value in expected.items():
+            if payload.get(key) != value:
+                raise BackendCallableUnavailable(f"backend response {key} does not match the request")
+        state = str(payload.get("state") or "").upper()
+        if state not in STATES:
+            raise BackendCallableUnavailable(f"backend response contains unsupported state {state!r}")
+        returned_digest = payload.get("package_sha256")
+        if package_sha256 and returned_digest != package_sha256:
+            raise BackendCallableUnavailable("backend response package_sha256 differs from the request")
+        outputs = payload.get("outputs", [])
+        diagnostics = payload.get("diagnostics", [])
+        if not isinstance(outputs, list) or not isinstance(diagnostics, list):
+            raise BackendCallableUnavailable("backend response outputs and diagnostics must be arrays")
+        normalized_outputs: list[Mapping[str, Any]] = []
+        for item in outputs:
+            if not isinstance(item, Mapping):
+                raise BackendCallableUnavailable("backend output descriptor must be an object")
+            digest = item.get("sha256")
+            if not isinstance(digest, str) or not _HEX_SHA256.fullmatch(digest):
+                raise BackendCallableUnavailable("backend output descriptor is missing a valid SHA-256")
+            if not item.get("artifact_id") or not item.get("role"):
+                raise BackendCallableUnavailable("backend output descriptor requires artifact_id and role")
+            normalized_outputs.append(dict(item))
+        if any(not isinstance(item, Mapping) for item in diagnostics):
+            raise BackendCallableUnavailable("backend diagnostics must be typed objects")
+        job_ref = payload.get("job_reference")
+        if job_ref is not None and not isinstance(job_ref, Mapping):
+            raise BackendCallableUnavailable("backend job_reference must be an object or null")
+        if state in {"SUBMITTED", "QUEUED", "RUNNING", "COMPLETED"} and operation in {"submit", "status", "reconcile"}:
+            if not isinstance(job_ref, Mapping) or not job_ref.get("opaque_id"):
+                raise BackendCallableUnavailable(f"backend state {state} requires an opaque job_reference.opaque_id")
+        return BackendResponse(
+            backend_id=self.backend_id,
+            operation=operation,
+            invocation_id=str(invocation_id),
+            state=state,
+            package_sha256=str(returned_digest) if returned_digest else None,
+            backend_interface_version=str(payload.get("backend_interface_version") or "") or None,
+            backend_workflow_revision=str(payload.get("backend_workflow_revision") or "") or None,
+            prepared_reference=str(payload.get("prepared_reference") or "") or None,
+            job_reference=dict(job_ref) if isinstance(job_ref, Mapping) else None,
+            outputs=tuple(normalized_outputs),
+            diagnostics=tuple(dict(item) for item in diagnostics),
+            raw=dict(payload),
+        )
+
+
+class BackendCallableHpcAdapter:
+    """Pipeline-facing facade over the native callable; it contains no HPC operations."""
+
+    def __init__(
+        self, backend_id: str, config: Mapping[str, Any], *,
+        project_root: str | Path, command_runner: Any | None = None,
+    ):
+        self.backend_id = str(backend_id)
+        self.project_root = Path(project_root).expanduser().resolve()
+        timeout = int(config.get("timeout_seconds", 120))
+        self.client = BackendCallableClient(
+            self.backend_id, config, timeout_seconds=timeout, runner=command_runner,
+        )
+        self._tasks: dict[str, dict[str, Any]] = {}
+
+    def _refs(self, task_id: str, manifest: Any) -> tuple[str, str, dict[str, Any], dict[str, Any]]:
+        payload = dict(manifest.payload)
+        package = dict(payload.get("backend_package") or {})
+        if not package:
+            files = list(payload.get("local_files") or [])
+            inputs = []
+            for item in files:
+                role = str(item.get("role") or ("primary_input" if item.get("name") == payload.get("input_filename") else "dependency"))
+                desc = local_file_descriptor(item["path"], role=role, name=item.get("name"))
+                artifact_match = next(
+                    (ref for ref in manifest.input_artifacts
+                     if str(ref.uri or "").endswith(str(item.get("name") or ""))),
+                    None,
+                )
+                if artifact_match:
+                    desc.update({
+                        "artifact_id": artifact_match.artifact_id,
+                        "format_id": artifact_match.format_id,
+                    })
+                (inputs if role == "primary_input" else package.setdefault("dependencies", [])).append(desc) if role == "primary_input" else None
+            package.setdefault("inputs", inputs)
+            package.setdefault("dependencies", [])
+            package.setdefault("calculation_operation", payload.get("calculation_operation") or payload.get("run_type") or "cp2k")
+            package.setdefault("resource_profile", payload.get("resource_profile") or "")
+            package.setdefault("requested_outputs", payload.get("requested_outputs") or list((payload.get("output_files") or {}).keys()))
+        package_id, digest = package_identity(package)
+        package.setdefault("package_id", package_id)
+        package.setdefault("package_sha256", digest)
+        if package["package_sha256"] != digest:
+            raise BackendCallableError("prepared package digest differs from its immutable descriptors")
+        pipeline_ref = dict(payload.get("pipeline_reference") or {})
+        pipeline_ref.setdefault("task_id", str(task_id))
+        pipeline_ref.setdefault("stage_id", str(payload.get("stage_id") or ""))
+        idempotency_key = stable_idempotency_key(self.backend_id, pipeline_ref, digest)
+        invocation_id = str(payload.get("invocation_id") or ("inv-" + uuid.uuid5(uuid.NAMESPACE_URL, idempotency_key).hex))
+        return invocation_id, idempotency_key, pipeline_ref, package
+
+    def preflight(self):
+        invocation_id = "inv-" + uuid.uuid4().hex
+        pipeline_ref = {"task_id": "preflight", "stage_id": "preflight"}
+        idempotency = canonical_sha256({"backend_id": self.backend_id, "operation": "preflight"})
+        caps = self.client.invoke(
+            "capabilities", invocation_id=invocation_id, idempotency_key=idempotency,
+            pipeline_reference=pipeline_ref,
+        )
+        available = set((caps.raw or {}).get("capabilities") or [])
+        required = {"preflight", "prepare", "submit", "status", "reconcile", "collect"}
+        missing = required - available
+        if missing:
+            from .models import Diagnostic, DiagnosticSeverity, HpcPreflight
+            return HpcPreflight(
+                backend_id=self.backend_id, ready=False,
+                diagnostics=(Diagnostic("BACKEND_CAPABILITY_MISSING", "Missing native operation(s): " + ", ".join(sorted(missing)), DiagnosticSeverity.ERROR),),
+            )
+        response = self.client.invoke(
+            "preflight", invocation_id=invocation_id + "-preflight",
+            idempotency_key=idempotency, pipeline_reference=pipeline_ref,
+        )
+        from .models import Diagnostic, DiagnosticSeverity, HpcPreflight
+        diagnostics = tuple(
+            Diagnostic(str(x.get("code") or "BACKEND_PREFLIGHT"), str(x.get("message") or x.get("code") or "backend preflight blocked"),
+                       DiagnosticSeverity.ERROR if str(x.get("severity") or "error").lower() == "error" else DiagnosticSeverity.WARNING)
+            for x in response.diagnostics
+        )
+        return HpcPreflight(
+            backend_id=self.backend_id,
+            ready=response.state == "READY",
+            capabilities=tuple(sorted(available)),
+            diagnostics=diagnostics,
+        )
+
+    def attach_task(self, manifest: Any, prepared_reference: str | None = None) -> None:
+        self._tasks[str(manifest.task_id)] = {
+            "manifest": manifest,
+            "prepared_reference": prepared_reference,
+        }
+
+    def stage_inputs(self, task_manifest: Any):
+        from .models import HpcStageResult
+        task_id = str(task_manifest.task_id)
+        invocation_id, idempotency, pipeline_ref, package = self._refs(task_id, task_manifest)
+        response = self.client.invoke(
+            "prepare", invocation_id=invocation_id, idempotency_key=idempotency,
+            pipeline_reference=pipeline_ref, package=package,
+            package_sha256=package["package_sha256"],
+        )
+        if response.state != "PREPARED" or not response.prepared_reference:
+            raise BackendCallableError(
+                f"{self.backend_id} prepare did not return PREPARED with an opaque prepared_reference"
+            )
+        self._tasks[task_id] = {
+            "manifest": task_manifest, "invocation_id": invocation_id,
+            "idempotency_key": idempotency, "pipeline_reference": pipeline_ref,
+            "package": package, "prepared_reference": response.prepared_reference,
+        }
+        return HpcStageResult(task_id, tuple(task_manifest.input_artifacts), response.prepared_reference)
+
+    def submit(self, task_manifest: Any, *, on_submission_intent=None, on_job_submitted=None):
+        from .models import JobReference
+        context = self._tasks.get(str(task_manifest.task_id))
+        if not context:
+            raise BackendCallableError("backend prepare must complete before submit")
+        package = context["package"]
+        auth = dict(dict(task_manifest.payload).get("authorization") or {})
+        if not auth:
+            raise BackendCallableError("no explicit backend authorization reference was supplied; submission is blocked")
+        auth.setdefault("package_sha256", package["package_sha256"])
+        if auth.get("package_sha256") != package["package_sha256"]:
+            raise BackendCallableError("authorization digest does not match the prepared package")
+        details = {
+            "backend_id": self.backend_id,
+            "backend_interface_version": (context.get("backend_interface_version") or ""),
+            "invocation_id": context["invocation_id"],
+            "idempotency_key": context["idempotency_key"],
+            "package_sha256": package["package_sha256"],
+            "prepared_reference": context["prepared_reference"],
+        }
+        if on_submission_intent:
+            on_submission_intent(details)
+        response = self.client.invoke(
+            "submit", invocation_id=context["invocation_id"],
+            idempotency_key=context["idempotency_key"],
+            pipeline_reference=context["pipeline_reference"], package=package,
+            package_sha256=package["package_sha256"], authorization=auth,
+            prepared_reference=context["prepared_reference"],
+        )
+        if response.state == "SUBMISSION_UNKNOWN":
+            raise BackendSubmissionUnknown(
+                self.backend_id, context["invocation_id"], context["idempotency_key"],
+                "Backend reported SUBMISSION_UNKNOWN; reconcile the same invocation before any further action.",
+            )
+        if response.state not in {"SUBMITTED", "QUEUED", "RUNNING", "COMPLETED"} or not response.job_reference:
+            raise BackendCallableError(f"backend submit returned non-submitted state {response.state}")
+        opaque_id = str(response.job_reference["opaque_id"])
+        if on_job_submitted:
+            on_job_submitted(opaque_id, details)
+        context["job_reference"] = dict(response.job_reference)
+        context["backend_interface_version"] = response.backend_interface_version
+        context["backend_workflow_revision"] = response.backend_workflow_revision
+        return JobReference(opaque_id, str(task_manifest.task_id), self.backend_id)
+
+    def reconcile_submission(self, invocation_id: str, idempotency_key: str, pipeline_reference: Mapping[str, Any], package_sha256: str):
+        response = self.client.invoke(
+            "reconcile", invocation_id=invocation_id, idempotency_key=idempotency_key,
+            pipeline_reference=pipeline_reference, package_sha256=package_sha256,
+        )
+        if response.state == "SUBMISSION_UNKNOWN":
+            return None
+        if response.job_reference and response.state in {"SUBMITTED", "QUEUED", "RUNNING", "COMPLETED"}:
+            return str(response.job_reference["opaque_id"])
+        if response.state in {"BLOCKED", "FAILED", "UNAVAILABLE"}:
+            raise BackendCallableError(f"backend reconcile returned {response.state}")
+        return None
+
+    def get_status(self, job_reference: Any):
+        from .models import Diagnostic, DiagnosticSeverity, HpcState, HpcStatus
+        context = self._tasks.get(str(job_reference.task_id))
+        if not context:
+            raise BackendCallableError("no persisted invocation context is available for this backend Job")
+        response = self.client.invoke(
+            "status", invocation_id=context["invocation_id"],
+            idempotency_key=context["idempotency_key"],
+            pipeline_reference=context["pipeline_reference"],
+            package_sha256=context["package"]["package_sha256"],
+            backend_job_reference=context.get("job_reference") or {"opaque_id": job_reference.job_id},
+        )
+        state_map = {
+            "SUBMITTED": HpcState.SUBMITTED, "QUEUED": HpcState.QUEUED,
+            "RUNNING": HpcState.RUNNING, "COMPLETED": HpcState.AWAITING_VALIDATION,
+            "FAILED": HpcState.FAILED, "SUBMISSION_UNKNOWN": HpcState.UNKNOWN,
+            "BLOCKED": HpcState.FAILED, "UNAVAILABLE": HpcState.UNKNOWN,
+            "READY": HpcState.UNKNOWN, "PREPARED": HpcState.UNKNOWN,
+        }
+        diagnostics = tuple(
+            Diagnostic(str(x.get("code") or "BACKEND_STATUS"), str(x.get("message") or x.get("code") or "backend status diagnostic"),
+                       DiagnosticSeverity.ERROR if str(x.get("severity") or "error").lower() == "error" else DiagnosticSeverity.WARNING)
+            for x in response.diagnostics
+        )
+        context["last_response"] = dict(response.raw or {})
+        if response.job_reference:
+            context["job_reference"] = dict(response.job_reference)
+        return HpcStatus(
+            job_reference=job_reference, state=state_map[response.state],
+            scheduler_state=str((response.raw or {}).get("scheduler_state") or response.state),
+            application_state=str((response.raw or {}).get("application_state") or "unknown"),
+            hashes_verified=False, diagnostics=diagnostics,
+        )
+
+    def get_record(self, job_reference: Any):
+        from .models import HpcJobRecord
+        context = self._tasks.get(str(job_reference.task_id), {})
+        raw = dict(context.get("last_response") or {})
+        return HpcJobRecord(
+            job_reference=job_reference,
+            scheduler_state=str(raw.get("scheduler_state") or raw.get("state") or "UNKNOWN"),
+            application_state=str(raw.get("application_state") or "unknown"),
+            application_exit_code=raw.get("application_exit_code"),
+            completion_evidence=raw.get("completion_evidence"),
+            output_artifacts=(),
+        )
+
+    def retrieve_selected_outputs(self, job_reference: Any, output_selection: Sequence[str]):
+        from .models import ArtifactRef
+        context = self._tasks.get(str(job_reference.task_id))
+        if not context:
+            raise BackendCallableError("no invocation context is available for output collection")
+        response = self.client.invoke(
+            "collect", invocation_id=context["invocation_id"],
+            idempotency_key=context["idempotency_key"],
+            pipeline_reference=context["pipeline_reference"],
+            package_sha256=context["package"]["package_sha256"],
+            backend_job_reference=context.get("job_reference") or {"opaque_id": job_reference.job_id},
+        )
+        outputs = {str(item.get("role")): item for item in response.outputs}
+        missing = set(output_selection) - set(outputs)
+        if missing:
+            raise BackendCallableError("backend did not return requested output role(s): " + ", ".join(sorted(missing)))
+        result = []
+        for role in output_selection:
+            item = outputs[role]
+            local_path = item.get("local_path")
+            if not local_path:
+                raise BackendCallableError(f"backend output {role!r} has no local owner-resolvable path")
+            path = Path(str(local_path)).expanduser().resolve(strict=True)
+            digest = hashlib.sha256(path.read_bytes()).hexdigest()
+            if digest != item["sha256"]:
+                raise BackendCallableError(f"backend output {role!r} bytes do not match returned SHA-256")
+            result.append(ArtifactRef(
+                artifact_id=str(item["artifact_id"]), sha256=digest,
+                format_id=item.get("format_id"), uri=path.as_uri(),
+                source_system=f"HPC:{self.backend_id}",
+            ))
+        context["last_outputs"] = tuple(result)
+        return tuple(result)
+
+    def verify_hashes(self, manifest: Sequence[Any]):
+        from urllib.parse import unquote, urlparse
+        from .models import HashVerification
+        checked, failures = [], []
+        for item in manifest:
+            parsed = urlparse(str(item.uri or ""))
+            if parsed.scheme != "file":
+                failures.append(f"{item.artifact_id}: output has no local owner-resolvable file URI")
+                continue
+            path = Path(unquote(parsed.path))
+            if os.name == "nt" and len(str(path)) >= 3 and str(path)[0] == "/" and str(path)[2] == ":":
+                path = Path(str(path)[1:])
+            try:
+                digest = hashlib.sha256(path.read_bytes()).hexdigest()
+            except OSError as exc:
+                failures.append(f"{item.artifact_id}: {type(exc).__name__}")
+                continue
+            if not item.sha256 or digest != item.sha256:
+                failures.append(f"{item.artifact_id}: SHA-256 mismatch")
+            else:
+                checked.append(item.artifact_id)
+        return HashVerification(not failures, tuple(checked), tuple(failures), "backend_receipt_and_local_sha256")
+
+    def cp2k_executable_identity(self):
+        context = getattr(self, "_preflight_response", {}) or {}
+        identity = context.get("cp2k_executable_identity")
+        if not isinstance(identity, Mapping):
+            raise BackendCallableUnavailable("backend preflight did not provide CP2K executable identity")
+        return dict(identity)
+
+    def cancel(self, job_reference: Any):
+        raise BackendCallableError("backend cancellation is not part of the shared callable contract")
