@@ -58,7 +58,10 @@ Builder zero times.
 
 The confirmed isomeric SMILES is parsed with RDKit. Its complete composition after explicit
 hydrogen addition must exactly match ModelRecipe.composition. A declared formal charge is
-checked against the parsed graph. Supported machine-checkable constraint strings are
+checked against the parsed graph. Explicit spin multiplicity/spin labels and opaque topology
+records block until a separately registered independent validator is available; they are never
+silently ignored. A topology that consists only of a canonical/isomeric SMILES is compared
+directly against the confirmed graph. Supported machine-checkable constraint strings are
 formula, molecular_formula, charge, formal_charge, atom_count, total_atom_count,
 canonical_smiles and isomeric_smiles in key=value form. Other constraints block rather than
 being ignored or guessed.

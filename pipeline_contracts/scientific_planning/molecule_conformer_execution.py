@@ -225,10 +225,38 @@ def _identity(recipe: Mapping[str, Any], canonical_smiles: str, descriptor: Mapp
     if _normal_composition(recipe.get("composition")) != composition:
         raise ValueError(f"SMILES composition {composition} does not match ModelRecipe composition")
     formal_charge = int(Chem.GetFormalCharge(mol))
-    charge = (recipe.get("electronic_state") or {}).get("charge")
+    electronic_state = recipe.get("electronic_state") or {}
+    charge = electronic_state.get("charge")
     if charge is not None and (isinstance(charge, bool) or not isinstance(charge, int) or charge != formal_charge):
         raise ValueError(f"SMILES formal charge {formal_charge} conflicts with ModelRecipe charge {charge!r}")
+    multiplicity = electronic_state.get("multiplicity")
+    spin_label = electronic_state.get("spin_label")
+    if multiplicity is not None or (isinstance(spin_label, str) and spin_label.strip()):
+        raise LookupError(
+            "explicit spin multiplicity/spin_label requires a separately registered electronic-state validator; "
+            "RDKit connectivity generation does not infer or approve spin states"
+        )
     canonical = Chem.MolToSmiles(mol, canonical=True, isomericSmiles=True)
+    topology = recipe.get("topology")
+    if topology not in (None, {}, []):
+        if not isinstance(topology, Mapping):
+            raise LookupError("non-empty ModelRecipe.topology requires an independently reviewed topology adapter")
+        keys = set(topology)
+        if not keys or not keys.issubset({"smiles", "canonical_smiles", "isomeric_smiles"}):
+            raise LookupError(
+                "declared topology fields cannot be independently compared by the molecule-conformer adapter"
+            )
+        from rdkit import Chem
+        topology_smiles = topology.get("isomeric_smiles", topology.get("canonical_smiles", topology.get("smiles")))
+        if not isinstance(topology_smiles, str) or not topology_smiles.strip():
+            raise LookupError("declared topology has no independently checkable SMILES value")
+        topology_mol = Chem.MolFromSmiles(topology_smiles)
+        topology_canonical = (
+            Chem.MolToSmiles(topology_mol, canonical=True, isomericSmiles=True)
+            if topology_mol is not None else None
+        )
+        if topology_canonical != canonical:
+            raise ValueError("ModelRecipe.topology SMILES conflicts with confirmed molecular identity")
     return {
         "canonical_smiles": canonical, "canonical_smiles_sha256": _sha(canonical),
         "molecular_graph_sha256": _sha({"canonical_isomeric_smiles": canonical,

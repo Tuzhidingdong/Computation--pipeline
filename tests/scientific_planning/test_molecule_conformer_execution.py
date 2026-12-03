@@ -299,6 +299,33 @@ def test_unverifiable_constraint_blocks_before_builder(tmp_path):
     assert registry.invocations == 0
 
 
+
+
+def test_explicit_unverifiable_topology_blocks_before_builder(tmp_path):
+    registry = CountingRegistry()
+    recipe = _recipe()
+    recipe["topology"] = {"bonds": [{"atom_a": 1, "atom_b": 2, "order": 1}]}
+    validate_object(recipe, "ModelRecipe")
+
+    result = _execute(tmp_path, recipe, registry)
+
+    assert result["status"] == "BLOCKED_PROVENANCE"
+    assert result["diagnostics"][0]["code"] == "MOLECULE_CONSTRAINT_VALIDATOR_REQUIRED"
+    assert registry.invocations == 0
+
+
+def test_explicit_spin_state_requires_an_independent_validator(tmp_path):
+    registry = CountingRegistry()
+    recipe = _recipe()
+    recipe["electronic_state"]["multiplicity"] = 2
+    validate_object(recipe, "ModelRecipe")
+
+    result = _execute(tmp_path, recipe, registry)
+
+    assert result["status"] == "BLOCKED_PROVENANCE"
+    assert result["diagnostics"][0]["code"] == "MOLECULE_CONSTRAINT_VALIDATOR_REQUIRED"
+    assert registry.invocations == 0
+
 def test_seed_is_derived_and_optimization_remains_off_by_default(tmp_path):
     registry = CountingRegistry()
     result = _execute(tmp_path, _recipe(), registry)
