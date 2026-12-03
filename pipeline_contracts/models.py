@@ -57,11 +57,21 @@ class ArtifactRef:
     storage_mode: str | None = None
     source_system: str | None = None
     mock: bool = False
+    size_bytes: int | None = None
+    parent_artifact_ids: tuple[str, ...] = ()
 
     def __post_init__(self) -> None:
         _require_text("artifact_id", self.artifact_id)
         if self.sha256 is not None and not _SHA256_RE.fullmatch(self.sha256):
             raise ContractError("sha256 must be 64 hexadecimal characters when supplied")
+        if self.size_bytes is not None and (type(self.size_bytes) is not int or self.size_bytes < 0):
+            raise ContractError("size_bytes must be a non-negative integer when supplied")
+        if not isinstance(self.parent_artifact_ids, tuple) or any(
+            not isinstance(item, str) or not item.strip() for item in self.parent_artifact_ids
+        ):
+            raise ContractError("parent_artifact_ids must be a tuple of non-empty strings")
+        if len(set(self.parent_artifact_ids)) != len(self.parent_artifact_ids):
+            raise ContractError("parent_artifact_ids must be unique")
         if self.mock and self.uri is not None and not self.uri.startswith("mock://"):
             raise ContractError("mock artifact URIs must use the mock:// scheme")
 
@@ -157,6 +167,13 @@ class AnalysisRequest:
     structure_metadata: Mapping[str, Any] = field(default_factory=dict)
     upstream_job_reference: str | None = None
     metadata: Mapping[str, Any] = field(default_factory=dict)
+    job_record_id: str | None = None
+    job_artifacts: tuple[Mapping[str, Any], ...] = ()
+    job_artifact_manifest_sha256: str | None = None
+    job_reference: Mapping[str, Any] = field(default_factory=dict)
+    producer_provenance: Mapping[str, Any] = field(default_factory=dict)
+    operation_version: str | None = None
+    output_policy: Mapping[str, Any] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
         _require_text("analysis.task_id", self.task_id)
@@ -171,6 +188,90 @@ class AnalysisRequest:
         _require_mapping("analysis.parameters", self.parameters)
         _require_mapping("structure_metadata", self.structure_metadata)
         _require_mapping("analysis.metadata", self.metadata)
+        _require_mapping("analysis.output_policy", self.output_policy)
+        if self.job_record_id is not None:
+            _require_text("analysis.job_record_id", self.job_record_id)
+        if self.job_artifact_manifest_sha256 is not None and not _SHA256_RE.fullmatch(
+            self.job_artifact_manifest_sha256
+        ):
+            raise ContractError("job_artifact_manifest_sha256 must be 64 hexadecimal characters")
+        if (self.job_artifact_manifest_sha256 is None) != (not self.job_artifacts):
+            raise ContractError("job artifact manifest SHA and members must be supplied together")
+        if not isinstance(self.job_artifacts, tuple):
+            raise ContractError("analysis.job_artifacts must be an immutable tuple")
+        if self.job_artifacts:
+            if self.job_record_id is None:
+                raise ContractError("job_artifacts requires a stable job_record_id")
+            _require_mapping("analysis.job_reference", self.job_reference)
+            if self.job_reference.get("job_record_id") != self.job_record_id:
+                raise ContractError("analysis.job_reference does not identify the supplied job_record_id")
+            _require_mapping("analysis.producer_provenance", self.producer_provenance)
+            required_provenance = (
+                "project_run_id", "manifest_sha256", "source_document_sha256",
+                "calculation_plan_id", "calculation_plan_sha256",
+                "model_artifact_id", "model_artifact_sha256",
+            )
+            missing_provenance = [
+                key for key in required_provenance
+                if not isinstance(self.producer_provenance.get(key), str)
+                or not self.producer_provenance[key].strip()
+            ]
+            if missing_provenance:
+                raise ContractError(
+                    "analysis producer provenance is incomplete: " + ", ".join(missing_provenance)
+                )
+            optional_manifest_id = self.producer_provenance.get("manifest_id")
+            if optional_manifest_id is not None:
+                _require_text("analysis producer_provenance.manifest_id", optional_manifest_id)
+            if self.producer_provenance["project_run_id"] != self.job_reference.get("project_run_id"):
+                raise ContractError("analysis producer project_run_id differs from the Job Record reference")
+            if self.operation_version is None:
+                raise ContractError("job-scoped AnalysisRequest requires an explicit operation_version")
+            _require_text("analysis.operation_version", self.operation_version)
+            for key in (
+                "manifest_sha256", "source_document_sha256",
+                "calculation_plan_sha256", "model_artifact_sha256",
+            ):
+                if not _SHA256_RE.fullmatch(str(self.producer_provenance[key])):
+                    raise ContractError(f"analysis producer_provenance.{key} must be a SHA-256")
+            member_ids = []
+            member_by_id = {}
+            for member in self.job_artifacts:
+                _require_mapping("analysis.job_artifact", member)
+                if member.get("job_reference") != dict(self.job_reference):
+                    raise ContractError("analysis job_artifact belongs to a different Job Record")
+                _require_text("analysis.job_artifact.artifact_id", member.get("artifact_id"))
+                member_id = member["artifact_id"]
+                member_ids.append(member_id)
+                member_by_id[member_id] = member
+            if len(set(member_ids)) != len(member_ids):
+                raise ContractError("analysis.job_artifacts contains duplicate Artifact IDs")
+            selected_ids = {item.artifact_id for item in self.input_artifacts}
+            if not selected_ids.issubset(set(member_ids)):
+                raise ContractError("selected analysis inputs must be a subset of the same-Job Artifact Manifest")
+            for selected in self.input_artifacts:
+                member = member_by_id[selected.artifact_id]
+                if selected.sha256 is None or selected.sha256.lower() != str(member.get("sha256") or "").lower():
+                    raise ContractError("selected analysis input SHA-256 differs from its same-Job manifest member")
+                if selected.format_id != member.get("format_id"):
+                    raise ContractError("selected analysis input format differs from its same-Job manifest member")
+                if selected.size_bytes != member.get("size_bytes"):
+                    raise ContractError("selected analysis input size differs from its same-Job manifest member")
+                if tuple(sorted(selected.parent_artifact_ids)) != tuple(sorted(member.get("parent_artifact_ids") or ())):
+                    raise ContractError("selected analysis input parent IDs differ from its same-Job manifest member")
+            from .job_records import JobRecordError, build_job_artifact_manifest
+
+            try:
+                canonical_manifest, actual_digest = build_job_artifact_manifest(
+                    self.job_reference, list(self.job_artifacts),
+                )
+            except JobRecordError as exc:
+                raise ContractError(f"analysis Job Artifact Manifest is invalid: {exc}") from exc
+            directions = {item["direction"] for item in canonical_manifest["artifacts"]}
+            if not {"input", "output"}.issubset(directions):
+                raise ContractError("analysis Job Manifest must contain both registered inputs and outputs")
+            if actual_digest != self.job_artifact_manifest_sha256:
+                raise ContractError("job_artifact_manifest_sha256 does not match the supplied canonical Job Manifest")
 
 
 @dataclass(frozen=True)
@@ -272,11 +373,67 @@ class JobReference:
     job_id: str
     task_id: str
     backend_id: str
+    job_record_id: str | None = None
+    workflow_run_id: str | None = None
+    project_run_id: str | None = None
+    stage_id: str | None = None
 
     def __post_init__(self) -> None:
         _require_text("job_id", self.job_id)
         _require_text("job_reference.task_id", self.task_id)
         _require_text("backend_id", self.backend_id)
+        for name in ("job_record_id", "workflow_run_id", "project_run_id", "stage_id"):
+            value = getattr(self, name)
+            if value is not None:
+                _require_text(f"job_reference.{name}", value)
+
+
+@dataclass(frozen=True)
+class JobRecord:
+    """Stable Pipeline-owned record for exactly one real scheduler submission."""
+
+    job_record_id: str
+    workflow_run_id: str
+    task_id: str
+    stage_id: str
+    backend_id: str
+    scheduler_job_id: str | None
+    status: str
+    calculation_plan_id: str
+    calculation_plan_sha256: str
+    project_run_id: str | None = None
+    manifest_id: str | None = None
+    manifest_sha256: str | None = None
+    source_document_sha256: str | None = None
+    model_artifact_id: str | None = None
+    model_artifact_sha256: str | None = None
+    job_artifacts: tuple[Mapping[str, Any], ...] = ()
+    job_artifact_manifest_sha256: str | None = None
+    manifest_ready: bool = False
+    missing_lineage: tuple[str, ...] = ()
+    provenance_complete: bool = False
+    job_record_ready: bool = False
+
+    def __post_init__(self) -> None:
+        for name in ("job_record_id", "workflow_run_id", "task_id", "stage_id",
+                     "backend_id", "status", "calculation_plan_id"):
+            _require_text(f"job_record.{name}", getattr(self, name))
+        if self.scheduler_job_id is not None:
+            _require_text("job_record.scheduler_job_id", self.scheduler_job_id)
+        for name in ("calculation_plan_sha256", "manifest_sha256",
+                     "source_document_sha256", "model_artifact_sha256",
+                     "job_artifact_manifest_sha256"):
+            value = getattr(self, name)
+            if value is not None and not _SHA256_RE.fullmatch(value):
+                raise ContractError(f"job_record.{name} must be 64 hexadecimal characters")
+        for name in ("project_run_id", "manifest_id", "model_artifact_id"):
+            value = getattr(self, name)
+            if value is not None:
+                _require_text(f"job_record.{name}", value)
+        if self.manifest_ready and not self.job_artifact_manifest_sha256:
+            raise ContractError("manifest_ready requires a durable manifest SHA-256")
+        if self.job_record_ready and (not self.manifest_ready or not self.provenance_complete or self.missing_lineage):
+            raise ContractError("job_record_ready requires a frozen manifest and complete source provenance")
 
 
 @dataclass(frozen=True)
@@ -297,6 +454,9 @@ class HpcJobRecord:
     application_exit_code: int | None = None
     completion_evidence: str | None = None
     output_artifacts: tuple[ArtifactRef, ...] = ()
+    job_record_id: str | None = None
+    job_artifacts: tuple[Mapping[str, Any], ...] = ()
+    job_artifact_manifest_sha256: str | None = None
 
 
 @dataclass(frozen=True)
