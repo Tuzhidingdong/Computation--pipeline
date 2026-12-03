@@ -1,0 +1,296 @@
+from __future__ import annotations
+
+import hashlib
+import json
+from pathlib import Path
+
+import pytest
+
+pytest.importorskip("rdkit")
+pytest.importorskip("ase")
+pytest.importorskip("jsonschema")
+
+from pipeline_contracts.scientific_planning.contracts import validate_object
+from pipeline_contracts.scientific_planning.molecule_conformer_execution import (
+    CAPABILITY_ID,
+    OPERATION_ID,
+    execute_molecule_conformer_step,
+)
+from pipeline_contracts.scientific_planning.plugin_registry import MODEL_PLUGIN_REGISTRY
+
+
+def _sha(value):
+    return hashlib.sha256(json.dumps(
+        value, ensure_ascii=False, sort_keys=True, separators=(",", ":"), allow_nan=False
+    ).encode("utf-8")).hexdigest()
+
+
+def _recipe(smiles="CCO", constraint=None):
+    from rdkit import Chem
+    explicit = Chem.AddHs(Chem.MolFromSmiles(smiles))
+    symbols = [atom.GetSymbol() for atom in explicit.GetAtoms()]
+    composition = {symbol: symbols.count(symbol) for symbol in sorted(set(symbols))}
+    evidence = {
+        "evidence_id": "ev-molecule-identity",
+        "source_type": "user_statement",
+        "source_uri": "synthetic://confirmed-molecule",
+        "source_sha256": "a" * 64,
+        "locator": {"kind": "field", "value": "confirmed_smiles"},
+        "scope": "synthetic acceptance fixture only",
+    }
+    decision = {
+        "decision_id": "decision-molecule-identity",
+        "subject": "model_recipe.construction_steps.parameters.smiles",
+        "selection_mode": "C_MISSING_DECISIVE_INFORMATION",
+        "status": "APPROVED_BY_USER",
+        "selected_value": smiles,
+        "source_evidence_refs": [],
+        "applicable_scope": "synthetic-test",
+        "project_id": "synthetic-project",
+        "project_run_id": "synthetic-run-298",
+        "target_id": "synthetic-target-298",
+        "owner_identity": "synthetic-owner",
+        "owner_authority": "PROJECT_OWNER",
+        "candidates": [],
+        "excluded_candidates": [],
+        "assumptions": [],
+        "uncertainties": [],
+        "requires_user_approval": True,
+    }
+    step = {
+        "step_id": "build-conformer-001",
+        "operation_id": OPERATION_ID,
+        "inputs": ["confirmed_molecular_identity"],
+        "parameters": {"smiles": smiles},
+        "parameter_sources": [{
+            "parameter_path": "smiles",
+            "source_kind": "APPROVED_DECISION",
+            "decision_id": decision["decision_id"],
+            "value_sha256": _sha(smiles),
+        }],
+        "expected_artifacts": ["candidate_structure"],
+    }
+    recipe = {
+        "schema_version": "1.0.0",
+        "recipe_id": "recipe-molecule-298",
+        "project_id": "synthetic-project",
+        "project_run_id": "synthetic-run-298",
+        "target_id": "synthetic-target-298",
+        "model_type": "MOLECULE",
+        "plugin_id": "rdkit_conformer",
+        "plugin_version": "1.0.0",
+        "input_artifact_refs": [],
+        "source_artifact_refs": [],
+        "target_definition": {
+            "scientific_role": "Create an idealized molecular starting conformer for review.",
+            "model_origin": "GENERATED",
+        },
+        "composition": composition,
+        "topology": None,
+        "electronic_state": {
+            "charge": Chem.GetFormalCharge(Chem.MolFromSmiles(smiles)),
+            "multiplicity": None,
+            "spin_label": None,
+            "source_evidence_refs": [],
+        },
+        "construction_steps": [step],
+        "constraints": [constraint] if constraint else [],
+        "validation_contract": {"execution_status": "NOT_EXECUTED"},
+        "source_evidence_refs": [evidence],
+        "decision_records": [decision],
+        "evidence_gaps": [],
+        "status": "READY_FOR_REVIEW",
+        "provenance": {
+            "source_evidence_refs": [evidence],
+            "generated_by": {"component_id": "tests.molecule_conformer_execution", "version": "1.0.0"},
+            "transform_sha256": "b" * 64,
+        },
+    }
+    validate_object(recipe, "ModelRecipe")
+    return recipe
+
+
+class CountingRegistry:
+    def __init__(self):
+        self.invocations = 0
+
+    def operation_descriptors(self, model_type):
+        return MODEL_PLUGIN_REGISTRY.operation_descriptors(model_type)
+
+    def invoke(self, operation, arguments, output_dir=None):
+        assert operation == OPERATION_ID
+        self.invocations += 1
+        return MODEL_PLUGIN_REGISTRY.invoke(operation, arguments, output_dir=output_dir)
+
+
+def _registrar(artifact, report, binding):
+    return {
+        "object_type": "DataAnalysisArtifact",
+        "object_id": "ART-SYNTHETIC-MOLECULE-298",
+        "schema_version": "1.0.0",
+        "sha256": artifact["sha256"],
+    }
+
+
+def _execute(tmp_path, recipe, registry, **kwargs):
+    return execute_molecule_conformer_step(
+        project_id="synthetic-project",
+        project_run_id="synthetic-run-298",
+        target_id="synthetic-target-298",
+        model_recipe=recipe,
+        run_root=tmp_path,
+        capability_registry=registry,
+        operation_registry=registry,
+        artifact_registrar=_registrar,
+        **kwargs,
+    )
+
+
+def test_registered_molecule_builder_and_existing_artifact_boundary(tmp_path):
+    registry = CountingRegistry()
+    result = _execute(tmp_path, _recipe(), registry)
+    assert result["status"] == "STRUCTURE_BUILT_FOR_REVIEW", result
+    assert result["artifact_registration"] == "REGISTERED"
+    assert result["data_analysis_artifact_ref"]["object_type"] == "DataAnalysisArtifact"
+    assert result["data_analysis_artifact_ref"]["sha256"] == result["structure_sha256"]
+    assert result["scientific_state"] == "IDEALIZED_UNRELAXED_NOT_APPROVED"
+    assert result["scientific_validity_status"] == "NOT_ASSESSED"
+    assert result["owner_approval_status"] == "NOT_REQUESTED"
+    assert result["independent_validation"]["non_periodic"] is True
+    assert registry.invocations == 1
+
+
+def test_same_run_resume_reuses_only_exact_bytes_and_does_not_rebuild(tmp_path):
+    registry = CountingRegistry()
+    recipe = _recipe()
+    first = _execute(tmp_path, recipe, registry)
+    second = _execute(tmp_path, recipe, registry)
+    assert first["status"] == second["status"] == "STRUCTURE_BUILT_FOR_REVIEW"
+    assert first["structure_sha256"] == second["structure_sha256"]
+    assert second["builder_invocations"] == 0
+    assert registry.invocations == 1
+
+
+def test_tampered_resume_is_rejected_without_second_builder_invocation(tmp_path):
+    registry = CountingRegistry()
+    first = _execute(tmp_path, _recipe(), registry)
+    Path(first["structure_path"]).write_bytes(b"tampered")
+    second = _execute(tmp_path, _recipe(), registry)
+    assert second["status"] == "FAILED_VALIDATION"
+    assert second["diagnostics"][0]["code"] == "MOLECULE_RESUME_READBACK_FAILED"
+    assert registry.invocations == 1
+
+
+def test_changed_recipe_uses_a_separate_attempt_without_overwriting(tmp_path):
+    registry = CountingRegistry()
+    first = _execute(tmp_path, _recipe(), registry)
+    changed = _recipe()
+    changed["recipe_id"] = "recipe-molecule-298-revised"
+    validate_object(changed, "ModelRecipe")
+    second = _execute(tmp_path, changed, registry)
+    assert first["attempt_path"] != second["attempt_path"]
+    assert registry.invocations == 2
+
+
+def test_missing_identity_confirmation_returns_question_before_builder(tmp_path):
+    registry = CountingRegistry()
+    recipe = _recipe()
+    recipe["construction_steps"][0]["parameter_sources"] = []
+    validate_object(recipe, "ModelRecipe")
+    result = _execute(tmp_path, recipe, registry)
+    assert result["status"] == "NEEDS_USER_DECISION"
+    assert result["diagnostics"][0]["code"] == "MOLECULAR_IDENTITY_CONFIRMATION_REQUIRED"
+    assert registry.invocations == 0
+
+
+def test_source_backed_identity_requires_independent_resolver_readback(tmp_path):
+    registry = CountingRegistry()
+    recipe = _recipe()
+    row = recipe["construction_steps"][0]["parameter_sources"][0]
+    row["source_kind"] = "MANIFEST_EVIDENCE"
+    row["evidence_ids"] = ["ev-molecule-identity"]
+    row.pop("decision_id")
+
+    def resolver(ref):
+        return {
+            "status": "VERIFIED",
+            "evidence_id": ref["evidence_id"],
+            "source_sha256": ref["source_sha256"],
+            "source_readback_sha256": ref["source_sha256"],
+            "locator": ref["locator"],
+            "identity_type": "SMILES",
+            "identity_status": "UNAMBIGUOUS",
+            "identity_value": "CCO",
+        }
+
+    result = _execute(tmp_path, recipe, registry, evidence_resolver=resolver)
+    assert result["status"] == "STRUCTURE_BUILT_FOR_REVIEW", result
+    assert result["builder_invocations"] == 1
+    assert registry.invocations == 1
+
+
+def test_unverified_source_identity_does_not_invoke_builder(tmp_path):
+    registry = CountingRegistry()
+    recipe = _recipe()
+    row = recipe["construction_steps"][0]["parameter_sources"][0]
+    row["source_kind"] = "MANIFEST_EVIDENCE"
+    row["evidence_ids"] = ["ev-molecule-identity"]
+    row.pop("decision_id")
+
+    def resolver(ref):
+        return {
+            "status": "VERIFIED",
+            "evidence_id": ref["evidence_id"],
+            "source_sha256": ref["source_sha256"],
+            "source_readback_sha256": "0" * 64,
+            "locator": ref["locator"],
+            "identity_type": "SMILES",
+            "identity_status": "UNAMBIGUOUS",
+            "identity_value": "CCO",
+        }
+
+    result = _execute(tmp_path, recipe, registry, evidence_resolver=resolver)
+    assert result["status"] == "NEEDS_USER_DECISION"
+    assert registry.invocations == 0
+
+
+def test_wrong_composition_blocks_generation(tmp_path):
+    registry = CountingRegistry()
+    recipe = _recipe()
+    recipe["composition"] = {"C": 2, "H": 6, "O": 2}
+    validate_object(recipe, "ModelRecipe")
+    result = _execute(tmp_path, recipe, registry)
+    assert result["status"] == "FAILED_VALIDATION"
+    assert registry.invocations == 0
+
+
+def test_unverifiable_constraint_blocks_before_builder(tmp_path):
+    registry = CountingRegistry()
+    result = _execute(tmp_path, _recipe("CCO", "must remain planar"), registry)
+    assert result["status"] == "BLOCKED_PROVENANCE"
+    assert registry.invocations == 0
+
+
+def test_seed_is_derived_and_optimization_remains_off_by_default(tmp_path):
+    registry = CountingRegistry()
+    result = _execute(tmp_path, _recipe(), registry)
+    receipt = json.loads(Path(result["generation_receipt_path"]).read_text(encoding="utf-8"))
+    assert receipt["seed_derivation"]["algorithm"] == "SHA256_RUN_TARGET_RECIPE_MOLECULAR_GRAPH_V1"
+    assert receipt["seed_derivation"]["random_seed"] > 0
+    assert receipt["builder_parameters"]["optimize"] is False
+    assert receipt["independent_validation"]["pbc"] == [False, False, False]
+    assert receipt["independent_validation"]["connectivity_reconstructed_from_coordinates"] is False
+    assert receipt["capability"]["capability_id"] == CAPABILITY_ID
+    assert receipt["capability"]["operation_id"] == OPERATION_ID
+
+
+def test_missing_official_registrar_keeps_verified_structure_but_says_not_registered(tmp_path):
+    registry = CountingRegistry()
+    result = execute_molecule_conformer_step(
+        project_id="synthetic-project", project_run_id="synthetic-run-298",
+        target_id="synthetic-target-298", model_recipe=_recipe(), run_root=tmp_path,
+        capability_registry=registry, operation_registry=registry, artifact_registrar=None,
+    )
+    assert result["status"] == "ARTIFACT_REGISTRATION_BLOCKED"
+    assert Path(result["structure_path"]).is_file()
+    assert registry.invocations == 1

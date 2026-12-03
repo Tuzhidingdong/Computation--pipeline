@@ -1,0 +1,86 @@
+name: Issue 298 molecule conformer execution
+
+on:
+  pull_request:
+    branches:
+      - "feat/issue264-projectpipeline-canonical-route-20261202"
+    paths:
+      - "pipeline_contracts/model_plugins/structure/adapters.py"
+      - "pipeline_contracts/scientific_planning/molecule_conformer_execution.py"
+      - "tests/scientific_planning/test_molecule_conformer_execution.py"
+      - "docs/architecture/MOLECULE_CONFORMER_EXECUTION_1_0.md"
+      - ".github/workflows/issue298-molecule-conformer-execution.yml"
+  push:
+    branches:
+      - "feat/issue298-molecule-conformer-execution-20261203"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  linux:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install focused dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install "ase==3.30.0" rdkit "jsonschema>=4.18" "pytest>=8.0"
+      - name: Run molecule-conformer contract tests
+        run: |
+          mkdir -p artifacts
+          python -m pytest -q tests/scientific_planning/test_molecule_conformer_execution.py --junitxml=artifacts/issue298-linux.xml
+      - name: Compile affected modules
+        if: always()
+        run: |
+          python -m compileall -q pipeline_contracts/model_plugins/structure/adapters.py pipeline_contracts/scientific_planning/molecule_conformer_execution.py tests/scientific_planning/test_molecule_conformer_execution.py
+      - name: Upload diagnostics
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: issue298-linux
+          path: artifacts/issue298-linux.xml
+          if-no-files-found: ignore
+
+  native-windows:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    env:
+      PYTHONUTF8: "0"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install focused dependencies
+        shell: pwsh
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install "ase==3.30.0" rdkit "jsonschema>=4.18" "pytest>=8.0"
+      - name: Verify legacy Windows encoding mode
+        shell: pwsh
+        run: |
+          chcp 936
+          python -X utf8=0 -c "import sys; assert sys.flags.utf8_mode == 0; print('utf8_mode=0')"
+      - name: Run molecule-conformer contract tests
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path artifacts | Out-Null
+          python -X utf8=0 -m pytest -q tests/scientific_planning/test_molecule_conformer_execution.py --junitxml=artifacts/issue298-windows.xml
+      - name: Compile affected modules
+        if: always()
+        shell: pwsh
+        run: |
+          python -X utf8=0 -m compileall -q pipeline_contracts/model_plugins/structure/adapters.py pipeline_contracts/scientific_planning/molecule_conformer_execution.py tests/scientific_planning/test_molecule_conformer_execution.py
+      - name: Upload diagnostics
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: issue298-windows
+          path: artifacts/issue298-windows.xml
+          if-no-files-found: ignore
