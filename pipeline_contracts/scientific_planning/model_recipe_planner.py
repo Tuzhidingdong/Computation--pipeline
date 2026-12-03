@@ -2316,16 +2316,19 @@ def plan_model_recipe_from_context(
         and finite_cluster_dag_result.get("construction_steps")
     ):
         status = "PLANNABLE_WITH_UNRESOLVED_CANDIDATES"
-    elif decision_proposals:
-        # A genuine source-backed scientific choice is the next owner action.
-        # Report it before any capability gap that may only become relevant
-        # after the owner has selected an evidence-backed alternative.
-        status = "DECISION_REQUIRED"
     elif implementation_gaps:
+        # Preserve a concrete capability/integration blocker even when a
+        # separate source-backed scientific decision is also pending. The
+        # DecisionRecords and proposals remain available for the owner, but
+        # resolving them alone cannot make an unavailable workflow executable.
         status = "TOOL_UNAVAILABLE" if any(g["code"] in {
             "MODEL_BUILDER_UNAVAILABLE", "FINITE_CLUSTER_BUILDER_UNAVAILABLE",
             "MODEL_BUILDER_SCOPE_UNAVAILABLE", "MODEL_CANDIDATE_ENUMERATOR_UNAVAILABLE",
         } for g in implementation_gaps) else "IMPLEMENTATION_GAP"
+    elif decision_proposals:
+        # With no implementation blocker, the genuine source-backed choice is
+        # the next owner action.
+        status = "DECISION_REQUIRED"
     elif evidence_gaps:
         status = "BLOCKED"
     else:
