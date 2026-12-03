@@ -1871,13 +1871,24 @@ class ProjectPipeline:
                         }],
                     },
                 }
+            continued = self._continue_docx_run(
+                run_id,
+                request_mode=selected_request_mode,
+                model_config=model_config,
+                data_analysis_api=data_analysis_api,
+                data_analysis_project_root=data_analysis_project_root,
+                profile_path=profile_path,
+                workflow_plan_adapter=workflow_plan_adapter,
+                information_gap_loop=information_gap_loop,
+                context_store=context_store,
+                semantic_transport=semantic_transport,
+            )
             return {
                 **result,
+                **continued,
                 "input_mode": selected_mode,
                 "request_mode": selected_request_mode,
-                "next_step": self._docx_next_step_decision(
-                    run_id, request_mode=selected_request_mode,
-                ),
+                "project_run_created": True,
             }
 
         if selected_mode == "TEXT":
@@ -2311,78 +2322,18 @@ class ProjectPipeline:
                                       "message": "Result intake identity changed; a replacement Project Run was not accepted as a resume."}]}
             return resumed
         if selected_mode == "DOCX":
-            current_status = self.status(project_run_id)
-            evidence_review_status = self.lifecycle.stage(project_run_id, "EVIDENCE_REVIEW").get("status")
-            normalized_request_mode = str(request_mode or "NEXT_STEP").strip().upper()
-            if evidence_review_status != "COMPLETED":
-                next_step = self._docx_next_step_decision(
-                    project_run_id, request_mode=normalized_request_mode,
-                )
-                return {
-                    "status": next_step["status"],
-                    "project_run_id": project_run_id,
-                    "input_mode": selected_mode,
-                    "request_mode": normalized_request_mode,
-                    "current_status": current_status,
-                    "next_step": next_step,
-                    "blockers": list(next_step.get("blocking_reasons") or []),
-                    "user_answer_context_status": "NOT_USED",
-                    "workflow_dispatched": False,
-                }
-
-            # Evidence review is complete. Continue the existing Run through the
-            # established Manifest -> ModelRecipe -> #284 NEXT_STEP -> Builder
-            # path. A missing provider/profile/Builder remains a typed blocker;
-            # no replacement Run or Mock workflow is created.
-            try:
-                planning_flow = self._generate_models_from_manifest_planning(
-                    project_run_id,
-                    model_config=model_config or {},
-                    data_analysis_api=data_analysis_api,
-                    preview_renderer=None,
-                    project_profile_path=profile_path,
-                    data_analysis_project_root=data_analysis_project_root,
-                    request_mode=normalized_request_mode,
-                    workflow_plan_adapter=workflow_plan_adapter,
-                    information_gap_loop=information_gap_loop,
-                    context_store=context_store,
-                    semantic_transport=semantic_transport,
-                )
-            except Exception as exc:
-                return {
-                    "status": "BLOCKED_TECHNICAL",
-                    "project_run_id": project_run_id,
-                    "input_mode": selected_mode,
-                    "request_mode": normalized_request_mode,
-                    "current_status": self.status(project_run_id),
-                    "blockers": [{
-                        "code": "DOCX_NEXT_STEP_CONTINUATION_FAILED",
-                        "error_type": type(exc).__name__,
-                        "message": str(exc),
-                    }],
-                    "no_builder_invoked": True,
-                    "no_artifact_registered": True,
-                    "workflow_dispatched": False,
-                }
-            policy_result = planning_flow.get("information_gap_policy")
-            policy_result = policy_result if isinstance(policy_result, Mapping) else None
-            return {
-                "status": planning_flow.get("status", "BLOCKED_TECHNICAL"),
-                "project_run_id": project_run_id,
-                "input_mode": selected_mode,
-                "request_mode": normalized_request_mode,
-                "current_status": self.status(project_run_id),
-                "planning_flow": planning_flow,
-                "next_step": policy_result,
-                "blockers": (
-                    list(policy_result.get("blockers") or [])
-                    if policy_result else list(planning_flow.get("diagnostics") or [])
-                ),
-                "user_answer_context_status": planning_flow.get("user_answer_context_status", "NOT_USED"),
-                "information_gap": planning_flow.get("information_gap"),
-                "information_gap_replan": planning_flow.get("information_gap_replan"),
-                "workflow_dispatched": bool(planning_flow.get("workflow_created")),
-            }
+            return self._continue_docx_run(
+                project_run_id,
+                request_mode=request_mode,
+                model_config=model_config,
+                data_analysis_api=data_analysis_api,
+                data_analysis_project_root=data_analysis_project_root,
+                profile_path=profile_path,
+                workflow_plan_adapter=workflow_plan_adapter,
+                information_gap_loop=information_gap_loop,
+                context_store=context_store,
+                semantic_transport=semantic_transport,
+            )
         return {"status": "BLOCKED_INPUT", "project_run_id": project_run_id,
                 "blockers": [{"code": "PROJECT_INPUT_MODE_UNSUPPORTED",
                               "message": f"Cannot resume input mode {selected_mode!r}."}]}
