@@ -369,6 +369,7 @@ class ProjectInputIntake:
         self, *, planning_input: Mapping[str, Any], project_id: str, run_id: str,
         target_id: str, run_root: Path, previous_planner_result: Mapping[str, Any] | None = None,
         previous_information_gap_result: Mapping[str, Any] | None = None,
+        previous_scoped_planner_result: Mapping[str, Any] | None = None,
     ) -> dict[str, Any]:
         profile_result, profile, profile_sha = self._resolve_project_profile(
             project_id=project_id, run_id=run_id, run_root=run_root,
@@ -396,11 +397,18 @@ class ProjectInputIntake:
                 })
             else:
                 try:
+                    if not isinstance(previous_scoped_planner_result, Mapping):
+                        raise ProjectInputIntakeError(
+                            "INFORMATION_GAP_SCOPED_PLANNER_MISSING",
+                            "the persisted #284 policy result has no scoped Planner payload for the existing #267 session",
+                        )
                     replan_request = loop.build_replan_request(
                         session_id=str(existing_session),
                         planning_input=deepcopy(dict(planning_input)),
                         profile_sha256=profile_sha,
-                        planner_result=deepcopy(dict(previous_planner_result or {})),
+                        # #267 binds its session to the scoped Planner result it evaluated,
+                        # not the unfiltered top-level Planner result.
+                        planner_result=deepcopy(dict(previous_scoped_planner_result)),
                     )
                 except Exception as exc:
                     user_answer_status = "INVALID"
@@ -1420,6 +1428,16 @@ class ProjectInputIntake:
         if expected_planner_sha and _sha_file(planner_path) != expected_planner_sha:
             raise ProjectInputIntakeError("PLANNER_RESULT_STALE", "retained Planner result changed after intake")
         previous_gap_result = None
+        previous_scoped_planner_result = None
+        policy_path = run_root / str(planning.get("next_step_policy_path") or "next_step_policy_result.json")
+        expected_policy_sha = str(planning.get("next_step_policy_sha256") or "")
+        if policy_path.is_file() and not policy_path.is_symlink():
+            if not _SHA256.fullmatch(expected_policy_sha) or _sha_file(policy_path) != expected_policy_sha:
+                raise ProjectInputIntakeError("NEXT_STEP_POLICY_STALE", "retained #284 policy decision changed after intake")
+            previous_policy = _read_json(policy_path, "Next-Step policy result")
+            scoped_result = previous_policy.get("scoped_planner_result")
+            if isinstance(scoped_result, Mapping):
+                previous_scoped_planner_result = deepcopy(dict(scoped_result))
         gap_summary = planning.get("information_gap")
         if isinstance(gap_summary, Mapping):
             gap_path = run_root / str(gap_summary.get("result_path") or "information_gap_result.json")
@@ -1435,6 +1453,7 @@ class ProjectInputIntake:
             run_root=run_root,
             previous_planner_result=previous_planner_result,
             previous_information_gap_result=previous_gap_result,
+            previous_scoped_planner_result=previous_scoped_planner_result,
         )
         planner_result = dict(frontier["planner_result"])
         planner_sha = _write_json(planner_path, planner_result)
