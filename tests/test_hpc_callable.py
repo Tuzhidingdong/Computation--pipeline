@@ -201,6 +201,19 @@ class BackendCallableContractTests(unittest.TestCase):
             stable_idempotency_key("beilong", {"task_id": "task-1"}, first[1]),
         )
 
+    def test_prepared_package_rejects_a_supplied_digest_for_different_manifest(self):
+        package = base_package()
+        package["package_sha256"] = package_identity(package)[1]
+        package["resource_profile"] = "ucas-large"
+        with self.assertRaisesRegex(Exception, "differs from the canonical"):
+            package_identity(package)
+
+    def test_user_supplied_external_digest_is_preserved_for_existing_authorization(self):
+        package = base_package()
+        package["source_kind"] = "USER_SUPPLIED"
+        package["package_sha256"] = "d" * 64
+        self.assertEqual(package_identity(package)[1], "d" * 64)
+
     def test_hpc_facade_preflight_requires_each_lifecycle_capability(self):
         runner = RecordingRunner(state="READY", mutate=lambda r, p: r.update({"capabilities": ["preflight", "prepare", "submit"]}))
         adapter = BackendCallableHpcAdapter(
