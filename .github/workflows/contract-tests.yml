@@ -130,11 +130,7 @@ jobs:
       - name: Scan execution-chain files for undefined names
         run: |
           python -m pip install ruff
-          python -m ruff check --select F821 \
-            pipeline_contracts/real_workflow.py \
-            pipeline_contracts/user_supplied.py \
-            pipeline_contracts/hpc_callable.py \
-            pipeline_contracts/cli.py
+          python -m ruff check --select F821 pipeline_contracts/real_workflow.py pipeline_contracts/user_supplied.py pipeline_contracts/hpc_callable.py pipeline_contracts/cli.py
       - name: Run USER_SUPPLIED Windows path, CLI lifecycle and workflow regressions
         run: python -m pytest -q tests/test_user_supplied.py tests/test_user_supplied_cli.py tests/test_hpc_callable.py tests/test_calculation_input_backend.py tests/model_plugins/structure/test_user_supplied_structure_generic.py
       - name: Compile Pipeline and USER_SUPPLIED tests
