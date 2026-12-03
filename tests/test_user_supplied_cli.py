@@ -639,12 +639,12 @@ class UserSuppliedCliEndToEndTests(unittest.TestCase):
             structure_id = ran["structure_object_ref"]["object_id"]
             record = api.load_artifact_record(workspace, structure_id)
             self.assertEqual(record["artifact_id"], structure_id)
-            with api.open_artifact(workspace, structure_id, "rb") as stream:
+            with api.open_artifact(workspace, structure_id) as stream:
                 self.assertEqual(
                     hashlib.sha256(stream.read()).hexdigest(),
                     ran["structure_object_ref"]["sha256"],
                 )
-            with self.assertRaises(ValueError):
+            with self.assertRaises(TypeError):
                 api.open_artifact(workspace, structure_id, "wb")
             self.assertEqual(
                 api.run_dft_analysis("dft.artifact.read", format_id="cp2k_output")["status"],
