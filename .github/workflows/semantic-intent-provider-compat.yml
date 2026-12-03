@@ -1,0 +1,35 @@
+name: SemanticIntent provider compatibility
+
+on:
+  pull_request:
+    paths:
+      - "pipeline_contracts/scientific_planning/semantic_intent_frontend.py"
+      - "pipeline_contracts/scientific_planning/semantic_component_plan.py"
+      - "tests/scientific_planning/test_semantic_intent_frontend.py"
+      - "schemas/semantic_intent.schema.json"
+      - ".github/workflows/semantic-intent-provider-compat.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  semantic-intent:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install offline focused test dependencies
+        run: python -m pip install pytest jsonschema
+      - name: Run SemanticIntent provider compatibility regressions
+        run: python -m pytest -q tests/scientific_planning/test_semantic_intent_frontend.py
+      - name: Compile Pipeline contracts and tests
+        run: python -m compileall -q pipeline_contracts tests

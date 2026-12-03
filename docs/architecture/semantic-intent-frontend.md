@@ -30,9 +30,11 @@ A phrase such as “copper cluster” may produce a FINITE_CLUSTER candidate int
 
 ## Provider and security behavior
 
-The frontend reuses _environment_transport() and the structured-response decoder from semantic_component_plan.py. It does not add provider variables, a second client, or another credential path. Tests inject a deterministic mock transport. Such output is labeled INJECTED_TRANSPORT and live_provider_used=false. A live call is reported only when the existing environment HTTPS transport succeeds.
+The frontend reuses _environment_transport() and the structured-response decoder from semantic_component_plan.py. It does not add provider variables, a second client, or another credential path. The HTTPS transport recursively removes provider-incompatible `uniqueItems` keywords from a detached outbound schema copy; the canonical proposal schema and final SemanticIntent schema remain unchanged for local deterministic validation. Tests inject a deterministic mock transport. Such output is labeled INJECTED_TRANSPORT and live_provider_used=false. A live call is reported only when the existing environment HTTPS transport succeeds.
 
-Original excerpts are scanned for prompt injection before sanitization, projection, or byte-budget checks. The complete bounded projection is capped at 96 KiB; oversized input fails closed without dropping source records or provenance. Atom-specific text is sanitized before transport, and output is rejected if it contains atomistic/electronic construction details or physical numeric parameters.
+If a valid JSON response fails local deterministic validation, the same selected transport/model may receive the exact validation diagnostic for at most two correction retries. No model switching or validation bypass occurs; malformed JSON, exhausted retries, and final contract failures remain fail-closed.
+
+Original excerpts are scanned for prompt injection before sanitization, projection, or byte-budget checks. The complete bounded projection is capped at 96 KiB; oversized input fails closed without dropping source records or provenance. Atom-specific text is sanitized before transport. Digit-bearing chemical formula/species tokens are permitted in descriptive text only when the exact token occurs in a cited excerpt; all other invented numeric/physical values remain rejected. A source-fact value must be an exact substring of its evidence quote.
 
 ## Deliberate non-goals
 
