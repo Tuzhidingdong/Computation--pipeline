@@ -41,7 +41,7 @@ For each deck, validation checks:
 - local chem-scitoolkit/cp2klint input diagnostics;
 - the actual selected target CP2K module and binary version, binary path/SHA-256, and the target executable's parser-only CP2K --check -i deck result.
 
-The target parser check uploads only the immutable input package to a temporary directory under the configured remote workspace, executes CP2K's syntax-check mode (not --run, sbatch or DFT), then removes that temporary directory. It is an SSH/SCP interaction with the target machine, but it does not submit a calculation job. An input deck containing the comment marker PREVIEW_NOT_FOR_EXECUTION is explicitly blocked from execution authorization even when cp2klint and CP2K --check pass; create a separately reviewed new input package rather than deleting that marker from the old preview file.
+The target parser check runs in two parts: Pipeline calls the existing local chem-scitoolkit parser/linter, then invokes the selected backend's read-only native `validate_input` capability for its own CP2K version and `--check` workflow. The backend owns any temporary workspace, transfer and cleanup. This operation must not submit a calculation job. It returns the exact CP2K version, executable path/SHA and a passing `cp2k_check_status`; absent capability/evidence blocks validation. An input deck containing `PREVIEW_NOT_FOR_EXECUTION` is still explicitly blocked from execution authorization even when parser checks pass; create a separately reviewed new immutable package rather than deleting that marker from the old preview file.
 
 A parser PASS means only that the target executable parsed the input. CP2K explicitly states that this does not guarantee that the input is meaningful or will run successfully. A technical blocker prevents authorization and submission; it is not silently downgraded.
 
@@ -83,7 +83,7 @@ Run the contract suite on a native Windows checkout with the same Python environ
 
 ~~~powershell
 python -m compileall -q pipeline_contracts
-python -m pytest -q tests/test_user_supplied.py tests/test_hpc_runtime.py tests/test_calculation_input_backend.py tests/model_plugins/structure/test_user_supplied_structure_generic.py
+python -m pytest -q tests/test_user_supplied.py tests/test_hpc_callable.py tests/test_calculation_input_backend.py tests/model_plugins/structure/test_user_supplied_structure_generic.py
 ~~~
 
 For a manual path acceptance, create a temporary source folder whose path includes Unicode characters and spaces. Place one valid structure file, at least two independent input decks, and each deck's referenced dependency files under that source root. Import using absolute paths to files beneath the source root, then inspect the immutable package manifest and verify each copied size and SHA-256. Repeat with an external file outside the root and a symlinked dependency; both must be blocked without importing the escaped bytes.
@@ -96,7 +96,7 @@ The canonical Structure intake preserves the original source bytes in immutable 
 
 The ProjectAdapter, ModelRecipe planner/clarification loop and Builder registry remain separate contracts. USER_SUPPLIED execution does not require a Builder or scientific Owner approval; PIPELINE_GENERATED execution must continue through its existing plan, validation, review and analysis gates. The USER_SUPPLIED direct-execution marker on a task is never sufficient by itself: the persisted plan, package digest, authorization digest and handoff digest must agree.
 
-No real scheduler submission is performed by the contract tests. A real run still requires an explicitly selected backend/resource profile, a locally available Data_analysis integration, valid Structure custody paths, actual target CP2K executable/version evidence, a valid unexpired authorization and the explicit --authorize-submit flag.
+No real backend submission is performed by the contract tests. A real run still requires the selected backend's published native callable, backend/resource profile, local Data_analysis integration, valid Structure custody paths, actual target CP2K executable/version evidence, an exact unexpired package authorization, a backend authorization reference and the explicit --authorize-submit flag.
 
 ## Supported execution operations and deliberate blockers
 
@@ -106,6 +106,6 @@ Each deck retains its own exact dependency closure, including include, coordinat
 
 ## Tests and limitations
 
-The suite uses synthetic files and an injected sandbox executor; it does not invoke CP2K, Data_analysis's private workspace or a real HPC job. Live validation is target-specific and performs a read-only CP2K parser check. The live run command is the only stage that submits a calculation, and its explicit --authorize-submit flag is required.
+The suite uses synthetic files and an injected backend callable; it does not invoke CP2K, Data_analysis's private workspace or a real HPC job. Live validation requires the backend's read-only `validate_input` capability. The live run command is the only stage that submits a calculation, and its explicit --authorize-submit flag plus package-bound authorization reference are required.
 
 A successful CP2K parser check is not a guarantee of SCF convergence, geometry convergence, physical meaningfulness, reproducibility or scientific approval.
