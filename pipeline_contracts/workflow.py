@@ -1,6 +1,6 @@
 """SQLite-backed resumable workflow controller with submission intent and process lock."""
 from __future__ import annotations
-import inspect, json, os, sqlite3, time, uuid
+import hashlib, inspect, json, os, sqlite3, time, uuid
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Mapping, Protocol
@@ -55,6 +55,60 @@ class WorkflowStore:
         rid="wf-"+uuid.uuid4().hex[:16]; now=time.time()
         self._db.execute("INSERT INTO workflow_runs VALUES(?,?,?,?,?,?,?,?)",(rid,plan.plan_id,plan.sha256,json.dumps(plan.as_dict(),sort_keys=True,ensure_ascii=False),"PENDING",mode,now,now))
         return rid
+    def create_user_supplied_run(self, plan, tasks, mode):
+        """Atomically create or reuse the exact USER_SUPPLIED authorization run.
+
+        Repeating the same CLI run cannot create a second set of HPC submissions.
+        A new execution authorization changes the plan hash and therefore creates
+        a distinct, explicitly re-confirmed run.
+        """
+        now=time.time()
+        plan_json=json.dumps(plan.as_dict(),sort_keys=True,ensure_ascii=False)
+        task_jsons={str(task["task_id"]):json.dumps(dict(task),sort_keys=True,ensure_ascii=False) for task in tasks}
+        self._db.execute("BEGIN IMMEDIATE")
+        try:
+            existing=self._db.execute(
+                "SELECT run_id,plan_json FROM workflow_runs WHERE plan_hash=? AND execution_mode=? ORDER BY created_at LIMIT 1",
+                (plan.sha256,mode),
+            ).fetchone()
+            if existing:
+                if existing["plan_json"] != plan_json:
+                    raise ValueError("USER_SUPPLIED plan hash collision with different persisted plan bytes")
+                persisted={
+                    row["task_id"]:row["task_json"]
+                    for row in self._db.execute(
+                        "SELECT task_id,task_json FROM workflow_tasks WHERE run_id=?",
+                        (existing["run_id"],),
+                    )
+                }
+                if persisted != task_jsons:
+                    raise ValueError("existing USER_SUPPLIED Workflow Run has a different task/handoff set")
+                self._db.execute("COMMIT")
+                return str(existing["run_id"]), False
+            rid="wf-"+uuid.uuid4().hex[:16]
+            self._db.execute(
+                "INSERT INTO workflow_runs VALUES(?,?,?,?,?,?,?,?)",
+                (rid,plan.plan_id,plan.sha256,plan_json,"PENDING",mode,now,now),
+            )
+            for task in tasks:
+                self._db.execute(
+                    "INSERT INTO workflow_tasks VALUES(?,?,?,?,?,?,?,?,?,?,?)",
+                    (rid,task["task_id"],task["stage_id"],task["operation"],
+                     json.dumps(task.get("dependencies",[])),task_jsons[str(task["task_id"])],
+                     task.get("status","PENDING"),None,None,None,now),
+                )
+            self._db.execute(
+                "INSERT INTO workflow_events(run_id,task_id,event,payload_json,created_at) VALUES(?,?,?,?,?)",
+                (rid,None,"USER_SUPPLIED_WORKFLOW_CREATED",
+                 json.dumps({"plan_id":plan.plan_id,"plan_sha256":plan.sha256,
+                             "source_kind":"USER_SUPPLIED","task_ids":list(task_jsons),
+                             "scientific_review":"NOT_ASSESSED"},sort_keys=True,ensure_ascii=False),now),
+            )
+            self._db.execute("COMMIT")
+            return rid, True
+        except Exception:
+            self._db.execute("ROLLBACK")
+            raise
     def add_task(self,rid,task):
         self._db.execute("INSERT OR IGNORE INTO workflow_tasks VALUES(?,?,?,?,?,?,?,?,?,?,?)",(rid,task["task_id"],task["stage_id"],task["operation"],json.dumps(task.get("dependencies",[])),json.dumps(dict(task),sort_keys=True,ensure_ascii=False),task.get("status","PENDING"),None,None,None,time.time()))
     def task(self,rid,tid):
@@ -117,6 +171,36 @@ class WorkflowStore:
 
 class WorkflowController:
     def __init__(self,store:WorkflowStore,adapter:WorkflowAdapter|None): self.store,self.adapter=store,adapter
+    def create_user_supplied(self, plan, tasks):
+        """Persist an already verified USER_SUPPLIED task set without compiling a generated Plan."""
+        if not getattr(plan, "metadata", {}).get("source_kind") == "USER_SUPPLIED":
+            raise ValueError("precompiled direct workflows require source_kind=USER_SUPPLIED")
+        if not tasks or any(task.get("execution_input_mode") != "USER_SUPPLIED" for task in tasks):
+            raise ValueError("every direct workflow task must carry execution_input_mode=USER_SUPPLIED")
+        package_digest = str(plan.metadata.get("package_digest") or "")
+        authorization_digest = str(plan.metadata.get("authorization_digest") or "")
+        for task in tasks:
+            handoff = task.get("user_supplied_input_handoff")
+            parameters = task.get("parameters") or {}
+            if (
+                not isinstance(handoff, Mapping)
+                or handoff.get("source_kind") != "USER_SUPPLIED"
+                or handoff.get("package_digest") != package_digest
+                or handoff.get("authorization_digest") != authorization_digest
+                or parameters.get("source_kind") != "USER_SUPPLIED"
+                or parameters.get("package_digest") != package_digest
+                or task.get("dependencies") not in ([], ())
+            ):
+                raise ValueError("USER_SUPPLIED task/handoff must bind the exact authorized package and remain independent")
+        identifiers = [str(task.get("task_id") or "") for task in tasks]
+        if any(not value for value in identifiers) or len(set(identifiers)) != len(identifiers):
+            raise ValueError("USER_SUPPLIED task IDs must be non-empty and unique")
+        mode=getattr(self.adapter,"execution_mode","real") if self.adapter else "real"
+        rid, created=self.store.create_user_supplied_run(plan,tasks,mode)
+        self.store.event(rid,None,"USER_SUPPLIED_RUN_REUSED" if not created else "USER_SUPPLIED_RUN_CREATED",
+                         {"plan_sha256":plan.sha256,"source_kind":"USER_SUPPLIED","new_run_created":created})
+        return rid
+
     def create(self,plan):
         plan.require_valid()
         mode=getattr(self.adapter,"execution_mode","real") if self.adapter else "real"
@@ -143,16 +227,81 @@ class WorkflowController:
         try: return json.loads(row.get("result_json") or "{}")
         except (TypeError,json.JSONDecodeError): return {}
     @staticmethod
-    def _execute(adapter,task,job,runtime,on_intent,on_job):
-        handoff = runtime.get("prepared_input_handoff")
-        if handoff is not None:
-            method = getattr(adapter, "execute_prepared", None)
+    def _user_supplied_handoff_for_plan(plan, task):
+        """Return a verified USER_SUPPLIED handoff only for a USER_SUPPLIED plan.
+
+        Task JSON is persisted and can outlive the code that created it. A
+        task-local marker must never switch a generated CalculationPlan onto
+        the direct user-input adapter path.
+        """
+        metadata = getattr(plan, "metadata", {}) or {}
+        if not isinstance(metadata, Mapping) or metadata.get("source_kind") != "USER_SUPPLIED":
+            return None
+
+        handoff = task.get("user_supplied_input_handoff")
+        parameters = task.get("parameters") or {}
+        package_digest = str(metadata.get("package_digest") or "")
+        authorization_digest = str(metadata.get("authorization_digest") or "")
+        if (
+            task.get("execution_input_mode") != "USER_SUPPLIED"
+            or not isinstance(handoff, Mapping)
+            or handoff.get("source_kind") != "USER_SUPPLIED"
+            or not package_digest
+            or handoff.get("package_digest") != package_digest
+            or not authorization_digest
+            or handoff.get("authorization_digest") != authorization_digest
+            or parameters.get("source_kind") != "USER_SUPPLIED"
+            or parameters.get("package_digest") != package_digest
+            or parameters.get("deck_sha256") != handoff.get("deck_sha256")
+            or task.get("dependencies") not in ([], ())
+        ):
+            raise ValueError("USER_SUPPLIED plan/task/handoff authorization scope is incomplete or inconsistent")
+
+        payload = dict(handoff)
+        supplied_handoff_digest = payload.pop("handoff_digest", None)
+        expected_handoff_digest = hashlib.sha256(
+            json.dumps(payload, sort_keys=True, separators=(",", ":"), ensure_ascii=False,
+                       allow_nan=False).encode("utf-8")
+        ).hexdigest()
+        if supplied_handoff_digest != expected_handoff_digest:
+            raise ValueError("USER_SUPPLIED handoff digest is invalid")
+
+        calculation_input = task.get("calculation_input")
+        if calculation_input is not None:
+            expected_deck_path = (
+                Path(str(handoff.get("package_path") or "")) / str(handoff.get("deck_path") or "")
+            ).resolve(strict=False)
+            actual_deck_path = Path(str(calculation_input.get("file", {}).get("path") or "")).resolve(strict=False)
+            if (
+                not isinstance(calculation_input, Mapping)
+                or calculation_input.get("run_id") != handoff.get("project_run_id")
+                or calculation_input.get("target_id") != handoff.get("structure_target_id")
+                or actual_deck_path != expected_deck_path
+                or calculation_input.get("file", {}).get("sha256") != handoff.get("deck_sha256")
+                or calculation_input.get("source", {}).get("case_id") != handoff.get("case_id")
+                or calculation_input.get("source", {}).get("package_digest") != package_digest
+            ):
+                raise ValueError("CalculationInput identity does not match the authorized USER_SUPPLIED handoff")
+        return handoff
+
+    @staticmethod
+    def _execute(adapter,task,job,runtime,on_intent,on_job,user_supplied_handoff=None):
+        user_handoff = user_supplied_handoff
+        if user_handoff is not None:
+            method = getattr(adapter, "execute_user_supplied", None)
             if not callable(method):
-                raise RuntimeError("adapter cannot execute a persisted Prepared Input handoff")
-            positional = (task, handoff)
+                raise RuntimeError("adapter cannot execute a persisted USER_SUPPLIED input package")
+            positional = (task, user_handoff)
         else:
-            method = adapter.execute
-            positional = (task,)
+            handoff = runtime.get("prepared_input_handoff")
+            if handoff is not None:
+                method = getattr(adapter, "execute_prepared", None)
+                if not callable(method):
+                    raise RuntimeError("adapter cannot execute a persisted Prepared Input handoff")
+                positional = (task, handoff)
+            else:
+                method = adapter.execute
+                positional = (task,)
         try:
             params=inspect.signature(method).parameters
             accepts_kwargs=any(p.kind==inspect.Parameter.VAR_KEYWORD for p in params.values())
@@ -187,8 +336,23 @@ class WorkflowController:
                 if any(self.store.task(rid,d)["status"]!="COMPLETED" for d in deps):
                     self.store.update_task(rid,tid,"BLOCKED",error="Dependency has not completed."); continue
                 runtime=self._decode_runtime(row)
+                try:
+                    user_handoff = self._user_supplied_handoff_for_plan(plan, task)
+                except Exception as exc:
+                    reason = f"USER_SUPPLIED workflow binding failed closed: {type(exc).__name__}: {exc}"
+                    self.store.update_task(rid, tid, "BLOCKED", error=reason)
+                    self.store.set_run_status(rid, "BLOCKED")
+                    self.store.event(rid, tid, "USER_SUPPLIED_HANDOFF_INVALID", {"reason": reason})
+                    return "BLOCKED"
                 handoff = runtime.get("prepared_input_handoff")
-                if handoff is not None:
+                if user_handoff is not None:
+                    user_preflight = getattr(self.adapter, "preflight_user_supplied", None)
+                    if not callable(user_preflight):
+                        preflight = {"ready": False, "status": "BLOCKED",
+                                     "reason": "adapter cannot consume a USER_SUPPLIED package"}
+                    else:
+                        preflight = user_preflight(task, user_handoff)
+                elif handoff is not None:
                     prepared_preflight = getattr(self.adapter, "preflight_prepared", None)
                     if not callable(prepared_preflight):
                         preflight = {"ready": False, "status": "BLOCKED",
@@ -208,7 +372,10 @@ class WorkflowController:
                 def on_job(job_id,details): self.store.persist_job_id(rid,tid,job_id,details)
                 self.store.update_task(rid,tid,"INTERRUPTED_RECOVERY" if existing or state in {"SUBMITTING","SUBMISSION_UNKNOWN"} else "READY",job_id=existing)
                 try:
-                    result=self._execute(self.adapter,task,existing,runtime,on_intent,on_job)
+                    result=self._execute(
+                        self.adapter,task,existing,runtime,on_intent,on_job,
+                        user_supplied_handoff=user_handoff,
+                    )
                     for observed in result.state_trace:
                         if observed in {"SUBMITTED","QUEUED","RUNNING"}:
                             self.store.update_task(rid,tid,observed,job_id=result.job_id)
@@ -231,7 +398,17 @@ class WorkflowController:
                         self.store.attempt_finish(rid,tid,aid,"FAILED_PERMANENT",result.job_id,result.diagnostics)
                         self.store.set_run_status(rid,"FAILED"); return "FAILED"
                     self.store.update_task(rid,tid,"POSTPROCESSING",job_id=result.job_id,result=payload,merge_result=True)
-                    if task["operation"]=="cp2k.geo_opt":
+                    if user_handoff is not None:
+                        self.store.update_task(rid,tid,"COMPLETED",result={
+                            **payload, "source_kind": "USER_SUPPLIED",
+                            "scientific_qc": "NOT_ASSESSED", "scientific_approval": "NOT_CLAIMED",
+                        },merge_result=True)
+                        self.store.event(rid,tid,"USER_SUPPLIED_CASE_COMPLETED",{
+                            "package_digest": task.get("parameters", {}).get("package_digest"),
+                            "deck_sha256": task.get("parameters", {}).get("deck_sha256"),
+                            "scientific_review": "NOT_ASSESSED",
+                        })
+                    elif task["operation"]=="cp2k.geo_opt":
                         if result.converged is not True:
                             self.store.update_task(rid,tid,"FAILED_PERMANENT",result=payload,error="GEO_OPT convergence gate failed; ENERGY not created.",merge_result=True)
                             self.store.attempt_finish(rid,tid,aid,"FAILED_PERMANENT",result.job_id,result.diagnostics)

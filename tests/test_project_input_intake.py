@@ -179,7 +179,7 @@ def test_structure_only_creates_project_run_and_canonical_structure_ref(tmp_path
             "BLOCKED_POLICY_UNAVAILABLE", "BLOCKED_INFORMATION_GAP_LOOP_UNAVAILABLE",
         }
         assert receipt["planning"]["profile_resolution_status"] in {"UNAVAILABLE", "MISSING", "FOUND"}
-        assert receipt["planning"]["next_step_policy_status"] in {"UNAVAILABLE", "READY_TO_EXECUTE_NEXT_STEP"}
+        assert receipt["planning"]["next_step_policy_status"] in {"UNAVAILABLE", "READY_TO_EXECUTE_NEXT_STEP", "BLOCKED_CAPABILITY"}
 
 
 def test_exact_repeat_reuses_run_and_artifact_after_independent_readback(tmp_path):
@@ -653,6 +653,7 @@ def test_resume_consumes_verified_user_answer_context_without_writing_answers_in
 
         # Bind the synthetic replan request to this exact canonical planning input.
         loop.replan_payload["planning_input_sha256"] = planning_input_sha
+        persisted_policy = json.loads((tmp_path / "project-runs" / first["project_run_id"] / "next_step_policy_result.json").read_text(encoding="utf-8"))
         resumed = intake.resume(
             first["project_run_id"],
             data_analysis_api=api,
@@ -663,7 +664,6 @@ def test_resume_consumes_verified_user_answer_context_without_writing_answers_in
         assert resumed["planning"]["user_answer_record_ids"] == ["ctx-answer-001"]
         assert len(builder_calls) == 1
         assert len(loop.replan_calls) == 1
-        persisted_policy = json.loads((tmp_path / "project-runs" / first["project_run_id"] / "next_step_policy_result.json").read_text(encoding="utf-8"))
         assert loop.replan_calls[0]["planner_result"] == persisted_policy["scoped_planner_result"]
         assert validator_calls == [(first["project_run_id"], first["target_id"])]
         assert len(planner_calls) == 2

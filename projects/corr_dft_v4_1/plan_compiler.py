@@ -177,6 +177,8 @@ def _profile_provenance(manifest: dict, profile: dict) -> tuple[dict, list[dict]
     field_provenance = {}
     reconciliation = []
     for path, value in _flatten_profile(profile):
+        if path == "project_adapter" or path.startswith("project_adapter."):
+            continue
         matches = _matching_docx_claims(manifest, path)
         evidence_ids = []
         for claim in matches:

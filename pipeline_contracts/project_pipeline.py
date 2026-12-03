@@ -2804,7 +2804,7 @@ class ProjectPipeline:
                         "run_copy_path": str(profile_copy),
                         "sha256": profile_sha,
                         "version": profile.get("schema_version"),
-                        "profile_source": overlay.get("profile_source"),
+                        "profile_source": profile.get("profile_source"),
                     },
                 },
                 "project_adapter": {
