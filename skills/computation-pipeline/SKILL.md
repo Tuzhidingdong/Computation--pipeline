@@ -58,6 +58,8 @@ python -m pipeline_contracts.cli project start-input --mode TEXT --project-id <P
 
 For a concise text request, `--text "<exact user wording>"` is also supported. The dedicated `project start-text` command is another supported text-originated entry point; it takes `--project-id`, exactly one of `--text` / `--text-file`, and the same required state/output roots. When using that dedicated route, use `project resume-text` or the TEXT mode of `project resume-input` to continue its existing Run.
 
+For `NEXT_STEP` TEXT intake, the Project adapter may dispatch the registered molecule Builder when the Planner returns a ready molecule recipe and all execution gates are satisfied. Such output is a generated candidate, not an owner-approved or frozen model. Do not provide invented inputs or interpret Builder execution as scientific approval.
+
 Do not relabel a structure-only input as `STRUCTURE_AND_INPUTS` just because an unrelated `.inp` file is nearby. Do not treat an output/result file as a source structure. If a user supplies a bundle whose role is unclear, ask which file is the structure, which files are input decks, and whether the user wants result analysis or new calculations.
 
 ### Project Profile
@@ -115,6 +117,19 @@ The official sequence is:
 5. **Recovery:** `user-supplied resume <WORKFLOW_RUN_ID>` resumes the persisted Workflow Run and also has a required `--authorize-submit` gate. It is not a new-package execution shortcut; use only with the exact existing Run and an existing user authorization.
 
 The generated-input Project route is separate: `project prepare-inputs` prepares/registers inputs and does not execute them; `project preflight-prepared-inputs` is the read-only preflight; `project execute-prepared-inputs` is the submission route and requires `--authorize-submit` plus the backend-issued authorization reference. Never replace these steps with direct SCP, SSH, Slurm, or a backend shell command.
+
+## Other Project lifecycle entry points
+
+Use these commands only when the retained Run state and the returned next-step contract call for them; do not skip stages or infer success from a command name.
+
+- **Inspect existing state:** `project status`, `project review`, `project report`, and `project decisions`.
+- **Inventory and scope:** `project structure-inventory`, `project select-structures`, and `project bind-secondary-evidence`.
+- **Evidence and explicit decisions:** `project evidence-review`, `project confirm`, `project approve-evidence-owner`, `project submit-owner-decision`, `project approve-decision`, `project revoke-owner-decision`, and `project attach-validation-reports`.
+- **Model and calculation preparation:** `project plan`, `project generate-models`, `project approve`, `project freeze-plan`, and `project prepare-inputs`.
+- **Execution boundary:** `project preflight-prepared-inputs` is read-only; `project execute-prepared-inputs` is the explicit submission operation and has a required authorization gate.
+- **Research:** `project research` performs the configured bounded literature-research route; honor its external-AI, PaperQA2, full-text, and local-evidence consent flags independently.
+
+These names are verified against the current CLI parser. Read the exact `--help` or the corresponding parser in `pipeline_contracts/cli.py` for each command's arguments. Inventory selection, evidence confirmation, Owner decisions, model approval, Freeze, and execution authorization are different state transitions; never substitute one for another.
 
 ## Scientific, approval, and HPC safety gates
 
