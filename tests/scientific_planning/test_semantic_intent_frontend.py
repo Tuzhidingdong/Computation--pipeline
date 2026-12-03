@@ -8,6 +8,8 @@ import pytest
 
 pytest.importorskip("jsonschema")
 
+from pipeline_contracts.scientific_planning import semantic_component_plan
+from pipeline_contracts.scientific_planning import semantic_intent_frontend
 from pipeline_contracts.scientific_planning.semantic_intent_frontend import (
     compile_semantic_intent,
     deterministic_parameter_projection,
@@ -374,3 +376,175 @@ def test_unsupported_atomistic_request_stays_unresolved_and_non_executable():
         "scientific_approval": False,
         "artifact_registration": False,
     }
+
+
+
+def _contains_schema_keyword(value, keyword):
+    if isinstance(value, dict):
+        return keyword in value or any(
+            _contains_schema_keyword(child, keyword) for child in value.values()
+        )
+    if isinstance(value, list):
+        return any(_contains_schema_keyword(child, keyword) for child in value)
+    return False
+
+
+def _sequence_transport(responses, calls):
+    def invoke(request):
+        calls.append(deepcopy(request))
+        index = min(len(calls) - 1, len(responses) - 1)
+        return deepcopy(responses[index])
+    return invoke
+
+
+def test_provider_wire_schema_drops_unique_items_but_local_validation_keeps_it(monkeypatch):
+    captured = {}
+
+    class _FakeResponse:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, exc_type, exc, traceback):
+            return False
+
+        def read(self, limit):
+            return b'{"choices":[{"message":{"content":"{}"}}]}'
+
+    class _FakeOpener:
+        def open(self, request, timeout):
+            captured["payload"] = json.loads(request.data.decode("utf-8"))
+            return _FakeResponse()
+
+    monkeypatch.setenv("PIPELINE_SEMANTIC_LLM_ENDPOINT", "https://provider.example/v1/chat/completions")
+    monkeypatch.setenv("PIPELINE_SEMANTIC_LLM_MODEL", "test-model")
+    monkeypatch.setenv("PIPELINE_SEMANTIC_LLM_API_KEY", "test-only-not-a-real-key")
+    monkeypatch.setattr(
+        semantic_component_plan.urllib.request,
+        "build_opener",
+        lambda *args, **kwargs: _FakeOpener(),
+    )
+    transport, missing = semantic_component_plan._environment_transport()
+    assert transport is not None and missing == []
+    transport({
+        "system_prompt": "test",
+        "user_payload": "{}",
+        "output_schema": semantic_intent_frontend._OUTPUT_SCHEMA,
+    })
+
+    wire_schema = captured["payload"]["response_format"]["json_schema"]["schema"]
+    assert not _contains_schema_keyword(wire_schema, "uniqueItems")
+    assert _contains_schema_keyword(semantic_intent_frontend._OUTPUT_SCHEMA, "uniqueItems")
+
+    source = _source("A copper cluster catalyst model.")
+    duplicate = _proposal()
+    duplicate["component_roles"][0]["evidence_ids"] = [
+        "SYNTHETIC_TEST-statement-001",
+        "SYNTHETIC_TEST-statement-001",
+    ]
+    calls = []
+    result = compile_semantic_intent([source], transport=_transport(duplicate, calls))
+    assert result["status"] == "BLOCKED"
+    assert result["blockers"][0]["code"] == "SEMANTIC_OUTPUT_INVALID"
+    assert len(calls) == 3
+
+
+@pytest.mark.parametrize("formula", ["H2", "H2CCO"])
+def test_source_quoted_formula_tokens_are_allowed_in_descriptive_fields(formula):
+    excerpt = f"Generate a gas-phase {formula} molecule with chemical formula {formula}."
+    source = _source(excerpt)
+    evidence_id = source["evidence_ref"]["evidence_id"]
+    phrase = f"gas-phase {formula} molecule"
+    proposal = _proposal(
+        component_roles=[{
+            "role": "molecule",
+            "description": phrase,
+            "evidence_quote": phrase,
+            "evidence_ids": [evidence_id],
+        }],
+        source_facts=[{
+            "field_path": "structure.intent",
+            "raw_value": phrase,
+            "evidence_quote": phrase,
+            "evidence_ids": [evidence_id],
+        }, {
+            "field_path": "scientific_constraints",
+            "raw_value": f"chemical formula {formula}",
+            "evidence_quote": f"chemical formula {formula}",
+            "evidence_ids": [evidence_id],
+        }],
+        interpretations=[{
+            "field_path": "target.role",
+            "candidate_value": "MOLECULE",
+            "rationale": f"The cited request explicitly identifies {formula} as a gas-phase species.",
+            "evidence_ids": [evidence_id],
+        }],
+        constraints=[{
+            "field_path": "scientific_constraints",
+            "description": f"The request explicitly names {formula}.",
+            "evidence_quote": f"chemical formula {formula}",
+            "evidence_ids": [evidence_id],
+        }],
+    )
+    result = compile_semantic_intent([source], transport=_transport(proposal))
+    assert result["status"] == "CANDIDATE", result
+
+
+@pytest.mark.parametrize("fabricated", ["bond length 0.74 A", "15 A box"])
+def test_descriptive_fields_still_reject_unquoted_numeric_construction_values(fabricated):
+    source = _source("Generate a gas-phase molecule with no geometry parameters.")
+    proposal = _proposal()
+    proposal["component_roles"][0]["description"] = fabricated
+    calls = []
+    result = compile_semantic_intent([source], transport=_transport(proposal, calls))
+    assert result["status"] == "BLOCKED"
+    assert result["blockers"][0]["code"] == "SEMANTIC_OUTPUT_INVALID"
+    assert len(calls) == 3
+
+
+def test_source_fact_value_must_be_exact_substring_of_evidence_quote():
+    source = _source("The gas-phase species is H2.")
+    proposal = _proposal(source_facts=[{
+        "field_path": "structure.intent",
+        "raw_value": "h2",
+        "evidence_quote": "H2",
+        "evidence_ids": ["SYNTHETIC_TEST-statement-001"],
+    }])
+    result = compile_semantic_intent([source], transport=_transport(proposal))
+    assert result["status"] == "BLOCKED"
+    assert result["blockers"][0]["code"] == "SEMANTIC_OUTPUT_INVALID"
+
+
+def test_semantic_output_validation_retries_same_provider_once_then_succeeds():
+    source = _source("Generate a gas-phase molecule with chemical formula H2.")
+    invalid = _proposal()
+    invalid["component_roles"][0]["description"] = "bond length 0.74 A"
+    valid = _proposal()
+    calls = []
+    result = compile_semantic_intent(
+        [source],
+        transport=_sequence_transport([invalid, valid], calls),
+    )
+    assert result["status"] == "CANDIDATE", result
+    assert len(calls) == 2
+    assert calls[0].get("validation_feedback") is None
+    assert calls[1]["validation_feedback"] == (
+        "ValueError: component role description may contain digits only inside a "
+        "chemical formula quoted verbatim by a cited source"
+    )
+    assert result["details"]["validation_retry_count"] == 1
+
+
+def test_semantic_output_validation_stops_after_two_retries_and_fails_closed():
+    source = _source("Generate a gas-phase molecule with no numeric geometry.")
+    invalid = _proposal()
+    invalid["component_roles"][0]["description"] = "15 A box"
+    calls = []
+    result = compile_semantic_intent(
+        [source],
+        transport=_sequence_transport([invalid], calls),
+    )
+    assert result["status"] == "BLOCKED"
+    assert result["intent"] is None
+    assert result["blockers"][0]["code"] == "SEMANTIC_OUTPUT_INVALID"
+    assert len(calls) == 3
+    assert calls[1]["validation_feedback"] == calls[2]["validation_feedback"]

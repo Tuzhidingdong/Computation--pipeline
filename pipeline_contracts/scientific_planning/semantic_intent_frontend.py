@@ -24,6 +24,8 @@ MAX_INPUT_BYTES = 96 * 1024
 _SHA256_RE = re.compile(r"^[a-fA-F0-9]{64}$")
 _FORMULA_RE = re.compile(r"(?:[A-Z][a-z]?\d*)+")
 _NUMERIC_RE = re.compile(r"\d")
+_CHEMICAL_FORMULA_TOKEN_RE = re.compile(r"(?<![A-Za-z0-9])(?:[A-Z][a-z]?\d*)+(?![A-Za-z0-9])")
+_MAX_VALIDATION_RETRIES = 2
 _SAFE_PATH_RE = re.compile(r"^[A-Za-z][A-Za-z0-9_.-]{0,199}$")
 _FORBIDDEN_PATH_PARTS = frozenset({
     "atom", "atoms", "atom_id", "atom_ids", "atom_index", "atom_indices",
@@ -166,10 +168,16 @@ _SYSTEM_PROMPT = (
     "Every source fact must include an exact quote and only IDs whose excerpts contain it. "
     "Do not upgrade vague phrases to a formula, atom count, geometry, ligand identity, or "
     "parameter. Put model-family and role classifications in interpretations as candidates. "
-    "Preserve conflicts and declared unknowns. Never invent IDs, source identities, or "
-    "approvals. Do not output coordinates, atom graphs, atom/bond/donor IDs, oxidation state, "
-    "spin, charge, lattice constants, bond lengths, angles, or physical construction numbers. "
-    "Only explicitly quoted formula literals may contain counts. Return only the JSON object."
+    "Preserve conflicts and declared unknowns. Never invent IDs, source identities, or approvals. "
+    "Put explicit chemical formulae and stated atom counts in their corresponding structured "
+    "source-fact slots, not in free-form numeric descriptions. A digit-bearing chemical "
+    "formula/species identifier may appear in a description or rationale only when that exact "
+    "token appears verbatim in a cited source excerpt. Every source_fact value must be an exact, "
+    "case-sensitive substring of its evidence_quote, and each evidence_quote must be present in "
+    "every cited excerpt. Never invent any numeric or physical parameter absent from the source, "
+    "including bond lengths, bond angles, cell dimensions, cutoffs, temperatures, or atom counts. "
+    "Do not output coordinates, atom graphs, atom/bond/donor IDs, oxidation state, spin, charge, "
+    "lattice constants, bond lengths, angles, or physical construction numbers. Return only the JSON object."
 )
 
 
@@ -218,6 +226,30 @@ def _refs_for(ids, refs_by_id):
     return [deepcopy(dict(refs_by_id[item])) for item in sorted(set(ids))]
 
 
+def _reject_unquoted_formula_digits(value, evidence_ids, excerpts_by_id, field_label):
+    """Allow digits only inside a formula token quoted by one of the cited sources."""
+    if not _NUMERIC_RE.search(value):
+        return
+    cited_excerpts = [
+        excerpts_by_id[evidence_id]
+        for evidence_id in evidence_ids
+        if evidence_id in excerpts_by_id
+    ]
+    allowed_digit_positions = set()
+    for match in _CHEMICAL_FORMULA_TOKEN_RE.finditer(value):
+        token = match.group(0)
+        if any(token in excerpt for excerpt in cited_excerpts):
+            allowed_digit_positions.update(range(match.start(), match.end()))
+    if any(
+        match.start() not in allowed_digit_positions
+        for match in _NUMERIC_RE.finditer(value)
+    ):
+        raise ValueError(
+            f"{field_label} may contain digits only inside a chemical formula "
+            "quoted verbatim by a cited source"
+        )
+
+
 def _formula_result(raw, path, evidence_ref):
     from .finite_cluster_candidates import parse_source_formula_claim
     return parse_source_formula_claim({
@@ -247,8 +279,11 @@ def _compile_proposal(proposal, refs_by_id, excerpts_by_id):
     roles = []
     for row in proposal["component_roles"]:
         ids = _resolve_ids(row["evidence_ids"], refs_by_id, excerpts_by_id, row["evidence_quote"])
-        if _NUMERIC_RE.search(row["role"]) or _NUMERIC_RE.search(row["description"]):
-            raise ValueError("component roles may not introduce numerical construction values")
+        if _NUMERIC_RE.search(row["role"]):
+            raise ValueError("component role labels may not introduce numerical construction values")
+        _reject_unquoted_formula_digits(
+            row["description"], ids, excerpts_by_id, "component role description"
+        )
         roles.append({
             "classification": "MODEL_INTERPRETATION", "status": "CANDIDATE",
             "role": row["role"], "description": row["description"],
@@ -260,8 +295,8 @@ def _compile_proposal(proposal, refs_by_id, excerpts_by_id):
     for row in proposal["source_facts"]:
         path, raw = row["field_path"], row["raw_value"].strip()
         ids = _resolve_ids(row["evidence_ids"], refs_by_id, excerpts_by_id, row["evidence_quote"])
-        if _fold(raw) not in _fold(row["evidence_quote"]):
-            raise ValueError(f"source fact value is not contained in its quote: {path}")
+        if raw not in row["evidence_quote"]:
+            raise ValueError(f"source fact value is not an exact substring of its quote: {path}")
         normalized, parser_status, parser_reason = raw, "VERBATIM", None
         if path in _FORMULA_SCOPES:
             if not _FORMULA_RE.fullmatch(raw):
@@ -290,7 +325,12 @@ def _compile_proposal(proposal, refs_by_id, excerpts_by_id):
             normalized = _SHAPE_ALIASES.get(raw.casefold().replace(" ", "_"))
             parser_status = "NORMALIZED" if normalized else "UNMAPPED"
         elif _NUMERIC_RE.search(raw):
-            raise ValueError("only an explicitly quoted chemical formula may contain digits")
+            if path == "structure.intent" or path == "scientific_constraints" or path.endswith(".description"):
+                _reject_unquoted_formula_digits(
+                    raw, ids, excerpts_by_id, f"source fact {path}"
+                )
+            else:
+                raise ValueError("only an explicitly quoted chemical formula may contain digits")
         facts.append({
             "field_path": path, "value": raw, "raw_value": raw,
             "normalized_value": normalized, "parser_status": parser_status,
@@ -302,8 +342,11 @@ def _compile_proposal(proposal, refs_by_id, excerpts_by_id):
     interpretations = []
     for row in proposal["interpretations"]:
         ids = _resolve_ids(row["evidence_ids"], refs_by_id, excerpts_by_id)
-        if _NUMERIC_RE.search(row["candidate_value"]) or _NUMERIC_RE.search(row["rationale"]):
-            raise ValueError("interpretations may not introduce physical/numerical values")
+        if _NUMERIC_RE.search(row["candidate_value"]):
+            raise ValueError("interpretation candidate values may not introduce physical/numerical values")
+        _reject_unquoted_formula_digits(
+            row["rationale"], ids, excerpts_by_id, "interpretation rationale"
+        )
         interpretations.append({
             "classification": "MODEL_INTERPRETATION", "status": "CANDIDATE",
             "field_path": _safe_path(row["field_path"]),
@@ -315,7 +358,11 @@ def _compile_proposal(proposal, refs_by_id, excerpts_by_id):
     for row in proposal["constraints"]:
         path = _safe_path(row["field_path"])
         ids = _resolve_ids(row["evidence_ids"], refs_by_id, excerpts_by_id, row["evidence_quote"])
-        if _NUMERIC_RE.search(row["description"]):
+        if path == "scientific_constraints":
+            _reject_unquoted_formula_digits(
+                row["description"], ids, excerpts_by_id, "scientific constraint description"
+            )
+        elif _NUMERIC_RE.search(row["description"]):
             raise ValueError("constraints may not introduce numerical physical parameters")
         constraints.append({
             "classification": "SOURCE_GROUNDED_INTERPRETATION",
@@ -542,27 +589,63 @@ def compile_semantic_intent(
         )
 
     request = {"system_prompt": _SYSTEM_PROMPT, "user_payload": encoded, "output_schema": _OUTPUT_SCHEMA}
-    try:
-        raw_response = provider(request)
-    except Exception as exc:
-        return _blocked(
-            "SEMANTIC_PROVIDER_UNAVAILABLE",
-            f"{type(exc).__name__}: the semantic provider transport failed.",
-            provider={
+    compiled = None
+    validation_feedback = None
+    successful_attempt = None
+    for attempt in range(_MAX_VALIDATION_RETRIES + 1):
+        attempt_request = request if attempt == 0 else {
+            **request, "validation_feedback": validation_feedback,
+        }
+        try:
+            raw_response = provider(attempt_request)
+        except Exception as exc:
+            if attempt == 0:
+                return _blocked(
+                    "SEMANTIC_PROVIDER_UNAVAILABLE",
+                    f"{type(exc).__name__}: the semantic provider transport failed.",
+                    provider={
+                        "status": "FAILED", "kind": kind,
+                        "live_provider_configured": live_provider_configured,
+                        "live_provider_used": False,
+                    },
+                )
+            return _blocked(
+                "SEMANTIC_OUTPUT_INVALID",
+                "Local deterministic validation failed and the same provider could not "
+                f"complete correction retry {attempt}: {validation_feedback}; "
+                f"{type(exc).__name__}: provider transport failed.",
+                provider={
+                    "status": "FAILED", "kind": kind,
+                    "live_provider_configured": live_provider_configured,
+                    "live_provider_used": live_provider_configured,
+                },
+            )
+        try:
+            proposal = _decode_provider_response(raw_response)
+        except Exception as exc:
+            detail = f"{type(exc).__name__}: {exc}"
+            if attempt:
+                detail = (
+                    f"Local deterministic validation failed: {validation_feedback}; "
+                    f"correction retry {attempt} did not return valid JSON: {detail}"
+                )
+            return _blocked("SEMANTIC_OUTPUT_INVALID", detail, provider={
                 "status": "FAILED", "kind": kind,
                 "live_provider_configured": live_provider_configured,
-                "live_provider_used": False,
-            },
-        )
-    try:
-        proposal = _decode_provider_response(raw_response)
-        compiled = _compile_proposal(proposal, refs_by_id, excerpts_by_id)
-    except Exception as exc:
-        return _blocked("SEMANTIC_OUTPUT_INVALID", f"{type(exc).__name__}: {exc}", provider={
-            "status": "FAILED", "kind": kind,
-            "live_provider_configured": live_provider_configured,
-            "live_provider_used": live_provider_configured,
-        })
+                "live_provider_used": live_provider_configured,
+            })
+        try:
+            compiled = _compile_proposal(proposal, refs_by_id, excerpts_by_id)
+            successful_attempt = attempt
+            break
+        except Exception as exc:
+            validation_feedback = f"{type(exc).__name__}: {exc}"
+            if attempt == _MAX_VALIDATION_RETRIES:
+                return _blocked("SEMANTIC_OUTPUT_INVALID", validation_feedback, provider={
+                    "status": "FAILED", "kind": kind,
+                    "live_provider_configured": live_provider_configured,
+                    "live_provider_used": live_provider_configured,
+                })
 
     source_refs = [deepcopy(refs_by_id[eid]) for eid in sorted(refs_by_id)]
     identity_sha = canonical_sha256([{
@@ -619,12 +702,24 @@ def compile_semantic_intent(
     intent: SemanticIntent = {
         **body, "intent_id": f"semantic-intent-{digest[:20]}", "intent_sha256": digest,
     }
-    validate_semantic_intent(intent)
+    try:
+        validate_semantic_intent(intent)
+    except Exception as exc:
+        return _blocked(
+            "SEMANTIC_OUTPUT_INVALID",
+            f"Deterministic SemanticIntent validation failed: {type(exc).__name__}: {exc}",
+            provider={
+                "status": "FAILED", "kind": kind,
+                "live_provider_configured": live_provider_configured,
+                "live_provider_used": live_provider_configured,
+            },
+        )
     return {
         "status": intent["status"], "intent": intent, "blockers": [],
         "provider": deepcopy(provider_info),
         "details": {"payload_bytes": payload_bytes, "source_count": len(source_refs),
-                    "live_provider_used": live, "source_excerpt_digests": deepcopy(source_digests)},
+                    "live_provider_used": live, "validation_retry_count": successful_attempt,
+                    "source_excerpt_digests": deepcopy(source_digests)},
     }
 
 
