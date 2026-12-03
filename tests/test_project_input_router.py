@@ -443,7 +443,7 @@ def test_structure_resume_returns_typed_blocker_when_official_artifact_reader_is
         )
         assert result["status"] == "BLOCKED_CAPABILITY"
         assert result["project_run_id"] == run_id
-        assert result["blockers"][0]["code"] == "DATA_ANALYSIS_ARTIFACT_READBACK_CAPABILITY_MISSING"
+        assert result["blockers"][0]["code"] == "DATA_ANALYSIS_ARTIFACT_READBACK_UNAVAILABLE"
         assert result["scientific_workflow_started"] is False
     finally:
         pipeline.close()
