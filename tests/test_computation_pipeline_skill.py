@@ -66,7 +66,7 @@ class ComputationPipelineSkillContractTests(unittest.TestCase):
         for command in direct_commands:
             self.assertRegex(
                 self.cli,
-                rf"project_sub\\.add_parser\\(\\s*['\\"]{re.escape(command)}['\\"]",
+                rf"project_sub\.add_parser\(\s*['\\"]{re.escape(command)}['\\"]",
             )
             self.assertIn(f"project {command}", self.skill)
 
