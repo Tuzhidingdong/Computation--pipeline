@@ -329,10 +329,25 @@ def test_registered_builder_runs_only_when_policy_marks_its_frontier_ready(tmp_p
             assert blocked["builder_invocations"] == 0
             assert calls == []
 
+            default_policy_ready = {
+                **ready,
+                "information_gap_policy": {
+                    "status": "READY",
+                    "request_mode": "NEXT_STEP",
+                    "policy_decision": {
+                        "request_mode": "NEXT_STEP",
+                        "status": "READY_TO_EXECUTE_NEXT_STEP",
+                        "next_step_id": None,
+                        "missing_external_field_paths": [],
+                        "blockers": [],
+                    },
+                },
+            }
             result = pipeline.execute_builder_step_if_ready(
-                run_id, ready, target_id="target-7",
+                run_id, default_policy_ready, target_id="target-7",
                 evidence_resolver="evidence-resolver",
                 artifact_registrar="official-artifact-registrar",
+                use_default_workflow_policy=True,
                 capability_registry=SimpleNamespace(operation_descriptors=lambda _model_type: [{
                     "operation_id": "build_molecule_conformer_from_smiles",
                     "capability_id": "structure.molecule.rdkit_etkdg_conformer",
@@ -412,6 +427,7 @@ def test_text_input_automatically_reaches_builder_dispatch_boundary(tmp_path):
         assert dispatch.call_args.kwargs["target_id"] == "target-auto"
         assert dispatch.call_args.kwargs["evidence_resolver"] == "resolver"
         assert dispatch.call_args.kwargs["artifact_registrar"] == "registrar"
+        assert dispatch.call_args.kwargs["use_default_workflow_policy"] is True
     finally:
         pipeline.close()
 

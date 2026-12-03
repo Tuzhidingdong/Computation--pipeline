@@ -1532,6 +1532,7 @@ class ProjectPipeline:
                     capability_registry=builder_capability_registry,
                     operation_registry=builder_operation_registry,
                     validator=builder_validator,
+                    use_default_workflow_policy=workflow_plan_adapter is None,
                 )
                 result["builder_execution"] = builder_result
                 result["builder_invoked"] = bool(builder_result.get("builder_invocations"))
@@ -1819,6 +1820,7 @@ class ProjectPipeline:
                     capability_registry=builder_capability_registry,
                     operation_registry=builder_operation_registry,
                     validator=builder_validator,
+                    use_default_workflow_policy=workflow_plan_adapter is None,
                 )
                 result["builder_execution"] = builder_result
                 result["builder_invoked"] = bool(builder_result.get("builder_invocations"))
@@ -1942,6 +1944,7 @@ class ProjectPipeline:
         capability_registry=None,
         operation_registry=None,
         validator=None,
+        use_default_workflow_policy: bool = False,
     ) -> dict:
         """Run #299 only after the shared #284 policy marks molecule execution ready.
 
@@ -2006,7 +2009,7 @@ class ProjectPipeline:
         # A policy decision emitted by the active workflow adapter is authoritative.
         # In particular WAITING_FOR_NEXT_STEP_INPUT must never be overwritten by a
         # convenient default graph after the Planner has asked the user a question.
-        if isinstance(supplied_decision, Mapping):
+        if isinstance(supplied_decision, Mapping) and not use_default_workflow_policy:
             if (
                 str(supplied_decision.get("status") or "").upper() != "READY_TO_EXECUTE_NEXT_STEP"
                 or supplied_decision.get("next_step_id") != "molecule-conformer-execution"
@@ -2019,11 +2022,15 @@ class ProjectPipeline:
                     "policy_decision": deepcopy(dict(supplied_decision)),
                     "blockers": [{
                         "code": "MOLECULE_BUILDER_NOT_CURRENT_FRONTIER",
-                        "message": "The active #284 decision did not select the executable molecule-conformer stage as its ready frontier.",
+                        "message": "The caller-owned #284 decision did not select the executable molecule-conformer stage as its ready frontier.",
                     }],
                 }
             decision_payload = dict(supplied_decision)
         else:
+            # #283's default plan intentionally ends at parameter-readiness. Extend
+            # that default typed plan with the actual #299 execution stage below.
+            # Preserve its missing fields, capability blockers and completed-stage
+            # state by reusing its RunStageState, not its truncated decision.
             decision_payload = None
 
         # Re-evaluate against the shared #284 evaluator. The current text-intake
