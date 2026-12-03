@@ -286,13 +286,6 @@ def _ready_builder_planning_result(project_id, run_id, target_id):
         "information_gap_policy": {
             "status": "READY_TO_EXECUTE_NEXT_STEP",
             "request_mode": "NEXT_STEP",
-            "policy_decision": {
-                "request_mode": "NEXT_STEP",
-                "status": "READY_TO_EXECUTE_NEXT_STEP",
-                "next_step_id": "builder-parameter-readiness",
-                "missing_external_field_paths": [],
-                "blockers": [],
-            },
         },
     }
 
@@ -320,9 +313,11 @@ def test_registered_builder_runs_only_when_policy_marks_its_frontier_ready(tmp_p
                 **ready["information_gap_policy"],
                 "policy_decision": {
                     **ready["information_gap_policy"]["policy_decision"],
+                    "request_mode": "NEXT_STEP",
                     "status": "WAITING_FOR_NEXT_STEP_INPUT",
                     "next_step_id": "model-recipe-definition",
                     "missing_external_field_paths": ["model_recipe.composition"],
+                    "blockers": [],
                 },
             },
         }
@@ -338,6 +333,13 @@ def test_registered_builder_runs_only_when_policy_marks_its_frontier_ready(tmp_p
                 run_id, ready, target_id="target-7",
                 evidence_resolver="evidence-resolver",
                 artifact_registrar="official-artifact-registrar",
+                capability_registry=SimpleNamespace(operation_descriptors=lambda _model_type: [{
+                    "operation_id": "build_molecule_conformer_from_smiles",
+                    "capability_id": "structure.molecule.rdkit_etkdg_conformer",
+                    "capability_version": "1.0.0",
+                    "execution_status": "AVAILABLE",
+                    "integration_status": "VERIFIED_FOR_SCOPE",
+                }]),
             )
 
         assert result["status"] == "STRUCTURE_BUILT_FOR_REVIEW"
@@ -376,5 +378,37 @@ def test_registered_builder_rejects_cross_run_recipe_and_full_workflow(tmp_path)
         assert mismatch["status"] == "BLOCKED_PROVENANCE"
         assert full["status"] == "NOT_DISPATCHED"
         execute.assert_not_called()
+    finally:
+        pipeline.close()
+
+
+def test_text_input_automatically_reaches_builder_dispatch_boundary(tmp_path):
+    pipeline = _pipeline(tmp_path)
+    try:
+        planning_result = {
+            "status": "READY",
+            "project_run_id": "run-auto",
+            "planner_result": {
+                "model_recipe": {"model_type": "MOLECULE", "target_id": "target-auto"},
+            },
+        }
+        with patch.object(pipeline, "start_text", return_value=planning_result):
+            with patch.object(
+                pipeline, "execute_builder_step_if_ready",
+                return_value={"status": "ARTIFACT_REGISTRATION_BLOCKED", "builder_invocations": 1},
+            ) as dispatch:
+                result = pipeline.start_input(
+                    "TEXT", project_id="P9", text="Build the source-confirmed molecule.",
+                    request_mode="NEXT_STEP",
+                    builder_evidence_resolver="resolver",
+                    builder_artifact_registrar="registrar",
+                )
+        assert result["builder_invoked"] is True
+        assert result["builder_execution"]["status"] == "ARTIFACT_REGISTRATION_BLOCKED"
+        assert result["input_mode"] == "TEXT"
+        dispatch.assert_called_once()
+        assert dispatch.call_args.kwargs["target_id"] == "target-auto"
+        assert dispatch.call_args.kwargs["evidence_resolver"] == "resolver"
+        assert dispatch.call_args.kwargs["artifact_registrar"] == "registrar"
     finally:
         pipeline.close()

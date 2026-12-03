@@ -122,6 +122,11 @@ def _project_cli(args) -> int:
                 workflow_plan_adapter=load_callable_spec(args.workflow_plan_adapter),
                 provider_registry=semantic_provider_registry,
                 selected_model_candidate_id=args.selected_model_candidate_id,
+                builder_evidence_resolver=integrations.get("builder_evidence_resolver"),
+                builder_artifact_registrar=integrations.get("builder_artifact_registrar"),
+                builder_capability_registry=integrations.get("builder_capability_registry"),
+                builder_operation_registry=integrations.get("builder_operation_registry"),
+                builder_validator=integrations.get("builder_validator"),
             )
         elif args.project_action == "resume-input":
             from .text_intake import load_callable_spec
@@ -146,6 +151,11 @@ def _project_cli(args) -> int:
                 workflow_plan_adapter=load_callable_spec(args.workflow_plan_adapter),
                 provider_registry=semantic_provider_registry,
                 selected_model_candidate_id=args.selected_model_candidate_id,
+                builder_evidence_resolver=integrations.get("builder_evidence_resolver"),
+                builder_artifact_registrar=integrations.get("builder_artifact_registrar"),
+                builder_capability_registry=integrations.get("builder_capability_registry"),
+                builder_operation_registry=integrations.get("builder_operation_registry"),
+                builder_validator=integrations.get("builder_validator"),
             )
         elif args.project_action == "start-text":
             from .text_intake import load_callable_spec

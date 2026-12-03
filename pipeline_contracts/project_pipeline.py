@@ -1992,10 +1992,35 @@ class ProjectPipeline:
                         "message": "Automatic molecule Builder dispatch is scoped to NEXT_STEP; FULL_WORKFLOW requires its complete caller-owned WorkflowPlan.",
                     }]}
 
+        # A policy decision emitted by the active workflow adapter is authoritative.
+        # In particular WAITING_FOR_NEXT_STEP_INPUT must never be overwritten by a
+        # convenient default graph after the Planner has asked the user a question.
+        if isinstance(supplied_decision, Mapping):
+            if (
+                str(supplied_decision.get("status") or "").upper() != "READY_TO_EXECUTE_NEXT_STEP"
+                or supplied_decision.get("next_step_id") != "molecule-conformer-execution"
+            ):
+                return {
+                    "status": str(supplied_decision.get("status") or "NOT_DISPATCHED"),
+                    "project_id": project_id, "project_run_id": project_run_id,
+                    "builder_invocations": 0,
+                    "current_frontier": supplied_decision.get("next_step_id"),
+                    "policy_decision": deepcopy(dict(supplied_decision)),
+                    "blockers": [{
+                        "code": "MOLECULE_BUILDER_NOT_CURRENT_FRONTIER",
+                        "message": "The active #284 decision did not select the executable molecule-conformer stage as its ready frontier.",
+                    }],
+                }
+            decision_payload = dict(supplied_decision)
+        else:
+            decision_payload = None
+
         # Re-evaluate against the shared #284 evaluator. The current text-intake
         # adapter supplies the two prerequisite stages; #288 adds the actual
         # registered Builder operation as a third stage, after readiness.
         try:
+            if decision_payload is not None:
+                raise StopIteration
             from .text_intake import _default_text_workflow_plan_adapter
             from .scientific_planning.next_step_policy import (
                 CapabilityReadiness, NextStepExecutionPolicy, RunStageState, WorkflowPlan, WorkflowStep,
@@ -2055,6 +2080,8 @@ class ProjectPipeline:
             )
             decision = NextStepExecutionPolicy().evaluate(plan, state)
             decision_payload = decision.to_dict()
+        except StopIteration:
+            pass
         except Exception as exc:
             return {"status": "BLOCKED_TECHNICAL", "project_id": project_id,
                     "project_run_id": project_run_id, "builder_invocations": 0, "blockers": [{
