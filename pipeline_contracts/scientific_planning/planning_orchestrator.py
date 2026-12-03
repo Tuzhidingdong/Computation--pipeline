@@ -3242,8 +3242,34 @@ def prepare_manifest_model_planning(
                 }
             if information_gap_result.get("blocking_software_gaps"):
                 effective_status = "BLOCKED_CAPABILITY"
+                information_gap_policy_result["status"] = effective_status
+                information_gap_policy_result["blockers"] = list(
+                    information_gap_policy_result.get("blockers") or []
+                ) + [{
+                    "code": "INFORMATION_GAP_SOFTWARE_CAPABILITY_BLOCKED",
+                    "kind": "SOFTWARE_CAPABILITY",
+                    "message": "The scoped InformationGapLoop reports a software capability gap; no user question is exposed for this blocker.",
+                    "step_id": information_gap_policy_result.get("next_step_id"),
+                    "field_paths": [],
+                    "source_refs": [],
+                    "details": deepcopy(information_gap_result.get("blocking_software_gaps") or []),
+                }]
+                information_gap_result["pending_questions"] = []
             elif information_gap_result.get("blocking_technical_failures"):
                 effective_status = "BLOCKED_TECHNICAL"
+                information_gap_policy_result["status"] = effective_status
+                information_gap_policy_result["blockers"] = list(
+                    information_gap_policy_result.get("blockers") or []
+                ) + [{
+                    "code": "INFORMATION_GAP_TECHNICAL_FAILURE",
+                    "kind": "TECHNICAL_PROVENANCE",
+                    "message": "The scoped InformationGapLoop reports a technical failure; no user question is exposed for this failure.",
+                    "step_id": information_gap_policy_result.get("next_step_id"),
+                    "field_paths": [],
+                    "source_refs": [],
+                    "details": deepcopy(information_gap_result.get("blocking_technical_failures") or []),
+                }]
+                information_gap_result["pending_questions"] = []
             elif policy_status == "READY_TO_EXECUTE_NEXT_STEP" and planner_status == "READY":
                 effective_status = "READY"
             else:
