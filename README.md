@@ -17,14 +17,14 @@ The original synchronous PipelineRunner remains the foundational post-processing
 - SQLite Workflow Run, task, attempt, submission-intent, Job ID, event and recovery state.
 - Dynamic ENERGY creation only after CST confirms GEO_OPT convergence and a registered optimized-structure Artifact exists.
 - Real adapter factory and local-only runtime configuration; Real execution never falls back to Mock.
-- BeiLong_HPC and UCAS_hpc adapters using their existing SSH/SCP conventions, Slurm templates and Job Record scripts.
+- A versioned native callable bridge for BeiLong_HPC and UCAS_hpc; each backend owns its complete SSH/SCP/Slurm/job-record lifecycle.
 - Existing Data_analysis APIs for input intake, Artifact resolution, derived Artifact registration, Analysis Run and Evidence Package.
 - CLI: plan, validate, preflight, run, status, resume and report.
 - Explicit Fake/Mock adapter tests, including the Real adapter lifecycle from GEO_OPT to ENERGY and Data_analysis Evidence.
 
 **Real adapter code is implemented, but it has not been run against a live cluster or a real CP2K calculation.** Passing injected tests does not certify the user's local installation, credentials, cluster status or scientific results.
 
-Detailed local setup, backend configuration, read-only checks, recovery semantics and limitations: [docs/REAL_CP2K_HPC_INTEGRATION.md](docs/REAL_CP2K_HPC_INTEGRATION.md).
+The Pipeline-side callable adapter is implemented on a stacked Draft PR, but the exact native CLI entrypoints are still pending in [BeiLong_HPC#4](https://github.com/Tuzhidingdong/BeiLong_HPC/issues/4) and [UCAS_hpc#1](https://github.com/Tuzhidingdong/UCAS_hpc/issues/1). There is no live end-to-end backend connection yet. See [Native HPC Callable Contract](docs/NATIVE_HPC_CALLABLE_CONTRACT_V1.md) and [real CP2K/HPC integration guide](docs/REAL_CP2K_HPC_INTEGRATION.md).
 
 ## Frozen plan compilation and v4.1 model lifecycle
 
@@ -145,7 +145,7 @@ approve/freeze a scientific model.
     python -m pipeline_contracts.cli run .\calculation-plan.json --mock
     python -m pipeline_contracts.cli run .\calculation-plan.json --runtime-config .\.pipeline\runtime.local.json
 
-Copy .pipeline/runtime.local.example.json to .pipeline/runtime.local.json inside the Data_analysis project root. Fill in local Skill paths, OpenSSH paths, existing SSH aliases, private backend workspace references, resource-profile values, and local basis/pseudopotential paths. The populated file is Git-ignored and must not be committed.
+Copy .pipeline/runtime.local.example.json to .pipeline/runtime.local.json inside the Data_analysis project root. Configure the backend-owned native CLI as an argv array only after the exact command and response schema are published in the BeiLong_HPC/UCAS_hpc repositories. Keep backend-specific SSH, credential, cluster-path, account/QoS and scheduler settings inside those backend repositories; the Pipeline config must not duplicate them. The populated file is Git-ignored and must not be committed.
 
 The CalculationPlan project_root must match data_analysis.project_root in the runtime config. The example plan contains illustrative settings only; replace them with the user's approved scientific method and resources.
 
@@ -163,13 +163,13 @@ See [USER_SUPPLIED CP2K workflow and CLI guide](docs/USER_SUPPLIED_CP2K_WORKFLOW
     python -m pipeline_contracts.cli resume WORKFLOW_RUN_ID --state-db STATE_DB_PATH --runtime-config .\.pipeline\runtime.local.json
     python -m pipeline_contracts.cli report WORKFLOW_RUN_ID --state-db STATE_DB_PATH --output workflow_report.json
 
-Resume queries a known Job ID and never resubmits that task. A lost sbatch response is reconciled using the persisted opaque remote work directory; unresolved submission state becomes SUBMISSION_UNKNOWN. FAILED_PERMANENT, FAILED_INFRASTRUCTURE and CANCELLED are not restarted by ordinary resume. Monitoring is one remote status check per resume invocation, not a resident background poller.
+Resume queries a known opaque backend Job reference and never resubmits that task. A lost submit response is reconciled by the same persisted idempotency key; unresolved submission state remains SUBMISSION_UNKNOWN. FAILED_PERMANENT, FAILED_INFRASTRUCTURE and CANCELLED are not restarted by ordinary resume. Monitoring is one backend status operation per resume invocation, not a resident background poller.
 
 ## Ownership boundaries
 
 - Computation--pipeline: CalculationPlan, task DAG, workflow state, routing, recovery and report.
 - chem-scitoolkit: CP2K input generation and CP2K input/output validation.
-- BeiLong_HPC / UCAS_hpc: cluster-specific SSH/SCP/Slurm, templates, permitted paths and Job Record lifecycle.
+- BeiLong_HPC / UCAS_hpc: native callable entrypoint plus their own cluster-specific SSH/SCP/Slurm, templates, permitted paths and Job Record lifecycle.
 - Data_analysis: Artifact intake/resolution, derived Artifact registration, Analysis Runs, provenance and Evidence.
 
 No second Artifact Store, parser, SSH/SCP client, scheduler or persistent service is introduced. Upstream HPC repositories and Data_analysis remain read-only dependencies.
