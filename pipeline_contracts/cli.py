@@ -339,6 +339,7 @@ def _project_cli(args) -> int:
                 ),
                 runtime_config=args.runtime_config,
                 authorize_submission=(args.project_action == "execute-prepared-inputs"),
+                authorization_ref=getattr(args, "authorization_ref", None),
             )
             if args.project_action == "execute-prepared-inputs" and not args.authorize_submit:
                 raise ValueError("execute-prepared-inputs requires explicit --authorize-submit")
@@ -752,7 +753,9 @@ def main(argv=None):
                        help="existing Data_analysis project workspace; defaults to the root recorded at approval")
         if name == "execute-prepared-inputs":
             p.add_argument("--authorize-submit", action="store_true", required=True,
-                           help="explicit authorization gate for HPC staging and Slurm submission")
+                           help="explicit authorization gate for the backend-owned execution lifecycle")
+            p.add_argument("--authorization-ref", required=True,
+                           help="opaque authorization reference issued by the selected backend and bound to this package digest + operation")
     for name in ("status","review","report"):
         p=project_sub.add_parser(name)
         p.add_argument("project_run_id"); p.add_argument("--state-db",required=True)

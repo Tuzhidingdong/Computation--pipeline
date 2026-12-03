@@ -107,3 +107,19 @@ jobs:
         run: python -m pytest -q
       - name: Compile contract modules
         run: python -m compileall -q pipeline_contracts tests examples projects/corr_dft_v4_1/intake_compiler.py
+
+  user-supplied-windows-paths:
+    runs-on: windows-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install USER_SUPPLIED test dependencies
+        run: python -m pip install -r requirements-finite-cluster-modelrecipe.txt
+      - name: Run USER_SUPPLIED Windows path and workflow regressions
+        run: python -m pytest -q tests/test_user_supplied.py tests/test_hpc_callable.py tests/test_calculation_input_backend.py tests/model_plugins/structure/test_user_supplied_structure_generic.py
+      - name: Compile Pipeline and USER_SUPPLIED tests
+        run: python -m compileall -q pipeline_contracts tests

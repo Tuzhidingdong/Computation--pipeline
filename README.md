@@ -17,14 +17,14 @@ The original synchronous PipelineRunner remains the foundational post-processing
 - SQLite Workflow Run, task, attempt, submission-intent, Job ID, event and recovery state.
 - Dynamic ENERGY creation only after CST confirms GEO_OPT convergence and a registered optimized-structure Artifact exists.
 - Real adapter factory and local-only runtime configuration; Real execution never falls back to Mock.
-- BeiLong_HPC and UCAS_hpc adapters using their existing SSH/SCP conventions, Slurm templates and Job Record scripts.
+- A versioned native callable bridge for BeiLong_HPC and UCAS_hpc; each backend owns its complete SSH/SCP/Slurm/job-record lifecycle.
 - Existing Data_analysis APIs for input intake, Artifact resolution, derived Artifact registration, Analysis Run and Evidence Package.
 - CLI: plan, validate, preflight, run, status, resume and report.
 - Explicit Fake/Mock adapter tests, including the Real adapter lifecycle from GEO_OPT to ENERGY and Data_analysis Evidence.
 
 **Real adapter code is implemented, but it has not been run against a live cluster or a real CP2K calculation.** Passing injected tests does not certify the user's local installation, credentials, cluster status or scientific results.
 
-Detailed local setup, backend configuration, read-only checks, recovery semantics and limitations: [docs/REAL_CP2K_HPC_INTEGRATION.md](docs/REAL_CP2K_HPC_INTEGRATION.md).
+The Pipeline-side callable adapter is implemented on a stacked Draft PR. UCAS [Draft PR #2](https://github.com/Tuzhidingdong/UCAS_hpc/pull/2) remains a read-only first slice, without `validate_input` or the prepare/submit/collect lifecycle. BeiLong [Draft PR #5](https://github.com/Tuzhidingdong/BeiLong_HPC/pull/5) now advertises the full native callable lifecycle, including `validate_input`, headless `submit` gated by digest-verified persisted USER_SUPPLIED authorization evidence, and `collect.local_path` plus SHA-256 for same-workstation output verification. Its current head is `8920acc228e1bc11c059500ba3aced8e35b686fd`; exact-head CI run [`47026789164`](https://github.com/Tuzhidingdong/BeiLong_HPC/actions/runs/47026789164) is queued and native Windows acceptance remains pending. Both backends remain disabled; there is not yet an accepted end-to-end live backend connection. See [Native HPC Callable Contract](docs/NATIVE_HPC_CALLABLE_CONTRACT_V1.md) and [real CP2K/HPC integration guide](docs/REAL_CP2K_HPC_INTEGRATION.md).
 
 ## Frozen plan compilation and v4.1 model lifecycle
 
@@ -145,7 +145,7 @@ approve/freeze a scientific model.
     python -m pipeline_contracts.cli run .\calculation-plan.json --mock
     python -m pipeline_contracts.cli run .\calculation-plan.json --runtime-config .\.pipeline\runtime.local.json
 
-Copy .pipeline/runtime.local.example.json to .pipeline/runtime.local.json inside the Data_analysis project root. Fill in local Skill paths, OpenSSH paths, existing SSH aliases, private backend workspace references, resource-profile values, and local basis/pseudopotential paths. The populated file is Git-ignored and must not be committed.
+Copy .pipeline/runtime.local.example.json to .pipeline/runtime.local.json inside the Data_analysis project root. Configure each backend-owned native CLI as an argv array using its exact protocol. UCAS uses `ucas_hpc_cli_v1` for capability and known-job status/reconcile only; keep calculation execution disabled while prepare/submit/collect/validate_input are missing. BeiLong uses `beilong_hpc_cli_v1` with the installed `.agents/skills/bscc-a-hpc-workflow/scripts/bscc_a_interface.py` entry point; PR #5 now advertises `validate_input`, receipt-gated headless submission and `collect.local_path` with SHA-256, but exact-head CI and native Windows acceptance are pending. Keep both `enabled` flags false until the relevant backend acceptance is complete. Keep backend-specific SSH, credential, cluster-path, account/QoS and scheduler settings inside those backend repositories; the Pipeline config must not duplicate them. The populated file is Git-ignored and must not be committed.
 
 The CalculationPlan project_root must match data_analysis.project_root in the runtime config. The example plan contains illustrative settings only; replace them with the user's approved scientific method and resources.
 
@@ -155,13 +155,13 @@ The CalculationPlan project_root must match data_analysis.project_root in the ru
     python -m pipeline_contracts.cli resume WORKFLOW_RUN_ID --state-db STATE_DB_PATH --runtime-config .\.pipeline\runtime.local.json
     python -m pipeline_contracts.cli report WORKFLOW_RUN_ID --state-db STATE_DB_PATH --output workflow_report.json
 
-Resume queries a known Job ID and never resubmits that task. A lost sbatch response is reconciled using the persisted opaque remote work directory; unresolved submission state becomes SUBMISSION_UNKNOWN. FAILED_PERMANENT, FAILED_INFRASTRUCTURE and CANCELLED are not restarted by ordinary resume. Monitoring is one remote status check per resume invocation, not a resident background poller.
+Resume queries a known opaque backend Job reference and never resubmits that task. A lost submit response is reconciled by the same persisted idempotency key; unresolved submission state remains SUBMISSION_UNKNOWN. FAILED_PERMANENT, FAILED_INFRASTRUCTURE and CANCELLED are not restarted by ordinary resume. Monitoring is one backend status operation per resume invocation, not a resident background poller.
 
 ## Ownership boundaries
 
 - Computation--pipeline: CalculationPlan, task DAG, workflow state, routing, recovery and report.
 - chem-scitoolkit: CP2K input generation and CP2K input/output validation.
-- BeiLong_HPC / UCAS_hpc: cluster-specific SSH/SCP/Slurm, templates, permitted paths and Job Record lifecycle.
+- BeiLong_HPC / UCAS_hpc: native callable entrypoint plus their own cluster-specific SSH/SCP/Slurm, templates, permitted paths and Job Record lifecycle.
 - Data_analysis: Artifact intake/resolution, derived Artifact registration, Analysis Runs, provenance and Evidence.
 
 No second Artifact Store, parser, SSH/SCP client, scheduler or persistent service is introduced. Upstream HPC repositories and Data_analysis remain read-only dependencies.

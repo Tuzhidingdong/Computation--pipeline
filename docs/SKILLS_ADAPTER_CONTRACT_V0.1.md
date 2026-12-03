@@ -119,7 +119,7 @@ Pipeline defines one internal `HpcAdapter` Protocol with the following expected 
 | `retrieve_selected_outputs(job_reference, output_selection)` | JobReference and selected Artifact/output IDs | Only requested output ArtifactRefs. |
 | `verify_hashes(manifest)` | Output manifest | Per-artifact integrity result and failures. |
 
-The adapter is responsible only for translation and orchestration. `BeiLong_HPC` and `UCAS_hpc` remain authoritative for their own authentication, path, Slurm, transfer and job-ledger behavior. Their exact command lines, hosts, accounts, paths and connection settings do not belong in this public repository.
+The Pipeline-side adapter is a translation layer over the selected backend's native local callable. `BeiLong_HPC` and `UCAS_hpc` remain authoritative for their own authentication, path, Slurm, transfer, scheduling, job-ledger, reconciliation and collection behavior. Pipeline persists only opaque backend references and normalized state; it does not implement those operations. Their exact command lines, hosts, accounts, paths and connection settings do not belong in this public repository. See [Native HPC Callable Contract v1.0.0](NATIVE_HPC_CALLABLE_CONTRACT_V1.md) for the versioned process boundary.
 
 ### Completion rule
 
@@ -129,7 +129,7 @@ The mock HPC adapter exercises this lifecycle without SSH, SCP, Slurm or remote 
 
 ### Upstream binding status
 
-**Provisional.** The operation names above are Pipeline-side adapter expectations, not claims about identical functions in either HPC Skill. The architecture audit reports both Skills already have their own scheduler, job-record and checksum capabilities, with intentionally different operational interfaces. Final per-Skill command/function mappings require read-only confirmation by the authorized owner; only then should two backend-specific adapters be bound.
+**Backend callable implementation pending.** The versioned outer request/response envelope is now published in [Native HPC Callable Contract v1.0.0](NATIVE_HPC_CALLABLE_CONTRACT_V1.md). The exact native command/API and response implementation still require confirmation and implementation by [BeiLong_HPC#4](https://github.com/Tuzhidingdong/BeiLong_HPC/issues/4) and [UCAS_hpc#1](https://github.com/Tuzhidingdong/UCAS_hpc/issues/1). Pipeline deliberately uses one generic callable client; it must not grow two copied scheduler/SSH implementations.
 
 ## 6. Mock contract behavior
 
