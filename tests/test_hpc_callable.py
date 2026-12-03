@@ -14,6 +14,7 @@ from pipeline_contracts.hpc_callable import (
     BackendCallableUnavailable,
     BackendSubmissionUnknown,
     canonical_sha256,
+    extract_supported_operations,
     local_file_descriptor,
     package_identity,
     stable_idempotency_key,
@@ -357,6 +358,141 @@ class BackendCallableContractTests(unittest.TestCase):
         )
         self.assertEqual(response.state, "SUBMISSION_UNKNOWN")
         self.assertTrue(runner.assert_no_job_guess)
+
+    def test_published_beilong_capabilities_are_parsed_and_execution_stays_gated(self):
+        class BeiLongRunner:
+            def __init__(self):
+                self.calls = []
+                self.request = None
+            def __call__(self, argv, **kwargs):
+                self.calls.append((list(argv), dict(kwargs)))
+                self.request = json.loads(Path(argv[-1]).read_text(encoding="utf-8"))
+                response = {
+                    "contract_id": "pipeline-hpc-call",
+                    "contract_version": "1.0.0",
+                    "backend_id": "beilong",
+                    "operation": "capabilities",
+                    "invocation_id": None,
+                    "state": "READY",
+                    "backend_interface_version": "1.0.0",
+                    "backend_workflow_revision": "bscc-a-hpc-workflow@fixture",
+                    "package_sha256": None,
+                    "prepared_reference": None,
+                    "job_reference": None,
+                    "outputs": [],
+                    "diagnostics": [],
+                    "capabilities": {
+                        "supported_operations": [
+                            "capabilities", "preflight", "prepare", "submit",
+                            "status", "reconcile", "collect",
+                        ],
+                        "authorization": {"noninteractive_submission": "DENIED"},
+                    },
+                }
+                return subprocess.CompletedProcess(argv, 0, json.dumps(response), "")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            runner = BeiLongRunner()
+            adapter = BackendCallableHpcAdapter(
+                "beilong",
+                {
+                    "protocol": "beilong_hpc_cli_v1",
+                    "command": ["python.exe", r"C:\\Installed Skills\\bscc_a_interface.py"],
+                    "timeout_seconds": 5,
+                },
+                project_root=tmp,
+                command_runner=runner,
+            )
+            preflight = adapter.preflight()
+            self.assertFalse(preflight.ready)
+            self.assertIn("BACKEND_CAPABILITY_MISSING", [x.code for x in preflight.diagnostics])
+            self.assertIn("validate_input", preflight.diagnostics[0].message)
+            argv, kwargs = runner.calls[0]
+            self.assertEqual(argv[:2], ["python.exe", r"C:\\Installed Skills\\bscc_a_interface.py"])
+            self.assertEqual(argv[-3], "capabilities")
+            self.assertEqual(argv[-2], "--request")
+            self.assertIs(kwargs["shell"], False)
+            self.assertEqual(runner.request["contract_id"], "pipeline-hpc-call")
+            self.assertEqual(runner.request["backend_id"], "beilong")
+            self.assertEqual(runner.request["operation"], "capabilities")
+            self.assertNotIn("connection", runner.request)
+            self.assertNotIn("ssh_config", runner.request)
+
+    def test_beilong_job_references_are_normalized_and_sent_back_as_opaque_strings(self):
+        class BeiLongRunner:
+            def __init__(self):
+                self.request = None
+            def __call__(self, argv, **kwargs):
+                self.request = json.loads(Path(argv[-1]).read_text(encoding="utf-8"))
+                response = {
+                    "contract_id": "pipeline-hpc-call", "contract_version": "1.0.0",
+                    "backend_id": "beilong", "operation": "status",
+                    "invocation_id": self.request["invocation_id"], "state": "RUNNING",
+                    "backend_interface_version": "1.0.0", "backend_workflow_revision": "fixture",
+                    "package_sha256": "a" * 64,
+                    "prepared_reference": None, "job_reference": "beilong-job:12345",
+                    "outputs": [], "diagnostics": [],
+                }
+                return subprocess.CompletedProcess(argv, 0, json.dumps(response), "")
+
+        runner = BeiLongRunner()
+        client = BackendCallableClient(
+            "beilong",
+            {"protocol": "beilong_hpc_cli_v1", "command": ["python.exe", "bscc_a_interface.py"]},
+            runner=runner,
+        )
+        response = client.invoke(
+            "status", invocation_id="inv-beilong-1", idempotency_key="idem-beilong-1",
+            pipeline_reference={"task_id": "task-1", "workflow_run_id": "run-1"},
+            package_sha256="a" * 64,
+            backend_job_reference={"opaque_id": "beilong-job:12345"},
+        )
+        self.assertEqual(response.job_reference["opaque_id"], "beilong-job:12345")
+        self.assertEqual(runner.request["backend_job_reference"], "beilong-job:12345")
+
+    def test_beilong_reconcile_uses_prepared_reference_when_job_id_is_unknown(self):
+        class BeiLongRunner:
+            def __call__(self, argv, **kwargs):
+                request = json.loads(Path(argv[-1]).read_text(encoding="utf-8"))
+                self.request = request
+                response = {
+                    "contract_id": "pipeline-hpc-call", "contract_version": "1.0.0",
+                    "backend_id": "beilong", "operation": "reconcile",
+                    "invocation_id": request["invocation_id"], "state": "SUBMISSION_UNKNOWN",
+                    "backend_interface_version": "1.0.0", "backend_workflow_revision": "fixture",
+                    "package_sha256": "a" * 64, "prepared_reference": None,
+                    "job_reference": None, "outputs": [],
+                    "diagnostics": [{"code": "SUBMISSION_UNKNOWN", "message": "reconcile only"}],
+                }
+                return subprocess.CompletedProcess(argv, 0, json.dumps(response), "")
+
+        runner = BeiLongRunner()
+        adapter = BackendCallableHpcAdapter(
+            "beilong", {"protocol": "beilong_hpc_cli_v1", "command": ["python.exe", "bscc_a_interface.py"]},
+            project_root=".", command_runner=runner,
+        )
+        adapter._tasks["task-1"] = {
+            "prepared_reference": "beilong-prepared:opaque-preparation",
+            "invocation_id": "inv-1", "idempotency_key": "idem-1",
+        }
+        found = adapter.reconcile_submission(
+            "inv-1", "idem-1", {"task_id": "task-1", "workflow_run_id": "run-1"}, "a" * 64
+        )
+        self.assertIsNone(found)
+        self.assertEqual(runner.request["backend_job_reference"], "beilong-prepared:opaque-preparation")
+
+    def test_extract_supported_operations_handles_both_native_backend_shapes(self):
+        self.assertEqual(
+            extract_supported_operations({"capabilities": {"supported_operations": ["capabilities", "prepare"]}}),
+            {"capabilities", "prepare"},
+        )
+        self.assertEqual(
+            extract_supported_operations({"capabilities": {
+                "capabilities": {"supported": True}, "preflight": {"supported": True},
+                "submit": {"supported": False},
+            }}),
+            {"capabilities", "preflight"},
+        )
 
     @staticmethod
     def request_backend_id(request):
