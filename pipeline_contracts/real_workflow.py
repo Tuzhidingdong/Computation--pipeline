@@ -1561,6 +1561,7 @@ class UserSuppliedRealCP2KWorkflowAdapter(RealCP2KWorkflowAdapter):
             "user_supplied_input_handoff": dict(handoff),
             "authorization": authorization_payload,
             "backend_package": {
+                "source_kind": "USER_SUPPLIED",
                 "package_id": str(package.package_path.name),
                 "package_sha256": package_digest,
                 "calculation_operation": str(task["operation"]),
