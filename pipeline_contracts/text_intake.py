@@ -762,6 +762,7 @@ def _evaluate_typed_next_step_policy(
         "deferred_planner_rejected_capabilities": deepcopy(list(deferred_rejected_capabilities)),
         "policy_decision": decision.to_dict(),
         "scoped_planner_result": scoped_planner_result,
+        "target_id": run_stage_state.target_id,
         "scoped_planning_input": scoped_planning_input,
         "scoped_profile": scoped_profile,
         "original_profile_sha256": profile_sha256,
@@ -958,7 +959,7 @@ def _profile_digest(profile_result: Mapping[str, Any]) -> str | None:
 
 def _evaluate_information_gap_loop(
     loop, *, project_id, run_id, planning_input, planner_result, profile_result,
-    profile_sha256_override=None,
+    target_id=None, profile_sha256_override=None,
 ):
     """Use #257 to classify/reconcile current Planner gaps without copying answers."""
     if str(profile_result.get("status") or "").upper() != "FOUND":
@@ -978,7 +979,7 @@ def _evaluate_information_gap_loop(
             planning_input=planning_input,
             planner_result=deepcopy(dict(planner_result)),
             profile=deepcopy(dict(profile)), profile_sha256=profile_sha,
-            target_id=None, bound_artifacts=(), allow_run_scoped_sources=False,
+            target_id=target_id, bound_artifacts=(), allow_run_scoped_sources=False,
         )
     except Exception as exc:
         return None, [{
@@ -1695,6 +1696,7 @@ def _process_text_run(
                         resolved_gap_loop, project_id=run["project_id"], run_id=run_id,
                         planning_input=planning_input_for_gap_loop, planner_result=scoped_planner_result,
                         profile_result=scoped_profile_result,
+                        target_id=information_gap_policy_result.get("target_id"),
                         profile_sha256_override=information_gap_policy_result.get("original_profile_sha256"),
                     )
                     blockers.extend(information_gap_blockers)
