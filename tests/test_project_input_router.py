@@ -91,10 +91,22 @@ def _pipeline(tmp_path: Path) -> ProjectPipeline:
 def test_docx_and_text_modes_delegate_without_reinterpreting_source(tmp_path):
     pipeline = _pipeline(tmp_path)
     try:
-        with patch.object(pipeline, "start_docx", return_value={"status": "DOCX_STARTED"}) as start_docx:
-            result = pipeline.start_input("DOCX", project_id="P1", source_path=tmp_path / "plan.docx")
+        with patch.object(
+            pipeline, "start_docx",
+            return_value={"status": "DOCX_STARTED", "project_run_id": "docx-run-P1"},
+        ) as start_docx, patch.object(
+            pipeline, "_docx_next_step_decision",
+            return_value={"status": "BLOCKED_TECHNICAL", "next_step_id": "manifest-evidence-review"},
+        ) as evaluate_docx:
+            result = pipeline.start_input(
+                "DOCX", project_id="P1", source_path=tmp_path / "plan.docx",
+                request_mode="NEXT_STEP",
+            )
             assert result["input_mode"] == "DOCX"
+            assert result["request_mode"] == "NEXT_STEP"
+            assert result["next_step"]["next_step_id"] == "manifest-evidence-review"
             start_docx.assert_called_once_with(tmp_path / "plan.docx", project_id="P1")
+            evaluate_docx.assert_called_once_with("docx-run-P1", request_mode="NEXT_STEP")
 
         exact_text = "Build Cu20 from the supplied structure and retain unresolved choices."
         with patch.object(pipeline, "start_text", return_value={"status": "NEXT_STEP"}) as start_text:
@@ -210,15 +222,59 @@ def test_result_resume_blocks_changed_bytes_without_forking_run(tmp_path):
         pipeline.close()
 
 
-def test_docx_resume_reports_missing_adapter_and_never_invokes_mock_workflow(tmp_path):
+def test_docx_resume_uses_lifecycle_frontier_and_keeps_owner_authorization_separate(tmp_path):
     pipeline = _pipeline(tmp_path)
     try:
-        run_id = pipeline.lifecycle.create("P5", {"source_document": {"source_type": "document"}})
+        run_id = pipeline.lifecycle.create("P5", {
+            "project": {"project_id": "P5"},
+            "source_document": {"source_type": "document"},
+            "evidence": [{"evidence_id": "docx-evidence-1"}],
+        })
+        pipeline.lifecycle.transition(run_id, "DOCX_INGEST", "COMPLETED", outputs={
+            "source_sha256": "a" * 64,
+        })
+        pipeline.lifecycle.transition(run_id, "PLAN_COMPILE", "COMPLETED", outputs={
+            "manifest_sha256": "b" * 64,
+        })
+        pipeline.lifecycle.transition(run_id, "EVIDENCE_REVIEW", "RUNNING", outputs={
+            "review_required": True,
+        })
+
         with patch.object(pipeline, "resume_mock") as resume_mock:
-            result = pipeline.resume_input(run_id, mode="DOCX")
+            waiting = pipeline.resume_input(run_id, mode="DOCX")
         resume_mock.assert_not_called()
-        assert result["status"] == "CONTINUATION_ADAPTER_REQUIRED"
-        assert result["blockers"][0]["code"] == "DOCX_NEXT_STEP_RESUME_NOT_YET_ADAPTED"
+        assert waiting["status"] == "BLOCKED_TECHNICAL"
+        assert waiting["project_run_id"] == run_id
+        assert waiting["next_step"]["next_step_id"] == "manifest-evidence-review"
+        assert waiting["blockers"][0]["code"] == "OWNER_AUTHORIZATION_REQUIRED"
+        assert waiting["blockers"][0]["kind"] == "OWNER_AUTHORIZATION"
+        assert waiting["next_step"]["user_question"] is None
+        assert waiting["next_step"]["user_answer_supported"] is False
+        assert waiting["user_answer_recorded"] is False
+        assert waiting["workflow_dispatched"] is False
+
+        # Once the formal review gate is complete, the real next stage is exposed;
+        # the router reports the missing dispatch capability rather than invoking
+        # a Mock workflow or silently declaring the full project ready.
+        pipeline.lifecycle.transition(run_id, "EVIDENCE_REVIEW", "COMPLETED", outputs={
+            "confirmed_evidence_ids": ["docx-evidence-1"],
+        })
+        resumed = pipeline.resume_input(run_id, mode="DOCX", request_mode="NEXT_STEP")
+        assert resumed["status"] == "BLOCKED_CAPABILITY"
+        assert resumed["next_step"]["next_step_id"] == "manifest-model-recipe-planning"
+        assert resumed["blockers"][0]["code"] == "CAPABILITY_NOT_AVAILABLE"
+        assert any(
+            item["code"] == "DOCX_MODEL_RECIPE_DISPATCH_NOT_WIRED"
+            for item in resumed["blockers"]
+        )
+
+        full = pipeline.resume_input(run_id, mode="DOCX", request_mode="FULL_WORKFLOW")
+        assert full["status"] == "BLOCKED_CAPABILITY"
+        assert full["blockers"][0]["code"] == "DOCX_FULL_WORKFLOW_PLAN_REQUIRED"
+        count = pipeline.lifecycle.db.execute(
+            "SELECT COUNT(*) FROM project_lifecycle_runs WHERE project_id='P5'"
+        ).fetchone()[0]
+        assert count == 1
     finally:
         pipeline.close()
 
