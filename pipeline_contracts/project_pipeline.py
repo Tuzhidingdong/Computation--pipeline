@@ -2133,6 +2133,9 @@ class ProjectPipeline:
                     data_analysis_project_root=data_analysis_project_root,
                     request_mode=normalized_request_mode,
                     workflow_plan_adapter=workflow_plan_adapter,
+                    information_gap_loop=information_gap_loop,
+                    context_store=context_store,
+                    semantic_transport=semantic_transport,
                 )
             except Exception as exc:
                 return {
@@ -5725,6 +5728,9 @@ class ProjectPipeline:
         data_analysis_project_root: str | Path | None = None,
         request_mode: str | None = None,
         workflow_plan_adapter=None,
+        information_gap_loop=None,
+        context_store=None,
+        semantic_transport=None,
     ) -> dict:
         """Default high-level Manifest -> Recipe -> Builder -> Artifact -> review flow.
 
@@ -5853,6 +5859,9 @@ class ProjectPipeline:
             capability_routes=(model_config or {}).get("capability_routes"),
             request_mode=request_mode,
             workflow_plan_adapter=workflow_plan_adapter,
+            information_gap_loop=information_gap_loop,
+            scientific_context_store=context_store,
+            semantic_transport=semantic_transport,
         )
         planner_status = str(planning_flow.get("status") or "").upper()
         if planner_status != "READY":
