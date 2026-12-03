@@ -505,6 +505,19 @@ class BackendCallableContractTests(unittest.TestCase):
             root = Path(tmp)
             primary = root / "cp2k.inp"
             primary.write_text("CP2K input", encoding="utf-8")
+            primary_descriptor = local_file_descriptor(
+                primary, role="primary_input", artifact_id="ART-INPUT",
+                format_id="cp2k_input",
+            )
+            package = {
+                "calculation_operation": "cp2k.energy",
+                "resource_profile": "ucas-cpu",
+                "inputs": [primary_descriptor],
+                "dependencies": [],
+                "requested_outputs": ["cp2k_output"],
+            }
+            package_sha = package_identity(package)[1]
+            package["package_sha256"] = package_sha
             output = root / "cp2k.out"
             output_bytes = b"CP2K collected output\\n"
             output.write_bytes(output_bytes)
@@ -525,7 +538,7 @@ class BackendCallableContractTests(unittest.TestCase):
                         "state": "COMPLETED",
                         "backend_interface_version": "1.1.0",
                         "backend_workflow_revision": "fixture",
-                        "package_sha256": "a" * 64,
+                        "package_sha256": request.get("package_sha256"),
                         "job_reference": {"opaque_id": "778"},
                         "outputs": [{
                             "artifact_id": "ART-OUTPUT",
@@ -544,8 +557,7 @@ class BackendCallableContractTests(unittest.TestCase):
                 "idempotency_key": "idem-collect",
                 "pipeline_reference": {"task_id": "task-collect", "workflow_run_id": "run-1"},
                 "package": {
-                    "package_sha256": "a" * 64,
-                    "inputs": [{"role": "primary_input", "local_path": str(primary)}],
+                    **package,
                 },
                 "job_reference": {"opaque_id": "778"},
             }
