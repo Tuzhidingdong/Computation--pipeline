@@ -6,7 +6,7 @@ import pytest
 
 from pipeline_contracts.scientific_planning import semantic_component_plan
 from pipeline_contracts.scientific_planning.semantic_model_selector import (
-    EnvironmentSemanticProviderRegistry,
+    resolve_semantic_model,
 )
 
 
@@ -95,15 +95,25 @@ def test_explicit_timeout_seconds_takes_precedence_over_environment(monkeypatch)
     assert opener.timeouts == [18.5]
 
 
-def test_selector_environment_registry_propagates_explicit_timeout(monkeypatch):
+def test_model_selector_propagates_explicit_timeout_over_environment(monkeypatch, tmp_path):
     opener = _configured_transport(monkeypatch)
     monkeypatch.setenv(_TIMEOUT_ENV, "52")
-    registry = EnvironmentSemanticProviderRegistry(timeout_seconds=23)
-    candidates = registry.list_available_candidates()
+    catalog_path = tmp_path / "semantic-model-candidates.json"
 
-    assert len(candidates) == 1
-    transport = registry.create_transport(candidates[0])
-    _invoke(transport)
+    selection = resolve_semantic_model(
+        catalog_path=catalog_path,
+        timeout_seconds=23,
+    )
+    assert selection["status"] == "MODEL_SELECTION_REQUIRED"
+    candidate_id = selection["choices"][0]["candidate_id"]
+
+    ready = resolve_semantic_model(
+        catalog_path=catalog_path,
+        selected_candidate_id=candidate_id,
+        timeout_seconds=23,
+    )
+    assert ready["status"] == "READY"
+    _invoke(ready["transport"])
     assert opener.timeouts == [23.0]
 
 
