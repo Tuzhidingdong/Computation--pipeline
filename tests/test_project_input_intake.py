@@ -397,15 +397,15 @@ def _install_fake_next_step_policy(monkeypatch):
         pass
 
     class RunStageState:
-        def __init__(self, project_id, project_run_id, target_id):
+        def __init__(self, project_id, project_run_id, target_id, planner_ready=False):
             self.project_id = project_id
             self.project_run_id = project_run_id
             self.target_id = target_id
+            self.planner_ready = planner_ready
 
     class Decision:
         schema = "pipeline.next_step_decision"
         schema_version = "1.0.0"
-        status = Status.WAITING_FOR_NEXT_STEP_INPUT
         next_step_id = "model-recipe-definition"
         required_field_paths = ("model_recipe.example.required_field",)
         missing_external_field_paths = ("model_recipe.example.required_field",)
@@ -414,6 +414,10 @@ def _install_fake_next_step_policy(monkeypatch):
         blockers = ()
         deferred_blockers = ()
         decision_sha256 = "d" * 64
+
+        def __init__(self, status):
+            self.status = status
+
         def to_dict(self):
             return {
                 "schema": self.schema, "schema_version": self.schema_version,
@@ -429,7 +433,12 @@ def _install_fake_next_step_policy(monkeypatch):
         def evaluate(self, workflow, run_state, request_mode):
             assert isinstance(workflow, WorkflowPlan)
             assert isinstance(run_state, RunStageState)
-            return Decision()
+            status = (
+                Status.READY_TO_EXECUTE_NEXT_STEP
+                if run_state.planner_ready
+                else Status.WAITING_FOR_NEXT_STEP_INPUT
+            )
+            return Decision(status)
 
     class Scoped:
         should_evaluate = True
@@ -440,6 +449,8 @@ def _install_fake_next_step_policy(monkeypatch):
             self.profile = profile
 
     def scope_planner_result(planner_result, decision, *, planning_input=None, profile=None):
+        if decision.status == Status.READY_TO_EXECUTE_NEXT_STEP:
+            return Scoped(False, planning_input, profile or {})
         scoped = dict(planner_result)
         scoped["evidence_gaps"] = [{
             "code": "MODEL_CONSTRUCTION_INPUT_MISSING",
@@ -463,10 +474,20 @@ def _install_fake_next_step_policy(monkeypatch):
 
 def _workflow_plan_adapter(**kwargs):
     module = sys.modules["pipeline_contracts.scientific_planning.next_step_policy"]
+    planner_result = kwargs.get("planner_result") or {}
+    planner_ready = (
+        str(planner_result.get("status") or "").upper() in {"READY", "PLANNABLE_ONLY"}
+        and not planner_result.get("evidence_gaps")
+        and not planner_result.get("implementation_gaps")
+        and not planner_result.get("owner_decision_requirements")
+        and not planner_result.get("decision_proposals")
+        and not planner_result.get("rejected_capabilities")
+    )
     return {
         "workflow_plan": module.WorkflowPlan(),
         "run_stage_state": module.RunStageState(
-            kwargs["project_id"], kwargs["project_run_id"], kwargs.get("target_id")
+            kwargs["project_id"], kwargs["project_run_id"], kwargs.get("target_id"),
+            planner_ready=planner_ready,
         ),
     }
 
