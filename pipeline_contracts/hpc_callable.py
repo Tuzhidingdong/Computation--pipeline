@@ -372,8 +372,10 @@ class BackendCallableClient:
         if state not in STATES:
             raise BackendCallableUnavailable(f"UCAS response contains unsupported state {state!r}")
         returned_digest = payload.get("package_sha256")
-        if package_sha256 and returned_digest != package_sha256:
+        if package_sha256 and returned_digest is not None and returned_digest != package_sha256:
             raise BackendCallableUnavailable("UCAS response package_sha256 differs from the request")
+        if package_sha256 and returned_digest is None and operation not in {"status", "reconcile"}:
+            raise BackendCallableUnavailable("UCAS response omitted the expected package_sha256")
         diagnostics = payload.get("diagnostics", [])
         outputs = payload.get("outputs", [])
         if not isinstance(diagnostics, list) or not isinstance(outputs, list):
