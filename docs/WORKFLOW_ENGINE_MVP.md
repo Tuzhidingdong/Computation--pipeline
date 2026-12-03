@@ -29,10 +29,10 @@ The GEO_OPT → ENERGY edge is tested with an injected fake HPC/CST/Data_analysi
 SQLite persists the Workflow Run, plan snapshot/hash, task identities, dependency edges, attempts, status transitions, remote work directory, input byte hashes, submission timestamp, Job ID, output Artifact references and diagnostics.
 
 - The workflow run is protected by a SQLite transaction-backed process lock; a test launches a separate OS process and verifies that it cannot acquire a lock held by the first process.
-- A submission intent is committed before sbatch.
+- A submission intent is committed immediately before the backend-native submit call, after backend authorization is checked.
 - The Job ID callback commits the returned Slurm Job ID immediately, before creating or synchronizing the upstream Job Record.
 - Resume with a known Job ID queries that job and does not re-submit.
-- A lost sbatch response is reconciled using the opaque remote work directory and backend-specific Slurm accounting. If submission existence cannot be established, the task becomes SUBMISSION_UNKNOWN and stops.
+- A lost or unverifiable backend submit receipt is reconciled using the same stable idempotency key and opaque backend references. If submission existence cannot be established, the task remains SUBMISSION_UNKNOWN and stops; Pipeline never blindly calls submit again.
 - Scheduler/transport failures are distinguished from CP2K application failures.
 - FAILED_PERMANENT, FAILED_INFRASTRUCTURE and CANCELLED are terminal for ordinary resume. No science parameter is changed by recovery.
 - There is no automatic retry loop or continuous background polling service. Each CLI resume performs a status/recovery pass; a running task returns RUNNING/QUEUED/SUBMITTED without being reported completed.
