@@ -16,6 +16,7 @@ import re
 import shutil
 import socket
 import uuid
+import unicodedata
 from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import datetime, timezone
@@ -32,6 +33,22 @@ _BOHR_TO_ANGSTROM = 0.529177210903
 
 class UserSuppliedPackageError(ValueError):
     """Invalid, unsafe, stale or technically unverified user package."""
+
+
+def _valid_cp2k_executable_path(value: Any) -> bool:
+    """Accept a POSIX executable path or a safe backend-owned module identifier."""
+    if not isinstance(value, str) or not value:
+        return False
+    if value.startswith("/"):
+        return True
+    prefix = "module://"
+    if not value.startswith(prefix):
+        return False
+    identifier = value[len(prefix):]
+    return bool(identifier) and ".." not in identifier and not any(
+        character.isspace() or unicodedata.category(character) == "Cc"
+        for character in identifier
+    )
 
 
 def canonical_sha256(value: Any) -> str:
@@ -1058,7 +1075,7 @@ class UserSuppliedPackage:
                     linter_result = dict(linter(deck_path, dependency_paths, cp2k_version))
                     observed_version = str(linter_result.get("cp2k_version") or "")
                     local_parser_sha = str(linter_result.get("executable_sha256") or "").lower()
-                    target_cp2k_sha = str(linter_result.get("cp2k_executable_sha256") or "").lower()
+                    target_cp2k_sha = linter_result.get("cp2k_executable_sha256")
                     cp2k_output = str(linter_result.get("cp2k_check_output") or "")
                     linter_verified = (
                         str(linter_result.get("status", "")).lower() == "passed"
@@ -1067,9 +1084,10 @@ class UserSuppliedPackage:
                         and bool(str(linter_result.get("tool_name") or "").strip())
                         and str(linter_result.get("tool_version") or "").strip().lower() not in {"", "unknown"}
                         and bool(_SHA256.fullmatch(local_parser_sha))
-                        and str(linter_result.get("cp2k_executable_path") or "").startswith("/")
+                        and _valid_cp2k_executable_path(linter_result.get("cp2k_executable_path"))
+                        and isinstance(target_cp2k_sha, str)
                         and bool(_SHA256.fullmatch(target_cp2k_sha))
-                        and str(linter_result.get("cp2k_check_status") or "").lower() == "passed"
+                        and linter_result.get("cp2k_check_status") == "passed"
                         and "SUCCESS, the input could be parsed correctly." in cp2k_output
                     )
                     if linter_verified:
@@ -1278,7 +1296,7 @@ class UserSuppliedPackage:
             if any((case.get("stages") or {}).get(stage) != "PASS" for stage in required_stages):
                 raise UserSuppliedPackageError(f"technical validation stages are incomplete: {deck_relative}")
             linter = dict(case.get("linter") or {})
-            target_executable_sha = str(linter.get("cp2k_executable_sha256") or "").lower()
+            target_executable_sha = linter.get("cp2k_executable_sha256")
             target_executable_path = str(linter.get("cp2k_executable_path") or "")
             parser_sha = str(linter.get("executable_sha256") or "").lower()
             parser_output = str(linter.get("cp2k_check_output") or "")
@@ -1286,18 +1304,19 @@ class UserSuppliedPackage:
                 str(linter.get("status") or "").lower() != "passed"
                 or linter.get("exit_code") != 0
                 or str(linter.get("cp2k_version") or "") != str(report["target_cp2k_version"])
-                or str(linter.get("cp2k_check_status") or "").lower() != "passed"
+                or linter.get("cp2k_check_status") != "passed"
                 or "SUCCESS, the input could be parsed correctly." not in parser_output
                 or not str(linter.get("tool_name") or "").strip()
                 or str(linter.get("tool_version") or "").strip().lower() in {"", "unknown"}
-                or not target_executable_path.startswith("/")
+                or not _valid_cp2k_executable_path(target_executable_path)
+                or not isinstance(target_executable_sha, str)
                 or not _SHA256.fullmatch(target_executable_sha)
                 or not _SHA256.fullmatch(parser_sha)
             ):
                 raise UserSuppliedPackageError(f"target CP2K parser/version/executable evidence is incomplete: {deck_relative}")
         identities = {
             (str(case.get("linter", {}).get("cp2k_executable_path") or ""),
-             str(case.get("linter", {}).get("cp2k_executable_sha256") or "").lower())
+             str(case.get("linter", {}).get("cp2k_executable_sha256") or ""))
             for case in cases
         }
         if len(identities) != 1:
@@ -1326,13 +1345,13 @@ class UserSuppliedPackage:
             raise UserSuppliedPackageError("technical validation report digest is invalid")
         executable_identities = {
             (str(case.get("linter", {}).get("cp2k_executable_path") or ""),
-             str(case.get("linter", {}).get("cp2k_executable_sha256") or "").lower())
+             str(case.get("linter", {}).get("cp2k_executable_sha256") or ""))
             for case in report.get("cases", [])
         }
         if len(executable_identities) != 1:
             raise UserSuppliedPackageError("all cases must bind one verified target CP2K executable identity")
         executable_path, executable_sha = next(iter(executable_identities))
-        if not executable_path.startswith("/") or not _SHA256.fullmatch(executable_sha):
+        if not _valid_cp2k_executable_path(executable_path) or not _SHA256.fullmatch(executable_sha):
             raise UserSuppliedPackageError("target CP2K executable path/SHA-256 identity is incomplete")
         runtime_digest = canonical_sha256(runtime_config)
         execution_binding = {
@@ -1426,10 +1445,16 @@ class UserSuppliedPackage:
             raise UserSuppliedPackageError("execution authorization backend/resource/CP2K-version binding is inconsistent")
         executable_identities = {
             (str(case.get("linter", {}).get("cp2k_executable_path") or ""),
-             str(case.get("linter", {}).get("cp2k_executable_sha256") or "").lower())
+             str(case.get("linter", {}).get("cp2k_executable_sha256") or ""))
             for case in report.get("cases", [])
         }
         expected_executable = next(iter(executable_identities)) if len(executable_identities) == 1 else None
+        if (
+            expected_executable is None
+            or not _valid_cp2k_executable_path(expected_executable[0])
+            or not _SHA256.fullmatch(expected_executable[1])
+        ):
+            raise UserSuppliedPackageError("execution authorization CP2K executable path/SHA-256 identity is incomplete")
         if binding.get("cp2k_executable") != (
             {"path": expected_executable[0], "sha256": expected_executable[1]} if expected_executable else None
         ):
@@ -2119,15 +2144,15 @@ def build_real_cp2k_input_linter(
                     )
                 validation_details = dict((validation.raw or {}).get("validation") or {})
                 observed_version = str(validation_details.get("cp2k_version") or "")
-                executable_path = str(validation_details.get("cp2k_executable_path") or "")
-                executable_sha = str(validation_details.get("cp2k_executable_sha256") or "").lower()
-                check_status = str(validation_details.get("cp2k_check_status") or "").lower()
+                executable_path = validation_details.get("cp2k_executable_path")
+                executable_sha = validation_details.get("cp2k_executable_sha256")
+                check_status = validation_details.get("cp2k_check_status")
                 version_evidence = str(validation_details.get("cp2k_version_evidence") or "")
                 if str(cp2k_version) not in observed_version or str(cp2k_version) not in version_evidence:
                     raise UserSuppliedPackageError(
                         "backend native input validation did not prove the exact requested CP2K version"
                     )
-                if not executable_path or not _SHA256.fullmatch(executable_sha):
+                if not _valid_cp2k_executable_path(executable_path) or not isinstance(executable_sha, str) or not _SHA256.fullmatch(executable_sha):
                     raise UserSuppliedPackageError(
                         "backend native input validation did not bind the CP2K executable path and SHA-256"
                     )
