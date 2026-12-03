@@ -430,7 +430,9 @@ class RealWorkflowArtifactLifecycleTests(unittest.TestCase):
                 self.assertEqual(len(da.analysis_requests), 1)
                 request = da.analysis_requests[0]
                 self.assertEqual(request.upstream_job_reference, "FAKE-JOB-2")
-                self.assertEqual(request.input_artifacts[0].artifact_id, "ART-OUTPUT-6")
+                # Backend-owned Slurm logs are no longer registered as Pipeline Artifacts.
+                self.assertEqual(request.input_artifacts[0].artifact_id, "ART-OUTPUT-4")
+                self.assertEqual(Path(paths[request.input_artifacts[0].artifact_id]).name, "cp2k.out")
                 self.assertEqual(tasks[1]["status"], "COMPLETED")
                 report = controller.report(run_id)
                 self.assertEqual(report["execution_mode"], "real")
