@@ -11,6 +11,7 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 from pipeline_contracts.calculation_plan import CalculationPlan, compile_initial_tasks
+from pipeline_contracts.hpc_callable import file_uri_to_path
 from pipeline_contracts.models import (
     ArtifactRef, HashVerification, HpcJobRecord, HpcPreflight, HpcStageResult,
     HpcState, HpcStatus, JobReference, TaskStatus,
@@ -244,7 +245,7 @@ class FakeHPC:
 
     def verify_hashes(self, manifest):
         for artifact in manifest:
-            path = Path(__import__("urllib.parse", fromlist=["urlparse"]).urlparse(artifact.uri).path)
+            path = file_uri_to_path(artifact.uri).resolve(strict=True)
             if hashlib.sha256(path.read_bytes()).hexdigest() != artifact.sha256:
                 return HashVerification(False, (), ("hash mismatch",))
         return HashVerification(True, tuple(item.artifact_id for item in manifest))
@@ -437,7 +438,7 @@ class RealWorkflowArtifactLifecycleTests(unittest.TestCase):
                 report = controller.report(run_id)
                 self.assertEqual(report["execution_mode"], "real")
                 self.assertEqual(len([event for event in report["events"] if event["event"] == "DYNAMIC_TASK_ADDED"]), 1)
-                self.assertEqual(hpc.preflight_calls, 0)  # Workflow execution uses the already authorized handoff.
+                self.assertEqual(hpc.preflight_calls, 2)  # GEO_OPT and ENERGY each receive a read-only backend preflight.
                 self.assertFalse(hasattr(hpc, "update_application_record"))  # Job ledger stays backend-owned.
             finally:
                 store.close()
