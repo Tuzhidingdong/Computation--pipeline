@@ -1934,14 +1934,17 @@ def build_real_cp2k_input_linter(
     package_root: str | Path | None = None,
     command_runner: Any | None = None,
 ) -> Callable[[Path, Sequence[Path], str], Mapping[str, Any]]:
-    """Build the existing CST parser + existing HPC Skill read-only target-version gate.
+    """Build the existing local CST linter plus the backend's read-only validate_input call.
 
-    The callback submits no job. It validates the deck with chem-scitoolkit's registered
-    cp2k.validate_input operation, then runs the configured UCAS/BeiLong Skill preflight
-    which executes the selected remote CP2K binary's --version under its actual module.
+    The backend owns CP2K --version and --check execution, temporary staging and cleanup.
+    Pipeline sends only an immutable package manifest and local file descriptors; it
+    never creates a remote workspace, renders a script, or calls SSH/SCP itself.
     """
-    from .hpc_runtime import BeiLongHPCAdapter, UCASHPCAdapter, SubprocessCommandRunner
-    from .models import ArtifactRef, CSTTaskRequest, HpcTaskManifest, TaskStatus
+    from .hpc_callable import (
+        BackendCallableClient, canonical_sha256 as _canonical_package_json_sha256,
+        local_file_descriptor, package_identity, stable_idempotency_key,
+    )
+    from .models import ArtifactRef, CSTTaskRequest, TaskStatus
     from .real_adapters import RealCSTAdapter
     from .runtime_config import validate_runtime_for_backend
 
@@ -1956,10 +1959,9 @@ def build_real_cp2k_input_linter(
         raise UserSuppliedPackageError(
             "resolved runtime configuration must contain execution.backend and execution.resources.profile"
         )
-    workspace = Path(project_root).expanduser().resolve(strict=True)
+    Path(project_root).expanduser().resolve(strict=True)
     workflows = importlib.import_module("my_sci_toolkit.simulation.cp2k.dft_workflows")
-    # Supplying inert non-None builder/style sentinels keeps RealCSTAdapter on its
-    # existing workflow-operation path without importing the finite-system Builder.
+    # Inert sentinels select the existing operation-based CST validation API.
     cst = RealCSTAdapter(builder_cls=object, workflows=workflows, style=object())
     cp2klint_path = shutil.which("cp2klint")
     if not cp2klint_path or not Path(cp2klint_path).is_file():
@@ -1967,19 +1969,25 @@ def build_real_cp2k_input_linter(
             "the existing chem-scitoolkit CP2K input validator requires cp2klint on local PATH"
         )
     linter_executable_sha = sha256_file(Path(cp2klint_path).resolve(strict=True))
-    original_runner = command_runner or SubprocessCommandRunner()
+    backend_config, _resource_profile = validate_runtime_for_backend(
+        config, backend_id, profile_name,
+    )
+    if command_runner is None or callable(command_runner):
+        native_runner = command_runner
+    elif callable(getattr(command_runner, "run", None)):
+        from types import SimpleNamespace
+
+        def native_runner(argv, **kwargs):
+            result = command_runner.run(argv, timeout=int(kwargs.get("timeout", 120)))
+            return SimpleNamespace(
+                returncode=int(getattr(result, "returncode", getattr(result, "exit_code", 0))),
+                stdout=str(getattr(result, "stdout", "") or ""),
+                stderr=str(getattr(result, "stderr", "") or ""),
+            )
+    else:
+        raise UserSuppliedPackageError("native backend command_runner must be callable or expose run(argv, timeout=...)")
     preflight_cache: dict[tuple[str, str, str, str, str], dict[str, Any]] = {}
     supplied_root = Path(package_root).expanduser().resolve(strict=True) if package_root is not None else None
-
-    class RecordingRunner:
-        def __init__(self, delegate: Any):
-            self.delegate = delegate
-            self.outputs: list[str] = []
-
-        def run(self, argv: Sequence[str], *, timeout: int):
-            result = self.delegate.run(argv, timeout=timeout)
-            self.outputs.append((str(result.stdout or "") + "\n" + str(result.stderr or "")).strip())
-            return result
 
     def lint(deck_path: Path, dependency_paths: Sequence[Path], cp2k_version: str) -> Mapping[str, Any]:
         deck = Path(deck_path).expanduser().resolve(strict=True)
@@ -2009,96 +2017,148 @@ def build_real_cp2k_input_linter(
                 Path(str(info["basis_file"])).name, Path(str(info["potential_file"])).name,
             )
             if key not in preflight_cache:
-                backend_config, resource_profile = validate_runtime_for_backend(
-                    config, backend_id, profile_name,
-                )
-                backend_config["resource_profile"] = resource_profile
-                backend_config["basis_file_name"] = Path(str(info["basis_file"])).name
-                backend_config["potential_file_name"] = Path(str(info["potential_file"])).name
-                backend_config["required_cp2k_version"] = str(cp2k_version)
-                # The exact user package is staged into a private temporary directory
-                # for target CP2K --check. Do not rely on a separate cluster data directory.
-                backend_config.pop("remote_cp2k_data_dir", None)
-                runner = RecordingRunner(original_runner)
-                backend_cls = BeiLongHPCAdapter if backend_id == "beilong" else UCASHPCAdapter
-                hpc = backend_cls(backend_config, local_project_root=workspace, command_runner=runner)
-                result = hpc.preflight()
-                observed = "\n".join(runner.outputs)
-                if not result.ready:
-                    detail = "; ".join(item.message for item in result.diagnostics) or "HPC preflight failed"
-                    raise UserSuppliedPackageError("target CP2K executable/Skill preflight failed: " + detail)
-                version_lines = [line.strip() for line in observed.splitlines() if str(cp2k_version) in line]
-                if not version_lines:
-                    raise UserSuppliedPackageError(
-                        "HPC Skill preflight passed without exposing the exact configured CP2K --version output"
+                root_for_files = supplied_root
+                if root_for_files is None:
+                    common = Path(os.path.commonpath([str(deck), *(str(x) for x in dependency_paths)]))
+                    root_for_files = (common if common.is_dir() else common.parent).resolve(strict=True)
+                try:
+                    deck_relative = deck.relative_to(root_for_files).as_posix()
+                    deck_descriptor = local_file_descriptor(
+                        deck, role="primary_input",
+                        artifact_id="USER-SUPPLIED-LINT-" + sha256_file(deck)[:20],
+                        format_id="cp2k_input", name=deck_relative,
                     )
-                executable_identity = hpc.cp2k_executable_identity()
+                    inputs = [{
+                        "artifact_id": deck_descriptor["artifact_id"],
+                        "sha256": deck_descriptor["sha256"],
+                        "format_id": "cp2k_input",
+                        "role": "primary_input",
+                        "local_path": deck_descriptor["local_path"],
+                    }]
+                    dependencies = []
+                    seen_dependencies = set()
+                    for dependency in dependency_paths:
+                        source = Path(dependency).expanduser().resolve(strict=True)
+                        relative = source.relative_to(root_for_files).as_posix()
+                        if relative == deck_relative or relative in seen_dependencies:
+                            continue
+                        seen_dependencies.add(relative)
+                        descriptor = local_file_descriptor(
+                            source, role="dependency:" + relative, name=relative,
+                        )
+                        dependencies.append({
+                            "reference": "sha256:" + descriptor["sha256"],
+                            "sha256": descriptor["sha256"],
+                            "format_id": None,
+                            "role": descriptor["role"],
+                            "name": descriptor["name"],
+                            "local_path": descriptor["local_path"],
+                        })
+                except ValueError as exc:
+                    raise UserSuppliedPackageError(
+                        "CP2K deck/dependency is outside the immutable package root"
+                    ) from exc
+                package = {
+                    "calculation_operation": "cp2k.validate_input",
+                    "resource_profile": profile_name,
+                    "inputs": inputs,
+                    "dependencies": dependencies,
+                    "requested_outputs": [],
+                }
+                package_id, package_sha = package_identity(package)
+                package["package_id"] = package_id
+                package["package_sha256"] = package_sha
+                validation_task_id = "user-supplied-lint-" + sha256_file(deck)[:20]
+                pipeline_reference = {
+                    "task_id": validation_task_id,
+                    "stage_id": "USER_SUPPLIED_VALIDATE_INPUT",
+                }
+                idempotency_key = stable_idempotency_key(backend_id, pipeline_reference, package_sha)
+                invocation_id = "inv-" + uuid.uuid5(uuid.NAMESPACE_URL, idempotency_key).hex
+                client = BackendCallableClient(
+                    backend_id, backend_config,
+                    timeout_seconds=int(backend_config.get("timeout_seconds", 120)),
+                    runner=native_runner,
+                )
+                caps = client.invoke(
+                    "capabilities", invocation_id=invocation_id + "-capabilities",
+                    idempotency_key=idempotency_key, pipeline_reference=pipeline_reference,
+                )
+                capabilities = set((caps.raw or {}).get("capabilities") or [])
+                if "validate_input" not in capabilities:
+                    raise UserSuppliedPackageError(
+                        "selected backend callable does not advertise the required read-only validate_input capability"
+                    )
+                if not {"preflight", "prepare", "submit", "status", "reconcile", "collect"}.issubset(capabilities):
+                    raise UserSuppliedPackageError("selected backend does not advertise the complete HPC lifecycle contract")
+                preflight = client.invoke(
+                    "preflight", invocation_id=invocation_id + "-preflight",
+                    idempotency_key=idempotency_key, pipeline_reference=pipeline_reference,
+                )
+                if preflight.state != "READY":
+                    raise UserSuppliedPackageError(
+                        "target backend read-only preflight did not return READY: " + repr(preflight.diagnostics)
+                    )
+                validation = client.invoke(
+                    "validate_input", invocation_id=invocation_id,
+                    idempotency_key=idempotency_key, pipeline_reference=pipeline_reference,
+                    package=package, package_sha256=package_sha,
+                )
+                if validation.state != "VALIDATED":
+                    raise UserSuppliedPackageError(
+                        "backend native validate_input did not return VALIDATED: " + repr(validation.diagnostics)
+                    )
+                validation_details = dict((validation.raw or {}).get("validation") or {})
+                observed_version = str(validation_details.get("cp2k_version") or "")
+                executable_path = str(validation_details.get("cp2k_executable_path") or "")
+                executable_sha = str(validation_details.get("cp2k_executable_sha256") or "").lower()
+                check_status = str(validation_details.get("cp2k_check_status") or "").lower()
+                version_evidence = str(validation_details.get("cp2k_version_evidence") or "")
+                if str(cp2k_version) not in observed_version or str(cp2k_version) not in version_evidence:
+                    raise UserSuppliedPackageError(
+                        "backend native input validation did not prove the exact requested CP2K version"
+                    )
+                if not executable_path or not _SHA256.fullmatch(executable_sha):
+                    raise UserSuppliedPackageError(
+                        "backend native input validation did not bind the CP2K executable path and SHA-256"
+                    )
+                if check_status != "passed":
+                    raise UserSuppliedPackageError(
+                        "backend native CP2K --check did not return passed: " +
+                        str(validation_details.get("cp2k_check_output") or "")
+                    )
                 preflight_cache[key] = {
-                    "ready": True, "hpc": hpc,
-                    "remote_version_evidence": "\n".join(version_lines)[-2000:],
-                    **executable_identity,
+                    "ready": True,
+                    "remote_version_evidence": version_evidence[-2000:],
+                    "cp2k_executable_path": executable_path,
+                    "cp2k_executable_sha256": executable_sha,
+                    "cp2k_check_status": check_status,
+                    "cp2k_check_output": str(validation_details.get("cp2k_check_output") or ""),
+                    "backend_interface_version": validation.backend_interface_version,
+                    "backend_workflow_revision": validation.backend_workflow_revision,
                 }
             remote_identity = preflight_cache[key]
             if not remote_identity.get("ready"):
-                raise UserSuppliedPackageError("target CP2K version preflight did not pass")
-
-            hpc = remote_identity["hpc"]
-            root_for_files = supplied_root
-            if root_for_files is None:
-                common = Path(os.path.commonpath([str(deck), *(str(x) for x in dependency_paths)]))
-                root_for_files = (common if common.is_dir() else common.parent).resolve(strict=True)
-            try:
-                deck_relative = deck.relative_to(root_for_files).as_posix()
-                local_file_items = [{"path": str(deck), "name": deck_relative}]
-                artifact_refs = [ArtifactRef(
-                    artifact_id="USER-SUPPLIED-LINT-" + sha256_file(deck)[:20],
-                    sha256=sha256_file(deck), uri=deck.as_uri(), source_system="USER_SUPPLIED",
-                )]
-                seen_dependencies = set()
-                for dependency in dependency_paths:
-                    source = Path(dependency).resolve(strict=True)
-                    relative = source.relative_to(root_for_files).as_posix()
-                    if relative == deck_relative or relative in seen_dependencies:
-                        continue
-                    seen_dependencies.add(relative)
-                    digest = sha256_file(source)
-                    local_file_items.append({"path": str(source), "name": relative})
-                    artifact_refs.append(ArtifactRef(
-                        artifact_id="USER-SUPPLIED-DEP-" + canonical_sha256({"path": relative, "sha256": digest})[:20],
-                        sha256=digest, uri=source.as_uri(), source_system="USER_SUPPLIED",
-                    ))
-            except ValueError as exc:
-                raise UserSuppliedPackageError("CP2K deck/dependency is outside the immutable package root") from exc
-            validation_task_id = "user-supplied-lint-" + sha256_file(deck)[:20]
-            remote_workdir = hpc._new_remote_workdir(validation_task_id)
-            manifest = HpcTaskManifest(
-                validation_task_id, tuple(artifact_refs),
-                payload={"remote_workdir": remote_workdir, "local_files": local_file_items},
-            )
-            try:
-                staged = hpc.stage_inputs(manifest)
-                cp2k_check = hpc.syntax_check_cp2k_input(
-                    staged.stage_reference, deck_relative, cp2k_data_dir=staged.stage_reference,
-                )
-            finally:
-                hpc.cleanup_staging_directory(remote_workdir)
+                raise UserSuppliedPackageError("target CP2K version/input validation did not pass")
             return {
                 "status": "passed", "exit_code": 0, "cp2k_version": str(cp2k_version),
-                "tool_name": "chem-scitoolkit.cp2k.validate_cp2k_input+target-CP2K---check",
+                "tool_name": "chem-scitoolkit.cp2k.validate_cp2k_input+native-backend-validate_input",
                 "tool_version": str(cst.chem_scitoolkit_version or "unknown"),
                 "tool_version_source": str(cst.chem_scitoolkit_version_source or "unavailable"),
                 "executable_sha256": linter_executable_sha,
                 "remote_cp2k_version_evidence": remote_identity["remote_version_evidence"],
                 "cp2k_executable_path": remote_identity["cp2k_executable_path"],
                 "cp2k_executable_sha256": remote_identity["cp2k_executable_sha256"],
-                "cp2k_check_status": cp2k_check["status"],
-                "cp2k_check_output": cp2k_check["output"],
+                "cp2k_check_status": remote_identity["cp2k_check_status"],
+                "cp2k_check_output": remote_identity["cp2k_check_output"],
                 "dependencies_checked": len(tuple(dependency_paths)),
+                "backend_interface_version": remote_identity["backend_interface_version"],
+                "backend_workflow_revision": remote_identity["backend_workflow_revision"],
             }
         except Exception as exc:
             return {
                 "status": "failed", "exit_code": 1, "cp2k_version": "",
-                "tool_name": "chem-scitoolkit.cp2k.validate_cp2k_input+HPC-Skill-CP2K---version",
+                "tool_name": "chem-scitoolkit.cp2k.validate_cp2k_input+native-backend-validate_input",
                 "tool_version": str(cst.chem_scitoolkit_version or "unknown"),
                 "tool_version_source": str(cst.chem_scitoolkit_version_source or "unavailable"),
                 "executable_sha256": linter_executable_sha,
@@ -2106,7 +2166,6 @@ def build_real_cp2k_input_linter(
             }
 
     return lint
-
 
 __all__ = [
     "CP2KDeckInfo", "UserSuppliedPackage", "UserSuppliedPackageError",
