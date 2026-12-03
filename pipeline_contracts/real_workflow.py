@@ -836,15 +836,6 @@ class RealCP2KWorkflowAdapter:
             on_job_submitted=on_job_submitted,
         )
 
-    def _rehydrate_job_context(self, task, runtime_state, job_id):
-        prepared = self._prepare_task(task, runtime_state)
-        manifest = self._hpc_manifest(task, prepared)
-        workdir = runtime_state.get("remote_workdir") if runtime_state else None
-        if not workdir:
-            raise SubmissionUnknown("", "persisted HPC Job ID has no persisted remote_workdir; refusing unsafe re-submit")
-        self.hpc.attach_task(manifest, str(workdir))
-        return prepared, manifest
-
     def _hpc_manifest(self, task, prepared):
         refs = tuple(ArtifactRef(
             artifact_id=str(item["artifact_id"]), sha256=str(item["sha256"]),
@@ -1187,7 +1178,7 @@ class UserSuppliedRealCP2KWorkflowAdapter(RealCP2KWorkflowAdapter):
 
     def _verify_user_supplied_handoff(self, task: Mapping[str, Any], handoff: Mapping[str, Any]) -> dict[str, Any]:
         import json
-        from .user_supplied import UserSuppliedPackage, canonical_sha256, sha256_file
+        from .user_supplied import UserSuppliedPackage, canonical_sha256
         from .models import ArtifactRef
 
         value = dict(handoff)
