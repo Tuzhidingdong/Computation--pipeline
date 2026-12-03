@@ -343,20 +343,19 @@ class BackendCallableContractTests(unittest.TestCase):
                 }
                 return subprocess.CompletedProcess(argv, 5, json.dumps(response), "")
 
-        # A typed SUBMISSION_UNKNOWN response has a non-zero backend exit code.
-        # This current v1 CLI uses EXIT_UNKNOWN=5; it must not be treated as
-        # a second submission or an opaque process failure.
+        # A typed SUBMISSION_UNKNOWN response has a non-zero backend exit code;
+        # preserve the JSON state instead of treating exit 5 as an opaque failure.
         runner = ReconcileRunner()
         client = BackendCallableClient(
             "ucas",
             {"protocol": "ucas_hpc_cli_v1", "command": ["python.exe", "ucas_hpc_cli.py"]},
             runner=runner,
         )
-        with self.assertRaises(BackendCallableUnavailable):
-            client.invoke(
-                "reconcile", invocation_id="inv-reconcile-1", idempotency_key="idem-1",
-                pipeline_reference={"task_id": "task-1", "workflow_run_id": "run-1"},
-            )
+        response = client.invoke(
+            "reconcile", invocation_id="inv-reconcile-1", idempotency_key="idem-1",
+            pipeline_reference={"task_id": "task-1", "workflow_run_id": "run-1"},
+        )
+        self.assertEqual(response.state, "SUBMISSION_UNKNOWN")
         self.assertTrue(runner.assert_no_job_guess)
 
     @staticmethod
