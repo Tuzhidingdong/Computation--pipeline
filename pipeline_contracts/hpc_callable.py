@@ -316,14 +316,10 @@ class BackendCallableClient:
         stdout = str(getattr(completed, "stdout", "") or "")
         stderr = str(getattr(completed, "stderr", "") or "")
         returncode = int(getattr(completed, "returncode", 1))
-        if returncode != 0:
-            if operation == "submit":
-                raise BackendSubmissionUnknown(
-                    self.backend_id, str(invocation_id), str(idempotency_key),
-                    f"{self.backend_id} submit exited {returncode}; reconcile idempotency_key before any further action. {stderr[-1200:]}",
-                )
-            raise BackendCallableUnavailable(
-                f"{self.backend_id} {operation} exited {returncode}: {stderr[-1200:] or stdout[-1200:]}"
+        if returncode != 0 and operation == "submit":
+            raise BackendSubmissionUnknown(
+                self.backend_id, str(invocation_id), str(idempotency_key),
+                f"{self.backend_id} submit exited {returncode}; reconcile idempotency_key before any further action. {stderr[-1200:]}",
             )
         try:
             payload = json.loads(stdout)
@@ -336,6 +332,12 @@ class BackendCallableClient:
             raise BackendCallableUnavailable(
                 f"{self.backend_id} {operation} did not return one JSON response object"
             ) from exc
+        if returncode != 0 and not (
+            self.protocol == "ucas_hpc_cli_v1" and returncode in {4, 5}
+        ):
+            raise BackendCallableUnavailable(
+                f"{self.backend_id} {operation} exited {returncode}: {stderr[-1200:] or stdout[-1200:]}"
+            )
         try:
             return (self._validate_ucas_response(payload, operation, invocation_id, package_sha256)
                     if self.protocol == "ucas_hpc_cli_v1"
