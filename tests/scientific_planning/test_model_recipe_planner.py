@@ -280,6 +280,32 @@ def test_missing_builder_parameters_block_execution_without_inventing_values():
     assert "random_seed" not in result["model_recipe"]["construction_steps"][0]["parameters"]
 
 
+def test_blocked_builder_step_never_promotes_unconfirmed_parameter_values():
+    planning_input = _planning_input()
+    smiles = _claim("model_requirements.smiles", "CCO")
+    unconfirmed_seed = _claim("model_requirements.random_seed", 271828)
+    unconfirmed_seed["claim_status"] = "UNCONFIRMED"
+    planning_input["model_requirements"] = [smiles, unconfirmed_seed]
+
+    result = plan_model_recipe_from_context(
+        planning_input,
+        capability_routes=_supported_molecule_route(),
+    )
+
+    assert result["status"] == "BLOCKED"
+    recipe = result["model_recipe"]
+    assert recipe["status"] == "BLOCKED"
+    assert len(recipe["construction_steps"]) == 1
+    step = recipe["construction_steps"][0]
+    assert step["parameters"] == {"smiles": "CCO"}
+    assert [row["parameter_path"] for row in step["parameter_sources"]] == ["smiles"]
+    assert any(
+        gap["code"] == "MODEL_CONSTRUCTION_INPUT_MISSING"
+        and gap["field_path"].endswith("random_seed")
+        for gap in result["evidence_gaps"]
+    )
+
+
 def test_recipe_provenance_separates_source_decisions_and_builder_derivatives():
     result = plan_model_recipe_from_context(
         _planning_input(),
