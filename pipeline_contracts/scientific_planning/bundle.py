@@ -79,22 +79,38 @@ def object_index(bundle: Mapping[str, Any]) -> dict:
     return {"bundle_id": bundle.get("bundle_id"), "objects": objects}
 
 
+def _win_long_path(path: Path) -> str | Path:
+    import os
+    if os.name == "nt":
+        raw = os.path.abspath(str(path))
+        if len(raw) >= 240 and not raw.startswith(("\\\\?\\", "\\\\.\\")):
+            if raw.startswith("\\\\"):
+                return "\\\\?\\UNC\\" + raw[2:]
+            return "\\\\?\\" + raw
+    return path
+
+
 def write_immutable_json(path: str | Path, value: Any) -> str:
+    import os
     target = Path(path)
-    target.parent.mkdir(parents=True, exist_ok=True)
+    os.makedirs(_win_long_path(target.parent), exist_ok=True)
     content = json.dumps(value, ensure_ascii=False, indent=2, sort_keys=True, allow_nan=False) + "\n"
     digest = hashlib.sha256(content.encode("utf-8")).hexdigest()
-    if target.exists():
+    target_lp = _win_long_path(target)
+    if os.path.exists(target_lp):
         try:
-            existing = json.loads(target.read_text(encoding="utf-8"))
+            with open(target_lp, "r", encoding="utf-8") as stream:
+                existing = json.loads(stream.read())
         except (OSError, json.JSONDecodeError) as exc:
             raise FileExistsError(f"refusing to overwrite unreadable immutable object: {target}") from exc
         if canonical_sha256(existing) != canonical_sha256(value):
             raise FileExistsError(f"refusing to overwrite a different immutable planning object: {target}")
         return digest
     temporary = target.with_name(target.name + ".tmp")
-    temporary.write_text(content, encoding="utf-8")
-    temporary.replace(target)
+    temp_lp = _win_long_path(temporary)
+    with open(temp_lp, "w", encoding="utf-8") as stream:
+        stream.write(content)
+    os.replace(temp_lp, target_lp)
     return digest
 
 

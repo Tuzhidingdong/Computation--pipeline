@@ -26,6 +26,19 @@ TOOL_UNAVAILABLE = "TOOL_UNAVAILABLE"
 IMPLEMENTATION_GAP = "IMPLEMENTATION_GAP"
 FAILED_VALIDATION = "FAILED_VALIDATION"
 
+_MODEL_TYPE_CAPABILITY = {
+    "FINITE_CLUSTER": "finite metal cluster",
+    "FINITE_METAL_CLUSTER": "finite metal cluster",
+    "CLUSTER": "finite metal cluster",
+    "MOLECULE": "molecule/conformer",
+    "CONFORMER": "molecule/conformer",
+    "CRYSTAL": "crystal/supercell",
+    "SURFACE": "slab/surface",
+    "SLAB": "slab/surface",
+    "ADSORPTION": "adsorption",
+    "EXPLICIT_SOLVENT": "explicit solvation",
+    "TRANSITION_STATE_PATH": "transition-state initial path",
+}
 _V41_OPERATION = "build_v41_explicit_atom_graph"
 _BUILDER_ALIASES = {
     "ase_finite_metal_cluster": "build_finite_metal_cluster",
@@ -629,6 +642,15 @@ def _preflight(
                 diagnostics.append({"code": "CAPABILITY_ROUTE_MISMATCH", "message": f"{step_id}: declared capability does not match registered route {capability!r} for {operation!r}."})
                 continue
 
+        expected_model_capability = _MODEL_TYPE_CAPABILITY.get(model_type.upper())
+        # The shared structure importer is selected by the recipe's model family,
+        # but is not itself a model-family Builder capability.
+        if operation != _V41_OPERATION and operation != "load_structure_model" and expected_model_capability and expected_model_capability != capability:
+            diagnostics.append({"code": "STRUCTURE_ROUTE_MISMATCH", "message": f"{step_id}: model_type {model_type!r} is incompatible with Builder capability {capability!r}."})
+            continue
+        if operation == "generate_slabs" and model_type in {"finite_cluster", "finite cluster", "molecule/cluster"}:
+            diagnostics.append({"code": "STRUCTURE_ROUTE_MISMATCH", "message": "SlabGenerator cannot build a finite-cluster target."})
+            continue
         if operation == "find_adsorption_sites":
             diagnostics.append({"code": "NOT_A_STRUCTURE_BUILDER", "message": "find_adsorption_sites returns site coordinates, not a candidate structure file; use an explicit adsorbate construction step."})
             continue
