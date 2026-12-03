@@ -481,6 +481,111 @@ class BackendCallableContractTests(unittest.TestCase):
         self.assertIsNone(found)
         self.assertEqual(runner.request["backend_job_reference"], "beilong-prepared:opaque-preparation")
 
+    def test_user_supplied_submit_passes_parent_receipt_separately_from_case_manifest_sha(self):
+        package = base_package()
+        package.update({
+            "source_kind": "USER_SUPPLIED",
+            "parent_package_sha256": "d" * 64,
+        })
+        case_package_sha = package_identity(package)[1]
+        authorization = {
+            "authorization_ref": "usa-exact-package",
+            "authorization_digest": "e" * 64,
+            "package_sha256": "d" * 64,
+            "calculation_operation": "cp2k.geo_opt",
+            "receipt": {
+                "package_digest": "d" * 64,
+                "case_id": "case-m2",
+                "deck_sha256": "a" * 64,
+            },
+        }
+        runner = RecordingRunner(state="SUBMITTED")
+        client = BackendCallableClient(
+            "beilong",
+            {"protocol": "beilong_hpc_cli_v1", "command": ["python.exe", "bscc_a_interface.py"]},
+            runner=runner,
+        )
+        client.invoke(
+            "submit",
+            invocation_id="inv-user-supplied-m2",
+            idempotency_key="idem-user-supplied-m2",
+            pipeline_reference={"task_id": "task-user-supplied-m2", "workflow_run_id": "run-1"},
+            package=package,
+            package_sha256=case_package_sha,
+            authorization=authorization,
+            prepared_reference="beilong-prepared:opaque",
+        )
+        self.assertEqual(runner.request_payload["package_sha256"], case_package_sha)
+        self.assertNotEqual(runner.request_payload["package_sha256"], authorization["package_sha256"])
+        self.assertEqual(runner.request_payload["authorization"], authorization)
+        self.assertEqual(runner.request_payload["package"]["parent_package_sha256"], "d" * 64)
+
+    def test_beilong_collect_resolves_safe_relative_output_and_rechecks_sha(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            primary = root / "Cu13_M2.inp"
+            primary.write_text("fixture input", encoding="utf-8")
+            output = root / "cp2k.out"
+            output_bytes = b"CP2K| version 2025.2\\nPROGRAM ENDED AT\\n"
+            output.write_bytes(output_bytes)
+            output_sha = hashlib.sha256(output_bytes).hexdigest()
+
+            class CollectRunner:
+                def __call__(self, argv, **kwargs):
+                    request = json.loads(Path(argv[-1]).read_text(encoding="utf-8"))
+                    self.request = request
+                    response = {
+                        "contract_id": "pipeline-hpc-call",
+                        "contract_version": "1.0.0",
+                        "backend_id": "beilong",
+                        "operation": "collect",
+                        "invocation_id": request["invocation_id"],
+                        "state": "COMPLETED",
+                        "backend_interface_version": "1.0.0",
+                        "backend_workflow_revision": "fixture",
+                        "package_sha256": "a" * 64,
+                        "prepared_reference": None,
+                        "job_reference": "beilong-job:12345",
+                        "outputs": [{
+                            "artifact_id": "artifact-cp2k-output",
+                            "sha256": output_sha,
+                            "format_id": "cp2k_output",
+                            "role": "cp2k_output",
+                            "uri": "beilong-output:opaque-digest-ref",
+                            "local_relative_path": "cp2k.out",
+                            "size_bytes": len(output_bytes),
+                        }],
+                        "diagnostics": [],
+                    }
+                    return subprocess.CompletedProcess(argv, 0, json.dumps(response), "")
+
+            runner = CollectRunner()
+            adapter = BackendCallableHpcAdapter(
+                "beilong",
+                {"protocol": "beilong_hpc_cli_v1", "command": ["python.exe", "bscc_a_interface.py"]},
+                project_root=root,
+                command_runner=runner,
+            )
+            adapter._tasks["task-collect"] = {
+                "invocation_id": "inv-collect",
+                "idempotency_key": "idem-collect",
+                "pipeline_reference": {"task_id": "task-collect", "workflow_run_id": "run-1"},
+                "package": {
+                    "package_sha256": "a" * 64,
+                    "inputs": [{
+                        "role": "primary_input",
+                        "local_path": str(primary),
+                    }],
+                },
+                "job_reference": {"opaque_id": "beilong-job:12345"},
+            }
+            job = type("JobReference", (), {"task_id": "task-collect", "job_id": "12345"})()
+            artifacts = adapter.retrieve_selected_outputs(job, ["cp2k_output"])
+            self.assertEqual(len(artifacts), 1)
+            self.assertEqual(artifacts[0].sha256, output_sha)
+            self.assertEqual(Path(__import__("urllib.parse", fromlist=["urlparse"]).urlparse(artifacts[0].uri).path).name, "cp2k.out")
+            self.assertEqual(runner.request["backend_job_reference"], "beilong-job:12345")
+
     def test_extract_supported_operations_handles_both_native_backend_shapes(self):
         self.assertEqual(
             extract_supported_operations({"capabilities": {"supported_operations": ["capabilities", "prepare"]}}),
