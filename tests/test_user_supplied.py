@@ -689,6 +689,40 @@ class UserSuppliedPackageTests(unittest.TestCase):
             with patch(bridge_path, return_value=registrar), patch.dict(
                 sys.modules, {"ase": ModuleType("ase")}
             ):
+                from pipeline_contracts.user_supplied import canonical_sha256
+
+                report_case = next(
+                    item for item in report["cases"] if item["case_id"] == task_handoff["case_id"]
+                )
+                expected_task_id = report_case["case_id"] + "-" + canonical_sha256(
+                    {"package": package.package_digest, "case": report_case["case_id"]}
+                )[:12]
+                object_ref = task_handoff["structure_object_ref"]
+                task_input = task.get("input") or {}
+                parameters = task.get("parameters") or {}
+                identity_mismatches = {
+                    "task_id": (task.get("task_id"), expected_task_id),
+                    "stage_id": (task.get("stage_id"), report_case["case_id"]),
+                    "operation": (task.get("operation"), report_case.get("workflow_operation")),
+                    "execution_input_mode": (task.get("execution_input_mode"), "USER_SUPPLIED"),
+                    "input_artifact_id": (task_input.get("artifact_id"), object_ref.get("object_id")),
+                    "input_sha256": (task_input.get("sha256"), task_handoff.get("structure_sha256")),
+                    "input_object_ref": (task_input.get("object_ref"), object_ref),
+                    "object_ref_keys": (set(object_ref), {"object_type", "object_id", "schema_version", "sha256"}),
+                    "object_ref_type": (object_ref.get("object_type"), "DataAnalysisArtifact"),
+                    "object_ref_sha256": (object_ref.get("sha256"), task_handoff.get("structure_sha256")),
+                    "tool_version": (task.get("tool_version"), report.get("target_cp2k_version")),
+                    "backend": (task.get("backend"), task_handoff.get("backend_id")),
+                    "resource_profile": ((task.get("resources") or {}).get("profile"), task_handoff.get("resource_profile")),
+                    "multiplicity": (str(parameters.get("multiplicity")), str(report_case.get("multiplicity"))),
+                    "charge": (str(parameters.get("charge")), str(report_case.get("charge"))),
+                    "key_parameters": (parameters.get("key_parameters") or {}, report_case.get("key_parameters") or {}),
+                }
+                identity_mismatches = {
+                    key: pair for key, pair in identity_mismatches.items() if pair[0] != pair[1]
+                }
+                self.assertEqual(identity_mismatches, {}, json.dumps(identity_mismatches, default=str))
+
                 verified = adapter._verify_user_supplied_handoff(task, task_handoff)
                 self.assertEqual(verified["structure_ref"].artifact_id, structure_id)
                 self.assertEqual(verified["case"]["case_id"], task["stage_id"])
