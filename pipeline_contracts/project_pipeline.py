@@ -1603,6 +1603,7 @@ class ProjectPipeline:
         selected_model_candidate_id=None,
         model_catalog_path=None,
         planner=None,
+        model_config: Mapping[str, Any] | None = None,
         builder_evidence_resolver=None,
         builder_artifact_registrar=None,
         builder_capability_registry=None,
@@ -2100,19 +2101,73 @@ class ProjectPipeline:
             return resumed
         if selected_mode == "DOCX":
             current_status = self.status(project_run_id)
-            next_step = self._docx_next_step_decision(
-                project_run_id, request_mode=request_mode,
-            )
+            evidence_review_status = self.lifecycle.stage(project_run_id, "EVIDENCE_REVIEW").get("status")
+            normalized_request_mode = str(request_mode or "NEXT_STEP").strip().upper()
+            if evidence_review_status != "COMPLETED":
+                next_step = self._docx_next_step_decision(
+                    project_run_id, request_mode=normalized_request_mode,
+                )
+                return {
+                    "status": next_step["status"],
+                    "project_run_id": project_run_id,
+                    "input_mode": selected_mode,
+                    "request_mode": normalized_request_mode,
+                    "current_status": current_status,
+                    "next_step": next_step,
+                    "blockers": list(next_step.get("blocking_reasons") or []),
+                    "user_answer_context_status": "NOT_USED",
+                    "workflow_dispatched": False,
+                }
+
+            # Evidence review is complete. Continue the existing Run through the
+            # established Manifest -> ModelRecipe -> #284 NEXT_STEP -> Builder
+            # path. A missing provider/profile/Builder remains a typed blocker;
+            # no replacement Run or Mock workflow is created.
+            try:
+                planning_flow = self._generate_models_from_manifest_planning(
+                    project_run_id,
+                    model_config=model_config or {},
+                    data_analysis_api=data_analysis_api,
+                    preview_renderer=None,
+                    project_profile_path=profile_path,
+                    data_analysis_project_root=data_analysis_project_root,
+                    request_mode=normalized_request_mode,
+                    workflow_plan_adapter=workflow_plan_adapter,
+                )
+            except Exception as exc:
+                return {
+                    "status": "BLOCKED_TECHNICAL",
+                    "project_run_id": project_run_id,
+                    "input_mode": selected_mode,
+                    "request_mode": normalized_request_mode,
+                    "current_status": self.status(project_run_id),
+                    "blockers": [{
+                        "code": "DOCX_NEXT_STEP_CONTINUATION_FAILED",
+                        "error_type": type(exc).__name__,
+                        "message": str(exc),
+                    }],
+                    "no_builder_invoked": True,
+                    "no_artifact_registered": True,
+                    "workflow_dispatched": False,
+                }
+            policy_result = planning_flow.get("information_gap_policy")
+            policy_result = policy_result if isinstance(policy_result, Mapping) else None
             return {
-                "status": next_step["status"],
+                "status": planning_flow.get("status", "BLOCKED_TECHNICAL"),
                 "project_run_id": project_run_id,
                 "input_mode": selected_mode,
-                "request_mode": str(request_mode or "NEXT_STEP").upper(),
-                "current_status": current_status,
-                "next_step": next_step,
-                "blockers": list(next_step.get("blocking_reasons") or []),
-                "user_answer_recorded": False,
-                "workflow_dispatched": False,
+                "request_mode": normalized_request_mode,
+                "current_status": self.status(project_run_id),
+                "planning_flow": planning_flow,
+                "next_step": policy_result,
+                "blockers": (
+                    list(policy_result.get("blockers") or [])
+                    if policy_result else list(planning_flow.get("diagnostics") or [])
+                ),
+                "user_answer_context_status": planning_flow.get("user_answer_context_status", "NOT_USED"),
+                "information_gap": planning_flow.get("information_gap"),
+                "information_gap_replan": planning_flow.get("information_gap_replan"),
+                "workflow_dispatched": bool(planning_flow.get("workflow_created")),
             }
         return {"status": "BLOCKED_INPUT", "project_run_id": project_run_id,
                 "blockers": [{"code": "PROJECT_INPUT_MODE_UNSUPPORTED",
@@ -5668,6 +5723,8 @@ class ProjectPipeline:
         project_profile: Mapping[str, Any] | None = None,
         project_profile_path: str | Path | None = None,
         data_analysis_project_root: str | Path | None = None,
+        request_mode: str | None = None,
+        workflow_plan_adapter=None,
     ) -> dict:
         """Default high-level Manifest -> Recipe -> Builder -> Artifact -> review flow.
 
@@ -5769,6 +5826,8 @@ class ProjectPipeline:
             data_analysis_api=data_analysis_api,
             data_analysis_project_root=artifact_root,
             capability_routes=(model_config or {}).get("capability_routes"),
+            request_mode=request_mode,
+            workflow_plan_adapter=workflow_plan_adapter,
         )
         planner_status = str(planning_flow.get("status") or "").upper()
         if planner_status != "READY":
@@ -5779,6 +5838,12 @@ class ProjectPipeline:
                 planning_input_path=planning_flow.get("planning_input_path"),
                 planning_input_sha256=planning_flow.get("planning_input_sha256"),
                 model_recipe_planner_result=planning_flow.get("model_recipe_planner_result"),
+                information_gap_planner_result=planning_flow.get("information_gap_planner_result"),
+                information_gap=planning_flow.get("information_gap"),
+                information_gap_policy=planning_flow.get("information_gap_policy"),
+                information_gap_replan=planning_flow.get("information_gap_replan"),
+                user_answer_context_status=planning_flow.get("user_answer_context_status"),
+                model_recipe_planner_status=planning_flow.get("model_recipe_planner_status"),
                 diagnostics=planning_flow.get("diagnostics", []),
                 decision_proposals=(
                     planning_flow.get("decision_proposals")
