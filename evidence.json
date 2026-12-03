@@ -1,0 +1,122 @@
+{
+  "issue": "Tuzhidingdong/Computation--pipeline#225",
+  "run": "BeiLong native callable chain on the green-CI pins (tester-only)",
+  "outcome": "CHAIN_BLOCKED_AT_VALIDATE_INPUT_BY_REMOTE_PARENT_PATH_DEFECT; NOTHING_SUBMITTED",
+  "code": {
+    "pipeline_worktree": "<TEMP>/opencode/cp300_wt (detached, clean)",
+    "pipeline_pr": 300,
+    "pipeline_branch": "feat/issue295-native-hpc-callable-20261203",
+    "pipeline_head": "7880072a6143d41f48797e56af7ef8abb560caf2",
+    "beilong_worktree": "<TEMP>/opencode/bl5_wt (detached, clean)",
+    "beilong_pr": 5,
+    "beilong_branch": "feat/direct-callable-interface-issue-4",
+    "beilong_head": "8920acc228e1bc11c059500ba3aced8e35b686fd",
+    "beilong_branch_tip_still_equals_pin": true,
+    "interpreter": "CPython 3.12.4 (Windows), PYTHONUTF8=1, PYTHONDONTWRITEBYTECODE=1"
+  },
+  "hosted_ci_verified_at_exact_heads": {
+    "pipeline_pr300": "8/8 checks completed success (includes user-supplied-windows-paths and native-windows)",
+    "beilong_pr5": "2/2 checks completed success (python-and-shell, windows-powershell)"
+  },
+  "local_tests": {
+    "compileall": "python -m compileall -q pipeline_contracts -> exit 0",
+    "tests/test_real_workflow.py": "9 passed (the two prior Windows failures - doubled-separator retrieved-path write and resume-without-second-submission - now pass at this HEAD)"
+  },
+  "local_backend_configuration": {
+    "created": "<beilong-worktree>/.agents/skills/bscc-a-hpc-workflow/.hpc/callable-config.json (local only; matched by the repo .hpc/.gitignore line 3; never committed, never published)",
+    "profile_id": "beilong-cpu",
+    "owner_approved_resources": {
+      "partition": "amd_256",
+      "nodes": 1,
+      "ntasks": 64,
+      "cpus_per_task": 1,
+      "memory": "16G",
+      "time": "00:30:00",
+      "module": "cp2k/cp2k-2025.2-plumed",
+      "executable": "cp2k.psmp"
+    },
+    "expected_cp2k_version": "2025.2 (normalized version string the interface compares against the remote --version)",
+    "launch_command_template": "mpirun -np {ntasks} {executable} -i {input} -o {stdout} (same launch form as the previously validated job script)",
+    "application_check": {
+      "stdout": "cp2k.out",
+      "success_marker": "PROGRAM ENDED AT",
+      "note": "technical completion marker/stdout names for the backend-owned profile, not scientific parameters"
+    },
+    "outputs_mapping": {
+      "cp2k_output": "cp2k.out",
+      "optimized_structure": "optimized_structure.xyz"
+    },
+    "account": "kept from the existing local private runtime configuration (not published)"
+  },
+  "capabilities": {
+    "state": "READY",
+    "interface_version": "1.0.0",
+    "workflow_revision": "bscc-a-hpc-workflow@callable-1.0.0",
+    "supported_operations": [
+      "capabilities",
+      "preflight",
+      "prepare",
+      "validate_input",
+      "submit",
+      "status",
+      "reconcile",
+      "collect"
+    ],
+    "authorization": "required; noninteractive_submission=ALLOWED_WITH_VERIFIED_USER_SUPPLIED_RECEIPT"
+  },
+  "preflight": {
+    "state": "READY (per case M2/M4/M6)",
+    "meaning": "read-only SSH identity and remote workspace check passed"
+  },
+  "m2_reconciliation_before_any_submit": {
+    "live_squeue": "0 rows (no queued/running jobs for this user)",
+    "live_sacct_since_today": "0 rows",
+    "native_reconcile": "typed BLOCKED/INVOCATION_NOT_FOUND (no BeiLong job record or prepared invocation for this reference)",
+    "remote_jobs_dir": "only pre-existing directories (the prior session's staged M=2 inputs from 2026-12-02 and an older unrelated job); no new directory created today",
+    "conclusion": "M=2 has no in-flight job; no duplicate submission risk"
+  },
+  "case_results": {
+    "cu13_M2_geo_opt": {
+      "validate_input": {
+        "state": "FAILED",
+        "exit_code": 4,
+        "diagnostic": "REMOTE_COMMAND_FAILED: Create/check remote subdirectory [backend-private-path] failed (1): no diagnostic"
+      },
+      "prepare": "NOT REACHED",
+      "submit": "NOT REACHED - no Slurm Job ID, nothing submitted"
+    },
+    "cu13_M4_geo_opt": {
+      "status": "NOT ATTEMPTED (sequential chain stopped at the M=2 blocker)"
+    },
+    "cu13_M6_geo_opt": {
+      "status": "NOT ATTEMPTED (sequential chain stopped at the M=2 blocker)"
+    }
+  },
+  "first_blocker_root_cause": {
+    "component": "installed BeiLong Skill script .agents/skills/bscc-a-hpc-workflow/scripts/bscc_a_interface.py",
+    "defect": "ensure_remote_parent() (line 1086) is called with the ABSOLUTE remote path by both call sites (do_validate_input line 1514 and the prepare staging loop line 1250). PurePosixPath(absolute_path).parent.parts includes the leading '/', so the first loop iteration builds job_dir + '//' (double slash). The remote realpath normalizes the double slash, so the final test \"$resolved\" = \"$d\" fails silently: rc=1 with empty stdout/stderr, surfaced as REMOTE_COMMAND_FAILED 'no diagnostic'.",
+    "why_ci_is_green": "the contract tests use synthetic fixtures and a mocked executor; this path only fails against a real remote, so hosted CI (2/2 and 8/8) cannot see it",
+    "impact": "every file upload fails - validate_input and prepare staging are both blocked on the real cluster; no submission is possible at this HEAD",
+    "minimal_fix": "make ensure_remote_parent() path-absolute-safe (strip the leading '/' from PurePosixPath(remote_path).parent.parts, or derive components via relative_to('/')), and add a live-path regression test; then rerun this acceptance (M2 -> M4 -> M6)"
+  },
+  "secondary_finding_pipeline_driven_route": {
+    "blocked_at": "ProjectPipeline.verify_execution_authorization at PR #300 HEAD",
+    "reason": "the local runtime configuration file was modified (22:51Z) after the authorization usa-b1aa86a7... was confirmed (14:54Z); its canonical digest no longer equals the binding recorded in the authorization, and the current file also lacks the PR #300-required hpc_backends.beilong.command",
+    "consequence": "the Pipeline user-supplied run path is stale-blocked at this HEAD; this acceptance therefore drove the BeiLong native CLI directly (which verifies the persisted authorization/report digests without reading the Pipeline runtime configuration)",
+    "note": "no new authorization was created and the immutable package/authorization were reused unchanged"
+  },
+  "verified_not_triggered": [
+    "no CP2K execution, no DFT, no geometry optimization, no energy calculation",
+    "no scheduler submission (no sbatch), no Job ID, no queue entry, no smoke, no ENERGY case",
+    "no new package, no new authorization, no Owner DecisionRecord, no Model Approval, no Freeze",
+    "no edits to any calculation parameter, structure, deck or dependency (all bytes re-verified against the package manifest)",
+    "no Pipeline/source/test/dependency edits; no merge; no push to product branches",
+    "remote private temp workspace cleaned; no leftover validation directories; queue empty at the end"
+  ],
+  "scientific_status": "NOT_ASSESSED; a parser PASS or scheduler execution would not be scientific approval",
+  "next_steps": [
+    "1. Fix ensure_remote_parent() absolute-path handling in the BeiLong Skill script and add a live-path regression test (online).",
+    "2. Re-run this acceptance at the fixed HEAD: M=2 (post-reconcile), then M=4, then M=6, one at a time, each with squeue/sacct Job-ID verification.",
+    "3. Optionally restore the runtime configuration to the authorized state (or re-confirm a fresh authorization) if the Pipeline-driven route is preferred over the native route."
+  ]
+}
