@@ -1941,8 +1941,8 @@ def build_real_cp2k_input_linter(
     never creates a remote workspace, renders a script, or calls SSH/SCP itself.
     """
     from .hpc_callable import (
-        BackendCallableClient, canonical_sha256 as _canonical_package_json_sha256,
-        local_file_descriptor, package_identity, stable_idempotency_key,
+        BackendCallableClient, local_file_descriptor,
+        package_identity, stable_idempotency_key,
     )
     from .models import ArtifactRef, CSTTaskRequest, TaskStatus
     from .real_adapters import RealCSTAdapter
