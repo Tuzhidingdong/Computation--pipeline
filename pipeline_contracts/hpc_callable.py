@@ -287,7 +287,15 @@ class BackendCallableClient:
             raise BackendCallableUnavailable(
                 f"{self.backend_id} {operation} did not return one JSON response object"
             ) from exc
-        return self._validate_response(payload, operation, invocation_id, package_sha256)
+        try:
+            return self._validate_response(payload, operation, invocation_id, package_sha256)
+        except BackendCallableUnavailable as exc:
+            if operation == "submit":
+                raise BackendSubmissionUnknown(
+                    self.backend_id, str(invocation_id), str(idempotency_key),
+                    "Backend submit returned an invalid or unverifiable receipt; reconcile the same idempotency key and do not resubmit. " + str(exc),
+                ) from exc
+            raise
 
     def _validate_response(
         self, payload: Any, operation: str, invocation_id: str, package_sha256: str | None,
