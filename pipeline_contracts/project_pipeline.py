@@ -5772,16 +5772,41 @@ class ProjectPipeline:
             }
 
         def persist_status(status: str, **details) -> dict:
+            # Keep the returned user-facing result rich enough to show the exact
+            # questions, but persist only the question/session summary. USER_ANSWER
+            # values remain exclusively in the shared ScientificContextStore.
+            safe_details = dict(details)
+            gap_result = safe_details.get("information_gap")
+            if isinstance(gap_result, Mapping):
+                pending = gap_result.get("pending_questions")
+                answered = gap_result.get("answered_questions")
+                safe_details["information_gap"] = {
+                    "schema_version": gap_result.get("schema_version"),
+                    "status": gap_result.get("status"),
+                    "replan_status": gap_result.get("replan_status"),
+                    "session_id": gap_result.get("session_id"),
+                    "pending_question_count": len(pending) if isinstance(pending, list) else 0,
+                    "pending_question_refs": [
+                        {
+                            "question_id": row.get("question_id"),
+                            "field_path": row.get("field_path"),
+                        }
+                        for row in pending if isinstance(row, Mapping)
+                    ] if isinstance(pending, list) else [],
+                    "answered_question_count": len(answered) if isinstance(answered, list) else 0,
+                    "blocking_software_gap_count": len(gap_result.get("blocking_software_gaps") or []),
+                    "blocking_technical_failure_count": len(gap_result.get("blocking_technical_failures") or []),
+                }
             payload = {
                 "schema_version": "1.0.0",
                 "project_run_id": run_id,
                 "status": status,
-                **details,
+                **safe_details,
             }
             _write_json(flow_status_path, payload)
             self.store.event(run_id, None, "MANIFEST_MODEL_FLOW_" + status, {
                 "status_path": str(flow_status_path),
-                "details": details,
+                "details": safe_details,
             })
             return {
                 "status": status,
