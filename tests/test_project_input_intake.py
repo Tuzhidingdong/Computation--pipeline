@@ -688,3 +688,41 @@ def test_resume_rejects_receipt_from_a_different_project_run(tmp_path):
                 data_analysis_api=api,
                 data_analysis_project_root=data_root,
             )
+
+
+def test_full_workflow_does_not_claim_ready_without_a_complete_typed_plan_adapter(tmp_path, monkeypatch):
+    _install_fake_next_step_policy(monkeypatch)
+    source = tmp_path / "full-workflow.extxyz"
+    source.write_text("1\nfixture\nX 0 0 0\n", encoding="utf-8")
+    api, data_root = _data_analysis(tmp_path)
+
+    def gap_free_planner(planning_input, *, target_id=None):
+        return {
+            "status": "READY",
+            "evidence_gaps": [],
+            "implementation_gaps": [],
+            "owner_decision_requirements": [],
+            "decision_proposals": [],
+            "rejected_capabilities": [],
+        }
+
+    with ProjectInputIntake(
+        tmp_path / "workflow.sqlite",
+        tmp_path / "project-runs",
+        project_root=tmp_path,
+        project_profile_resolver=_profile_resolver,
+        request_mode="FULL_WORKFLOW",
+        planner=gap_free_planner,
+        # No complete WorkflowPlan / RunStageState adapter is supplied.
+    ) as intake:
+        receipt = intake.intake_structure(
+            source, project_id="full-workflow-project",
+            data_analysis_api=api, data_analysis_project_root=data_root,
+        )
+        assert receipt["planning"]["planner_status"] == "READY"
+        assert receipt["planning"]["next_step_policy_status"] == "UNAVAILABLE"
+        assert receipt["planning"]["next_step_status"] == "BLOCKED_POLICY_UNAVAILABLE"
+        assert receipt["planning"]["blockers"][0]["code"] == "FULL_WORKFLOW_PLAN_ADAPTER_REQUIRED"
+        assert receipt["builder_invocations"] == 0
+        assert receipt["workflow_created"] is False
+        assert receipt["execution_authorized"] is False
