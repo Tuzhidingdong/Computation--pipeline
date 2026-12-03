@@ -48,7 +48,7 @@ The current UCAS `preflight` expects a complete supplied Slurm script, which Pip
 The exact native contract is now published in [BeiLong_HPC Draft PR #5](https://github.com/Tuzhidingdong/BeiLong_HPC/pull/5), branch `feat/direct-callable-interface-issue-4`, head `9b9a0bd6967f006df1079c72135016ed41cf50e1`. Its documented invocation is:
 
 ```powershell
-python <installed-project>\\.agents\\skills\\bscc-a-hpc-workflow\\scripts\\bscc_a_interface.py <operation> --request <private-request.json>
+python <installed-project>\.agents\skills\bscc-a-hpc-workflow\scripts\bscc_a_interface.py <operation> --request <private-request.json>
 ```
 
 Configure Pipeline with protocol `beilong_hpc_cli_v1` and an argv array containing the local Python executable and installed script path. Pipeline appends the operation and `--request` arguments with `shell=False`. The backend resolves project root, its resource profile, SSH configuration, remote paths, batch script and job-record store locally; Pipeline sends only the shared immutable package manifest, selected output roles and invocation references. It does not send Slurm directives or connection settings.
