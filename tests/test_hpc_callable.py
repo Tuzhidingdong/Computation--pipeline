@@ -224,6 +224,69 @@ class BackendCallableContractTests(unittest.TestCase):
         self.assertFalse(result.ready)
         self.assertIn("BACKEND_CAPABILITY_MISSING", [x.code for x in result.diagnostics])
 
+    def test_published_ucas_cli_capabilities_use_backend_native_v1_envelope(self):
+        class UcasRunner:
+            def __init__(self):
+                self.calls = []
+                self.request = None
+
+            def __call__(self, argv, **kwargs):
+                self.calls.append((list(argv), dict(kwargs)))
+                self.request = json.loads(Path(argv[-1]).read_text(encoding="utf-8"))
+                response = {
+                    "contract_version": "1.0",
+                    "backend_id": "ucas_hpc",
+                    "interface_version": "1.0.0",
+                    "workflow_revision": "content-sha256:fixture",
+                    "operation": "capabilities",
+                    "invocation_ref": self.request["invocation_ref"],
+                    "pipeline": self.request["pipeline"],
+                    "state": "READY",
+                    "backend_job_ref": None,
+                    "job_record_ref": None,
+                    "package_sha256": None,
+                    "input_digests": [],
+                    "outputs": [],
+                    "diagnostics": [],
+                    "capabilities": {
+                        "capabilities": {"supported": True},
+                        "preflight": {"supported": True},
+                        "status": {"supported": True},
+                        "reconcile": {"supported": True},
+                        "prepare": {"supported": False, "blocker": "REMOTE_STAGING_NOT_IMPLEMENTED"},
+                        "submit": {"supported": False, "blocker": "SAFE_SUBMISSION_NOT_IMPLEMENTED"},
+                        "collect": {"supported": False, "blocker": "RESULT_COLLECTION_API_NOT_IMPLEMENTED"},
+                    },
+                }
+                return subprocess.CompletedProcess(argv, 0, json.dumps(response), "")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            runner = UcasRunner()
+            adapter = BackendCallableHpcAdapter(
+                "ucas",
+                {
+                    "protocol": "ucas_hpc_cli_v1",
+                    "command": ["python.exe", r"C:\\Skills\\ucas_hpc_cli.py"],
+                    "timeout_seconds": 5,
+                },
+                project_root=tmp,
+                command_runner=runner,
+            )
+            preflight = adapter.preflight()
+            self.assertFalse(preflight.ready)
+            self.assertIn("BACKEND_CAPABILITY_MISSING", [d.code for d in preflight.diagnostics])
+            argv, kwargs = runner.calls[0]
+            self.assertEqual(argv[:2], ["python.exe", r"C:\\Skills\\ucas_hpc_cli.py"])
+            self.assertEqual(argv[-2], "--request")
+            self.assertIs(kwargs["shell"], False)
+            self.assertEqual(self.request_backend_id(runner.request), "ucas_hpc")
+            self.assertEqual(runner.request["operation"], "capabilities")
+            self.assertNotIn("preflight", argv)
+
+    @staticmethod
+    def request_backend_id(request):
+        return request["backend_id"]
+
 
 if __name__ == "__main__":
     unittest.main()
