@@ -1425,6 +1425,151 @@ class ProjectPipeline:
         )
 
 
+    def _docx_next_step_decision(self, project_run_id: str, *, request_mode: str = "NEXT_STEP") -> dict:
+        """Evaluate the DOCX lifecycle frontier without treating Owner approval as USER_ANSWER.
+
+        The current DOCX lifecycle has a formal Manifest evidence-review gate followed
+        by Manifest/ModelRecipe planning. This adapter exposes those real stages to
+        the shared #284 policy. It deliberately does not invent a complete
+        FULL_WORKFLOW graph or dispatch ModelRecipe/Builder work without its owning
+        execution integration.
+        """
+        from .scientific_planning.next_step_policy import (
+            BlockerKind, CapabilityReadiness, ExecutionBlocker,
+            NextStepExecutionPolicy, RequestMode, RunStageState,
+            WorkflowPlan, WorkflowStep,
+        )
+
+        mode = str(request_mode or "NEXT_STEP").strip().upper()
+        if mode != RequestMode.NEXT_STEP.value:
+            return {
+                "schema": "pipeline.docx_next_step_decision",
+                "schema_version": "1.0.0",
+                "request_mode": mode,
+                "status": "BLOCKED_CAPABILITY",
+                "next_step_id": None,
+                "blocking_reasons": [{
+                    "code": "DOCX_FULL_WORKFLOW_PLAN_REQUIRED",
+                    "kind": BlockerKind.SOFTWARE_CAPABILITY.value,
+                    "message": (
+                        "DOCX FULL_WORKFLOW requires a Project-owned complete WorkflowPlan; "
+                        "the DOCX lifecycle stages alone are not a complete scientific workflow."
+                    ),
+                    "step_id": None,
+                    "field_paths": [],
+                    "source_refs": [],
+                }],
+                "user_question": None,
+                "user_answer_supported": False,
+                "recommended_action": "Provide the complete Project-owned WorkflowPlan adapter; no future-stage inputs were guessed.",
+            }
+
+        stages = {item["stage"]: item for item in self.lifecycle.stages(project_run_id)}
+        compile_stage = stages.get("PLAN_COMPILE") or {}
+        review_stage = stages.get("EVIDENCE_REVIEW") or {}
+        compile_status = str(compile_stage.get("status") or "PENDING").upper()
+        review_status = str(review_stage.get("status") or "PENDING").upper()
+
+        global_blockers = []
+        if compile_status != "COMPLETED":
+            compile_outputs = compile_stage.get("outputs") or {}
+            diagnostics = compile_outputs.get("blocking_diagnostics") or []
+            global_blockers.append(ExecutionBlocker(
+                "DOCX_PLAN_COMPILE_NOT_COMPLETE",
+                BlockerKind.TECHNICAL_PROVENANCE,
+                "The retained DOCX has not passed PLAN_COMPILE; evidence review and scientific planning cannot advance.",
+                source_refs=tuple(diagnostics),
+            ))
+
+        review_blockers = ()
+        if compile_status == "COMPLETED" and review_status != "COMPLETED":
+            review_blockers = (ExecutionBlocker(
+                "OWNER_AUTHORIZATION_REQUIRED",
+                BlockerKind.OWNER_AUTHORIZATION,
+                "Review the retained Manifest and explicitly confirm the relevant source evidence. "
+                "This is a formal Owner action, not an ordinary USER_ANSWER clarification.",
+                field_paths=("manifest.evidence",),
+                source_refs=tuple(
+                    item.get("evidence_id")
+                    for item in (self.lifecycle.manifest(project_run_id).get("evidence") or [])
+                    if isinstance(item, Mapping) and item.get("evidence_id")
+                ),
+            ),)
+
+        workflow = WorkflowPlan(
+            steps=(
+                WorkflowStep(
+                    "manifest-evidence-review", 1,
+                    capability=CapabilityReadiness("pipeline.project_manifest_review", "1.0.0"),
+                    execution_blockers=review_blockers,
+                ),
+                WorkflowStep(
+                    "manifest-model-recipe-planning", 2,
+                    dependencies=("manifest-evidence-review",),
+                    capability=CapabilityReadiness(
+                        "pipeline.scientific_planning.prepare_manifest_model_planning",
+                        "1.0.0",
+                        registered=True,
+                        available=False,
+                    ),
+                    execution_blockers=(ExecutionBlocker(
+                        "DOCX_MODEL_RECIPE_DISPATCH_NOT_WIRED",
+                        BlockerKind.SOFTWARE_CAPABILITY,
+                        "The Run is past evidence review, but the unified DOCX route has no safe "
+                        "dispatch adapter for the Manifest ModelRecipe/InformationGap stage yet.",
+                    ),),
+                ),
+            ),
+            goal_step_ids=("manifest-model-recipe-planning",),
+        )
+        completed = ("manifest-evidence-review",) if review_status == "COMPLETED" else ()
+        state = RunStageState(
+            project_id=str(self.lifecycle.run_info(project_run_id).get("project_id") or ""),
+            project_run_id=project_run_id,
+            completed_step_ids=completed,
+            global_blockers=tuple(global_blockers),
+        )
+        decision = NextStepExecutionPolicy().evaluate(workflow, state, RequestMode.NEXT_STEP)
+        blockers = [{
+            "code": item.code,
+            "kind": item.kind.value,
+            "message": item.message,
+            "step_id": item.step_id,
+            "field_paths": list(item.field_paths),
+            "source_refs": list(item.source_refs),
+        } for item in decision.blockers]
+        if decision.next_step_id == "manifest-evidence-review":
+            action = (
+                "Run the existing Manifest review and explicit evidence-confirmation operation "
+                "(project review, then project confirm). Do not store the confirmation as USER_ANSWER."
+            )
+        elif decision.next_step_id == "manifest-model-recipe-planning":
+            action = (
+                "The evidence-review gate is complete. The remaining blocker is the DOCX "
+                "ModelRecipe/InformationGap dispatch seam; no Builder, calculation or HPC job was started."
+            )
+        else:
+            action = "Inspect the returned lifecycle blockers; no stage was dispatched."
+        return {
+            "schema": "pipeline.docx_next_step_decision",
+            "schema_version": "1.0.0",
+            "request_mode": mode,
+            "status": decision.status.value,
+            "decision_sha256": decision.decision_sha256,
+            "next_step_id": decision.next_step_id,
+            "capability": {
+                "identity": decision.capability_identity,
+                "version": decision.capability_version,
+            } if decision.capability_identity else None,
+            "required_field_paths": list(decision.required_field_paths),
+            "missing_external_field_paths": list(decision.missing_external_field_paths),
+            "deferred_field_paths": list(decision.deferred_field_paths),
+            "blocking_reasons": blockers,
+            "user_question": None,
+            "user_answer_supported": False,
+            "recommended_action": action,
+        }
+
     def start_input(
         self,
         mode: str,
@@ -1498,8 +1643,31 @@ class ProjectPipeline:
                 return {"status": "BLOCKED_INPUT", "blockers": [{
                     "code": "DOCX_SOURCE_REQUIRED", "message": "DOCX mode requires source_path.",
                 }]}
-            result = self.start_docx(source_path, project_id=project_id)
-            return {**dict(result), "input_mode": selected_mode}
+            result = dict(self.start_docx(source_path, project_id=project_id))
+            run_id = result.get("project_run_id")
+            if not isinstance(run_id, str) or not run_id:
+                return {
+                    **result,
+                    "input_mode": selected_mode,
+                    "request_mode": selected_request_mode,
+                    "next_step": {
+                        "status": "BLOCKED_TECHNICAL",
+                        "next_step_id": None,
+                        "blocking_reasons": [{
+                            "code": "DOCX_PROJECT_RUN_ID_MISSING",
+                            "kind": "TECHNICAL_PROVENANCE",
+                            "message": "DOCX intake did not return its persisted Project Run ID.",
+                        }],
+                    },
+                }
+            return {
+                **result,
+                "input_mode": selected_mode,
+                "request_mode": selected_request_mode,
+                "next_step": self._docx_next_step_decision(
+                    run_id, request_mode=selected_request_mode,
+                ),
+            }
 
         if selected_mode == "TEXT":
             if not isinstance(text, str) or not text.strip():
@@ -1931,16 +2099,20 @@ class ProjectPipeline:
                                       "message": "Result intake identity changed; a replacement Project Run was not accepted as a resume."}]}
             return resumed
         if selected_mode == "DOCX":
-            status = self.status(project_run_id)
+            current_status = self.status(project_run_id)
+            next_step = self._docx_next_step_decision(
+                project_run_id, request_mode=request_mode,
+            )
             return {
-                "status": "CONTINUATION_ADAPTER_REQUIRED",
+                "status": next_step["status"],
                 "project_run_id": project_run_id,
                 "input_mode": selected_mode,
-                "current_status": status,
-                "blockers": [{
-                    "code": "DOCX_NEXT_STEP_RESUME_NOT_YET_ADAPTED",
-                    "message": "The existing DOCX lifecycle exposes stage-specific operations but no shared NEXT_STEP resume adapter; this route reports the existing Run without invoking the Mock workflow.",
-                }],
+                "request_mode": str(request_mode or "NEXT_STEP").upper(),
+                "current_status": current_status,
+                "next_step": next_step,
+                "blockers": list(next_step.get("blocking_reasons") or []),
+                "user_answer_recorded": False,
+                "workflow_dispatched": False,
             }
         return {"status": "BLOCKED_INPUT", "project_run_id": project_run_id,
                 "blockers": [{"code": "PROJECT_INPUT_MODE_UNSUPPORTED",
