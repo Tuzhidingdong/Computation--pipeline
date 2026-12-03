@@ -1,4 +1,7 @@
 name: Issue 256 Structure to Data_analysis Artifact bridge
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 on:
   pull_request:
