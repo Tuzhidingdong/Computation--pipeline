@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import subprocess
 import tempfile
 import unittest
@@ -15,6 +16,7 @@ from pipeline_contracts.hpc_callable import (
     BackendSubmissionUnknown,
     canonical_sha256,
     extract_supported_operations,
+    file_uri_to_path,
     local_file_descriptor,
     package_identity,
     stable_idempotency_key,
@@ -109,6 +111,22 @@ class BackendCallableContractTests(unittest.TestCase):
             self.assertEqual(argv[-3], "prepare")
             self.assertEqual(runner.request_payload["package"]["inputs"][0]["local_path"], descriptor["local_path"])
             self.assertFalse(runner.request_path.exists(), "temporary request file must be removed after invocation")
+
+    def test_file_uri_to_path_round_trips_unicode_and_windows_drive_separators(self):
+        with tempfile.TemporaryDirectory(prefix="file uri 路径 ") as tmp:
+            source = Path(tmp) / "结果 文件 ü.inp"
+            source.write_text("fixture", encoding="utf-8")
+            expected = source.resolve(strict=True)
+            self.assertEqual(file_uri_to_path(source.as_uri()).resolve(strict=True), expected)
+
+            localhost_uri = source.as_uri().replace("file:///", "file://localhost/", 1)
+            self.assertEqual(file_uri_to_path(localhost_uri).resolve(strict=True), expected)
+
+            if os.name == "nt":
+                # Reproduce the redundant separator seen in the Windows local run:
+                # file:///C://Users/... must normalize to the same drive path.
+                drive_uri = source.as_uri().replace(f"{source.drive}/", f"{source.drive}//", 1)
+                self.assertEqual(file_uri_to_path(drive_uri).resolve(strict=True), expected)
 
     def test_contract_and_response_identity_mismatch_fail_closed(self):
         def mutate(response, request):
