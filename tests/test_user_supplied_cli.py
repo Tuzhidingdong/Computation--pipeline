@@ -1,14 +1,22 @@
 from __future__ import annotations
 
+import hashlib
+import importlib
 import io
 import json
+import shutil
 import tempfile
 import unittest
 from contextlib import redirect_stdout
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 
 from pipeline_contracts.cli import main
+from pipeline_contracts.integrations.data_analysis import (
+    DataAnalysisArtifactAPI,
+    EXPECTED_DATA_ANALYSIS_COMMIT,
+)
 from pipeline_contracts.user_supplied import (
     UserSuppliedArtifactRegistration,
     UserSuppliedPackage,
@@ -127,6 +135,27 @@ class _SyntheticUserSuppliedAdapter:
         )
 
 
+class _SyntheticCliDataAnalysisAPI:
+    """Protocol-only facade for the pre-existing adapter-isolated CLI regression."""
+
+    @staticmethod
+    def _unused(*args, **kwargs):
+        raise AssertionError("the isolated CLI fixture must not call the synthetic Data_analysis facade")
+
+    register_inputs = _unused
+    register_derived_artifact = _unused
+    resolve_artifact_path = _unused
+    read_artifact_record = _unused
+    load_artifact_record = _unused
+    open_artifact = _unused
+    list_dft_readers = _unused
+    list_dft_operations = _unused
+    get_dft_operation = _unused
+    run_dft_operation = _unused
+    run_dft_analysis = _unused
+
+
+
 class UserSuppliedCliEndToEndTests(unittest.TestCase):
     def _invoke(self, argv):
         stdout = io.StringIO()
@@ -209,7 +238,7 @@ class UserSuppliedCliEndToEndTests(unittest.TestCase):
                 ),
                 patch(
                     "pipeline_contracts.integrations.data_analysis.build_data_analysis_integration",
-                    return_value={"data_analysis_api": object()},
+                    return_value={"data_analysis_api": _SyntheticCliDataAnalysisAPI()},
                 ),
                 patch(
                     "pipeline_contracts.model_plugins.structure.user_supplied_structure.intake_validate_and_bind_structure",
@@ -291,6 +320,335 @@ class UserSuppliedCliEndToEndTests(unittest.TestCase):
                     self.assertEqual(resume_code, 0)
                     self.assertEqual(resumed["workflow_run_id"], ran["workflow_run_id"])
                     self.assertEqual(resumed["status"], "COMPLETED")
+
+
+    def test_run_authorize_submit_with_real_adapter_and_complete_data_analysis_api(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            source = root / "source data"
+            (source / "decks").mkdir(parents=True)
+            (source / "includes").mkdir()
+            (source / "basis").mkdir()
+            structure = source / "structure.extxyz"
+            structure.write_text(
+                '1\nLattice="10 0 0 0 10 0 0 0 10" '
+                'Properties=species:S:1:pos:R:3 pbc="F F F"\n'
+                "X 5.0 5.0 5.0\n",
+                encoding="utf-8",
+            )
+            (source / "includes" / "kind.inc").write_text(
+                "&KIND X\n"
+                "  ELEMENT X\n"
+                "  BASIS_SET SYNTHETIC-BASIS\n"
+                "  POTENTIAL SYNTHETIC-POTENTIAL\n"
+                "&END KIND\n",
+                encoding="utf-8",
+            )
+            (source / "basis" / "BASIS_LIBRARY").write_text(
+                "X SYNTHETIC-BASIS\n", encoding="utf-8",
+            )
+            (source / "basis" / "POTENTIAL_LIBRARY").write_text(
+                "X SYNTHETIC-POTENTIAL\n", encoding="utf-8",
+            )
+            deck = source / "decks" / "case-alpha.inp"
+            deck.write_text(CP2K_DECK, encoding="utf-8")
+
+            workspace = root / "data-analysis"
+            workspace.mkdir()
+            custody_root = workspace / "structure-custody"
+            custody_root.mkdir()
+            runtime_file = root / "runtime.local.json"
+            runtime_file.write_text(json.dumps({
+                "schema_version": "1.0",
+                "data_analysis": {"project_root": str(workspace)},
+                "hpc_backends": {
+                    "beilong": {
+                        "enabled": True,
+                        "protocol": "beilong_hpc_cli_v1",
+                        "command": ["python", "synthetic_backend.py"],
+                        "timeout_seconds": 120,
+                    },
+                },
+                "resource_profiles": {"fixture-small": {"backend_id": "beilong"}},
+            }), encoding="utf-8")
+
+            store_root = root / "package-store"
+            imported_code, imported = self._invoke([
+                "user-supplied", "import",
+                "--source-root", str(source),
+                "--structure-file", str(structure),
+                "--input-file", str(deck),
+                "--store-root", str(store_root),
+                "--project-id", "synthetic-project",
+                "--run-id", "synthetic-project-run",
+                "--imported-by", "synthetic-test-actor",
+            ])
+            self.assertEqual(imported_code, 0)
+            self.assertEqual(imported["status"], "IMPORTED")
+            package_path = imported["package_path"]
+            report_path = root / "validation-report.json"
+
+            next_artifact = {"value": 0}
+            api_calls = {"list_readers": 0, "list_operations": 0, "get_operation": 0}
+
+            def register_inputs(project_root, input_path, *, source_class, received_from):
+                project = Path(project_root).resolve(strict=True)
+                incoming = Path(input_path)
+                if incoming.is_symlink() or not incoming.is_file():
+                    raise ValueError("synthetic register_inputs refuses symlink/non-file inputs")
+                incoming = incoming.resolve(strict=True)
+                raw = incoming.read_bytes()
+                digest = hashlib.sha256(raw).hexdigest()
+                next_artifact["value"] += 1
+                artifact_id = "ART-" + hashlib.sha256(
+                    f"{next_artifact['value']}:{received_from}:{digest}".encode("utf-8")
+                ).hexdigest()[:16].upper()
+                relative = Path("data") / "original_received" / artifact_id / incoming.name
+                destination = project / relative
+                destination.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(incoming, destination)
+                record = {
+                    "schema_version": "1.0.0",
+                    "artifact_id": artifact_id,
+                    "custody_class": "original_as_received",
+                    "source_class": source_class,
+                    "original_name": incoming.name,
+                    "stored_relative_path": relative.as_posix(),
+                    "relative_path": relative.as_posix(),
+                    "size_bytes": len(raw),
+                    "sha256": digest,
+                    "format_id": "cp2k_input" if incoming.suffix.lower() == ".inp" else incoming.suffix.lstrip("."),
+                    "received_from": received_from,
+                }
+                record_dir = project / "registry" / "artifacts"
+                record_dir.mkdir(parents=True, exist_ok=True)
+                record_path = record_dir / f"{artifact_id}.json"
+                record_path.write_text(
+                    json.dumps(record, ensure_ascii=False, sort_keys=True, indent=2) + "\n",
+                    encoding="utf-8",
+                )
+                return {"registered_count": 1, "failures": [], "artifact_ids": [artifact_id]}
+
+            def resolve_artifact_path(project_root, artifact_id):
+                project = Path(project_root).resolve(strict=True)
+                registry = project / "registry"
+                artifact_dir = registry / "artifacts"
+                record_path = artifact_dir / f"{artifact_id}.json"
+                if registry.is_symlink() or artifact_dir.is_symlink() or record_path.is_symlink():
+                    raise ValueError("synthetic resolver refuses registry symlinks")
+                record = json.loads(record_path.read_text(encoding="utf-8"))
+                relative = record.get("stored_relative_path")
+                relative_path = Path(str(relative or ""))
+                if relative_path.is_absolute() or "\\" in str(relative) or any(
+                    part in {"", ".", ".."} for part in relative_path.parts
+                ):
+                    raise ValueError("synthetic resolver refuses unsafe Artifact paths")
+                candidate = project.joinpath(*relative_path.parts)
+                current = project
+                for part in relative_path.parts:
+                    current = current / part
+                    if current.is_symlink():
+                        raise ValueError("synthetic resolver refuses Artifact symlinks")
+                resolved = candidate.resolve(strict=True)
+                resolved.relative_to(project)
+                if not resolved.is_file():
+                    raise FileNotFoundError(resolved)
+                actual = hashlib.sha256(resolved.read_bytes()).hexdigest()
+                if actual != record.get("sha256") or resolved.stat().st_size != record.get("size_bytes"):
+                    raise ValueError("synthetic resolver detected Artifact byte corruption")
+                return resolved
+
+            def list_dft_readers(format_id=None):
+                api_calls["list_readers"] += 1
+                return [{
+                    "reader_id": "cp2k-output-tools",
+                    "format_id": "cp2k_output",
+                    "available": True,
+                    "availability_reason": None,
+                }] if format_id in (None, "cp2k_output") else []
+
+            operations = [
+                {"operation_id": "dft.artifact.read", "status": "implemented"},
+                {"operation_id": "dft.normalized_result.package", "status": "implemented"},
+            ]
+
+            def list_dft_operations():
+                api_calls["list_operations"] += 1
+                return [dict(item) for item in operations]
+
+            def get_dft_operation(operation_id):
+                api_calls["get_operation"] += 1
+                return next((dict(item) for item in operations if item["operation_id"] == operation_id), None)
+
+            def run_dft_operation(operation_id, **parameters):
+                return {"status": "synthetic", "operation_id": operation_id, "parameters": parameters}
+
+            def dft_capabilities(format_id=None):
+                return {"readers": list_dft_readers(format_id), "operations": list_dft_operations()}
+
+            api = DataAnalysisArtifactAPI(
+                register_inputs_function=register_inputs,
+                register_derived_artifact_function=lambda *args, **kwargs: (_ for _ in ()).throw(
+                    AssertionError("USER_SUPPLIED direct-deck execution must not register a generated deck")
+                ),
+                resolve_artifact_path_function=resolve_artifact_path,
+                list_dft_readers_function=list_dft_readers,
+                list_dft_operations_function=list_dft_operations,
+                get_dft_operation_function=get_dft_operation,
+                run_dft_operation_function=run_dft_operation,
+                dft_capabilities_function=dft_capabilities,
+                checkout_root=root,
+                checkout_commit=EXPECTED_DATA_ANALYSIS_COMMIT,
+                module_origins={"synthetic": str(root)},
+            )
+
+            hpc_calls = []
+
+            class SyntheticNativeHpcCallable:
+                def preflight(self):
+                    hpc_calls.append("backend_preflight")
+                    return SimpleNamespace(ready=True, capabilities=("prepare", "submit"), diagnostics=())
+
+                def validate_user_supplied_input(self, task, verified, *, resource_profile):
+                    hpc_calls.append("validate_input")
+                    return {
+                        "cp2k_version": "2025.2",
+                        "cp2k_executable_path": "/opt/cp2k/test-version/bin/cp2k.psmp",
+                        "cp2k_executable_sha256": "c" * 64,
+                        "cp2k_check_status": "passed",
+                        "resource_profile": resource_profile,
+                    }
+
+                def stage_inputs(self, task_manifest):
+                    hpc_calls.append("prepare")
+                    return SimpleNamespace(stage_reference="prepared:synthetic")
+
+                def submit(self, task_manifest, *, on_submission_intent=None, on_job_submitted=None):
+                    hpc_calls.append("submit")
+                    return SimpleNamespace(
+                        job_id="beilong-job:synthetic",
+                        task_id=task_manifest.task_id,
+                        backend_id="beilong",
+                    )
+
+                def get_status(self, job_reference):
+                    hpc_calls.append("status")
+                    return SimpleNamespace(
+                        state=SimpleNamespace(value="SUBMITTED"),
+                        scheduler_state="SUBMITTED",
+                        diagnostics=(),
+                    )
+
+                def execution_state(self, task_id):
+                    return {}
+
+            synthetic_hpc = SyntheticNativeHpcCallable()
+            fake_workflows = SimpleNamespace(
+                validate_cp2k_input=lambda **kwargs: {"status": "passed"},
+                validate_cp2k_output=lambda **kwargs: {"status": "passed"},
+            )
+            original_import_module = importlib.import_module
+
+            def import_module_with_synthetic_cp2k(name, package=None):
+                if name == "my_sci_toolkit.simulation.cp2k.dft_workflows":
+                    return fake_workflows
+                return original_import_module(name, package)
+
+            with (
+                patch(
+                    "pipeline_contracts.user_supplied.build_real_cp2k_input_linter",
+                    return_value=_fake_linter,
+                ),
+                patch(
+                    "pipeline_contracts.integrations.data_analysis.build_data_analysis_integration",
+                    return_value={
+                        "data_analysis_api": api,
+                        "data_analysis_project_root": str(workspace),
+                        "data_analysis_integration": {
+                            "status": "AVAILABLE",
+                            "api_commit": EXPECTED_DATA_ANALYSIS_COMMIT,
+                        },
+                    },
+                ),
+                patch(
+                    "pipeline_contracts.real_workflow.BackendCallableHpcAdapter",
+                    return_value=synthetic_hpc,
+                ),
+                patch(
+                    "pipeline_contracts.real_workflow.importlib.import_module",
+                    side_effect=import_module_with_synthetic_cp2k,
+                ),
+            ):
+                validate_code, validated = self._invoke([
+                    "user-supplied", "validate",
+                    "--package", package_path,
+                    "--runtime-config", str(runtime_file),
+                    "--backend", "beilong",
+                    "--resource-profile", "fixture-small",
+                    "--cp2k-version", "2025.2",
+                    "--structure-target-id", "target-fixture",
+                    "--output", str(report_path),
+                ])
+                self.assertEqual(validate_code, 0)
+                self.assertEqual(validated["status"], "READY_FOR_USER_CONFIRMATION")
+
+                confirm_code, confirmed = self._invoke([
+                    "user-supplied", "confirm",
+                    "--package", package_path,
+                    "--report", str(report_path),
+                    "--runtime-config", str(runtime_file),
+                    "--backend", "beilong",
+                    "--resource-profile", "fixture-small",
+                    "--actor", "synthetic-test-actor",
+                    "--confirm-exact-package",
+                ])
+                self.assertEqual(confirm_code, 0)
+                self.assertEqual(confirmed["status"], "AUTHORIZED_FOR_EXECUTION")
+
+                state_db = workspace / ".pipeline" / "workflow.sqlite"
+                run_code, ran = self._invoke([
+                    "user-supplied", "run",
+                    "--package", package_path,
+                    "--report", str(report_path),
+                    "--authorization", confirmed["authorization"],
+                    "--runtime-config", str(runtime_file),
+                    "--backend", "beilong",
+                    "--resource-profile", "fixture-small",
+                    "--data-analysis-source-root", str(root),
+                    "--data-analysis-project-root", str(workspace),
+                    "--structure-custody-root", str(custody_root),
+                    "--state-db", str(state_db),
+                    "--authorize-submit",
+                ])
+
+            self.assertEqual(run_code, 0)
+            self.assertEqual(ran["source_kind"], "USER_SUPPLIED")
+            self.assertEqual(ran["status"], "SUBMITTED")
+            self.assertEqual(ran["execution_mode"], "real")
+            self.assertEqual(ran["independent_tasks"], 1)
+            self.assertEqual(hpc_calls.count("backend_preflight"), 1)
+            self.assertEqual(hpc_calls.count("validate_input"), 2)
+            self.assertEqual(hpc_calls.count("prepare"), 1)
+            self.assertEqual(hpc_calls.count("submit"), 1)
+            self.assertGreaterEqual(api_calls["list_readers"], 1)
+            self.assertGreaterEqual(api_calls["list_operations"], 1)
+            self.assertGreaterEqual(api_calls["get_operation"], 2)
+
+            structure_id = ran["structure_object_ref"]["object_id"]
+            record = api.load_artifact_record(workspace, structure_id)
+            self.assertEqual(record["artifact_id"], structure_id)
+            with api.open_artifact(workspace, structure_id) as stream:
+                self.assertEqual(
+                    hashlib.sha256(stream.read()).hexdigest(),
+                    ran["structure_object_ref"]["sha256"],
+                )
+            with self.assertRaises(TypeError):
+                api.open_artifact(workspace, structure_id, "wb")
+            self.assertEqual(
+                api.run_dft_analysis("dft.artifact.read", format_id="cp2k_output")["status"],
+                "synthetic",
+            )
+
 
 
 if __name__ == "__main__":

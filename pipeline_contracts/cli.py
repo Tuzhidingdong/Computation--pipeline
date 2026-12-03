@@ -751,6 +751,25 @@ def _user_supplied_cli(args) -> int:
             source_root=args.data_analysis_source_root,
             data_analysis_project_root=workspace,
         )
+        data_analysis_api = integrations["data_analysis_api"]
+        required_api_methods = (
+            "register_inputs", "register_derived_artifact", "resolve_artifact_path",
+            "read_artifact_record", "load_artifact_record", "open_artifact",
+            "list_dft_readers", "list_dft_operations", "get_dft_operation",
+            "run_dft_operation", "run_dft_analysis",
+        )
+        missing_api_methods = [
+            name for name in required_api_methods
+            if not callable(getattr(data_analysis_api, name, None))
+        ]
+        if getattr(data_analysis_api, "supports_dft_analysis", True) is False:
+            missing_api_methods.append("DFT analysis function bindings")
+        if missing_api_methods:
+            from .integrations.data_analysis import DataAnalysisIntegrationUnavailable
+            raise DataAnalysisIntegrationUnavailable(
+                "Data_analysis API is incomplete for USER_SUPPLIED run/resume; missing callable(s): "
+                + ", ".join(missing_api_methods)
+            )
         if args.user_action == "run":
             report = json.loads(
                 Path(args.report).expanduser().resolve(strict=True).read_text(encoding="utf-8")
@@ -761,7 +780,7 @@ def _user_supplied_cli(args) -> int:
             result = execute_user_supplied_workflow(
                 package, report, authorization,
                 runtime_config=runtime,
-                data_analysis_api=integrations["data_analysis_api"],
+                data_analysis_api=data_analysis_api,
                 data_analysis_project_root=args.data_analysis_project_root,
                 structure_custody_root=args.structure_custody_root,
                 state_db=args.state_db,
@@ -771,7 +790,7 @@ def _user_supplied_cli(args) -> int:
             result = resume_user_supplied_workflow(
                 args.workflow_run_id,
                 runtime_config=runtime,
-                data_analysis_api=integrations["data_analysis_api"],
+                data_analysis_api=data_analysis_api,
                 data_analysis_project_root=args.data_analysis_project_root,
                 state_db=args.state_db,
                 authorize_submit=args.authorize_submit,
