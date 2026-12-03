@@ -18,7 +18,7 @@ The caller supplies the Project ID and the existing Data_analysis API/project wo
 2. Create or resume one Project Run with an incomplete, provenance-bound input manifest.
 3. Call the existing Structure user-supplied importer and validator. If the caller omits target_id, the service creates an opaque intake-scope token derived from the source SHA-256. This is not a geometry, model-family or scientific identity.
 4. Register through the existing StructureDataAnalysisArtifactRegistrar and verify the four-field DataAnalysisArtifact ObjectRef by reading its registry record and resolved file independently.
-5. Store only parsed technical facts exposed by the structure validator. Scientific validity remains NOT_ASSESSED; Owner approval remains NOT_REQUESTED.
+5. Store only the structure validator's parsed technical facts in the `parsed_facts` projection: atom count, species/composition, positions, cell and PBC where present. Do not project a normalized geometry fingerprint or derive a geometry identity; the original source SHA-256 is the byte-integrity anchor. Scientific validity remains NOT_ASSESSED; Owner approval remains NOT_REQUESTED.
 6. Submit the registered structure to the existing source-neutral ModelRecipe Planner with model origin SUPPLIED. No Builder is called. The Planner result is persisted as the current next-step frontier.
 
 The intake does not infer a scientific goal, model type, role, geometry identity, charge, spin, method, resources or approval.
