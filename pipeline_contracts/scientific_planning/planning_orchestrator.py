@@ -2863,12 +2863,11 @@ def prepare_manifest_model_planning(
                 previous_gap = previous_flow.get("information_gap") if isinstance(previous_flow, Mapping) else None
                 previous_session_id = previous_gap.get("session_id") if isinstance(previous_gap, Mapping) else None
                 previous_planner = previous_flow.get("information_gap_planner_result") if isinstance(previous_flow, Mapping) else None
-                if (
-                    previous_flow.get("project_run_id") != run_id
-                    or not isinstance(previous_planner, Mapping)
-                ):
+                if previous_flow.get("project_run_id") != run_id:
                     raise ValueError("previous flow does not belong to this exact Project Run")
                 if previous_session_id:
+                    if not isinstance(previous_planner, Mapping):
+                        raise ValueError("previous InformationGapLoop session has no exact scoped Planner snapshot")
                     information_gap_replan_request = information_gap_loop.build_replan_request(
                         session_id=str(previous_session_id),
                         planning_input=planning_input,
