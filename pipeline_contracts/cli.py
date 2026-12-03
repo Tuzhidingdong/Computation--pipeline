@@ -419,7 +419,7 @@ def _project_cli(args) -> int:
                     raise ValueError("--model-generation-config must contain a JSON object")
             result = pipeline.generate_models(
                 args.project_run_id, model_config,
-                data_analysis_api=integrations["data_analysis_api"],
+                data_analysis_api=data_analysis_api,
                 preview_renderer=integrations.get("preview_renderer"),
                 structure_writer=integrations.get("structure_writer"),
                 validator=integrations.get("validator"),
@@ -453,7 +453,7 @@ def _project_cli(args) -> int:
             chem_integration = build_chem_scitoolkit_integration(args.chem_scitoolkit_source_root)
             result = pipeline.prepare_cp2k_inputs(
                 args.project_run_id,
-                data_analysis_api=integrations["data_analysis_api"],
+                data_analysis_api=data_analysis_api,
                 chem_scitoolkit=chem_integration,
                 data_analysis_project_root=integrations.get(
                     "data_analysis_project_root", bound_artifact_root
@@ -476,7 +476,7 @@ def _project_cli(args) -> int:
             )
             result = pipeline.execute_prepared_cp2k_inputs(
                 args.project_run_id,
-                data_analysis_api=integrations["data_analysis_api"],
+                data_analysis_api=data_analysis_api,
                 data_analysis_project_root=integrations.get(
                     "data_analysis_project_root", bound_artifact_root
                 ),
@@ -633,7 +633,7 @@ def _project_cli(args) -> int:
             plan_data = json.loads(Path(args.calculation_plan).read_text(encoding="utf-8")) if args.calculation_plan else None
             result = pipeline.resume_mock(
                 args.project_run_id,
-                data_analysis_api=integrations["data_analysis_api"],
+                data_analysis_api=data_analysis_api,
                 model_config=model_config, calculation_plan_data=plan_data,
                 preview_renderer=integrations.get("preview_renderer"),
                 structure_writer=integrations.get("structure_writer"),
@@ -751,6 +751,23 @@ def _user_supplied_cli(args) -> int:
             source_root=args.data_analysis_source_root,
             data_analysis_project_root=workspace,
         )
+        data_analysis_api = integrations["data_analysis_api"]
+        required_api_methods = (
+            "register_inputs", "register_derived_artifact", "resolve_artifact_path",
+            "read_artifact_record", "load_artifact_record", "open_artifact",
+            "list_dft_readers", "list_dft_operations", "get_dft_operation",
+            "run_dft_operation", "run_dft_analysis",
+        )
+        missing_api_methods = [
+            name for name in required_api_methods
+            if not callable(getattr(data_analysis_api, name, None))
+        ]
+        if missing_api_methods:
+            from .integrations.data_analysis import DataAnalysisIntegrationUnavailable
+            raise DataAnalysisIntegrationUnavailable(
+                "Data_analysis API is incomplete for USER_SUPPLIED run/resume; missing callable(s): "
+                + ", ".join(missing_api_methods)
+            )
         if args.user_action == "run":
             report = json.loads(
                 Path(args.report).expanduser().resolve(strict=True).read_text(encoding="utf-8")
@@ -761,7 +778,7 @@ def _user_supplied_cli(args) -> int:
             result = execute_user_supplied_workflow(
                 package, report, authorization,
                 runtime_config=runtime,
-                data_analysis_api=integrations["data_analysis_api"],
+                data_analysis_api=data_analysis_api,
                 data_analysis_project_root=args.data_analysis_project_root,
                 structure_custody_root=args.structure_custody_root,
                 state_db=args.state_db,
@@ -771,7 +788,7 @@ def _user_supplied_cli(args) -> int:
             result = resume_user_supplied_workflow(
                 args.workflow_run_id,
                 runtime_config=runtime,
-                data_analysis_api=integrations["data_analysis_api"],
+                data_analysis_api=data_analysis_api,
                 data_analysis_project_root=args.data_analysis_project_root,
                 state_db=args.state_db,
                 authorize_submit=args.authorize_submit,
