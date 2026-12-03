@@ -851,7 +851,7 @@ class RealCP2KWorkflowAdapter:
         receipt = self.register_inputs(
             str(self.da_project_root), str(staged_path),
             source_class="computational_output",
-            received_from=f"{self.backend_id} Slurm Job {job_id} output:{role}",
+            received_from=f"backend {self.backend_id} Job {job_id} output:{role}",
         )
         ids = list(receipt.get("artifact_ids") or []) if isinstance(receipt, Mapping) else []
         if not isinstance(receipt, Mapping) or receipt.get("failures") or len(ids) != 1:
