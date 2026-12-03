@@ -67,66 +67,51 @@ def load_runtime_config(path: str | Path) -> dict[str, Any]:
     for backend_name, profile in backends.items():
         if not isinstance(profile, dict):
             raise RuntimeConfigError(f"hpc_backends.{backend_name} must be an object")
-        for key in (
-            "ssh_executable", "scp_executable", "ssh_config", "skill_root",
-            "job_record_script", "slurm_template", "privacy_header_template",
-        ):
-            if profile.get(key):
-                profile[key] = str(_resolve(profile[key], base=base))
+        command = profile.get("command", [])
+        if not isinstance(command, list):
+            raise RuntimeConfigError(f"hpc_backends.{backend_name}.command must be an argv array")
+        profile["command"] = [
+            os.path.expandvars(os.path.expanduser(str(part))) for part in command
+        ]
     return payload
 
 
 def validate_runtime_for_backend(
     config: Mapping[str, Any], backend_id: str, resource_profile: str
 ) -> tuple[dict[str, Any], dict[str, Any]]:
+    """Resolve only the native callable and backend-owned resource-profile ID.
+
+    Connection settings, remote paths, credentials, launch scripts and scheduler
+    policy deliberately do not exist in the Pipeline runtime configuration.
+    """
+    if backend_id not in {"ucas", "beilong"}:
+        raise RuntimeConfigError(f"unsupported HPC backend {backend_id!r}")
     backend = dict((config.get("hpc_backends") or {}).get(backend_id) or {})
     if not backend:
         raise RuntimeConfigError(f"No local runtime profile configured for HPC backend {backend_id!r}")
     if backend.get("enabled") is not True:
         raise RuntimeConfigError(f"HPC backend {backend_id!r} is not enabled in local runtime config")
-    resources = dict((config.get("resource_profiles") or {}).get(resource_profile) or {})
-    if not resources:
+    command = backend.get("command")
+    if not isinstance(command, list) or not command or any(
+        not isinstance(part, str) or not part.strip() for part in command
+    ):
         raise RuntimeConfigError(
-            f"Resource profile {resource_profile!r} is not defined in local runtime config"
+            f"HPC backend {backend_id!r} has no native callable command; expected hpc_backends.{backend_id}.command as a non-empty argv array"
         )
-    required_backend = ("ssh_executable", "scp_executable", "alias", "remote_root", "skill_root", "job_record_script")
-    missing = [key for key in required_backend if not backend.get(key)]
-    if backend_id == "beilong":
-        for key in ("ssh_config", "allowed_workspace_root", "privacy_header_template", "module_init_path"):
-            if not backend.get(key):
-                missing.append(key)
-    if backend_id == "ucas" and not backend.get("slurm_template"):
-        missing.append("slurm_template")
-    if missing:
+    profiles = config.get("resource_profiles") or {}
+    if not isinstance(profiles, Mapping) or resource_profile not in profiles:
         raise RuntimeConfigError(
-            f"HPC backend {backend_id!r} is missing local setting(s): {', '.join(missing)}"
+            f"Backend-owned resource profile {resource_profile!r} is not declared in local runtime config"
         )
-    skill_root = Path(str(backend.get("skill_root"))).expanduser().resolve()
-    if not skill_root.is_dir():
-        raise RuntimeConfigError(f"Skill root is not an existing directory: {skill_root}")
-    for key in ("job_record_script", "slurm_template", "privacy_header_template"):
-        value = backend.get(key)
-        if not value:
-            continue
-        candidate = Path(str(value)).expanduser().resolve()
-        try:
-            candidate.relative_to(skill_root)
-        except ValueError as exc:
-            raise RuntimeConfigError(f"{key} must resolve inside configured skill_root") from exc
-        if not candidate.is_file():
-            raise RuntimeConfigError(f"configured Skill file does not exist: {candidate}")
-    for field in ("nodes", "ntasks", "cpus_per_task", "mem", "time", "partition", "module"):
-        if not resources.get(field):
-            raise RuntimeConfigError(
-                f"Resource profile {resource_profile!r} is missing required field {field!r}"
-            )
-    if backend_id not in {"ucas", "beilong"}:
-        raise RuntimeConfigError(f"unsupported backend alias {backend_id!r}")
-    if not (resources.get("account") or backend.get("account")):
-        raise RuntimeConfigError(f"{backend_id} resource profile/backend requires an explicit Slurm account")
-    resources.setdefault("account", backend.get("account"))
-    if not resources.get("module"):
-        resources["module"] = backend.get("module")
-    if not resources.get("module"):
-        raise RuntimeConfigError(f"resource profile {resource_profile!r} requires a CP2K module name")
-    return backend, resources
+    declared = profiles[resource_profile]
+    if isinstance(declared, str):
+        declared_backend = declared
+    elif isinstance(declared, Mapping):
+        declared_backend = str(declared.get("backend_id") or "")
+    else:
+        declared_backend = ""
+    if declared_backend != backend_id:
+        raise RuntimeConfigError(
+            f"Resource profile {resource_profile!r} is not owned by backend {backend_id!r}"
+        )
+    return backend, {"backend_id": backend_id, "profile": resource_profile}
