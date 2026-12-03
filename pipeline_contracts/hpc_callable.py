@@ -362,6 +362,10 @@ class BackendCallableClient:
             "invocation_ref": str(invocation_id),
         }
         for key, value in expected.items():
+            if key == "invocation_ref" and operation == "capabilities":
+                # UCAS's capabilities() response_base deliberately does not
+                # echo the request correlation fields; all lifecycle responses do.
+                continue
             if payload.get(key) != value:
                 raise BackendCallableUnavailable(f"UCAS response {key} does not match the request")
         state = str(payload.get("state") or "").upper()
@@ -390,10 +394,10 @@ class BackendCallableClient:
         normalized["job_reference"] = normalized_job_ref
         slurm = payload.get("slurm") if isinstance(payload.get("slurm"), Mapping) else {}
         normalized["scheduler_state"] = str(slurm.get("state") or state)
-        exit_code = slurm.get("exit_code")
-        if exit_code is not None:
-            exit_text = str(exit_code).split(":", 1)[0]
-            normalized["application_exit_code"] = int(exit_text) if exit_text.lstrip("-").isdigit() else None
+        # UCAS slurm.exit_code is scheduler evidence, not CP2K application
+        # exit status. Only the backend's typed PASS/FAIL state is normalized
+        # into application_exit_code by get_record().
+        normalized["application_exit_code"] = None
         return BackendResponse(
             backend_id=self.backend_id,
             operation=operation,
