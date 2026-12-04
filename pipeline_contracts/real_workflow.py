@@ -23,6 +23,10 @@ from .real_adapters import RealCSTAdapter, RealDataAnalysisAdapter, load_data_an
 from .runtime_config import load_runtime_config, validate_runtime_for_backend
 from .workflow import ExecutionResult
 from .prepared_input import validate_prepared_input_handoff
+from .collection_and_parser_adapter import (
+    extract_standardized_cp2k_summary,
+    plan_output_collection,
+)
 
 
 class RealWorkflowUnavailable(RuntimeError):
@@ -974,18 +978,66 @@ class RealCP2KWorkflowAdapter:
             output_roles = list(prepared.get("requested_outputs") or [])
             if "cp2k_output" not in output_roles:
                 raise RealWorkflowUnavailable("backend package must request cp2k_output")
-            staged_refs = self.hpc.retrieve_selected_outputs(job, output_roles)
+            staged_refs = tuple(self.hpc.retrieve_selected_outputs(job, output_roles))
+            if len(staged_refs) != len(output_roles):
+                raise RealWorkflowUnavailable("backend collect response count does not match the requested output roles")
             integrity = self.hpc.verify_hashes(staged_refs)
             if not integrity.verified:
                 raise RealWorkflowUnavailable("retrieved backend output failed SHA-256: " + "; ".join(integrity.failures))
-            by_role = dict(zip(output_roles, staged_refs))
-            if "cp2k_output" not in by_role:
-                raise RealWorkflowUnavailable("backend collect response has no cp2k_output Artifact")
-            output_ref = self._register_retrieved("cp2k_output", by_role["cp2k_output"], job.job_id)
+
+            staged_by_role: dict[str, ArtifactRef] = {}
+            collection_candidates = []
+            staged_paths: dict[str, Path] = {}
+            for role, staged_ref in zip(output_roles, staged_refs):
+                if role in staged_by_role:
+                    raise RealWorkflowUnavailable(f"backend returned duplicate output role: {role}")
+                staged_path = _file_uri_path(staged_ref.uri or "")
+                staged_by_role[role] = staged_ref
+                staged_paths[role] = staged_path
+                collection_candidates.append({
+                    "role": role,
+                    "path": str(staged_path),
+                    "sha256": str(staged_ref.sha256),
+                })
+            try:
+                collection_root = Path(os.path.commonpath(
+                    [str(path.parent) for path in staged_paths.values()]
+                )).resolve(strict=True)
+            except (OSError, ValueError) as exc:
+                raise RealWorkflowUnavailable("retrieved output files do not share a safe collection root") from exc
+            calculation_type = str(task.get("operation") or "").split(".")[-1]
+            collection_plan = plan_output_collection(
+                calculation_type,
+                declared_outputs=[
+                    {
+                        "role": role,
+                        "required": (
+                            role == "cp2k_output"
+                            or (task.get("operation") == "cp2k.geo_opt" and role == "optimized_structure")
+                        ),
+                    }
+                    for role in output_roles
+                ],
+                available_files=collection_candidates,
+                output_root=collection_root,
+            )
+            if collection_plan["blockers"]:
+                codes = ", ".join(
+                    str(item.get("code") or "COLLECTION_BLOCKED")
+                    for item in collection_plan["blockers"]
+                )
+                raise RealWorkflowUnavailable("bounded output collection is blocked: " + codes)
+            accepted_roles = {
+                str(item["role"]): staged_by_role[str(item["role"])]
+                for item in collection_plan["files_to_collect"]
+            }
+            if "cp2k_output" not in accepted_roles:
+                raise RealWorkflowUnavailable("bounded output collection did not retain cp2k_output")
+            output_ref = self._register_retrieved("cp2k_output", accepted_roles["cp2k_output"], job.job_id)
             outputs = [{"artifact_id": output_ref.artifact_id, "sha256": output_ref.sha256, "kind": "cp2k_output"}]
             for log_role in ("slurm_stdout", "slurm_stderr"):
-                if log_role in by_role:
-                    log_ref = self._register_retrieved(log_role, by_role[log_role], job.job_id)
+                if log_role in accepted_roles:
+                    log_ref = self._register_retrieved(log_role, accepted_roles[log_role], job.job_id)
                     outputs.append({"artifact_id": log_ref.artifact_id, "sha256": log_ref.sha256, "kind": log_role})
 
             cst = self.cst.execute(CSTTaskRequest(
@@ -1003,7 +1055,15 @@ class RealCP2KWorkflowAdapter:
                     diagnostics=(cst.error or "CST CP2K output validation failed",),
                     execution_mode="real", runtime=runtime_receipt,
                 )
-            validation = cst.structured_result
+            raw_validation = cst.structured_result
+            method_parameters = getattr(self.plan, "method", None)
+            validation = extract_standardized_cp2k_summary(
+                output_path=staged_paths["cp2k_output"],
+                structured_result=raw_validation,
+                input_parameters=method_parameters if isinstance(method_parameters, Mapping) else None,
+                run_type=prepared.get("run_type"),
+                allowed_root=collection_root,
+            )
             expected_version = str(task.get("tool_version") or "")
             observed_version = str(validation.get("cp2k_version") or "")
             if not observed_version or (expected_version and expected_version not in observed_version):
