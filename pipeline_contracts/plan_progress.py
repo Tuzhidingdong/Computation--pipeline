@@ -259,9 +259,20 @@ def _workflow_candidate_groups(workflow_store: Any) -> dict[str, dict[str, Any]]
         if not run_id or not task_id:
             continue
         key = f"{run_id}:{task_id}"
-        output_refs = result.get("output_artifacts") or result.get("artifacts") or []
-        if not isinstance(output_refs, (list, tuple)):
-            output_refs = []
+        output_refs: list[Any] = []
+        # Energy post-processing keeps Data_analysis-derived outputs in the
+        # legacy output_artifacts field and the original CP2K bytes in the
+        # explicit execution_output_artifacts field. Both are valid registered
+        # references, but dedup must select the source cp2k_output role.
+        for output_key in (
+            "execution_output_artifacts", "output_artifacts",
+            "analysis_derived_artifacts", "artifacts",
+        ):
+            raw_refs = result.get(output_key) or []
+            if isinstance(raw_refs, Mapping):
+                raw_refs = [raw_refs]
+            if isinstance(raw_refs, (list, tuple)):
+                output_refs.extend(item for item in raw_refs if isinstance(item, Mapping))
         group = groups.setdefault(key, {
             "key": key, "workflow_run_id": str(run_id), "task_id": str(task_id),
             "task_status": str(row.get("task_status") or "").upper(),
