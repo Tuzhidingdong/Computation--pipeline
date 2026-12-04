@@ -1,4 +1,7 @@
 name: FINITE_CLUSTER ModelRecipe 1.1 integration (#112)
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 on:
   push:

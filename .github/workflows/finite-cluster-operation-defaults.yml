@@ -1,4 +1,8 @@
 name: FINITE_CLUSTER operation defaults and vacuum semantics
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
 on:
   push:
     branches: ["feat/finite-cluster-operation-defaults-issue111-20261130"]
