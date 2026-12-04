@@ -13,6 +13,7 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 from pipeline_contracts.cli import main
+from pipeline_contracts.hpc_callable import file_uri_to_path
 from pipeline_contracts.integrations.data_analysis import (
     DataAnalysisArtifactAPI,
     EXPECTED_DATA_ANALYSIS_COMMIT,
@@ -535,6 +536,9 @@ class UserSuppliedCliEndToEndTests(unittest.TestCase):
                         backend_id="beilong",
                     )
 
+                def attach_task(self, task_manifest, prepared_reference=None, runtime_state=None, backend_job_reference=None):
+                    hpc_calls.append("attach")
+
                 def get_status(self, job_reference):
                     hpc_calls.append("status")
                     status_count = hpc_calls.count("status")
@@ -581,7 +585,7 @@ class UserSuppliedCliEndToEndTests(unittest.TestCase):
                 def verify_hashes(self, staged_artifacts):
                     return SimpleNamespace(
                         verified=all(
-                            hashlib.sha256(Path(item.uri.removeprefix("file://")).read_bytes()).hexdigest()
+                            hashlib.sha256(Path(file_uri_to_path(item.uri)).read_bytes()).hexdigest()
                             == item.sha256
                             for item in staged_artifacts
                         ),
