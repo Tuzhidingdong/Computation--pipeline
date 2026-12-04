@@ -8067,6 +8067,70 @@ class ProjectPipeline:
         expected_sha = str((parent["manifest"].get("source_document") or {}).get("sha256") or "")
         if not source_docx.is_file() or _sha256(source_docx) != expected_sha:
             raise ValueError("the parent Frozen DOCX is missing or its SHA-256 differs from the Manifest")
+        # Resolve every attached source location against the exact EvidenceRefs
+        # generated from the retained Manifest before creating a child revision.
+        # A source-resolution UI payload cannot mint or embellish a new EvidenceRef.
+        from .scientific_planning.manifest_adapter import adapt_manifest_for_scientific_planning
+        parent_manifest_path = self._run_root(run_id) / "manifest.json"
+        source_planning_input = adapt_manifest_for_scientific_planning(
+            parent["manifest"],
+            project_id=str(parent["project_id"]),
+            project_run_id=run_id,
+            manifest_sha256=_sha256(parent_manifest_path),
+        )
+        frozen_evidence = {
+            str(item.get("evidence_id")): dict(item)
+            for item in (source_planning_input.get("evidence_refs") or [])
+            if isinstance(item, Mapping) and item.get("evidence_id")
+        }
+        overrides = []
+        for issue in source_issues:
+            if not isinstance(issue, Mapping):
+                raise TypeError("source-resolution issue must be a Mapping")
+            resolution = issue.get("source_resolution")
+            if not isinstance(resolution, Mapping):
+                raise ValueError("source-resolution issue has no adjudicated resolution")
+            field_path = str((issue.get("affected_fields") or [""])[0]).strip()
+            issue_id = str(issue.get("issue_id") or "").strip()
+            if not field_path or not issue_id or resolution.get("resolved_value") is None:
+                raise ValueError("source resolution requires an exact affected field, issue ID and resolved value")
+            evidence_locations = resolution.get("evidence_locations")
+            if not isinstance(evidence_locations, list) or not evidence_locations:
+                raise ValueError("source resolution requires at least one existing frozen-Manifest EvidenceRef")
+            references = []
+            seen_evidence_ids = set()
+            for location in evidence_locations:
+                if not isinstance(location, Mapping):
+                    raise TypeError("source-resolution evidence location must be a Mapping")
+                evidence_id = str(location.get("evidence_id") or "")
+                source_sha = str(location.get("source_sha256") or "").lower()
+                locator = location.get("locator")
+                current = frozen_evidence.get(evidence_id)
+                if (
+                    not evidence_id or evidence_id in seen_evidence_ids
+                    or not re.fullmatch(r"[0-9a-f]{64}", source_sha)
+                    or not isinstance(locator, Mapping)
+                    or current is None
+                    or current.get("source_type") != "document"
+                    or str(current.get("source_sha256") or "").lower() != source_sha
+                    or dict(current.get("locator") or {}) != dict(locator)
+                    or source_sha != expected_sha.lower()
+                ):
+                    raise ValueError(
+                        "source-resolution EvidenceRef must exactly match a unique frozen DOCX Manifest evidence ID, SHA-256 and locator"
+                    )
+                references.append(deepcopy(current))
+                seen_evidence_ids.add(evidence_id)
+            overrides.append({
+                "issue_id": issue_id,
+                "field_path": field_path,
+                "value": deepcopy(resolution.get("resolved_value")),
+                "source_evidence_refs": references,
+                "dossier_sha256": dossier.get("dossier_sha256"),
+            })
+
+        # Invalid/unresolvable source locations above fail before any child Run,
+        # retained DOCX copy, revision record, or planning artifact is created.
         child_id = self.lifecycle.create(str(parent["project_id"]), parent["manifest"])
         child_root = self._run_root(child_id)
         child_root.mkdir(parents=True, exist_ok=False)
@@ -8076,32 +8140,6 @@ class ProjectPipeline:
         if _sha256(child_docx) != expected_sha:
             raise ValueError("source-resolution revision did not preserve the Frozen DOCX bytes")
         manifest_path = _write_json(child_root / "manifest.json", parent["manifest"])
-        overrides = []
-        for issue in source_issues:
-            resolution = issue["source_resolution"]
-            references = []
-            for location in resolution.get("evidence_locations", []):
-                evidence_id = str(location.get("evidence_id") or "")
-                source_sha = str(location.get("source_sha256") or "")
-                locator = location.get("locator") or {"kind": "record", "value": evidence_id}
-                if not evidence_id or len(source_sha) != 64:
-                    continue
-                references.append({
-                    "evidence_id": evidence_id, "source_type": "document",
-                    "source_uri": str((parent["manifest"].get("source_document") or {}).get("file_name") or "Frozen DOCX"),
-                    "source_sha256": source_sha,
-                    "locator": {"kind": locator.get("kind", "record"), "value": str(locator.get("value") or evidence_id)},
-                    "captured_at": dossier.get("created_at"),
-                    "scope": str(issue.get("affected_fields", [""])[0]),
-                    "notes": "Unique authoritative source claim; hash-pinned Frozen DOCX evidence.",
-                })
-            overrides.append({
-                "issue_id": issue["issue_id"],
-                "field_path": str(issue.get("affected_fields", [""])[0]),
-                "value": resolution.get("resolved_value"),
-                "source_evidence_refs": references,
-                "dossier_sha256": dossier.get("dossier_sha256"),
-            })
         _write_json(child_root / "revision.json", {
             "project_run_id": child_id, "parent_project_run_id": run_id,
             "revision_type": "AUTOMATIC_SOURCE_RESOLUTION",
