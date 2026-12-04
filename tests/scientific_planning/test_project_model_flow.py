@@ -22,6 +22,7 @@ from ase.io import write
 from pipeline_contracts.cli import main as cli_main
 from pipeline_contracts.project_pipeline import ProjectPipeline
 from pipeline_contracts.scientific_planning import planning_orchestrator
+from pipeline_contracts.scientific_planning.bundle import canonical_sha256
 
 
 SYNTHETIC_TEST = "SYNTHETIC_TEST"
