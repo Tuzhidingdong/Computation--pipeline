@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import importlib
 import json
+import math
 import sys
 import uuid
 from pathlib import Path
@@ -571,6 +572,91 @@ def _insert_section(content_path: str | Path, heading: str, block: str) -> None:
     path.write_text(current, encoding="utf-8")
 
 
+def _json_safe_metrics(value: Any) -> Any:
+    if isinstance(value, float) and not math.isfinite(value):
+        return "[NON_FINITE_NUMERIC_VALUE]"
+    if isinstance(value, Mapping):
+        return {str(key): _json_safe_metrics(item) for key, item in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_json_safe_metrics(item) for item in value]
+    if value is None or isinstance(value, (str, int, float, bool)):
+        return value
+    return str(value)
+
+
+def _flatten_metric_values(value: Any, prefix: str = "") -> dict[str, Any]:
+    flattened: dict[str, Any] = {}
+    if isinstance(value, Mapping):
+        for key, item in value.items():
+            name = f"{prefix}.{key}" if prefix else str(key)
+            flattened.update(_flatten_metric_values(item, name))
+        return flattened
+    safe = _json_safe_metrics(value)
+    if isinstance(safe, (dict, list)):
+        safe = json.dumps(safe, ensure_ascii=False, sort_keys=True, default=str)
+    if isinstance(safe, str) and len(safe) > 32000:
+        safe = safe[:31980] + "...[truncated in Excel cell; full value retained in JSON]"
+    flattened[prefix or "value"] = safe
+    return flattened
+
+
+def _enrich_workbook_with_verified_metrics(
+    workbook_path: str | Path,
+    request: FinalProjectReportRequest,
+) -> None:
+    """Add every QC-passed, Artifact-linked parsed result to the task worksheet."""
+    try:
+        from openpyxl import load_workbook
+    except ImportError as exc:
+        raise RuntimeError("openpyxl is required to enrich the full results workbook") from exc
+
+    verified_ids = _receipt_artifact_ids(request.analysis_receipt)
+    task_rows, _ = _subtask_rows(request.subtasks, verified_ids)
+    enriched: list[dict[str, Any]] = []
+    metric_columns: set[str] = set()
+    for task, row in zip(request.subtasks, task_rows):
+        trusted = row.get("result_trusted") is True and _task_status(task) == "COMPLETED"
+        parsed = _parsed_result(task) if trusted else {}
+        flattened = _flatten_metric_values(parsed)
+        metric_columns.update(f"metric.{key}" for key in flattened)
+        enriched.append({
+            "verified_metrics_json": json.dumps(
+                _json_safe_metrics(parsed),
+                ensure_ascii=False,
+                sort_keys=True,
+                default=str,
+            ) if trusted else None,
+            **{f"metric.{key}": value for key, value in flattened.items()},
+        })
+
+    path = Path(workbook_path)
+    if path.is_symlink() or not path.is_file():
+        raise ValueError(f"generated results workbook is not a regular file: {path}")
+    workbook = load_workbook(path)
+    try:
+        if "Subtask_Results" not in workbook.sheetnames:
+            raise ValueError("generated results workbook is missing Subtask_Results")
+        sheet = workbook["Subtask_Results"]
+        headers = [cell.value for cell in sheet[1]]
+        required_headers = ["verified_metrics_json", *sorted(metric_columns)]
+        column_indices: dict[str, int] = {}
+        for name in required_headers:
+            if name not in headers:
+                headers.append(name)
+                sheet.cell(row=1, column=len(headers), value=name)
+            column_indices[name] = headers.index(name) + 1
+
+        for index, values in enumerate(enriched, start=2):
+            for name in required_headers:
+                sheet.cell(row=index, column=column_indices[name], value=values.get(name))
+        sheet.freeze_panes = "A2"
+        if sheet.max_row > 1 and sheet.max_column > 0:
+            sheet.auto_filter.ref = sheet.dimensions
+        workbook.save(path)
+    finally:
+        workbook.close()
+
+
 class _ManuscriptArtifactAPIProxy:
     """Enrich generated Markdown before the existing API registers and hashes it."""
 
@@ -598,6 +684,8 @@ class _ManuscriptArtifactAPIProxy:
                 "## 方法信息边界",
                 _method_narrative(self._request),
             )
+        elif deliverable == "project_results_summary.xlsx":
+            _enrich_workbook_with_verified_metrics(file_path, self._request)
         elif deliverable == "scientific_conclusions.md":
             _insert_section(
                 file_path,
