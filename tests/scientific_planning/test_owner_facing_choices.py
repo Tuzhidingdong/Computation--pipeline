@@ -152,8 +152,11 @@ def test_resource_profile_choice_only_offers_exact_verified_compatible_profiles(
     assert display["decision_class"] == "COMPUTE_RESOURCES"
     assert display["recommended_option_id"] == "A"
     assert display["options"][0]["value"]["profile_id"] == "verified-cluster"
-    assert len(display["options"]) == 2
+    assert len(display["options"]) == 3
+    assert [item["option_id"] for item in display["options"]] == ["A", "B", "C"]
+    assert display["options"][0]["resolvable"] is True
     assert display["options"][1]["resolvable"] is False
+    assert display["options"][2]["resolvable"] is False
     assert "48" in display["resource_context_zh"] if "resource_context_zh" in display else True
 
 
