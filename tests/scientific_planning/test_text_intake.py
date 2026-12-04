@@ -152,6 +152,79 @@ def test_semantic_intent_projection_maps_only_quote_backed_facts():
     assert intent["execution_authority"]["scientific_approval"] is False
 
 
+def test_explicit_user_source_family_reaches_planner_model_type_and_role():
+    prompt = "请生成气相 H2 分子的结构，化学式 H2，共 2 个原子。"
+    quote = "请生成气相 H2 分子的结构"
+    _manifest, _raw, planning_input = _manifest_and_input(prompt)
+    evidence_ref = planning_input["evidence_refs"][0]
+    evidence_id = evidence_ref["evidence_id"]
+    proposal = {
+        "component_roles": [{
+            "role": "target molecular structure",
+            "description": "Gas-phase H2 molecule requested for structural generation",
+            "evidence_quote": quote,
+            "evidence_ids": [evidence_id],
+        }],
+        "source_facts": [
+            {
+                "field_path": "structure.intent",
+                "raw_value": quote,
+                "evidence_quote": quote,
+                "evidence_ids": [evidence_id],
+            },
+            {
+                "field_path": "composition.formula",
+                "raw_value": "H2",
+                "evidence_quote": "化学式 H2",
+                "evidence_ids": [evidence_id],
+            },
+            {
+                "field_path": "composition.atom_count",
+                "raw_value": "2",
+                "evidence_quote": "共 2 个原子",
+                "evidence_ids": [evidence_id],
+            },
+        ],
+        "interpretations": [{
+            "field_path": "target.model_family",
+            "candidate_value": "small gas-phase diatomic molecule",
+            "rationale": "The request names a molecule but no crystal or surface.",
+            "evidence_ids": [evidence_id],
+        }],
+        "constraints": [],
+        "declared_unknowns": [],
+        "unresolved_slots": [],
+    }
+    intent_result = compile_semantic_intent(
+        [{"evidence_ref": evidence_ref, "excerpt": prompt}],
+        intent_request=prompt,
+        transport=lambda _request: proposal,
+    )
+    assert intent_result["status"] == "CANDIDATE", intent_result
+    mapped = attach_semantic_intent_to_planning_input(
+        planning_input, intent_result["intent"],
+    )
+    family = next(
+        row for row in mapped["model_requirements"]
+        if row["field_path"] == "model_recipe.model_type"
+    )
+    assert family["value"] == "MOLECULE"
+    assert family["claim_status"] == "SOURCE_CONFIRMED"
+    assert family["evidence_quote"] == quote
+    role = next(
+        row for row in mapped["model_requirements"]
+        if row["field_path"] == "model_recipe.target_definition.scientific_role"
+    )
+    assert role["value"] == quote
+    assert role["claim_status"] == "SOURCE_CONFIRMED"
+    # The LLM interpretation itself remains a candidate, never an approval.
+    assert all(
+        row.get("raw_value", {}).get("status") == "CANDIDATE"
+        for row in mapped["unresolved_or_unmapped"]
+        if row.get("source_manifest_path") == "semantic_intent.interpretations"
+    )
+
+
 def test_semantic_intent_evidence_ref_must_match_run_input():
     prompt = "The intended task is to compare candidate models."
     _manifest, _raw, planning_input = _manifest_and_input(prompt)
