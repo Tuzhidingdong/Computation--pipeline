@@ -818,20 +818,26 @@ def _validate_molecule_candidate_topology(
         hashes["candidate"] = digest
 
         identity = _mapping(candidate.get("molecular_identity"))
-        smiles = identity.get("canonical_smiles")
-        if not isinstance(smiles, str) or not smiles.strip():
+        input_smiles = identity.get("input_smiles")
+        canonical_smiles = identity.get("canonical_smiles")
+        if not isinstance(input_smiles, str) or not input_smiles.strip():
+            raise _Blocked("molecular_identity.input_smiles is required to preserve the Builder atom-order contract")
+        if not isinstance(canonical_smiles, str) or not canonical_smiles.strip():
             raise _Blocked("molecular_identity.canonical_smiles is required")
         try:
             from rdkit import Chem, rdBase
         except ImportError as exc:
             raise _Blocked("RDKit is required for independent molecular topology reconstruction") from exc
-        molecule = Chem.MolFromSmiles(smiles)
+        # Rebuild atom indexes from the exact source SMILES passed to Builder.
+        # Canonical SMILES is checked separately because canonicalization may
+        # legitimately reorder atoms while preserving the same molecular graph.
+        molecule = Chem.MolFromSmiles(input_smiles)
         if molecule is None:
-            raise ValueError("RDKit could not reconstruct the candidate's source-backed canonical SMILES")
+            raise ValueError("RDKit could not reconstruct the candidate's source-backed input SMILES")
         molecule = Chem.AddHs(molecule)
         canonical = Chem.MolToSmiles(Chem.RemoveHs(molecule), canonical=True, isomericSmiles=True)
-        if canonical != smiles:
-            raise ValueError("molecular_identity.canonical_smiles is not the canonical isomeric RDKit representation")
+        if canonical != canonical_smiles:
+            raise ValueError("molecular_identity.canonical_smiles does not match the canonicalized source input SMILES")
         parser_versions["RDKit"] = str(rdBase.rdkitVersion)
 
         atom_rows = candidate.get("atoms")
@@ -918,6 +924,7 @@ def _validate_molecule_candidate_topology(
                "ASE read-back atom order and stable IDs bind the structure bytes to the source molecular graph.",
                observed={"atoms": len(actual_ids), "stable_atom_ids": actual_ids})
         hashes["molecular_graph"] = canonical_sha256({
+            "input_smiles": input_smiles,
             "canonical_smiles": canonical,
             "atoms": atom_rows,
             "bonds": expected_bonds,
