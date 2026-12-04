@@ -5,6 +5,8 @@ SYNTHETIC_TEST fixtures. They test orchestration/provenance only, not chemistry.
 """
 from __future__ import annotations
 
+from collections.abc import Mapping
+
 import hashlib
 import json
 from pathlib import Path
@@ -1683,8 +1685,12 @@ def _confirm_synthetic_multi_target_selection(pipeline: ProjectPipeline, run_id:
 class MultiTargetScopedExecutionTests(unittest.TestCase):
     def _setup_multi_run(self, root: Path):
         pipeline, run_id, _ = ProjectPipelineManifestModelFlowTests()._make_run(root)
-        inventory, selection = _confirm_synthetic_multi_target_selection(pipeline, run_id)
-        return pipeline, run_id, inventory, selection
+        try:
+            inventory, selection = _confirm_synthetic_multi_target_selection(pipeline, run_id)
+            return pipeline, run_id, inventory, selection
+        except Exception:
+            pipeline.close()
+            raise
 
     def test_multi_target_gate_is_exact_and_manifest_selection_tampering_fails_closed(self):
         with tempfile.TemporaryDirectory() as temp:
