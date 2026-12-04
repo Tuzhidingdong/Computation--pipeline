@@ -145,7 +145,7 @@ def test_real_data_analysis_facade_keyword_signature_extracts_metrics(provider, 
 
     api = KeywordSignatureDataAnalysis(tmp_path)
     api.add("ART-OUTPUT", "job.out", b"CP2K| PROGRAM ENDED AT 2026-12-04")
-    api.add("ART-STRUCT", "optimized.xyz", b"2\\noptimized\\nH 0 0 0\\nH 0 0 0.74\\n")
+    api.add("ART-STRUCT", "optimized.xyz", b"2\noptimized\nH 0 0 0\nH 0 0 0.74\n")
     brief = evaluate_recovered_subtask(
         {"task_id": "geo-keyword", "run_type": "GEO_OPT"},
         {"cp2k_output": "ART-OUTPUT", "optimized_structure": "ART-STRUCT"},
