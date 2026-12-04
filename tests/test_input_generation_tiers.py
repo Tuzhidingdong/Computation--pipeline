@@ -49,6 +49,17 @@ def test_builds_three_deterministic_tiers_from_plan_and_structure():
     assert tiers["tiers"]["Balanced"]["recommended"] is True
 
 
+def test_target_identity_is_preserved_in_tier_catalog_and_selection_record():
+    context = _context()
+    context["target_id"] = "target-001"
+    catalog = build_input_generation_tiers(context)
+    selection = resolve_input_generation_selection(
+        catalog, "Balanced", {}, system_context=context,
+    )
+    assert catalog["system"]["target_id"] == "target-001"
+    assert selection["system"]["target_id"] == "target-001"
+
+
 def test_periodic_system_does_not_fabricate_vacuum_margin():
     tiers = build_input_generation_tiers(_context(boundary="XYZ"))
     assert tiers["system"]["system_type"] == "periodic_bulk"
