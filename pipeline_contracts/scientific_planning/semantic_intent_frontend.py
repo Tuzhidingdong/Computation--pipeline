@@ -267,12 +267,13 @@ def _reject_unquoted_formula_digits(value, evidence_ids, excerpts_by_id, field_l
 
 def _formula_result(raw, path, evidence_ref):
     from .finite_cluster_candidates import parse_source_formula_claim
+    scope = _FORMULA_SCOPES[path]
     return parse_source_formula_claim({
         "formula": raw,
-        "scope": _FORMULA_SCOPES[path],
+        "scope": scope,
         "evidence_ref": evidence_ref,
         "source_field": path,
-    })
+    }, allow_repeated_elements=scope == "complete_model")
 
 
 def _add_slot(slots, path, status, reason, required=True, evidence_ids=()):
