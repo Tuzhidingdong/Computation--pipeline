@@ -4,6 +4,7 @@ from __future__ import annotations
 import hashlib
 import json
 import math
+import os
 from pathlib import Path
 import shutil
 from typing import Any, Mapping
@@ -19,6 +20,18 @@ from .core import (
     sha256_file,
     write_json,
 )
+
+
+def _win_long_path(path: str | Path) -> str | Path:
+    """Windows MAX_PATH-safe spelling of an already validated absolute path."""
+    if os.name != "nt":
+        return path
+    raw = os.path.abspath(str(path))
+    if len(raw) >= 240 and not raw.startswith(("\\\\?\\", "\\\\.\\")):
+        if raw.startswith("\\\\"):
+            return "\\\\?\\UNC\\" + raw[2:]
+        return "\\\\?\\" + raw
+    return path
 
 
 
@@ -1664,8 +1677,8 @@ def build_molecule_conformer_from_smiles(
         symbols = [atom.GetSymbol() for atom in molecule.GetAtoms()]
         atoms = Atoms(symbols=symbols, positions=coordinates)
         target = Path(output_path).expanduser().resolve()
-        target.parent.mkdir(parents=True, exist_ok=True)
-        write(str(target), atoms, format="extxyz")
+        os.makedirs(_win_long_path(target.parent), exist_ok=True)
+        write(str(_win_long_path(target)), atoms, format="extxyz")
         return {
             "schema_version": PLUGIN_SCHEMA_VERSION,
             "plugin": "rdkit_conformer",

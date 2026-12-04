@@ -2248,7 +2248,7 @@ class ProjectPipeline:
             if str(request_mode or "NEXT_STEP").upper() == "NEXT_STEP" and isinstance(model_recipe, Mapping) and model_recipe.get("model_type") == "MOLECULE":
                 builder_result = self.execute_builder_step_if_ready(
                     project_run_id, result,
-                    target_id=str(model_recipe.get("target_id") or ""),
+                    target_id=model_recipe.get("target_id") if isinstance(model_recipe.get("target_id"), str) else None,
                     evidence_resolver=builder_evidence_resolver,
                     artifact_registrar=builder_artifact_registrar,
                     capability_registry=builder_capability_registry,
@@ -2375,7 +2375,7 @@ class ProjectPipeline:
         project_run_id: str,
         planning_result: Mapping[str, Any],
         *,
-        target_id: str,
+        target_id: str | None = None,
         evidence_resolver=None,
         artifact_registrar=None,
         capability_registry=None,
@@ -2414,13 +2414,16 @@ class ProjectPipeline:
 
         run_info = self.lifecycle.run_info(project_run_id)
         project_id = str(run_info.get("project_id") or "")
-        recipe_target_id = str(model_recipe.get("target_id") or "")
-        selected_target_id = str(target_id or recipe_target_id)
+        # A text-originated Run has no Structure Inventory target selected, so its
+        # ModelRecipe declares no target and execution is scoped to the Run itself.
+        recipe_target_id = model_recipe.get("target_id") if isinstance(model_recipe.get("target_id"), str) else None
+        supplied_target_id = target_id if isinstance(target_id, str) and target_id.strip() else None
+        selected_target_id = supplied_target_id or recipe_target_id
+        run_level = selected_target_id is None
         if (
             model_recipe.get("project_id") != project_id
             or model_recipe.get("project_run_id") != project_run_id
-            or not selected_target_id
-            or recipe_target_id != selected_target_id
+            or (not run_level and recipe_target_id != selected_target_id)
         ):
             return {"status": "BLOCKED_PROVENANCE", "project_id": project_id,
                     "project_run_id": project_run_id, "builder_invocations": 0, "blockers": [{
