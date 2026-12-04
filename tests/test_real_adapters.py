@@ -591,6 +591,75 @@ class CSTRealAdapterTests(unittest.TestCase):
         self.assertEqual(outcome.structured_result["status"], "failed_or_incomplete")
         self.assertEqual(outcome.scientific_validation, "not_evaluated")
 
+    def test_cp2k_output_validator_recovers_energy_without_colon_after_hartree_unit(self):
+        with tempfile.TemporaryDirectory() as temp:
+            output = Path(temp) / "cp2k.out"
+            original = (
+                "CP2K version 2025.4\\n"
+                "ENERGY| Total FORCE_EVAL ( QS ) energy [hartree] -98.1406409353985\\n"
+                "SCF run converged\\n"
+                "PROGRAM ENDED AT 2026-12-04 12:00:00\\n"
+            ).encode("utf-8")
+            output.write_bytes(original)
+            workflows = SimpleNamespace(
+                validate_cp2k_output=lambda **kwargs: {
+                    "run_type": kwargs["run_type"],
+                    "status": "failed_or_incomplete",
+                    "program_normal_termination": True,
+                    "scf_converged": True,
+                    "fatal_error_count": 0,
+                    "final_energy_hartree": None,
+                }
+            )
+            adapter = RealCSTAdapter(
+                builder_cls=self.FakeBuilder,
+                workflows=workflows,
+                style=SimpleNamespace(),
+                chem_scitoolkit_version="synthetic-test-double",
+            )
+            outcome = adapter.execute(CSTTaskRequest(
+                task_id="TASK-CST-OUTPUT-ENERGY-DIALECT",
+                operation="cp2k.validate_output",
+                task_config={"arguments": {"log_path": str(output), "run_type": "ENERGY"}},
+            ))
+
+            self.assertEqual(outcome.status, TaskStatus.SUCCEEDED)
+            self.assertEqual(outcome.structured_result["status"], "passed")
+            self.assertAlmostEqual(outcome.structured_result["final_energy_hartree"], -98.1406409353985)
+            self.assertEqual(output.read_bytes(), original)
+
+    def test_cp2k_energy_recovery_does_not_bypass_fatal_error_gate(self):
+        with tempfile.TemporaryDirectory() as temp:
+            output = Path(temp) / "cp2k.out"
+            output.write_text(
+                "ENERGY| Total FORCE_EVAL ( QS ) energy [hartree] -98.1406409353985\\n",
+                encoding="utf-8",
+            )
+            workflows = SimpleNamespace(
+                validate_cp2k_output=lambda **kwargs: {
+                    "status": "failed_or_incomplete",
+                    "program_normal_termination": True,
+                    "scf_converged": True,
+                    "fatal_error_count": 1,
+                    "final_energy_hartree": None,
+                }
+            )
+            adapter = RealCSTAdapter(
+                builder_cls=self.FakeBuilder,
+                workflows=workflows,
+                style=SimpleNamespace(),
+                chem_scitoolkit_version="synthetic-test-double",
+            )
+            outcome = adapter.execute(CSTTaskRequest(
+                task_id="TASK-CST-OUTPUT-FATAL",
+                operation="cp2k.validate_output",
+                task_config={"arguments": {"log_path": str(output), "run_type": "ENERGY"}},
+            ))
+
+            self.assertEqual(outcome.status, TaskStatus.WARNING)
+            self.assertEqual(outcome.structured_result["status"], "failed_or_incomplete")
+            self.assertIsNone(outcome.structured_result["final_energy_hartree"])
+
 
 class OptionalLiveUpstreamIntegrationTests(unittest.TestCase):
     """Opt-in tests against actual Agent A source branches, never required in public CI."""
