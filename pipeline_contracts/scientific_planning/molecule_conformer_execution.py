@@ -14,6 +14,10 @@ PLUGIN_ID = "rdkit_conformer"
 PLUGIN_VERSION = "1.0.0"
 OUTPUT_NAME = "conformer.extxyz"
 MAX_OUTPUT_BYTES = 10 * 1024 * 1024
+# A Run that never selected a Structure Inventory target (for example one opened
+# directly from a natural-language request) executes at Run level. This is an
+# explicit technical scope label, not an invented Structure target identity.
+RUN_LEVEL_TARGET_ID = "run-level"
 _SAFE_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$")
 _CONSTRAINT = re.compile(r"^\s*([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*?)\s*$")
 
@@ -26,9 +30,21 @@ def _sha(value: Any) -> str:
     return hashlib.sha256(_json(value)).hexdigest()
 
 
+def _win_long_path(path: str | Path) -> str | Path:
+    """Windows MAX_PATH-safe spelling of an already validated absolute path."""
+    if os.name != "nt":
+        return path
+    raw = os.path.abspath(str(path))
+    if len(raw) >= 240 and not raw.startswith(("\\\\?\\", "\\\\.\\")):
+        if raw.startswith("\\\\"):
+            return "\\\\?\\UNC\\" + raw[2:]
+        return "\\\\?\\" + raw
+    return path
+
+
 def _file_sha(path: Path) -> str:
     digest = hashlib.sha256()
-    with path.open("rb") as stream:
+    with open(_win_long_path(path), "rb") as stream:
         for block in iter(lambda: stream.read(1024 * 1024), b""):
             digest.update(block)
     return digest.hexdigest()
@@ -102,7 +118,8 @@ def _confirm_identity(recipe: Mapping[str, Any], step: Mapping[str, Any], smiles
                       if isinstance(x, Mapping) and x.get("evidence_id")}
     decisions = {str(x.get("decision_id")): x for x in (recipe.get("decision_records") or [])
                  if isinstance(x, Mapping) and x.get("decision_id")}
-    evidence_receipts = []
+    evidence_receipts: list[dict[str, Any]] = []
+    answer_receipts: list[dict[str, Any]] = []
     for row in rows:
         if row.get("value_sha256") != _sha(smiles):
             return _result("BLOCKED_PROVENANCE", "IDENTITY_VALUE_HASH_MISMATCH", "SMILES provenance hash does not match its exact value.")
@@ -200,10 +217,57 @@ def _confirm_identity(recipe: Mapping[str, Any], step: Mapping[str, Any], smiles
                     "resume": "Persist the answer as a Project Run-scoped Owner DecisionRecord or source EvidenceRef, then resume this Run.",
                 },
             )
+        elif kind == "USER_ANSWER":
+            # #276: an ordinary USER_ANSWER may supply the SMILES, but it is
+            # neither evidence nor an Owner approval. It is accepted only as
+            # UNVERIFIED/UNCONFIRMED provenance with the exact verified
+            # Context Store record identity carried by the Planner, and it is
+            # recorded in the request identity as such.
+            record_id = row.get("user_answer_record_id")
+            record_sha = row.get("user_answer_record_sha256")
+            original_answer = row.get("original_answer")
+            normalized_answer = row.get("normalized_value")
+            responder_id = row.get("responder_id")
+            dependencies = row.get("dependencies")
+            source_refs = row.get("source_refs")
+            if (
+                not isinstance(record_id, str) or not _SAFE_ID.fullmatch(record_id)
+                or not isinstance(record_sha, str) or len(record_sha) != 64
+                or any(char not in "0123456789abcdefABCDEF" for char in record_sha)
+                or not isinstance(original_answer, str) or not original_answer.strip()
+                or normalized_answer != smiles
+                or row.get("responder_trust_level") != "UNVERIFIED"
+                or row.get("confirmation_status") != "UNCONFIRMED"
+                or responder_id is not None
+                or row.get("unit") is not None
+                or not isinstance(source_refs, list) or source_refs
+                or not isinstance(dependencies, Mapping)
+                or "target_id" not in dependencies
+                or dependencies.get("target_id") != recipe.get("target_id")
+            ):
+                return _result("BLOCKED_PROVENANCE", "IDENTITY_USER_ANSWER_PROVENANCE_INVALID",
+                    "A USER_ANSWER SMILES lacks its verified UNVERIFIED/UNCONFIRMED Context Store record identity; it is neither evidence nor Owner approval.",
+                    clarification={"question_id": "confirm-molecular-connectivity",
+                                   "field": "construction_steps.parameters.smiles",
+                                   "question": "请通过当前 Project Run 内的官方 USER_ANSWER 记录提供 SMILES；未经核实的回答不能作为证据或批准。"})
+            answer_receipts.append({
+                "source_kind": "USER_ANSWER",
+                "record_id": str(record_id),
+                "record_sha256": str(record_sha),
+                "trust_level": "UNVERIFIED",
+                "confirmation_status": "UNCONFIRMED",
+                "is_evidence": False,
+                "is_owner_approval": False,
+                "original_answer": str(original_answer),
+                "normalized_value": str(normalized_answer),
+                "original_answer_sha256": _sha(original_answer),
+                "canonical_smiles_sha256": _sha(canonical),
+                "dependency_target_id": dependencies.get("target_id"),
+            })
         else:
             return _result("BLOCKED_PROVENANCE", "IDENTITY_SOURCE_KIND_UNSUPPORTED",
                            f"SMILES source_kind {kind!r} is not accepted.")
-    return canonical, evidence_receipts
+    return canonical, evidence_receipts, answer_receipts
 
 
 def _identity(recipe: Mapping[str, Any], canonical_smiles: str, descriptor: Mapping[str, Any]) -> dict[str, Any]:
@@ -383,12 +447,12 @@ def _parameters(step: Mapping[str, Any], scope: Mapping[str, str], recipe_sha: s
 def _readback(path: Path, identity: Mapping[str, Any]) -> dict[str, Any]:
     import numpy as np
     from ase.io import read
-    if not path.is_file() or path.is_symlink():
+    if not os.path.isfile(_win_long_path(path)) or os.path.islink(_win_long_path(path)):
         raise ValueError("Builder output must be a regular non-symlink file")
-    size, digest = path.stat().st_size, _file_sha(path)
+    size, digest = os.stat(_win_long_path(path)).st_size, _file_sha(path)
     if size <= 0 or size > MAX_OUTPUT_BYTES:
         raise ValueError("Builder output size is outside the registered limit")
-    frames = read(str(path), index=":", format="extxyz")
+    frames = read(str(_win_long_path(path)), index=":", format="extxyz")
     frames = frames if isinstance(frames, list) else [frames]
     if len(frames) != 1:
         raise ValueError(f"output must contain one frame, found {len(frames)}")
@@ -419,35 +483,37 @@ def _readback(path: Path, identity: Mapping[str, Any]) -> dict[str, Any]:
 
 
 def _write_immutable(path: Path, value: Mapping[str, Any]) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
+    target = _win_long_path(path)
+    os.makedirs(_win_long_path(path.parent), exist_ok=True)
     payload = json.dumps(dict(value), ensure_ascii=False, sort_keys=True, indent=2, allow_nan=False).encode("utf-8") + b"\n"
-    if path.exists():
-        if path.is_symlink() or path.read_bytes() != payload:
+    if os.path.exists(target):
+        if os.path.islink(target) or Path(target).read_bytes() != payload:
             raise ValueError(f"immutable receipt conflicts with {path.name}")
         return
     flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL
     if hasattr(os, "O_BINARY"): flags |= os.O_BINARY
-    fd = os.open(path, flags, 0o600)
+    fd = os.open(target, flags, 0o600)
     try:
         with os.fdopen(fd, "wb") as stream:
             stream.write(payload); stream.flush(); os.fsync(stream.fileno())
     except Exception:
-        path.unlink(missing_ok=True)
+        try: os.unlink(target)
+        except FileNotFoundError: pass
         raise
 
 
 def _attempt_root(run_root: str | Path, scope: Mapping[str, str], request_sha: str) -> Path:
     supplied = Path(run_root).expanduser()
-    if supplied.is_symlink(): raise ValueError("run_root must not be a symlink")
-    supplied.mkdir(parents=True, exist_ok=True)
+    if os.path.islink(_win_long_path(supplied)): raise ValueError("run_root must not be a symlink")
+    os.makedirs(_win_long_path(supplied), exist_ok=True)
     root = supplied.resolve(strict=True)
     if not root.is_dir(): raise ValueError("run_root must be a directory")
     attempt = root / scope["project_id"] / scope["project_run_id"] / scope["target_id"] / "molecule_conformer" / request_sha
     current = root
     for part in attempt.relative_to(root).parts:
         current = current / part
-        if current.is_symlink(): raise ValueError("attempt path cannot traverse symlinks")
-    attempt.mkdir(parents=True, exist_ok=True)
+        if os.path.islink(_win_long_path(current)): raise ValueError("attempt path cannot traverse symlinks")
+    os.makedirs(_win_long_path(attempt), exist_ok=True)
     attempt.resolve(strict=True).relative_to(root)
     return attempt
 
@@ -456,7 +522,7 @@ def execute_molecule_conformer_step(
     *,
     project_id: str,
     project_run_id: str,
-    target_id: str,
+    target_id: str | None,
     model_recipe: Mapping[str, Any],
     run_root: str | Path,
     capability_registry: Any = None,
@@ -471,16 +537,23 @@ def execute_molecule_conformer_step(
     status=VERIFIED, identical evidence_id/source_sha256/locator, source_readback_sha256,
     identity_type=SMILES, identity_status=UNAMBIGUOUS, and identity_value.
     """
+    run_level = not (isinstance(target_id, str) and target_id.strip())
     try:
         scope = {"project_id": _safe_id(project_id, "project_id"),
                  "project_run_id": _safe_id(project_run_id, "project_run_id"),
-                 "target_id": _safe_id(target_id, "target_id")}
+                 "target_id": RUN_LEVEL_TARGET_ID if run_level else _safe_id(target_id, "target_id")}
         if not isinstance(model_recipe, Mapping): raise TypeError("model_recipe must be a Mapping")
         recipe = dict(model_recipe)
         _validate_recipe(recipe)
+        recipe_target = recipe.get("target_id") if isinstance(recipe.get("target_id"), str) and recipe.get("target_id").strip() else None
     except Exception as exc:
         return _result("BLOCKED_RECIPE", "MODEL_RECIPE_INVALID", f"{type(exc).__name__}: {exc}")
-    if any(recipe.get(key) != value for key, value in scope.items()):
+    if recipe.get("project_id") != scope["project_id"] or recipe.get("project_run_id") != scope["project_run_id"]:
+        return _result("BLOCKED_RECIPE", "MODEL_RECIPE_SCOPE_MISMATCH", "Project/Run/target does not exactly match ModelRecipe.")
+    if run_level and recipe_target is not None:
+        return _result("BLOCKED_RECIPE", "MODEL_RECIPE_SCOPE_MISMATCH",
+                       "A Run-level execution cannot adopt a ModelRecipe that declares a different target.")
+    if not run_level and recipe_target != scope["target_id"]:
         return _result("BLOCKED_RECIPE", "MODEL_RECIPE_SCOPE_MISMATCH", "Project/Run/target does not exactly match ModelRecipe.")
     if recipe.get("status") != "READY_FOR_REVIEW" or recipe.get("evidence_gaps"):
         return _result("BLOCKED_RECIPE", "MODEL_RECIPE_NOT_READY", "Only READY_FOR_REVIEW recipes without evidence gaps can execute.")
@@ -504,7 +577,7 @@ def execute_molecule_conformer_step(
                            "question": "请提供完整 SMILES（包括需区分的立体化学信息）；不能仅凭分子式推断连接关系。"})
     identity_result = _confirm_identity(recipe, step, str(values["smiles"]), evidence_resolver)
     if isinstance(identity_result, Mapping): return dict(identity_result)
-    canonical_smiles, resolved_evidence = identity_result
+    canonical_smiles, resolved_evidence, user_answer_provenance = identity_result
     try:
         identity = _identity(recipe, canonical_smiles, descriptor)
         _constraints(recipe, identity)
@@ -536,15 +609,15 @@ def execute_molecule_conformer_step(
     except Exception as exc: return _result("BLOCKED_RECIPE", "MOLECULE_ATTEMPT_PATH_INVALID", f"{type(exc).__name__}: {exc}")
     out_dir, output = attempt / "outputs", attempt / "outputs" / OUTPUT_NAME
     generation_receipt, registration_receipt = attempt / "generation_receipt.json", attempt / "registration_receipt.json"
-    if any(x.is_symlink() for x in (generation_receipt, registration_receipt, output)):
+    if any(os.path.islink(_win_long_path(x)) for x in (generation_receipt, registration_receipt, output)):
         return _result("FAILED_VALIDATION", "MOLECULE_ATTEMPT_SYMLINK", "Attempt contains a symlink.")
-    resumed = generation_receipt.is_file()
+    resumed = os.path.isfile(_win_long_path(generation_receipt))
     if resumed:
         try:
-            receipt = json.loads(generation_receipt.read_text(encoding="utf-8"))
+            receipt = json.loads(Path(_win_long_path(generation_receipt)).read_text(encoding="utf-8"))
             if receipt.get("request_sha256") != request_sha or receipt.get("request_identity") != request_identity:
                 raise ValueError("receipt request identity mismatch")
-            if not output.is_file() or _file_sha(output) != receipt.get("output_sha256") or output.stat().st_size != receipt.get("output_size_bytes"):
+            if not os.path.isfile(_win_long_path(output)) or _file_sha(output) != receipt.get("output_sha256") or os.stat(_win_long_path(output)).st_size != receipt.get("output_size_bytes"):
                 raise ValueError("resumed output bytes/size differ from generation receipt")
             readback = _readback(output, identity)
             if readback["sha256"] != receipt.get("output_sha256"): raise ValueError("read-back digest mismatch")
@@ -552,11 +625,11 @@ def execute_molecule_conformer_step(
         except Exception as exc:
             return _result("FAILED_VALIDATION", "MOLECULE_RESUME_READBACK_FAILED", f"{type(exc).__name__}: {exc}")
     else:
-        if output.exists() or any(attempt.iterdir()):
+        if os.path.exists(_win_long_path(output)) or any(attempt.iterdir()):
             return _result("BLOCKED_RECIPE", "MOLECULE_STALE_ATTEMPT_EXISTS",
                            "Attempt has files but no matching generation receipt; refusing overwrite or silent rerun.")
         try:
-            out_dir.mkdir(parents=True, exist_ok=False)
+            os.makedirs(_win_long_path(out_dir), exist_ok=False)
             if not callable(getattr(operation_registry, "invoke", None)):
                 raise TypeError("operation_registry must expose invoke(operation, arguments, output_dir=...)")
             built = operation_registry.invoke(OPERATION_ID, builder_args, output_dir=out_dir)
@@ -566,7 +639,7 @@ def execute_molecule_conformer_step(
             if not isinstance(artifacts, list) or len(artifacts) != 1 or not isinstance(artifacts[0], Mapping):
                 raise ValueError("registered Builder must return exactly one output_record")
             record = artifacts[0]
-            if record.get("path") != OUTPUT_NAME or not output.is_file():
+            if record.get("path") != OUTPUT_NAME or not os.path.isfile(_win_long_path(output)):
                 raise ValueError("Builder did not write the assigned conformer.extxyz")
             readback = _readback(output, identity)
             if record.get("sha256") != readback["sha256"] or record.get("size_bytes") != readback["size_bytes"]:
@@ -599,6 +672,7 @@ def execute_molecule_conformer_step(
                     "parameter_schema_sha256": descriptor["parameter_schema_sha256"],
                 },
                 "source_evidence": source_rows, "resolved_identity_evidence": resolved_evidence,
+                "user_answer_provenance": user_answer_provenance,
                 "molecular_identity": identity, "seed_derivation": seed,
                 "builder_parameters": builder_args, "builder_provenance": builder_provenance,
                 "output_path": "outputs/" + OUTPUT_NAME, "output_sha256": readback["sha256"],
@@ -646,7 +720,7 @@ def execute_molecule_conformer_step(
             "object_ref": object_ref,
         }
         _write_immutable(registration_receipt, registration)
-        if json.loads(registration_receipt.read_text(encoding="utf-8")) != registration:
+        if json.loads(Path(_win_long_path(registration_receipt)).read_text(encoding="utf-8")) != registration:
             raise ValueError("registration receipt differs from canonical ObjectRef")
     except Exception as exc:
         return _result("ARTIFACT_REGISTRATION_BLOCKED", "CANONICAL_ARTIFACT_REGISTRATION_FAILED",

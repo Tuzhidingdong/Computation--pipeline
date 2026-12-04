@@ -115,8 +115,16 @@ def _pending_claim(scope, formula, evidence_ref, code, reason, *, source_field=N
     }
 
 
-def parse_source_formula_claim(claim: Mapping[str, Any]) -> dict[str, Any]:
-    """Parse one explicit, scoped formula claim with an immutable EvidenceRef."""
+def parse_source_formula_claim(
+    claim: Mapping[str, Any], *, allow_repeated_elements: bool = False,
+) -> dict[str, Any]:
+    """Parse one explicit, scoped formula claim with an immutable EvidenceRef.
+
+    Repeated element groups are rejected by default for cluster/support sources
+    where duplicate groups are ambiguous. A complete molecular formula such as
+    H2CCO legitimately repeats an element; the strict composition parser still
+    yields exact element counts and no connectivity is inferred.
+    """
     if not isinstance(claim, Mapping):
         return _pending_claim(None, None, None, "CLAIM_INVALID", "claim must be a mapping")
     scope = _normalise_scope(claim.get("scope"))
@@ -155,7 +163,7 @@ def parse_source_formula_claim(claim: Mapping[str, Any]) -> dict[str, Any]:
                               "The literal names element(s) but contains no explicit integer atom count.",
                               source_field=source_field)
     symbols = re.findall(r"[A-Z][a-z]?", literal)
-    if len(symbols) != len(set(symbols)):
+    if len(symbols) != len(set(symbols)) and not allow_repeated_elements:
         return {**_pending_claim(
             scope, raw_formula, evidence_ref, "FORMULA_DUPLICATE_ELEMENT",
             "A formula literal may name each element only once; repeated element groups are ambiguous.",

@@ -548,3 +548,148 @@ def test_semantic_output_validation_stops_after_two_retries_and_fails_closed():
     assert result["blockers"][0]["code"] == "SEMANTIC_OUTPUT_INVALID"
     assert len(calls) == 3
     assert calls[1]["validation_feedback"] == calls[2]["validation_feedback"]
+
+
+def test_explicit_atom_count_is_normalized_and_projected():
+    excerpt = "Generate a gas-phase H2 molecule with chemical formula H2 and 2 atoms in total."
+    source = _source(excerpt)
+    evidence_id = source["evidence_ref"]["evidence_id"]
+    proposal = _proposal(component_roles=[{
+        "role": "molecule",
+        "description": "gas-phase H2 molecule",
+        "evidence_quote": "gas-phase H2 molecule",
+        "evidence_ids": [evidence_id],
+    }], source_facts=[{
+        "field_path": "composition.formula",
+        "raw_value": "H2",
+        "evidence_quote": "chemical formula H2",
+        "evidence_ids": [evidence_id],
+    }, {
+        "field_path": "composition.atom_count",
+        "raw_value": "2",
+        "evidence_quote": "2 atoms in total",
+        "evidence_ids": [evidence_id],
+    }])
+    result = compile_semantic_intent([source], transport=_transport(proposal))
+    assert result["status"] == "CANDIDATE", result
+    intent = result["intent"]
+    count = next(row for row in intent["source_facts"]
+                 if row["field_path"] == "composition.atom_count")
+    assert count["parser_status"] == "NORMALIZED"
+    assert count["normalized_value"] == 2
+    projection = intent["parameter_projection"]["source_facts"]
+    assert {"field_path": "composition.atom_count", "value": 2,
+            "evidence_ids": [evidence_id]} in projection
+    validate_semantic_intent(intent)
+    assert deterministic_parameter_projection(intent)["source_facts"] == projection
+
+
+def test_quoted_standalone_integer_is_allowed_in_descriptive_fields():
+    excerpt = "The request specifies 5 atoms in total for H2CCO."
+    source = _source(excerpt)
+    evidence_id = source["evidence_ref"]["evidence_id"]
+    proposal = _proposal(component_roles=[{
+        "role": "molecule",
+        "description": "H2CCO molecule",
+        "evidence_quote": "H2CCO",
+        "evidence_ids": [evidence_id],
+    }], source_facts=[{
+        "field_path": "scientific_constraints",
+        "raw_value": "5 atoms in total",
+        "evidence_quote": "5 atoms in total",
+        "evidence_ids": [evidence_id],
+    }])
+    result = compile_semantic_intent([source], transport=_transport(proposal))
+    assert result["status"] == "CANDIDATE", result
+
+
+def test_unquoted_standalone_integer_is_still_rejected():
+    source = _source("The request describes a gas-phase molecule without a stated count.")
+    proposal = _proposal()
+    proposal["component_roles"][0] = {
+        "role": "molecule",
+        "description": "gas-phase molecule",
+        "evidence_quote": "gas-phase molecule",
+        "evidence_ids": ["SYNTHETIC_TEST-statement-001"],
+    }
+    proposal["component_roles"][0]["description"] = "5 atoms in total"
+    calls = []
+    result = compile_semantic_intent([source], transport=_transport(proposal, calls))
+    assert result["status"] == "BLOCKED"
+    assert result["blockers"][0]["code"] == "SEMANTIC_OUTPUT_INVALID"
+    assert len(calls) == 3
+
+
+def test_atom_count_fact_must_be_a_strict_positive_integer():
+    excerpt = "Generate H2 with 2 atoms in total."
+    source = _source(excerpt)
+    evidence_id = source["evidence_ref"]["evidence_id"]
+    proposal = _proposal(component_roles=[{
+        "role": "molecule",
+        "description": "H2 molecule",
+        "evidence_quote": "H2",
+        "evidence_ids": [evidence_id],
+    }], source_facts=[{
+        "field_path": "composition.atom_count",
+        "raw_value": "2.0",
+        "evidence_quote": "2 atoms in total",
+        "evidence_ids": [evidence_id],
+    }])
+    result = compile_semantic_intent([source], transport=_transport(proposal))
+    assert result["status"] == "BLOCKED"
+    assert result["blockers"][0]["code"] == "SEMANTIC_OUTPUT_INVALID"
+
+
+def test_complete_model_formula_may_repeat_elements_without_inferring_connectivity():
+    pytest.importorskip("pymatgen")
+    excerpt = "Generate a gas-phase H2CCO molecule with chemical formula H2CCO."
+    source = _source(excerpt)
+    proposal = _proposal(
+        component_roles=[{
+            "role": "target molecular structure",
+            "description": "gas-phase H2CCO molecule",
+            "evidence_quote": "gas-phase H2CCO molecule",
+            "evidence_ids": ["SYNTHETIC_TEST-statement-001"],
+        }],
+        interpretations=[{
+            "field_path": "target.model_family",
+            "candidate_value": "MOLECULE",
+            "rationale": "The cited text explicitly identifies a gas-phase molecule.",
+            "evidence_ids": ["SYNTHETIC_TEST-statement-001"],
+        }],
+        source_facts=[{
+            "field_path": "composition.formula",
+            "raw_value": "H2CCO",
+            "evidence_quote": "chemical formula H2CCO",
+            "evidence_ids": ["SYNTHETIC_TEST-statement-001"],
+        }],
+    )
+    result = compile_semantic_intent([source], transport=_transport(proposal))
+    assert result["status"] == "CANDIDATE", result
+    fact = next(row for row in result["intent"]["source_facts"] if row["field_path"] == "composition.formula")
+    assert fact["parser_status"] == "PARSED"
+    assert fact["normalized_value"] == {"C": 2, "H": 2, "O": 1}
+    projection = deterministic_parameter_projection(result["intent"])
+    assert any(
+        row["field_path"] == "composition" and row["value"] == {"C": 2, "H": 2, "O": 1}
+        for row in projection["source_facts"]
+    )
+    assert not any("connectivity" in json.dumps(row, ensure_ascii=False).casefold() for row in projection["source_facts"])
+
+
+def test_cluster_formula_still_rejects_repeated_element_groups():
+    pytest.importorskip("pymatgen")
+    from pipeline_contracts.scientific_planning.finite_cluster_candidates import (
+        parse_source_formula_claim,
+    )
+    source = _source("H2CCO cluster")
+    claim = {
+        "formula": "H2CCO", "scope": "cluster",
+        "evidence_ref": source["evidence_ref"],
+    }
+    parsed = parse_source_formula_claim(claim)
+    assert parsed["status"] == "INVALID"
+    assert parsed["code"] == "FORMULA_DUPLICATE_ELEMENT"
+    complete = parse_source_formula_claim({**claim, "scope": "complete_model"}, allow_repeated_elements=True)
+    assert complete["status"] == "PARSED"
+    assert complete["normalized_composition"] == {"H": 2, "C": 2, "O": 1}

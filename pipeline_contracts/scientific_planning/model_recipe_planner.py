@@ -7,6 +7,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
 from copy import deepcopy
+import re
 from typing import Any
 
 from .bundle import canonical_sha256, seal_object
@@ -57,6 +58,7 @@ _SCIENTIFIC_FIELD_ALIASES = {
     },
     "model_origin": {"model_origin", "origin"},
     "composition": {"composition", "chemical_composition", "formula"},
+    "atom_count": {"atom_count", "total_atom_count"},
     "topology": {"topology", "connectivity", "bonding", "coordination_topology"},
     "charge": {"charge", "total_charge"},
     "multiplicity": {"multiplicity", "spin_multiplicity"},
@@ -288,6 +290,99 @@ def _collect_fields(
                     "raw_record": deepcopy(dict(parent)),
                 })
     return collected
+
+
+def _normalise_molecule_composition(
+    formula: Any, atom_count: Any, evidence_refs: list[dict[str, Any]],
+) -> tuple[dict[str, int] | None, dict[str, str] | None]:
+    """Normalize an explicit source formula to its exact elemental inventory.
+
+    Only element counts are derived. This never infers connectivity, isomer
+    identity, or a structure; the formula and its separately stated atom count
+    must agree before the mapping is returned.
+    """
+    if not isinstance(formula, str) or not formula.strip():
+        return None, None
+    if isinstance(atom_count, bool) or not isinstance(atom_count, int) or atom_count < 1:
+        return None, None
+    if not evidence_refs:
+        return None, {
+            "code": "MOLECULE_COMPOSITION_EVIDENCE_MISSING",
+            "message": "The source formula has no linked EvidenceRef for atom-inventory normalization.",
+            "action": "Link the exact source statement that names the formula and total atom count.",
+        }
+    literal = formula.strip()
+    # Molecular formulas such as H2CCO may repeat an element group; unlike the
+    # finite-cluster source parser, element counts here never choose an isomer.
+    # Require a strict Element/count literal, validate every symbol against the
+    # periodic table, and require every count to be a positive integer.
+    if not re.fullmatch(r"(?:[A-Z][a-z]?\d*)+", literal):
+        return None, {
+            "code": "MOLECULE_COMPOSITION_NOT_NORMALIZED",
+            "message": f"The source formula {formula!r} is not a strict element/count literal.",
+            "action": "Correct the source formula literal or provide an explicit element -> atom-count inventory.",
+        }
+    try:
+        from pymatgen.core import Composition, Element
+        parsed = Composition(literal, strict=True)
+        normalized: dict[str, int] = {}
+        for species, amount in parsed.items():
+            symbol = species.symbol if hasattr(species, "symbol") else str(species)
+            Element(symbol)
+            numeric = float(amount)
+            if not numeric.is_integer() or numeric <= 0:
+                raise ValueError(f"{symbol} count must be a positive integer")
+            normalized[symbol] = int(numeric)
+        if not normalized:
+            raise ValueError("formula has no elements")
+    except ImportError:
+        return None, {
+            "code": "MOLECULE_COMPOSITION_NOT_NORMALIZED",
+            "message": "pymatgen is required for strict molecular formula normalization.",
+            "action": "Restore the existing validated pymatgen dependency; do not guess element counts.",
+        }
+    except Exception as exc:
+        return None, {
+            "code": "MOLECULE_COMPOSITION_NOT_NORMALIZED",
+            "message": f"The source formula {formula!r} could not be normalized: {type(exc).__name__}: {exc}.",
+            "action": "Correct the source formula literal or provide an explicit element -> atom-count inventory.",
+        }
+    total = sum(normalized.values())
+    if total != atom_count:
+        return None, {
+            "code": "MOLECULE_COMPOSITION_ATOM_COUNT_MISMATCH",
+            "message": (
+                f"The source formula {formula!r} totals {total!r} atoms, "
+                f"but the source declares {atom_count!r}."
+            ),
+            "action": "Resolve the conflicting formula/atom-count statements; do not silently prefer one.",
+        }
+    return dict(sorted(normalized.items())), None
+
+
+def _dedupe_formula_and_inventory_options(
+    options: list[dict[str, Any]], atom_count: Any,
+) -> list[dict[str, Any]]:
+    """Drop a formula literal that is exactly the same inventory as another option.
+
+    A source formula and its strict element-count projection are one fact at two
+    normalization stages, not two scientific compositions to choose between.
+    """
+    inventories = [item for item in options if isinstance(item.get("value"), Mapping)]
+    kept = []
+    for item in options:
+        value = item.get("value")
+        if isinstance(value, str) and value.strip():
+            normalized, issue = _normalise_molecule_composition(
+                value, atom_count, item.get("evidence_refs") or [],
+            )
+            if (
+                issue is None and normalized is not None
+                and any(_equivalent(normalized, inventory["value"]) for inventory in inventories)
+            ):
+                continue
+        kept.append(item)
+    return kept
 
 
 def _unique_confirmed(
@@ -978,6 +1073,12 @@ def plan_model_recipe_from_context(
         })
 
     composition, composition_options, _ = _unique_confirmed(fields, "composition")
+    atom_count_value, _, _ = _unique_confirmed(fields, "atom_count")
+    if model_type == "MOLECULE" and len(composition_options) > 1:
+        deduped = _dedupe_formula_and_inventory_options(composition_options, atom_count_value)
+        if len(deduped) < len(composition_options):
+            composition_options = deduped
+            composition = composition_options[0]["value"] if len(composition_options) == 1 else None
     topology, topology_options, _ = _unique_confirmed(fields, "topology")
     charge, charge_options, _ = _unique_confirmed(fields, "charge")
     multiplicity, multiplicity_options, _ = _unique_confirmed(fields, "multiplicity")
@@ -997,6 +1098,21 @@ def plan_model_recipe_from_context(
     selected, spin_options = apply_approval("model_recipe.electronic_state.spin_label", spin_options)
     if selected is not None:
         spin_label = selected
+    composition_refs = next(
+        (x["evidence_refs"] for x in composition_options if _equivalent(x["value"], composition)), []
+    )
+    if model_type == "MOLECULE" and isinstance(composition, str) and composition.strip():
+        normalized_composition, normalization_issue = _normalise_molecule_composition(
+            composition, atom_count_value, composition_refs,
+        )
+        if normalization_issue is not None:
+            evidence_gaps.append(evidence_gap(
+                normalization_issue["code"], "model_recipe.composition",
+                normalization_issue["message"], normalization_issue["action"],
+                composition_refs or evidence_refs,
+            ))
+        elif normalized_composition is not None:
+            composition = normalized_composition
     if len(composition_options) > 1:
         record, proposal = _decision_proposal(
             field_path="model_recipe.composition", options=composition_options,
@@ -1668,7 +1784,9 @@ def plan_model_recipe_from_context(
                 ))
 
     role_refs = next((x["evidence_refs"] for x in role_options if _equivalent(x["value"], role_value)), [])
-    composition_refs = next((x["evidence_refs"] for x in composition_options if _equivalent(x["value"], composition)), [])
+    composition_refs = composition_refs or next(
+        (x["evidence_refs"] for x in composition_options if _equivalent(x["value"], composition)), []
+    )
     topology_refs = next((x["evidence_refs"] for x in topology_options if _equivalent(x["value"], topology)), [])
     if composition is not None and not isinstance(composition, Mapping):
         composition = {"declared_composition": deepcopy(composition), "normalized_element_counts": False}

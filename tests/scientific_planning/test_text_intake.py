@@ -152,6 +152,79 @@ def test_semantic_intent_projection_maps_only_quote_backed_facts():
     assert intent["execution_authority"]["scientific_approval"] is False
 
 
+def test_explicit_user_source_family_reaches_planner_model_type_and_role():
+    prompt = "请生成气相 H2 分子的结构，化学式 H2，共 2 个原子。"
+    quote = "请生成气相 H2 分子的结构"
+    _manifest, _raw, planning_input = _manifest_and_input(prompt)
+    evidence_ref = planning_input["evidence_refs"][0]
+    evidence_id = evidence_ref["evidence_id"]
+    proposal = {
+        "component_roles": [{
+            "role": "target molecular structure",
+            "description": "Gas-phase H2 molecule requested for structural generation",
+            "evidence_quote": quote,
+            "evidence_ids": [evidence_id],
+        }],
+        "source_facts": [
+            {
+                "field_path": "structure.intent",
+                "raw_value": quote,
+                "evidence_quote": quote,
+                "evidence_ids": [evidence_id],
+            },
+            {
+                "field_path": "composition.formula",
+                "raw_value": "H2",
+                "evidence_quote": "化学式 H2",
+                "evidence_ids": [evidence_id],
+            },
+            {
+                "field_path": "composition.atom_count",
+                "raw_value": "2",
+                "evidence_quote": "共 2 个原子",
+                "evidence_ids": [evidence_id],
+            },
+        ],
+        "interpretations": [{
+            "field_path": "target.model_family",
+            "candidate_value": "small gas-phase diatomic molecule",
+            "rationale": "The request names a molecule but no crystal or surface.",
+            "evidence_ids": [evidence_id],
+        }],
+        "constraints": [],
+        "declared_unknowns": [],
+        "unresolved_slots": [],
+    }
+    intent_result = compile_semantic_intent(
+        [{"evidence_ref": evidence_ref, "excerpt": prompt}],
+        intent_request=prompt,
+        transport=lambda _request: proposal,
+    )
+    assert intent_result["status"] == "CANDIDATE", intent_result
+    mapped = attach_semantic_intent_to_planning_input(
+        planning_input, intent_result["intent"],
+    )
+    family = next(
+        row for row in mapped["model_requirements"]
+        if row["field_path"] == "model_recipe.model_type"
+    )
+    assert family["value"] == "MOLECULE"
+    assert family["claim_status"] == "SOURCE_CONFIRMED"
+    assert family["evidence_quote"] == quote
+    role = next(
+        row for row in mapped["model_requirements"]
+        if row["field_path"] == "model_recipe.target_definition.scientific_role"
+    )
+    assert role["value"] == quote
+    assert role["claim_status"] == "SOURCE_CONFIRMED"
+    # The LLM interpretation itself remains a candidate, never an approval.
+    assert all(
+        row.get("raw_value", {}).get("status") == "CANDIDATE"
+        for row in mapped["unresolved_or_unmapped"]
+        if row.get("source_manifest_path") == "semantic_intent.interpretations"
+    )
+
+
 def test_semantic_intent_evidence_ref_must_match_run_input():
     prompt = "The intended task is to compare candidate models."
     _manifest, _raw, planning_input = _manifest_and_input(prompt)
@@ -609,6 +682,70 @@ def test_information_gap_replan_uses_only_fresh_verified_user_answer_request(tmp
     )
     assert stale_request is None
     assert stale_blockers[0]["code"] == "INFORMATION_GAP_REPLAN_STALE_INPUT"
+
+
+def test_information_gap_replan_uses_the_stage_scoped_planner_result(tmp_path):
+    import json
+    from pipeline_contracts.text_intake import (
+        _build_information_gap_replan_request,
+        _canonical_sha256,
+    )
+
+    run_root = tmp_path / "run"
+    intake = run_root / "text_intake"
+    intake.mkdir(parents=True)
+    planning_input = {
+        "schema_version": "manifest-planning-input/v1",
+        "project": {"project_id": "sample-project", "project_run_id": "run-one"},
+        "evidence_refs": [],
+    }
+    full_result = {"status": "BLOCKED", "evidence_gaps": [{"field_path": "all_fields"}]}
+    scoped_result = {"status": "BLOCKED", "evidence_gaps": [{"field_path": "stage_field"}]}
+    (intake / "latest_result.json").write_text(json.dumps({
+        "information_gap_loop": {"session_id": "ig-session-scoped"},
+        "model_recipe_planner_result": full_result,
+        "information_gap_policy": {
+            "status": "WAITING_FOR_NEXT_STEP_INPUT",
+            "scoped_planner_result": scoped_result,
+        },
+    }), encoding="utf-8")
+    replan_profile = {"schema_version": "1.0.0"}
+    profile = {
+        "status": "FOUND",
+        "profile": replan_profile,
+        "profile_ref": {"canonical_sha256": _canonical_sha256(replan_profile)},
+    }
+    answer = {
+        "record_id": "user-answer-record-scoped",
+        "record_sha256": "d" * 64,
+        "source_kind": "USER_ANSWER",
+        "field_path": "planning.stage_field",
+        "original_answer": "explicit",
+        "normalized_value": "explicit",
+        "dependencies": {},
+    }
+
+    class ScopedLoop:
+        def build_replan_request(self, **kwargs):
+            assert kwargs["session_id"] == "ig-session-scoped"
+            assert kwargs["planner_result"] == scoped_result
+            return {
+                "schema_version": "information-gap-replan/v1",
+                "status": "READY",
+                "replan_status": "READY_FOR_REPLAN",
+                "planning_input": planning_input,
+                "planning_input_sha256": _canonical_sha256(planning_input),
+                "user_answer_context": [answer],
+                "user_answers_are_not_evidence": True,
+                "user_answers_are_not_owner_approval": True,
+            }
+
+    request, blockers = _build_information_gap_replan_request(
+        ScopedLoop(), run_root=run_root, planning_input=planning_input,
+        profile_result=profile,
+    )
+    assert blockers == []
+    assert request["status"] == "READY"
 
 
 def test_information_gap_binding_reuses_loop_context_store_and_requires_exact_connection(tmp_path):

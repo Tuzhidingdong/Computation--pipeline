@@ -21,6 +21,30 @@ from typing import Any, Callable, Mapping
 TEXT_INTAKE_SCHEMA_VERSION = "pipeline.user_request_provenance/1"
 _USER_TEXT_FILE = "user-request.txt"
 _SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
+# Explicit source vocabulary for the model-family class named by the user. This
+# is a deterministic reading of the retained user text, not an LLM inference:
+# a family is admitted only when the exact cited excerpt names it and no other
+# listed family is also named.
+_MODEL_FAMILY_TERMS = {
+    "MOLECULE": ("分子", "molecule", "molecular"),
+    "CRYSTAL": ("晶体", "crystal", "crystalline"),
+    "SURFACE": ("表面", "surface"),
+    "SLAB": ("slab", "薄片"),
+    "ADSORPTION": ("吸附", "adsorption", "adsorbate"),
+    "EXPLICIT_SOLVENT": ("溶剂盒", "solvent box", "solvated box"),
+}
+
+
+def _explicit_model_families(text: Any) -> set[str]:
+    """Return only model families explicitly named by the source text."""
+    if not isinstance(text, str) or not text.strip():
+        return set()
+    folded = text.casefold()
+    return {
+        family
+        for family, terms in _MODEL_FAMILY_TERMS.items()
+        if any(term.casefold() in folded for term in terms)
+    }
 
 
 class _TextIntakeBlocker(RuntimeError):
@@ -344,6 +368,51 @@ def attach_semantic_intent_to_planning_input(
             "source_evidence_refs": [deepcopy(refs_by_id[str(item)]) for item in ids],
             "semantic_intent_provenance": deepcopy(provenance),
         })
+    # A user statement that names exactly one model family in the exact cited
+    # text is a source-backed model classification, not an LLM inference. Project
+    # it into the Planner's model_type/scientific_role slots with the same
+    # EvidenceRefs and quote so fuzzy text requests can reach the normal recipe
+    # path without guessing a family or inventing a role.
+    intent_facts = [
+        row for row in semantic_intent.get("parameter_projection", {}).get("source_facts", [])
+        if isinstance(row, Mapping) and row.get("field_path") == "structure.intent"
+    ]
+    existing_confirmed = {
+        str(row.get("field_path") or "")
+        for row in records
+        if str(row.get("claim_status") or "").upper() in {"SOURCE_CONFIRMED", "CONFIRMED", "USER_CONFIRMED"}
+    }
+    if len(intent_facts) == 1:
+        intent_value = intent_facts[0].get("value")
+        families = _explicit_model_families(intent_value)
+        family = next(iter(families)) if len(families) == 1 else None
+        ids = [str(item) for item in (intent_facts[0].get("evidence_ids") or [])]
+        quote_row = next(
+            (row for row in semantic_intent.get("source_facts", [])
+             if isinstance(row, Mapping)
+             and row.get("field_path") == "structure.intent"
+             and set(row.get("evidence_ids") or []).intersection(ids)),
+            None,
+        )
+        quote = quote_row.get("evidence_quote") if isinstance(quote_row, Mapping) else None
+        if family and ids and isinstance(quote, str) and quote:
+            for field_path, value in (
+                ("model_recipe.model_type", family),
+                ("model_recipe.target_definition.scientific_role", intent_value),
+            ):
+                if field_path in existing_confirmed:
+                    continue
+                records.append({
+                    "record_kind": "semantic_intent_source_fact",
+                    "field_path": field_path,
+                    "value": deepcopy(value),
+                    "claim_status": "SOURCE_CONFIRMED",
+                    "evidence_ids": list(ids),
+                    "evidence_quote": quote,
+                    "evidence_quotes": [quote],
+                    "source_evidence_refs": [deepcopy(refs_by_id[item]) for item in ids],
+                    "semantic_intent_provenance": deepcopy(provenance),
+                })
     unresolved = result.setdefault("unresolved_or_unmapped", [])
     if not isinstance(unresolved, list):
         raise ValueError("planning_input.unresolved_or_unmapped must be an array")
@@ -1047,7 +1116,15 @@ def _build_information_gap_replan_request(
             "message": "A prior clarification session cannot be resumed until its verified Project Profile is resolved again.",
         }]
     profile_sha = _profile_digest(profile_result)
-    previous_planner = previous.get("model_recipe_planner_result")
+    # The clarification session is evaluated against the stage-scoped Planner
+    # result selected by the next-step policy, not the unfiltered result. Reuse
+    # that exact object so the session digest check compares like with like.
+    policy = previous.get("information_gap_policy")
+    scoped_planner = policy.get("scoped_planner_result") if isinstance(policy, Mapping) else None
+    previous_planner = (
+        scoped_planner if isinstance(scoped_planner, Mapping)
+        else previous.get("model_recipe_planner_result")
+    )
     if profile_sha is None or not isinstance(previous_planner, Mapping):
         return None, [{
             "code": "INFORMATION_GAP_PREVIOUS_ATTEMPT_INVALID",

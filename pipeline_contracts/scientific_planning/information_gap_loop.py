@@ -1110,6 +1110,10 @@ class InformationGapLoop:
         if original_answer is None or (isinstance(original_answer, str) and not original_answer.strip()):
             raise InformationGapError("A non-empty explicit answer is required")
         expected_unit = unit if unit is not None else question.get("unit")
+        # When the caller supplies only the literal answer, that literal is the
+        # normalized value; the real Context Store persists a single `value`
+        # field and would otherwise store null for an ordinary USER_ANSWER.
+        effective_value = normalized_value if normalized_value is not None else original_answer
         recorder = getattr(self.context_store, "record_user_answer", None)
         if not callable(recorder):
             raise ContextStoreUnavailable("Scientific Context Store does not expose record_user_answer")
@@ -1125,7 +1129,7 @@ class InformationGapLoop:
             target_id=row["target_id"],
             field_path=str(row["field_path"]),
             original_answer=deepcopy(original_answer),
-            normalized_value=deepcopy(normalized_value),
+            normalized_value=deepcopy(effective_value),
             unit=expected_unit,
             parent_manifest_sha256=str(row["manifest_sha256"]),
             parent_planning_input_sha256=str(row["planning_input_sha256"]),
@@ -1138,6 +1142,10 @@ class InformationGapLoop:
         returned_dependencies = _record_dependencies(record)
         expected_original = record.get("original_answer")
         expected_normalized = record.get("normalized_value")
+        if expected_normalized is None:
+            # The shared ScientificContextStore exposes the persisted literal as
+            # `value`; the synthetic provider also exposes `normalized_value`.
+            expected_normalized = record.get("value")
         if (
             record.get("source_kind") != "USER_ANSWER"
             or str(record.get("project_id") or "") != str(row["project_id"])
@@ -1148,10 +1156,8 @@ class InformationGapLoop:
             or not _is_sha(record.get("record_sha256"))
             or expected_original is None
             or _sha(expected_original) != _sha(original_answer)
-            or (
-                normalized_value is not None
-                and (expected_normalized is None or _sha(expected_normalized) != _sha(normalized_value))
-            )
+            or expected_normalized is None
+            or _sha(expected_normalized) != _sha(effective_value)
             or (
                 expected_unit is not None
                 and str(record.get("unit") or "") != str(expected_unit)

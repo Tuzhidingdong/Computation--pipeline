@@ -78,11 +78,11 @@ def _safe_identifier(value: Any, label: str) -> str:
 
 def _safe_root(value: str | Path) -> Path:
     supplied = Path(value).expanduser()
-    if supplied.is_symlink():
+    if os.path.islink(_win_long_path(supplied)):
         raise StructureBuilderHandoffError("Structure custody root must not be a symlink")
-    supplied.mkdir(parents=True, exist_ok=True)
-    resolved = supplied.resolve(strict=True)
-    if not resolved.is_dir():
+    os.makedirs(_win_long_path(supplied), exist_ok=True)
+    resolved = Path(_win_long_path(supplied)).resolve(strict=True)
+    if not os.path.isdir(resolved):
         raise StructureBuilderHandoffError("Structure custody root must be a directory")
     return resolved
 
@@ -96,10 +96,10 @@ def _safe_child(root: Path, relative: str) -> Path:
     current = root
     for part in pure.parts:
         current = current / part
-        if current.is_symlink():
+        if os.path.islink(_win_long_path(current)):
             raise StructureBuilderHandoffError("custody path cannot traverse symlinks")
     try:
-        current.resolve(strict=False).relative_to(root)
+        Path(_win_long_path(current)).resolve(strict=False).relative_to(root)
     except ValueError as exc:
         raise StructureBuilderHandoffError("custody path escapes the custody root") from exc
     return current
@@ -109,10 +109,10 @@ def _write_once(path: Path, payload: bytes) -> None:
     os.makedirs(_win_long_path(path.parent), exist_ok=True)
     current = path.parent
     while current != current.parent:
-        if current.is_symlink():
+        if os.path.islink(_win_long_path(current)):
             raise StructureBuilderHandoffError("custody directory cannot contain symlinks")
         current = current.parent
-    if path.is_symlink():
+    if os.path.islink(_win_long_path(path)):
         raise StructureBuilderHandoffError("refusing to write through a custody symlink")
     flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL
     if hasattr(os, "O_BINARY"):
@@ -161,7 +161,7 @@ def _read_one_structure(path: Path, format_id: str, expected: Mapping[str, int])
     if format_id not in _FORMATS:
         raise StructureBuilderHandoffError(f"unsupported Builder output format {format_id!r}")
     try:
-        parsed = read(str(path), index=":", format=_FORMATS[format_id])
+        parsed = read(str(_win_long_path(path)), index=":", format=_FORMATS[format_id])
     except Exception as exc:
         raise StructureBuilderHandoffError(
             f"ASE could not independently read Builder output: {type(exc).__name__}: {exc}"
@@ -241,10 +241,10 @@ def write_pipeline_generated_structure_handoff(
             raise StructureBuilderHandoffError(f"builder_provenance.{key} must be a lowercase SHA-256")
 
     supplied_source = Path(structure_path).expanduser()
-    if supplied_source.is_symlink():
+    if os.path.islink(_win_long_path(supplied_source)):
         raise StructureBuilderHandoffError("Builder structure output must not be a symlink")
-    source = supplied_source.resolve(strict=True)
-    if not source.is_file():
+    source = Path(_win_long_path(supplied_source)).resolve(strict=True)
+    if not os.path.isfile(source):
         raise StructureBuilderHandoffError("Builder structure output must be an existing regular file")
     original_filename = source.name
     raw_bytes = source.read_bytes()
@@ -262,7 +262,7 @@ def write_pipeline_generated_structure_handoff(
     raw_path = _safe_child(root, raw_relative)
     record_path = _safe_child(root, record_relative)
     _write_once(raw_path, raw_bytes)
-    if raw_path.stat().st_size != len(raw_bytes) or _file_digest(raw_path) != source_sha:
+    if os.stat(_win_long_path(raw_path)).st_size != len(raw_bytes) or _file_digest(raw_path) != source_sha:
         raise StructureBuilderHandoffError("exact Builder source bytes changed while entering custody")
 
     artifact: dict[str, Any] = {
@@ -430,7 +430,7 @@ def verify_structure_builder_handoff(
     """Re-open all three immutable records and verify every byte/digest/identity link."""
     if not all(isinstance(value, Mapping) for value in (artifact, validation_report, binding, expected_scope)):
         raise StructureBuilderHandoffError("artifact, report, binding and expected_scope must be mappings")
-    root = Path(custody_root).expanduser().resolve(strict=True)
+    root = Path(_win_long_path(Path(custody_root).expanduser())).resolve(strict=True)
     if not root.is_dir() or Path(custody_root).expanduser().is_symlink():
         raise StructureBuilderHandoffError("Structure custody root is unavailable or unsafe")
     source = dict(artifact)

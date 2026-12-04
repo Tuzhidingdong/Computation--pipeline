@@ -17,9 +17,21 @@ from typing import Any, Mapping
 PLUGIN_SCHEMA_VERSION = "1.0.0"
 
 
+def _win_long_path(path: str | Path) -> str:
+    """Windows MAX_PATH-safe spelling of an already validated absolute path."""
+    if os.name != "nt":
+        return str(path)
+    raw = os.path.abspath(str(path))
+    if len(raw) >= 240 and not raw.startswith(("\\\\?\\", "\\\\.\\")):
+        if raw.startswith("\\\\"):
+            return "\\\\?\\UNC\\" + raw[2:]
+        return "\\\\?\\" + raw
+    return raw
+
+
 def sha256_file(path: str | Path) -> str:
     digest = hashlib.sha256()
-    with Path(path).open("rb") as handle:
+    with open(_win_long_path(path), "rb") as handle:
         for chunk in iter(lambda: handle.read(1024 * 1024), b""):
             digest.update(chunk)
     return digest.hexdigest()
@@ -70,7 +82,7 @@ def artifact_record(path: str | Path, root: str | Path) -> dict[str, Any]:
     base = Path(root)
     return {
         "path": target.relative_to(base).as_posix(),
-        "size_bytes": target.stat().st_size,
+        "size_bytes": os.stat(_win_long_path(target)).st_size,
         "sha256": sha256_file(target),
     }
 
