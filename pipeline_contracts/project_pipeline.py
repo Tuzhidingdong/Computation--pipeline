@@ -1841,7 +1841,6 @@ class ProjectPipeline:
         workflow_plan_adapter=None,
         context_store=None,
         semantic_transport=None,
-        source_resolutions: list[Mapping[str, Any]] | None = None,
         provider_registry=None,
         selected_model_candidate_id=None,
         model_catalog_path=None,
