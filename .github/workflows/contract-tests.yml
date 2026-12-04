@@ -132,7 +132,7 @@ jobs:
           python -m pip install ruff
           python -m ruff check --select F821 pipeline_contracts/real_workflow.py pipeline_contracts/user_supplied.py pipeline_contracts/hpc_callable.py pipeline_contracts/cli.py
       - name: Run USER_SUPPLIED Windows path, CLI lifecycle and workflow regressions
-        run: python -m pytest -q tests/test_user_supplied.py tests/test_user_supplied_cli.py tests/test_hpc_callable.py tests/test_calculation_input_backend.py tests/model_plugins/structure/test_user_supplied_structure_generic.py
+        run: python -m pytest -q tests/test_user_supplied.py tests/test_user_supplied_cli.py tests/test_hpc_callable.py tests/test_calculation_input_backend.py tests/test_input_generation_tiers.py tests/test_computation_pipeline_skill.py tests/model_plugins/structure/test_user_supplied_structure_generic.py
       - name: Run target-scoped DOCX Project and approval regressions on native Windows
         run: python -m pytest -q tests/scientific_planning/test_project_model_flow.py tests/scientific_planning/test_manifest_evidence_review.py tests/scientific_planning/test_model_recipe_planner.py tests/scientific_planning/test_manifest_adapter.py tests/scientific_planning/test_molecule_conformer_execution.py
       - name: Compile Pipeline and USER_SUPPLIED tests

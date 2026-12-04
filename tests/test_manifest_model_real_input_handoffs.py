@@ -132,6 +132,10 @@ class FakeCP2KInputBuilder:
         for label in kwargs["kind_definitions"]:
             lines += [f"    &KIND {label}", "    &END KIND"]
         lines += ["  &END SUBSYS", "&END FORCE_EVAL"]
+        lines += [
+            "&MOTION", "  &GEO_OPT", "    OPTIMIZER BFGS",
+            "  &END GEO_OPT", "&END MOTION",
+        ]
         return "\n".join(lines) + "\n"
 
 
@@ -384,7 +388,11 @@ def _plan(structure_path: Path) -> dict[str, Any]:
             "cell_periodicity": "NONE",
             "poisson_periodicity": "NONE",
             "uks": True,
-            "center_coordinates": False,
+            "center_coordinates": True,
+            "optimization": {
+                "max_opt_steps": 200,
+                "max_force_hartree_per_bohr": 4.5e-4,
+            },
         },
         "calculations": [{
             "id": "relax",
@@ -697,6 +705,14 @@ def test_freeze_approved_structure_and_prepare_resolver_verified_cp2k_input_with
     assert frozen["workflow_run_created"] is False
 
     FakeCP2KInputBuilder.instances.clear()
+    original_approved_inputs = pipeline._approved_model_inputs
+
+    def target_bound_approved_inputs(*args, **kwargs):
+        approved, selected_candidate, structure_path, selected_root = original_approved_inputs(*args, **kwargs)
+        return approved, {**selected_candidate, "target_id": "target-h2"}, structure_path, selected_root
+
+    pipeline._approved_model_inputs = target_bound_approved_inputs
+
     def linter(input_path: str, base_dir: str | None = None):
         path = Path(input_path)
         return {"status": "passed", "bytes": path.stat().st_size, "validator": "synthetic-linter"}
@@ -713,6 +729,7 @@ def test_freeze_approved_structure_and_prepare_resolver_verified_cp2k_input_with
             "validator": linter,
         },
         data_analysis_project_root=artifact_root,
+        input_generation_tier="Balanced",
     )
     assert prepared["status"] == "PREPARED_AND_REGISTERED"
     input_path = Path(prepared["input_path"])
@@ -720,9 +737,18 @@ def test_freeze_approved_structure_and_prepare_resolver_verified_cp2k_input_with
     assert hashlib.sha256(input_path.read_bytes()).hexdigest() == prepared["input_sha256"]
     assert Path(prepared["resolved_path"]).read_bytes() == input_path.read_bytes()
     assert prepared["approved_structure_artifact_id"] == approval["artifact_id"]
+    assert prepared["target_id"] == "target-h2"
+    assert prepared["input_generation"]["system"]["target_id"] == "target-h2"
     assert prepared["input_parent_artifact_ids"] == [approval["artifact_id"]]
     input_record = api.records[(str(artifact_root.resolve()), prepared["input_artifact_id"])]
     assert input_record["parent_artifact_ids"] == [approval["artifact_id"]]
+    assert input_record["provenance"]["target_id"] == "target-h2"
+    prepared_events = [
+        json.loads(event["payload_json"])
+        for event in pipeline.store.events(run_id)
+        if event.get("event") == "CP2K_INPUTS_PREPARED"
+    ]
+    assert prepared_events[-1]["target_id"] == "target-h2"
     builder = FakeCP2KInputBuilder.instances[-1]
     assert builder.build_parameters["basis_file_name"] == "BASIS_MOLOPT"
     assert builder.build_parameters["potential_file_name"] == "GTH_POTENTIALS"
@@ -755,8 +781,10 @@ def test_cp2k_input_preparation_blocks_unapproved_or_modified_structure_and_bad_
     pipeline.freeze_calculation_plan(run_id, plan)
     Path(candidate["structure_path"]).write_text("tampered structure bytes", encoding="utf-8")
     with pytest.raises(ValueError, match="approved structure bytes"):
-        pipeline.prepare_cp2k_inputs(run_id, data_analysis_api=api, chem_scitoolkit=chem,
-                                     data_analysis_project_root=artifact_root)
+        pipeline.prepare_cp2k_inputs(
+            run_id, data_analysis_api=api, chem_scitoolkit=chem,
+            data_analysis_project_root=artifact_root, input_generation_tier="Balanced",
+        )
     assert not (run_root / "derived" / "cp2k_inputs").exists()
     pipeline.close()
 
@@ -767,8 +795,10 @@ def test_cp2k_input_preparation_blocks_unapproved_or_modified_structure_and_bad_
         return {"status": "failed", "returncode": 1, "stderr": "synthetic parse rejection"}
     failed_chem = {**chem, "validator": failed_linter}
     with pytest.raises(ValueError, match="parser-linter did not pass"):
-        pipeline.prepare_cp2k_inputs(run_id, data_analysis_api=api, chem_scitoolkit=failed_chem,
-                                     data_analysis_project_root=artifact_root)
+        pipeline.prepare_cp2k_inputs(
+            run_id, data_analysis_api=api, chem_scitoolkit=failed_chem,
+            data_analysis_project_root=artifact_root, input_generation_tier="Balanced",
+        )
     assert len(api.calls) == previous_calls
     assert not (run_root / "derived" / "cp2k_inputs" / "relax.inp").exists()
     pipeline.close()
@@ -837,6 +867,7 @@ def test_freeze_and_input_preparation_reject_modified_plan_and_data_analysis_str
                 "validator": lambda **kwargs: {"status": "passed"},
             },
             data_analysis_project_root=artifact_root,
+            input_generation_tier="Balanced",
         )
     assert not (run_root / "derived" / "cp2k_inputs").exists()
     pipeline.close()
@@ -857,6 +888,7 @@ def test_freeze_and_input_preparation_reject_modified_plan_and_data_analysis_str
                 "validator": lambda **kwargs: {"status": "passed"},
             },
             data_analysis_project_root=artifact_root,
+            input_generation_tier="Balanced",
         )
     assert not (run_root / "derived" / "cp2k_inputs").exists()
     assert pipeline.lifecycle.stage(run_id, "WORKFLOW_EXECUTION")["status"] == "PENDING"
