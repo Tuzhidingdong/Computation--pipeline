@@ -459,6 +459,34 @@ def _project_cli(args) -> int:
                     "data_analysis_project_root", bound_artifact_root
                 ),
             )
+        elif args.project_action == "check-dedup":
+            from .integrations.data_analysis import build_data_analysis_integration
+            run_root = pipeline._run_root(args.project_run_id)
+            integration = build_data_analysis_integration(
+                project_root=run_root, run_root=run_root,
+                source_root=args.data_analysis_source_root,
+                data_analysis_project_root=args.data_analysis_project_root,
+            )
+            result = pipeline.check_dedup(
+                args.project_run_id,
+                data_analysis_api=integration["data_analysis_api"],
+                data_analysis_project_root=integration["data_analysis_project_root"],
+                task_id=args.task_id,
+            )
+        elif args.project_action == "deliver-final-report":
+            from .integrations.data_analysis import build_data_analysis_integration
+            run_root = pipeline._run_root(args.project_run_id)
+            integration = build_data_analysis_integration(
+                project_root=run_root, run_root=run_root,
+                source_root=args.data_analysis_source_root,
+                data_analysis_project_root=args.data_analysis_project_root,
+            )
+            result = pipeline.deliver_final_report(
+                args.project_run_id,
+                data_analysis_api=integration["data_analysis_api"],
+                data_analysis_project_root=integration["data_analysis_project_root"],
+                force_partial_report=args.force_partial_report,
+            )
         elif args.project_action in {"preflight-prepared-inputs", "execute-prepared-inputs"}:
             run_root = pipeline._run_root(args.project_run_id)
             approval_stage = pipeline.lifecycle.stage(args.project_run_id, "MODEL_APPROVAL")
@@ -486,6 +514,14 @@ def _project_cli(args) -> int:
             )
             if args.project_action == "execute-prepared-inputs" and not args.authorize_submit:
                 raise ValueError("execute-prepared-inputs requires explicit --authorize-submit")
+            if result.get("workflow_run_id"):
+                result["recovery"] = pipeline.recovery_brief(
+                    args.project_run_id,
+                    data_analysis_api=integrations["data_analysis_api"],
+                    data_analysis_project_root=integrations.get(
+                        "data_analysis_project_root", bound_artifact_root
+                    ),
+                )
         elif args.project_action == "status":
             result = pipeline.status(args.project_run_id)
         elif args.project_action == "review":
@@ -1119,6 +1155,27 @@ def main(argv=None):
                            help="explicit authorization gate for the backend-owned execution lifecycle")
             p.add_argument("--authorization-ref", required=True,
                            help="opaque authorization reference issued by the selected backend and bound to this package digest + operation")
+    p=project_sub.add_parser(
+        "check-dedup",
+        help="read-only exact-fingerprint preflight for reusable same-project task results",
+    )
+    p.add_argument("project_run_id")
+    p.add_argument("--state-db", required=True)
+    p.add_argument("--output-root", required=True)
+    p.add_argument("--data-analysis-source-root", required=True)
+    p.add_argument("--data-analysis-project-root", required=True)
+    p.add_argument("--task-id")
+    p=project_sub.add_parser(
+        "deliver-final-report",
+        help="gate and register computational methods, workbook, visualization bundle and scientific conclusions",
+    )
+    p.add_argument("project_run_id")
+    p.add_argument("--state-db", required=True)
+    p.add_argument("--output-root", required=True)
+    p.add_argument("--data-analysis-source-root", required=True)
+    p.add_argument("--data-analysis-project-root", required=True)
+    p.add_argument("--force-partial-report", action="store_true",
+                   help="explicitly request a clearly labelled interim report despite unfinished/QC-failed subtasks")
     for name in ("status","review","report"):
         p=project_sub.add_parser(name)
         p.add_argument("project_run_id"); p.add_argument("--state-db",required=True)
