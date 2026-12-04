@@ -705,6 +705,14 @@ def test_freeze_approved_structure_and_prepare_resolver_verified_cp2k_input_with
     assert frozen["workflow_run_created"] is False
 
     FakeCP2KInputBuilder.instances.clear()
+    original_approved_inputs = pipeline._approved_model_inputs
+
+    def target_bound_approved_inputs(*args, **kwargs):
+        approved, selected_candidate, structure_path, selected_root = original_approved_inputs(*args, **kwargs)
+        return approved, {**selected_candidate, "target_id": "target-h2"}, structure_path, selected_root
+
+    pipeline._approved_model_inputs = target_bound_approved_inputs
+
     def linter(input_path: str, base_dir: str | None = None):
         path = Path(input_path)
         return {"status": "passed", "bytes": path.stat().st_size, "validator": "synthetic-linter"}
@@ -729,9 +737,18 @@ def test_freeze_approved_structure_and_prepare_resolver_verified_cp2k_input_with
     assert hashlib.sha256(input_path.read_bytes()).hexdigest() == prepared["input_sha256"]
     assert Path(prepared["resolved_path"]).read_bytes() == input_path.read_bytes()
     assert prepared["approved_structure_artifact_id"] == approval["artifact_id"]
+    assert prepared["target_id"] == "target-h2"
+    assert prepared["input_generation"]["system"]["target_id"] == "target-h2"
     assert prepared["input_parent_artifact_ids"] == [approval["artifact_id"]]
     input_record = api.records[(str(artifact_root.resolve()), prepared["input_artifact_id"])]
     assert input_record["parent_artifact_ids"] == [approval["artifact_id"]]
+    assert input_record["provenance"]["target_id"] == "target-h2"
+    prepared_events = [
+        json.loads(event["payload_json"])
+        for event in pipeline.store.events(run_id)
+        if event.get("event") == "CP2K_INPUTS_PREPARED"
+    ]
+    assert prepared_events[-1]["target_id"] == "target-h2"
     builder = FakeCP2KInputBuilder.instances[-1]
     assert builder.build_parameters["basis_file_name"] == "BASIS_MOLOPT"
     assert builder.build_parameters["potential_file_name"] == "GTH_POTENTIALS"
