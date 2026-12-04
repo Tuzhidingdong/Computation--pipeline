@@ -1737,6 +1737,221 @@ class MultiTargetScopedExecutionTests(unittest.TestCase):
             finally:
                 pipeline.close()
 
+    def test_selected_molecule_targets_run_real_planner_rdkit_builder_and_independent_ase_readback(self):
+        """Exercise each selected target through the real Task 2 and RDKit/ASE execution APIs."""
+        from pipeline_contracts.scientific_planning.bundle import canonical_sha256
+        from pipeline_contracts.scientific_planning.model_recipe_planner import plan_model_recipe_from_context
+        from pipeline_contracts.scientific_planning.molecule_conformer_execution import (
+            execute_molecule_conformer_step,
+        )
+        from pipeline_contracts.scientific_planning.plugin_registry import MODEL_PLUGIN_REGISTRY
+
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            pipeline, run_id, inventory, selection = self._setup_multi_run(root)
+            selected_ids = list(selection["selection"]["selected_target_ids"])
+            selected_set = set(selected_ids)
+            inventory_targets = {
+                item["target_id"]: item for item in inventory["inventory"]["targets"]
+            }
+            unselected_ids = set(inventory_targets) - selected_set
+            self.assertEqual(len(selected_ids), 2)
+            self.assertEqual(len(unselected_ids), 1)
+            unselected_id = next(iter(unselected_ids))
+            manifest_sha = _sha(pipeline._run_root(run_id) / "manifest.json")
+            inventory_sha = inventory["inventory_sha256"]
+            selection_sha = selection["selection"]["selection_sha256"]
+            project_id = str(pipeline.lifecycle.run_info(run_id)["project_id"])
+            source_sha = _sha(root / run_id / "source" / "SYNTHETIC_TEST.docx") if (root / run_id / "source" / "SYNTHETIC_TEST.docx").is_file() else None
+            if source_sha is None:
+                source_sha = _sha(next((root / run_id / "source").glob("*.docx")))
+
+            smiles_by_target = {
+                selected_ids[0]: "[H][H]",
+                selected_ids[1]: "C=C=O",
+            }
+            expected_composition = {
+                selected_ids[0]: {"H": 2},
+                selected_ids[1]: {"C": 2, "H": 2, "O": 1},
+            }
+            planned_targets = []
+            builder_invocations = {target_id: 0 for target_id in selected_ids}
+            registrations = {target_id: [] for target_id in selected_ids}
+            execution_results = {}
+
+            class TargetRegistry:
+                def __init__(self, target_id):
+                    self.target_id = target_id
+
+                def operation_descriptors(self, model_type):
+                    return MODEL_PLUGIN_REGISTRY.operation_descriptors(model_type)
+
+                def invoke(self, operation, arguments, output_dir=None):
+                    self_outer.assertIn(self.target_id, selected_set)
+                    self_outer.assertEqual(operation, "build_molecule_conformer_from_smiles")
+                    builder_invocations[self.target_id] += 1
+                    return MODEL_PLUGIN_REGISTRY.invoke(operation, arguments, output_dir=output_dir)
+
+            self_outer = self
+            route = {
+                "MOLECULE": {
+                    "status": "SUPPORTED",
+                    "plugin_id": "rdkit_conformer",
+                    "provider": "RDKit ETKDG + ASE I/O",
+                    "entrypoint": "build_molecule_conformer_from_smiles",
+                    "builder_operation_id": "build_molecule_conformer_from_smiles",
+                    "parameter_fields": ["smiles", "random_seed"],
+                    "required_parameters": ["smiles"],
+                    "structure_import": {"status": "AVAILABLE", "operation_id": "load_structure_model"},
+                },
+            }
+
+            try:
+                for ordinal, target_id in enumerate(selected_ids, start=1):
+                    planned_targets.append(target_id)
+                    evidence_id = f"SYNTHETIC_TEST-real-molecule-evidence-{ordinal}"
+                    evidence_ref = {
+                        "evidence_id": evidence_id,
+                        "source_type": "document",
+                        "source_uri": str(next((root / run_id / "source").glob("*.docx"))),
+                        "source_sha256": source_sha,
+                        "locator": {"kind": "paragraph", "value": f"synthetic-paragraph-{ordinal}"},
+                        "scope": f"Exact selected target {target_id}",
+                        "notes": "SYNTHETIC_TEST-only source-bound SMILES identity fixture.",
+                    }
+
+                    def claim(field_path, value):
+                        return {
+                            "field_path": field_path,
+                            "value": value,
+                            "claim_id": f"{evidence_id}-{field_path.replace('.', '-')}",
+                            "claim_status": "CONFIRMED",
+                            "evidence_ids": [evidence_id],
+                        }
+
+                    target = inventory_targets[target_id]
+                    planning_input = {
+                        "schema_version": "manifest-planning-input/v1",
+                        "project": {
+                            "project_id": project_id,
+                            "project_run_id": run_id,
+                            "target_id": target_id,
+                            "manifest_sha256": manifest_sha,
+                            "frozen_docx_sha256": source_sha,
+                        },
+                        "provenance": {
+                            "manifest_sha256": manifest_sha,
+                            "structure_inventory_sha256": inventory_sha,
+                            "structure_selection_sha256": selection_sha,
+                        },
+                        "target_scope": {
+                            "target_id": target_id,
+                            "source_paths": sorted({
+                                str(row.get("source_path")) for row in target.get("source_records", [])
+                                if row.get("source_path")
+                            }),
+                            "source_evidence_ids": [evidence_id],
+                            "evidence_owners": {evidence_id: [target_id]},
+                            "target_identity_sha256": str(target.get("identity_sha256") or ""),
+                            "model_family": "MOLECULE",
+                            "role": "model_target",
+                        },
+                        "scientific_goals": [
+                            claim("scientific_goals.scientific_role",
+                                  "Generate an idealized molecular starting conformer for explicit review."),
+                        ],
+                        "systems": [claim("systems.model_type", "MOLECULE")],
+                        "task_intents": [claim("task_intents.task_family", "STRUCTURE")],
+                        "model_requirements": [
+                            claim("model_requirements.smiles", smiles_by_target[target_id]),
+                            claim("model_requirements.random_seed", 314159 + ordinal),
+                        ],
+                        "scientific_constraints": [],
+                        "method_requirements": [],
+                        "evidence_refs": [evidence_ref],
+                        "unresolved_or_unmapped": [],
+                    }
+
+                    # Task 2 is the actual evidence-scoped ModelRecipe planner, not a dispatch mock.
+                    planned = plan_model_recipe_from_context(
+                        planning_input,
+                        capability_routes=route,
+                        target_id=target_id,
+                    )
+                    self.assertEqual(planned["status"], "READY", planned)
+                    recipe = planned["model_recipe"]
+                    self.assertEqual(recipe["project_id"], project_id)
+                    self.assertEqual(recipe["project_run_id"], run_id)
+                    self.assertEqual(recipe["target_id"], target_id)
+                    self.assertEqual(recipe["model_type"], "MOLECULE")
+                    self.assertEqual(recipe["construction_steps"][0]["parameters"]["smiles"], smiles_by_target[target_id])
+
+                    scope_root = (
+                        pipeline._run_root(run_id) / "target_scopes"
+                        / canonical_sha256({"target_id": target_id})[:20]
+                    )
+                    result = execute_molecule_conformer_step(
+                        project_id=project_id,
+                        project_run_id=run_id,
+                        target_id=target_id,
+                        model_recipe=recipe,
+                        run_root=scope_root,
+                        capability_registry=TargetRegistry(target_id),
+                        operation_registry=TargetRegistry(target_id),
+                        evidence_resolver=lambda ref, expected=smiles_by_target[target_id]: {
+                            "status": "VERIFIED",
+                            "evidence_id": ref["evidence_id"],
+                            "source_sha256": ref["source_sha256"],
+                            "source_readback_sha256": source_sha,
+                            "locator": dict(ref["locator"]),
+                            "identity_type": "SMILES",
+                            "identity_status": "UNAMBIGUOUS",
+                            "identity_value": expected,
+                        },
+                        artifact_registrar=lambda artifact, report, binding, tid=target_id: (
+                            registrations[tid].append({
+                                "artifact_id": artifact["artifact_id"],
+                                "sha256": artifact["sha256"],
+                                "binding_target_id": binding["target_id"],
+                            }) or {
+                                "object_type": "DataAnalysisArtifact",
+                                "object_id": f"SYNTHETIC_TEST-DataAnalysis-{ordinal}-{tid}",
+                                "schema_version": "1.0.0",
+                                "sha256": artifact["sha256"],
+                            }
+                        ),
+                    )
+                    self.assertEqual(result["status"], "STRUCTURE_BUILT_FOR_REVIEW", result)
+                    self.assertEqual(result["target_id"], target_id)
+                    self.assertEqual(result["artifact_registration"], "REGISTERED")
+                    self.assertEqual(result["independent_validation"]["status"], "PASS")
+                    self.assertEqual(
+                        result["independent_validation"]["validator_id"],
+                        "molecule_conformer_execution.ase_exact_byte_readback",
+                    )
+                    self.assertEqual(result["independent_validation"]["composition"], expected_composition[target_id])
+                    self.assertEqual(result["structure_sha256"], result["independent_validation"]["sha256"])
+                    self.assertEqual(registrations[target_id][0]["binding_target_id"], target_id)
+                    self.assertTrue(Path(result["generation_receipt_path"]).is_file())
+                    receipt = json.loads(Path(result["generation_receipt_path"]).read_text(encoding="utf-8"))
+                    self.assertEqual(receipt["project_run_id"], run_id)
+                    self.assertEqual(receipt["target_id"], target_id)
+                    self.assertEqual(receipt["independent_validation"]["status"], "PASS")
+                    execution_results[target_id] = result
+
+                self.assertEqual(planned_targets, selected_ids)
+                self.assertEqual(set(builder_invocations), selected_set)
+                self.assertEqual(builder_invocations, {target_id: 1 for target_id in selected_ids})
+                self.assertEqual(set(registrations), selected_set)
+                self.assertTrue(all(len(rows) == 1 for rows in registrations.values()))
+                self.assertNotIn(unselected_id, planned_targets)
+                self.assertNotIn(unselected_id, builder_invocations)
+                self.assertNotIn(unselected_id, registrations)
+                output_paths = {Path(item["structure_path"]).resolve() for item in execution_results.values()}
+                self.assertEqual(len(output_paths), 2, "each selected target must have an independent Builder output")
+            finally:
+                pipeline.close()
+
     def test_multi_target_dispatch_runs_only_selected_targets_and_keeps_per_target_sha_lineage(self):
         from pipeline_contracts.scientific_planning.bundle import canonical_sha256
 
