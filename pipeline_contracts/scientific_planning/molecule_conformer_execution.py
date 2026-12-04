@@ -613,6 +613,10 @@ def execute_molecule_conformer_step(
         "source_evidence": source_rows,
     }
     request_sha = _sha(request_identity)
+    builder_request = {
+        "request_id": request_sha,
+        "request_identity": request_identity,
+    }
     try: attempt = _attempt_root(run_root, scope, request_sha)
     except Exception as exc: return _result("BLOCKED_RECIPE", "MOLECULE_ATTEMPT_PATH_INVALID", f"{type(exc).__name__}: {exc}")
     out_dir, output = attempt / "outputs", attempt / "outputs" / OUTPUT_NAME
@@ -623,7 +627,12 @@ def execute_molecule_conformer_step(
     if resumed:
         try:
             receipt = json.loads(Path(_win_long_path(generation_receipt)).read_text(encoding="utf-8"))
-            if receipt.get("request_sha256") != request_sha or receipt.get("request_identity") != request_identity:
+            if (
+                receipt.get("request_sha256") != request_sha
+                or receipt.get("request_identity") != request_identity
+                or receipt.get("builder_request_id") != request_sha
+                or receipt.get("builder_request") != builder_request
+            ):
                 raise ValueError("receipt request identity mismatch")
             if not os.path.isfile(_win_long_path(output)) or _file_sha(output) != receipt.get("output_sha256") or os.stat(_win_long_path(output)).st_size != receipt.get("output_size_bytes"):
                 raise ValueError("resumed output bytes/size differ from generation receipt")
@@ -666,6 +675,7 @@ def execute_molecule_conformer_step(
             generation = {
                 "schema_version": "molecule_conformer_generation_receipt/1.0.0",
                 "request_sha256": request_sha, "request_identity": request_identity,
+                "builder_request_id": request_sha, "builder_request": builder_request,
                 "created_at_utc": datetime.now(timezone.utc).isoformat().replace("+00:00", "Z"),
                 "state": "STRUCTURE_BUILT_FOR_REVIEW",
                 "scientific_state": "IDEALIZED_UNRELAXED_NOT_APPROVED",
@@ -697,6 +707,7 @@ def execute_molecule_conformer_step(
             "Verified structure is retained, but the official #258 registrar was not supplied; no local/mock registration is claimed.",
             builder_invocations=0 if resumed else 1, structure_path=str(output), structure_sha256=readback["sha256"],
             generation_receipt_path=str(generation_receipt), independent_validation=readback,
+            builder_request_id=request_sha, builder_request=builder_request,
             attempt_path=str(attempt), scientific_state="IDEALIZED_UNRELAXED_NOT_APPROVED")
     try:
         from .structure_builder_handoff import write_pipeline_generated_structure_handoff
@@ -735,6 +746,7 @@ def execute_molecule_conformer_step(
             f"Structure custody/read-back succeeded, but official #258 registration did not complete: {type(exc).__name__}: {exc}",
             builder_invocations=0 if resumed else 1, structure_path=str(output), structure_sha256=readback["sha256"],
             generation_receipt_path=str(generation_receipt), independent_validation=readback,
+            builder_request_id=request_sha, builder_request=builder_request,
             attempt_path=str(attempt), artifact_registration="NOT_REGISTERED",
             registration_error=f"{type(exc).__name__}: {exc}",
             scientific_state="IDEALIZED_UNRELAXED_NOT_APPROVED")
@@ -745,6 +757,7 @@ def execute_molecule_conformer_step(
         "structure_path": str(output), "structure_sha256": readback["sha256"],
         "independent_validation": readback, "data_analysis_artifact_ref": object_ref,
         "generation_receipt_path": str(generation_receipt),
+        "builder_request_id": request_sha, "builder_request": builder_request,
         "registration_receipt_path": str(registration_receipt),
         "attempt_path": str(attempt), "scientific_state": "IDEALIZED_UNRELAXED_NOT_APPROVED",
         "scientific_validity_status": "NOT_ASSESSED", "owner_approval_status": "NOT_REQUESTED",

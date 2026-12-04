@@ -1,0 +1,68 @@
+name: Builder to MODEL_VALIDATE independent molecule receipts
+
+on:
+  pull_request:
+    branches:
+      - main
+    paths:
+      - "pipeline_contracts/project_pipeline.py"
+      - "pipeline_contracts/scientific_planning/structure_generation_adapter.py"
+      - "pipeline_contracts/scientific_planning/molecule_conformer_execution.py"
+      - "pipeline_contracts/scientific_planning/molecule_candidate_validation.py"
+      - "pipeline_contracts/scientific_planning/structure_validators.py"
+      - "tests/scientific_planning/test_project_model_flow.py"
+      - "tests/scientific_planning/test_structure_generation_adapter.py"
+      - "tests/scientific_planning/test_molecule_conformer_execution.py"
+      - "tests/scientific_planning/test_molecule_candidate_validation.py"
+      - ".github/workflows/builder-model-validate-independent-receipts.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  independent-molecule-receipts:
+    name: Independent molecule receipts (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+        python: ["3.11"]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    env:
+      PYTHONUTF8: "0"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+      - name: Install focused scientific and ProjectPipeline dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install "ase==3.30.0" "rdkit>=2024.3" "jsonschema>=4.18" "pytest>=8.0" "python-docx>=1.1"
+      - name: Verify native Windows legacy encoding mode
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          chcp 936
+          python -X utf8=0 -c "import sys; assert sys.flags.utf8_mode == 0, sys.flags; print('utf8_mode=0')"
+      - name: Run H2/H2CCO Builder, independent validator and Project MODEL_VALIDATE E2E
+        run: >-
+          python -m pytest -q
+          tests/scientific_planning/test_molecule_candidate_validation.py
+          tests/scientific_planning/test_project_model_flow.py
+          tests/scientific_planning/test_structure_generation_adapter.py
+          tests/scientific_planning/test_molecule_conformer_execution.py
+      - name: Compile Builder, validator, ProjectPipeline and regression tests
+        if: always()
+        run: >-
+          python -m compileall -q
+          pipeline_contracts/project_pipeline.py
+          pipeline_contracts/scientific_planning/structure_generation_adapter.py
+          pipeline_contracts/scientific_planning/molecule_conformer_execution.py
+          pipeline_contracts/scientific_planning/molecule_candidate_validation.py
+          pipeline_contracts/scientific_planning/structure_validators.py
+          tests/scientific_planning/test_project_model_flow.py
+          tests/scientific_planning/test_structure_generation_adapter.py
+          tests/scientific_planning/test_molecule_conformer_execution.py
+          tests/scientific_planning/test_molecule_candidate_validation.py
