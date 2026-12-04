@@ -224,6 +224,11 @@ def test_selected_multi_target_planner_clarification_rdkit_and_ase_execution_are
             "task_intents": [claim("task_intents.task_family", "STRUCTURE")],
             "model_requirements": [
                 claim("model_requirements.smiles", smiles),
+                claim("model_requirements.composition", (
+                    {"H": 2} if target_id.endswith("H2")
+                    else {"C": 2, "H": 2, "O": 1}
+                )),
+                claim("model_requirements.atom_count", 2 if target_id.endswith("H2") else 5),
                 claim("model_requirements.random_seed", 314159),
             ],
             "scientific_constraints": [],
