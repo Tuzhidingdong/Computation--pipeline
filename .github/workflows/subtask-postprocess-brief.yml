@@ -1,0 +1,43 @@
+name: subtask-postprocess-brief
+
+on:
+  pull_request:
+    paths:
+      - "pipeline_contracts/subtask_postprocess_brief.py"
+      - "tests/test_subtask_postprocess_brief.py"
+      - ".github/workflows/subtask-postprocess-brief.yml"
+      - "pipeline_contracts/data_analysis_artifact_readback.py"
+  push:
+    branches:
+      - "feat/subtask-postprocess-brief"
+    paths:
+      - "pipeline_contracts/subtask_postprocess_brief.py"
+      - "tests/test_subtask_postprocess_brief.py"
+      - ".github/workflows/subtask-postprocess-brief.yml"
+      - "pipeline_contracts/data_analysis_artifact_readback.py"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  focused-tests:
+    name: focused pytest + compileall (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+        python-version: ["3.11"]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+          cache: pip
+      - name: Install test runner
+        run: python -m pip install --upgrade pytest
+      - name: Focused regression tests
+        run: python -m pytest -q tests/test_subtask_postprocess_brief.py
+      - name: Compile package and focused tests
+        run: python -m compileall -q pipeline_contracts tests/test_subtask_postprocess_brief.py
