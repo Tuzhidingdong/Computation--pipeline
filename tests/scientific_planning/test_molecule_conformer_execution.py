@@ -90,7 +90,7 @@ def _recipe(smiles="CCO", constraint=None, parameter_sources=None, target_id="sy
         "recipe_id": "recipe-molecule-298",
         "project_id": "synthetic-project",
         "project_run_id": "synthetic-run-298",
-        "target_id": target_id,
+        **({"target_id": target_id} if isinstance(target_id, str) and target_id else {}),
         "model_type": "MOLECULE",
         "plugin_id": "rdkit_conformer",
         "plugin_version": "1.0.0",
@@ -529,3 +529,31 @@ def test_user_answer_out_of_run_target_scope_is_blocked(tmp_path):
     assert result["status"] == "BLOCKED_PROVENANCE"
     assert result["diagnostics"][0]["code"] == "IDENTITY_USER_ANSWER_PROVENANCE_INVALID"
     assert registry.invocations == 0
+
+
+def test_run_level_execution_only_when_the_recipe_declares_no_target(tmp_path):
+    from pipeline_contracts.scientific_planning.molecule_conformer_execution import (
+        RUN_LEVEL_TARGET_ID,
+    )
+    registry = CountingRegistry()
+    recipe = _recipe(smiles="[H][H]", parameter_sources=_user_answer_sources("[H][H]", target_id=None), target_id=None)
+    result = execute_molecule_conformer_step(
+        project_id="synthetic-project", project_run_id="synthetic-run-298",
+        target_id=None, model_recipe=recipe, run_root=tmp_path,
+        capability_registry=registry, operation_registry=registry,
+        artifact_registrar=_registrar,
+    )
+    assert result["status"] == "STRUCTURE_BUILT_FOR_REVIEW", result
+    assert result["target_id"] == RUN_LEVEL_TARGET_ID
+    assert result["independent_validation"]["composition"] == {"H": 2}
+    assert result["scientific_state"] == "IDEALIZED_UNRELAXED_NOT_APPROVED"
+
+    targeted = _recipe(smiles="[H][H]", parameter_sources=_user_answer_sources("[H][H]"))
+    blocked = execute_molecule_conformer_step(
+        project_id="synthetic-project", project_run_id="synthetic-run-298",
+        target_id=None, model_recipe=targeted, run_root=tmp_path,
+        capability_registry=registry, operation_registry=registry,
+        artifact_registrar=_registrar,
+    )
+    assert blocked["status"] == "BLOCKED_RECIPE"
+    assert blocked["diagnostics"][0]["code"] == "MODEL_RECIPE_SCOPE_MISMATCH"
