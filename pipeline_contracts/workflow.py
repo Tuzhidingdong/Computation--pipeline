@@ -325,7 +325,7 @@ class WorkflowController:
         if lock is None:
             self.store.event(rid,None,"RUN_LOCKED",{"pid":os.getpid()}); return "LOCKED"
         try:
-            self.store.set_run_status(rid,"RUNNING"); processed=set()
+            self.store.set_run_status(rid,"RUNNING"); processed=set(); deferred_status=None
             while True:
                 row=next((x for x in self.store.tasks(rid) if x["status"]!="COMPLETED" and x["task_id"] not in processed),None)
                 if row is None: break
@@ -397,7 +397,16 @@ class WorkflowController:
                         "evidence_package_id":result.evidence_package_id,"diagnostics":list(result.diagnostics),
                         "execution_mode":result.execution_mode,**dict(result.runtime)}
                     if result.job_id and not existing: on_job(result.job_id,payload)
-                    if result.status in {"SUBMITTED","QUEUED","RUNNING","SUBMISSION_UNKNOWN","INTERRUPTED_RECOVERY","RETRY_WAIT","BLOCKED","UNAVAILABLE","FAILED_INFRASTRUCTURE","CANCELLED"}:
+                    if result.status in {"SUBMITTED","QUEUED","RUNNING"}:
+                        self.store.update_task(rid,tid,result.status,job_id=result.job_id,result=payload,error="; ".join(result.diagnostics) or None,merge_result=True)
+                        self.store.attempt_finish(rid,tid,aid,result.status,result.job_id,result.diagnostics)
+                        # Independent tasks can be submitted in the same pass;
+                        # remember the first active state and continue with the
+                        # remaining dependency-free tasks.
+                        if deferred_status is None:
+                            deferred_status = result.status
+                        continue
+                    if result.status in {"SUBMISSION_UNKNOWN","INTERRUPTED_RECOVERY","RETRY_WAIT","BLOCKED","UNAVAILABLE","FAILED_INFRASTRUCTURE","CANCELLED"}:
                         self.store.update_task(rid,tid,result.status,job_id=result.job_id,result=payload,error="; ".join(result.diagnostics) or None,merge_result=True)
                         self.store.attempt_finish(rid,tid,aid,result.status,result.job_id,result.diagnostics)
                         self.store.set_run_status(rid,result.status); return result.status
@@ -474,6 +483,8 @@ class WorkflowController:
                     self.store.update_task(rid,tid,"FAILED_PERMANENT",job_id=existing,error=message)
                     self.store.attempt_finish(rid,tid,aid,"FAILED_PERMANENT",existing,[message])
                     self.store.set_run_status(rid,"FAILED"); return "FAILED"
+            if deferred_status is not None:
+                self.store.set_run_status(rid,deferred_status); return deferred_status
             states=[x["status"] for x in self.store.tasks(rid)]
             final="COMPLETED" if states and all(x=="COMPLETED" for x in states) else "BLOCKED"
             self.store.set_run_status(rid,final); return final
