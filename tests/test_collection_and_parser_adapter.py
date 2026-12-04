@@ -299,13 +299,20 @@ def test_cp2k_pipe_version_banner_extracts_numeric_version() -> None:
 
 
 @pytest.mark.parametrize(
-    "unit_marker",
-    ["[hartree]", "(a.u.)"],
+    ("unit_marker", "separator"),
+    [
+        ("[hartree]", ": "),
+        ("[hartree]", " "),
+        ("[a.u.]", ": "),
+        ("(a.u.)", ": "),
+    ],
 )
-def test_cp2k_explicit_energy_dialects_are_read_from_verified_output_bytes(tmp_path: Path, unit_marker: str) -> None:
+def test_cp2k_explicit_energy_dialects_are_read_from_verified_output_bytes(
+    tmp_path: Path, unit_marker: str, separator: str
+) -> None:
     raw = (
         "CP2K version 2025.2\n"
-        f"ENERGY| Total FORCE_EVAL ( QS ) energy {unit_marker}: -7.250000D+00\n"
+        f"ENERGY| Total FORCE_EVAL ( QS ) energy {unit_marker}{separator}-7.250000D+00\n"
         "PROGRAM ENDED AT 2026-12-04 12:00:00\n"
     ).encode("utf-8")
     output = _write(tmp_path, "cp2k-2025-output.out", raw)

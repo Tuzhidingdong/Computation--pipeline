@@ -305,7 +305,12 @@ def _workflow_candidate_groups(workflow_store: Any) -> dict[str, dict[str, Any]]
 
 
 def _list_artifact_records(api: Any, project_root: str | Path) -> list[Mapping[str, Any]]:
-    """Use an explicitly exposed, read-only Artifact listing capability if present."""
+    """Read registered Artifacts via the Provider API, with a safe ID-only fallback.
+
+    The fallback enumerates registry filenames only. Record contents are never
+    parsed locally: every entry is loaded by Data_analysis' official
+    load_artifact_record API and later byte-verified by read_data_analysis_artifact.
+    """
     if api is None:
         return []
     for name in ("list_artifact_records", "list_artifacts", "query_artifacts"):
@@ -324,8 +329,53 @@ def _list_artifact_records(api: Any, project_root: str | Path) -> list[Mapping[s
         if isinstance(value, Iterable) and not isinstance(value, (str, bytes, Mapping)):
             return [dict(item) for item in value if isinstance(item, Mapping)]
         return []
-    return []
 
+    try:
+        root = Path(project_root).expanduser().resolve(strict=True)
+        registry = root / "registry"
+        directory = registry / "artifacts"
+        if (
+            registry.is_symlink()
+            or directory.is_symlink()
+            or not registry.is_dir()
+            or not directory.is_dir()
+        ):
+            return []
+        entries = sorted(
+            (item for item in directory.iterdir() if item.name.endswith(".json")),
+            key=lambda item: item.name,
+        )
+    except OSError:
+        return []
+
+    loader = getattr(api, "load_artifact_record", None)
+    if not callable(loader):
+        return []
+
+    records: list[Mapping[str, Any]] = []
+    for entry in entries:
+        # Artifact IDs are opaque identifiers, but registry filenames must be
+        # one safe path component and must never be symlinks or directories.
+        if (
+            entry.is_symlink()
+            or re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*\.json", entry.name) is None
+        ):
+            return []
+        try:
+            if not entry.is_file():
+                return []
+            artifact_id = entry.name[:-5]
+            try:
+                value = loader(str(root), artifact_id)
+            except TypeError:
+                value = loader(project_root=str(root), artifact_id=artifact_id)
+        except Exception:
+            # One bad registry entry must not make it reusable; other IDs may
+            # still be discovered, and each candidate is independently read back.
+            continue
+        if isinstance(value, Mapping) and value.get("artifact_id") == artifact_id:
+            records.append(dict(value))
+    return records
 
 def _artifact_record(api: Any, project_root: str | Path, artifact_id: str) -> Mapping[str, Any]:
     """Read canonical record and bytes through the existing read-back facade."""
@@ -419,36 +469,256 @@ def _artifact_kind(record: Mapping[str, Any], hint: Mapping[str, Any] | None = N
     return fmt
 
 
+def _is_original_without_provenance(record: Mapping[str, Any]) -> bool:
+    provenance = record.get("provenance")
+    return (
+        str(record.get("custody_class") or "").strip().casefold() == "original_as_received"
+        and (not isinstance(provenance, Mapping) or not provenance)
+    )
+
+
+def _parent_artifact_ids(record: Mapping[str, Any]) -> tuple[str, ...]:
+    parents = record.get("parent_artifact_ids")
+    if parents is None:
+        parents = record.get("derived_from_artifact_ids")
+    if not isinstance(parents, (list, tuple)):
+        return ()
+    return tuple(
+        item.strip() for item in parents
+        if isinstance(item, str) and item.strip()
+    )
+
+
+def _matches_target_sources(
+    sources: Sequence[Mapping[str, Any]],
+    target_spec: Mapping[str, Any] | None,
+    project_id: str | None,
+) -> bool:
+    """Compare every scientific identity field present on the target task."""
+    candidate = _identity_from_sources(sources)
+    if project_id and candidate.get("project_id") != project_id:
+        return False
+    if target_spec is None:
+        return True
+    expected_sources = _nested_sources(target_spec)
+    fields = (
+        ("operation", ("operation", "calculation_type"), lambda value: _operation(value)),
+        ("input_structure_sha256", (
+            "input_structure_sha256", "structure_sha256", "input_sha256", "geometry_sha256"
+        ), lambda value: str(value).lower()),
+        ("charge", ("charge", "total_charge"), lambda value: value),
+        ("multiplicity", ("multiplicity", "spin_multiplicity", "spin"), lambda value: value),
+    )
+    for candidate_field, aliases, normalize in fields:
+        expected = _first(expected_sources, aliases)
+        if expected is None:
+            continue
+        actual = candidate.get(candidate_field)
+        if actual is None or normalize(actual) != normalize(expected):
+            return False
+    expected_method = _first(
+        expected_sources, ("method_parameters", "method_summary", "method_fingerprint", "method")
+    )
+    if expected_method is not None:
+        if not isinstance(expected_method, Mapping) or not expected_method:
+            return False
+        actual_method = candidate.get("method_parameters")
+        if not isinstance(actual_method, Mapping) or not actual_method:
+            return False
+        try:
+            if _json_fingerprint(dict(actual_method)) != _json_fingerprint(dict(expected_method)):
+                return False
+        except ValueError:
+            return False
+    return True
+
+
+def _find_raw_lineage_witness(
+    raw_artifact_id: str,
+    raw_record: Mapping[str, Any],
+    related_artifact_ids: Sequence[str],
+    api: Any,
+    project_root: str | Path,
+    *,
+    target: Mapping[str, Any] | None = None,
+    target_spec: Mapping[str, Any] | None = None,
+    project_id: str | None = None,
+    workflow_run_id: str | None = None,
+    record_cache: dict[str, Mapping[str, Any]] | None = None,
+) -> str | None:
+    """Require a byte-verified derived child to prove an original raw Artifact's lineage."""
+    if not _is_original_without_provenance(raw_record):
+        return None
+    raw_project_id = _first(_artifact_sources(raw_record), ("project_id",))
+    if project_id and raw_project_id and raw_project_id != project_id:
+        return None
+    if target is None and target_spec is not None:
+        expected_sources = _nested_sources(target_spec)
+        expected_sha = _first(
+            expected_sources, ("input_structure_sha256", "structure_sha256", "input_sha256", "geometry_sha256")
+        )
+        expected_method = _first(
+            expected_sources, ("method_parameters", "method_summary", "method_fingerprint", "method")
+        )
+        # A raw Artifact has no scientific provenance of its own. Do not infer
+        # its geometry/method identity from project_id alone.
+        if not isinstance(expected_sha, str) or not isinstance(expected_method, Mapping) or not expected_method:
+            return None
+
+    cache = record_cache if record_cache is not None else {}
+    for child_id in related_artifact_ids:
+        if child_id == raw_artifact_id:
+            continue
+        try:
+            child_record = cache.get(child_id)
+            if child_record is None:
+                child_record = _artifact_record(api, project_root, child_id)
+                cache[child_id] = child_record
+        except Exception:
+            continue
+        if raw_artifact_id not in _parent_artifact_ids(child_record):
+            continue
+        child_provenance = child_record.get("provenance")
+        if not isinstance(child_provenance, Mapping) or not child_provenance:
+            continue
+        # The witness must prove identity from the provenance payload itself;
+        # a conflicting top-level project_id must not mask altered provenance.
+        child_sources = _nested_sources(child_provenance)
+        child_identity = _identity_from_sources(child_sources)
+        child_project_id = child_identity.get("project_id")
+        record_project_id = _first([child_record], ("project_id",))
+        child_input_sha = child_identity.get("input_structure_sha256")
+        child_method = child_identity.get("method_parameters")
+        if (
+            not isinstance(child_project_id, str)
+            or not child_project_id.strip()
+            or not isinstance(child_identity.get("operation"), str)
+            or not child_identity.get("operation")
+            or not isinstance(child_input_sha, str)
+            or not _SHA256.fullmatch(child_input_sha)
+            or not isinstance(child_method, Mapping)
+            or not child_method
+        ):
+            continue
+        try:
+            _json_fingerprint(dict(child_method))
+        except ValueError:
+            continue
+        if project_id and child_project_id != project_id:
+            continue
+        if raw_project_id and child_project_id != raw_project_id:
+            continue
+        if record_project_id and record_project_id != child_project_id:
+            continue
+        if workflow_run_id:
+            child_run_id = _first(child_sources, ("workflow_run_id", "run_id", "project_run_id"))
+            if child_run_id is None or str(child_run_id) != str(workflow_run_id):
+                continue
+        if target is not None:
+            if not _identity_matches(target, child_identity):
+                continue
+        elif not _matches_target_sources(child_sources, target_spec, project_id):
+            continue
+        return child_id
+    return None
+
 def _collect_dedup_groups(api: Any, project_root: str | Path, workflow_store: Any) -> dict[str, dict[str, Any]]:
     groups = _workflow_candidate_groups(workflow_store)
     by_artifact: dict[str, tuple[str, dict[str, Any]]] = {}
     for key, group in groups.items():
         for artifact_id, hint in group["artifact_hints"].items():
             by_artifact[artifact_id] = (key, hint)
+
     listed = _list_artifact_records(api, project_root)
+    listed_by_id: dict[str, dict[str, Any]] = {}
     for listed_record in listed:
         artifact_id = listed_record.get("artifact_id") or listed_record.get("id")
-        if not isinstance(artifact_id, str) or not artifact_id or artifact_id in by_artifact:
+        if not isinstance(artifact_id, str) or not artifact_id:
             continue
-        sources = _artifact_sources(listed_record)
+        record = dict(listed_record)
+        listed_by_id[artifact_id] = record
+        sources = _artifact_sources(record)
+        existing = by_artifact.get(artifact_id)
+        if existing is not None:
+            group = groups.get(existing[0])
+            if group is not None:
+                group.setdefault("sources", []).extend(sources)
+                group["artifact_hints"].setdefault(artifact_id, dict(record))
+            continue
+
         run_id = _first(sources, ("workflow_run_id", "run_id", "project_run_id"))
         task_id = _first(sources, ("task_id", "subtask_id", "calculation_task_id"))
         group_identity = _first(sources, ("subtask_result_id", "calculation_id", "execution_id"))
-        identity = group_identity or (f"{run_id}:{task_id}" if run_id and task_id else task_id or run_id)
-        if not identity:
-            identity = f"artifact:{artifact_id}"
-        key = f"artifact-list:{identity}"
+        if run_id and task_id:
+            # Prefer the owning Run/task identity so registry-only Artifacts
+            # join the same group as WorkflowStore history when both exist.
+            key = f"{run_id}:{task_id}"
+        elif group_identity:
+            key = f"artifact-list:{group_identity}"
+        else:
+            key = f"artifact:{artifact_id}"
         group = groups.setdefault(key, {
-            "key": key, "workflow_run_id": str(run_id) if run_id else None,
-            "task_id": str(task_id) if task_id else None, "task_status": "",
-            "task": {}, "result": {}, "plan": {},
+            "key": key,
+            "workflow_run_id": str(run_id) if run_id else None,
+            "task_id": str(task_id) if task_id else None,
+            "task_status": "",
+            "run_status": "",
+            "task": {},
+            "result": {},
+            "plan": {},
             "project_id": _first(sources, ("project_id",)),
-            "artifact_hints": {}, "sources": sources,
+            "artifact_hints": {},
+            "sources": [],
         })
-        group["artifact_hints"][artifact_id] = dict(listed_record)
-        by_artifact[artifact_id] = (key, dict(listed_record))
-    return groups
+        group["sources"].extend(sources)
+        group["artifact_hints"][artifact_id] = record
+        by_artifact[artifact_id] = (key, record)
 
+    # Link an original_as_received parent into the exact result group of its
+    # derived child. The child relationship is canonical Artifact metadata;
+    # bytes for both parent and child are independently read back later.
+    for child_id, child_hint in list(listed_by_id.items()):
+        child_assignment = by_artifact.get(child_id)
+        if child_assignment is None:
+            continue
+        child_key, _ = child_assignment
+        child_sources = _artifact_sources(child_hint)
+        for parent_id in _parent_artifact_ids(child_hint):
+            group = groups.get(child_key)
+            if group is None or parent_id in group["artifact_hints"]:
+                continue
+            parent_record = listed_by_id.get(parent_id)
+            if parent_record is None:
+                try:
+                    parent_record = dict(_artifact_record(api, project_root, parent_id))
+                except Exception:
+                    continue
+                listed_by_id[parent_id] = parent_record
+            if not _is_original_without_provenance(parent_record):
+                continue
+            parent_project_id = _first(_artifact_sources(parent_record), ("project_id",))
+            child_project_id = _first(child_sources, ("project_id",))
+            if parent_project_id and child_project_id and parent_project_id != child_project_id:
+                continue
+
+            parent_assignment = by_artifact.get(parent_id)
+            if parent_assignment is not None and parent_assignment[0] != child_key:
+                parent_group = groups.get(parent_assignment[0])
+                is_standalone_parent_group = (
+                    parent_group is not None
+                    and not parent_group.get("workflow_run_id")
+                    and not parent_group.get("task_id")
+                    and set(parent_group.get("artifact_hints") or {}) == {parent_id}
+                )
+                if not is_standalone_parent_group:
+                    continue
+                groups.pop(parent_assignment[0], None)
+                by_artifact.pop(parent_id, None)
+
+            parent_hint = dict(parent_record)
+            group["artifact_hints"][parent_id] = parent_hint
+            by_artifact[parent_id] = (child_key, parent_hint)
+    return groups
 
 def find_reusable_subtask_result(
     target_subtask: Mapping[str, Any],
@@ -505,15 +775,26 @@ def find_reusable_subtask_result(
         verified_ids: list[str] = []
         found_kinds: set[str] = set()
         reasons: list[str] = []
+        record_cache: dict[str, Mapping[str, Any]] = {}
+        related_ids = list(group["artifact_hints"])
         for artifact_id, hint in group["artifact_hints"].items():
             try:
-                record = _artifact_record(data_analysis_api, project_root, artifact_id)
+                record = record_cache.get(artifact_id)
+                if record is None:
+                    record = _artifact_record(data_analysis_api, project_root, artifact_id)
+                    record_cache[artifact_id] = record
                 kind = _artifact_kind(record, hint)
                 if kind not in required_kinds:
                     continue
                 record_identity = _identity_from_sources(_artifact_sources(record))
-                if not _identity_matches(target, record_identity):
-                    reasons.append(f"{artifact_id}: canonical Artifact provenance mismatch")
+                identity_matches = _identity_matches(target, record_identity)
+                if not identity_matches and _is_original_without_provenance(record):
+                    identity_matches = _find_raw_lineage_witness(
+                        artifact_id, record, related_ids, data_analysis_api, project_root,
+                        target=target, record_cache=record_cache,
+                    ) is not None
+                if not identity_matches:
+                    reasons.append(f"{artifact_id}: canonical Artifact provenance/parent lineage mismatch")
                     continue
                 verified_ids.append(artifact_id)
                 found_kinds.add(kind)
@@ -649,25 +930,81 @@ def _artifact_ids(state: Mapping[str, Any]) -> list[str]:
 
 
 def _verify_registered_artifacts(
-    artifact_ids: Sequence[str], api: Any, project_root: str | Path | None,
+    artifact_ids: Sequence[str],
+    api: Any,
+    project_root: str | Path | None,
     project_id: str | None,
+    *,
+    target_spec: Mapping[str, Any] | None = None,
+    workflow_run_id: str | None = None,
 ) -> tuple[bool, list[str], str]:
     if not artifact_ids:
         return False, [], "no registered output Artifact IDs are available"
     if api is None or project_root is None:
         return True, list(artifact_ids), ""
     verified: list[str] = []
+    record_cache: dict[str, Mapping[str, Any]] = {}
     try:
+        listed = _list_artifact_records(api, project_root)
+        related_ids = list(dict.fromkeys([
+            *artifact_ids,
+            *[
+                str(item.get("artifact_id") or item.get("id"))
+                for item in listed
+                if item.get("artifact_id") or item.get("id")
+            ],
+        ]))
         for artifact_id in artifact_ids:
             record = _artifact_record(api, project_root, artifact_id)
-            record_project_id = _first(_artifact_sources(record), ("project_id",))
-            if project_id and record_project_id != project_id:
-                return False, verified, f"Artifact {artifact_id} does not prove project_id={project_id}"
+            record_cache[artifact_id] = record
+            sources = _artifact_sources(record)
+            if _is_original_without_provenance(record):
+                raw_project_id = _first(sources, ("project_id",))
+                if project_id and raw_project_id and raw_project_id != project_id:
+                    return False, verified, f"Artifact {artifact_id} belongs to a different project"
+                witness = _find_raw_lineage_witness(
+                    artifact_id,
+                    record,
+                    related_ids,
+                    api,
+                    project_root,
+                    target_spec=target_spec,
+                    project_id=project_id,
+                    workflow_run_id=workflow_run_id,
+                    record_cache=record_cache,
+                )
+                if witness is None:
+                    return False, verified, (
+                        f"Artifact {artifact_id} is original_as_received and has no verified "
+                        "same-result derived provenance witness for project/structure/method identity"
+                    )
+            elif isinstance(record.get("provenance"), Mapping):
+                provenance = record.get("provenance")
+                provenance_sources = _nested_sources(provenance) if isinstance(provenance, Mapping) else []
+                provenance_project_id = _first(provenance_sources, ("project_id",))
+                record_project_id = _first([record], ("project_id",))
+                if (
+                    not isinstance(provenance_project_id, str)
+                    or not provenance_project_id.strip()
+                    or (project_id and provenance_project_id != project_id)
+                    or (record_project_id and record_project_id != provenance_project_id)
+                    or not _matches_target_sources(provenance_sources, target_spec, project_id)
+                ):
+                    return False, verified, (
+                        f"Artifact {artifact_id} does not prove the requested project/structure/method identity"
+                    )
+            else:
+                # Compatibility for legacy Provider records that predate
+                # custody_class/provenance metadata. They retain the previous
+                # project-scope check; only explicitly original_as_received
+                # records enter the strict derived-parent witness path above.
+                record_project_id = _first(sources, ("project_id",))
+                if project_id and record_project_id != project_id:
+                    return False, verified, f"Artifact {artifact_id} does not prove project_id={project_id}"
             verified.append(artifact_id)
     except Exception as exc:
         return False, verified, f"Artifact read-back failed: {type(exc).__name__}: {exc}"
     return True, verified, ""
-
 
 def evaluate_plan_progress(
     plan: Any,
@@ -735,8 +1072,18 @@ def evaluate_plan_progress(
         convergence_required = _operation(spec.get("operation")) == "GEO_OPT"
         is_converged = _converged([state])
         artifact_ids = _artifact_ids(state)
+        verification_spec = dict(plan_data)
+        verification_spec.update(dict(state))
+        verification_spec.update(dict(spec))
+        if project_id is not None:
+            verification_spec.setdefault("project_id", str(project_id))
         registered, verified_ids, artifact_error = _verify_registered_artifacts(
-            artifact_ids, data_analysis_api, project_root, str(project_id) if project_id else None,
+            artifact_ids,
+            data_analysis_api,
+            project_root,
+            str(project_id) if project_id else None,
+            target_spec=verification_spec,
+            workflow_run_id=str(state.get("workflow_run_id")) if state.get("workflow_run_id") else None,
         )
         expected = spec.get("outputs") or spec.get("expected_outputs") or []
         if isinstance(expected, (list, tuple)) and expected:

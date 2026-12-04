@@ -3,6 +3,7 @@ from __future__ import annotations
 from contextlib import contextmanager
 import hashlib
 import io
+import json
 from pathlib import Path
 
 import pytest
@@ -12,6 +13,7 @@ from pipeline_contracts.plan_dedup_coordinator import (
     sync_plan_after_subtask_recovery,
 )
 from pipeline_contracts.project_task_integration import coordinate_workflow_task_reuse
+from pipeline_contracts.plan_progress import evaluate_plan_progress, _list_artifact_records
 
 
 METHOD = {
@@ -505,3 +507,229 @@ def test_project_task_reuse_bridge_returns_only_canonical_verified_refs(tmp_path
     assert output_ids == set(reuse["decision"]["matched_artifact_ids"])
     assert all(item["verified"] is True for item in payload["output_artifacts"])
 
+
+
+class RegistryBackedDataAnalysis(FakeDataAnalysis):
+    """Model Data_analysis' on-disk registry with no Artifact listing endpoint."""
+
+    list_artifact_records = None
+
+    def __init__(self, root: Path):
+        super().__init__(root)
+        self.registry = root / "registry" / "artifacts"
+        self.registry.mkdir(parents=True, exist_ok=True)
+        self.registry_load_calls = []
+
+    def _persist_registry_record(self, artifact_id: str) -> None:
+        path = self.registry / f"{artifact_id}.json"
+        path.write_text(
+            json.dumps(self.records[artifact_id], ensure_ascii=False, sort_keys=True),
+            encoding="utf-8",
+        )
+
+    def load_artifact_record(self, project_root, artifact_id):
+        self.registry_load_calls.append(artifact_id)
+        path = self.registry / f"{artifact_id}.json"
+        if not path.is_file() or path.is_symlink():
+            raise FileNotFoundError(artifact_id)
+        value = json.loads(path.read_text(encoding="utf-8"))
+        if value.get("artifact_id") != artifact_id:
+            raise ValueError("registry Artifact ID mismatch")
+        return value
+
+    def add_raw_output_with_derived_records(self):
+        raw_id = "ART-RAW-CP2K-0001"
+        derived_id = "ART-DERIVED-JSON-0001"
+        self.add_artifact(raw_id, kind="cp2k_output", operation="cp2k.energy")
+        raw_record = self.records[raw_id]
+        raw_record.pop("provenance", None)
+        raw_record["custody_class"] = "original_as_received"
+        raw_record["project_id"] = PROJECT_ID
+        raw_record["parent_artifact_ids"] = []
+        self._persist_registry_record(raw_id)
+
+        self.add_artifact(
+            derived_id,
+            kind="json_records",
+            operation="cp2k.energy",
+            payload=b'{"total_energy_ha":-98.1406409353985}',
+        )
+        derived = self.records[derived_id]
+        derived["custody_class"] = "derived"
+        derived["source_class"] = "analysis_output"
+        derived["format_id"] = "json_records"
+        derived["parent_artifact_ids"] = [raw_id]
+        derived["project_id"] = PROJECT_ID
+        derived["provenance"] = {
+            "project_id": PROJECT_ID,
+            "workflow_run_id": "wf-prior-batch-001",
+            "task_id": "prior-energy-task",
+            "subtask_result_id": "prior-energy-result-0001",
+            "operation": "cp2k.energy",
+            "input_structure_sha256": INPUT_SHA,
+            "charge": 0,
+            "multiplicity": 2,
+            "method_parameters": dict(METHOD),
+            "qc_passed": True,
+        }
+        self._persist_registry_record(derived_id)
+        return raw_id, derived_id
+
+
+def _raw_parent_lineage_plan():
+    return {
+        "plan_id": "plan-raw-parent-lineage",
+        "project_id": PROJECT_ID,
+        "calculations": [{
+            "id": "energy",
+            "task_id": "energy",
+            "operation": "cp2k.energy",
+            "project_id": PROJECT_ID,
+            "input_structure_sha256": INPUT_SHA,
+            "charge": 0,
+            "multiplicity": 2,
+            "method_parameters": dict(METHOD),
+        }],
+    }
+
+
+def _raw_parent_lineage_state(raw_id: str, derived_id: str):
+    return {
+        "status": "COMPLETED",
+        "qc_passed": True,
+        "workflow_run_id": "wf-prior-batch-001",
+        "registered_artifacts": [
+            {"artifact_id": raw_id, "kind": "cp2k_output"},
+            {"artifact_id": derived_id, "kind": "json_records"},
+        ],
+    }
+
+
+@pytest.mark.parametrize("registered_key", ["raw", "derived"])
+def test_registry_fallback_proves_raw_parent_lineage_for_plan_progress(
+    tmp_path: Path, registered_key: str
+):
+    api = RegistryBackedDataAnalysis(tmp_path)
+    raw_id, derived_id = api.add_raw_output_with_derived_records()
+    registered_id = raw_id if registered_key == "raw" else derived_id
+    state = _raw_parent_lineage_state(raw_id, derived_id)
+    state["registered_artifacts"] = [{"artifact_id": registered_id}]
+
+    report = evaluate_plan_progress(
+        _raw_parent_lineage_plan(),
+        task_states={"energy": state},
+        data_analysis_api=api,
+        project_root=tmp_path,
+    )
+
+    assert report.completion_ratio == 100.0
+    assert report.all_tasks_completed is True
+    assert report.completed_tasks == 1
+    assert raw_id in api.registry_load_calls
+    assert derived_id in api.registry_load_calls
+
+
+def test_raw_parent_lineage_syncs_and_second_reuse_hits_real_registry_fallback(tmp_path: Path):
+    api = RegistryBackedDataAnalysis(tmp_path)
+    raw_id, derived_id = api.add_raw_output_with_derived_records()
+    state = _raw_parent_lineage_state(raw_id, derived_id)
+
+    snapshot = sync_plan_after_subtask_recovery(
+        _raw_parent_lineage_plan(),
+        recovered_subtasks=[{"task_id": "energy", "task_state": state}],
+        data_analysis_api=api,
+        project_root=tmp_path,
+    )
+
+    assert snapshot.completion_ratio == 100.0
+    assert snapshot.all_tasks_completed is True
+    assert snapshot.completed_tasks == 1
+
+    decision = coordinate_subtask_reuse(
+        _target(operation="cp2k.energy"),
+        api,
+        tmp_path,
+    )
+    assert decision.reusable is True
+    assert decision.match_status == "REUSABLE_HIT"
+    assert decision.matched_artifact_ids == (raw_id,)
+    assert decision.artifact_references[0]["sha256"] == decision.artifact_references[0]["bytes_sha256"]
+
+
+@pytest.mark.parametrize("tampered_kind", ["raw", "derived"])
+def test_raw_parent_lineage_remains_fail_closed_when_either_artifact_is_tampered(
+    tmp_path: Path, tampered_kind: str
+):
+    api = RegistryBackedDataAnalysis(tmp_path)
+    raw_id, derived_id = api.add_raw_output_with_derived_records()
+    tampered_id = raw_id if tampered_kind == "raw" else derived_id
+    api.paths[tampered_id].write_bytes(b"tampered after registration")
+    state = _raw_parent_lineage_state(raw_id, derived_id)
+
+    report = evaluate_plan_progress(
+        _raw_parent_lineage_plan(),
+        task_states={"energy": state},
+        data_analysis_api=api,
+        project_root=tmp_path,
+    )
+    assert report.completion_ratio == 0.0
+    assert report.failed_or_unconverged_tasks == 1
+    assert report.all_tasks_completed is False
+
+    decision = coordinate_subtask_reuse(
+        _target(operation="cp2k.energy"),
+        api,
+        tmp_path,
+    )
+    assert decision.reusable is False
+    assert decision.match_status != "REUSABLE_HIT"
+
+
+@pytest.mark.parametrize("mismatch", ["project_id", "input_structure_sha256", "method_parameters"])
+def test_raw_parent_lineage_rejects_derived_provenance_fingerprint_mismatch(
+    tmp_path: Path, mismatch: str
+):
+    api = RegistryBackedDataAnalysis(tmp_path)
+    raw_id, derived_id = api.add_raw_output_with_derived_records()
+    derived = api.records[derived_id]
+    if mismatch == "project_id":
+        derived["provenance"]["project_id"] = "another-project"
+    elif mismatch == "input_structure_sha256":
+        derived["provenance"]["input_structure_sha256"] = "f" * 64
+    else:
+        derived["provenance"]["method_parameters"]["cutoff_ry"] = 600
+    api._persist_registry_record(derived_id)
+    state = _raw_parent_lineage_state(raw_id, derived_id)
+
+    report = evaluate_plan_progress(
+        _raw_parent_lineage_plan(),
+        task_states={"energy": state},
+        data_analysis_api=api,
+        project_root=tmp_path,
+    )
+    assert report.completion_ratio == 0.0
+    assert report.failed_or_unconverged_tasks == 1
+
+    decision = coordinate_subtask_reuse(_target(operation="cp2k.energy"), api, tmp_path)
+    assert decision.reusable is False
+    assert decision.match_status != "REUSABLE_HIT"
+
+
+def test_registry_artifact_scan_rejects_illegal_json_filename(tmp_path: Path):
+    api = RegistryBackedDataAnalysis(tmp_path)
+    api.add_raw_output_with_derived_records()
+    (api.registry / "invalid artifact name.json").write_text("{}", encoding="utf-8")
+
+    assert _list_artifact_records(api, tmp_path) == []
+
+
+def test_registry_artifact_scan_rejects_symlink_entries(tmp_path: Path):
+    api = RegistryBackedDataAnalysis(tmp_path)
+    raw_id, _ = api.add_raw_output_with_derived_records()
+    link = api.registry / "ART-SYMLINK.json"
+    try:
+        link.symlink_to(api.registry / f"{raw_id}.json")
+    except (OSError, NotImplementedError):
+        pytest.skip("symlink creation is unavailable on this runner")
+
+    assert _list_artifact_records(api, tmp_path) == []
