@@ -1762,9 +1762,10 @@ class MultiTargetScopedExecutionTests(unittest.TestCase):
             inventory_sha = inventory["inventory_sha256"]
             selection_sha = selection["selection"]["selection_sha256"]
             project_id = str(pipeline.lifecycle.run_info(run_id)["project_id"])
-            source_sha = _sha(root / run_id / "source" / "SYNTHETIC_TEST.docx") if (root / run_id / "source" / "SYNTHETIC_TEST.docx").is_file() else None
-            if source_sha is None:
-                source_sha = _sha(next((root / run_id / "source").glob("*.docx")))
+            source_docx = Path(
+                pipeline.lifecycle.stage(run_id, "DOCX_INGEST")["outputs"]["source_docx"]
+            )
+            source_sha = _sha(source_docx)
 
             smiles_by_target = {
                 selected_ids[0]: "[H][H]",
@@ -1813,7 +1814,7 @@ class MultiTargetScopedExecutionTests(unittest.TestCase):
                     evidence_ref = {
                         "evidence_id": evidence_id,
                         "source_type": "document",
-                        "source_uri": str(next((root / run_id / "source").glob("*.docx"))),
+                        "source_uri": str(source_docx),
                         "source_sha256": source_sha,
                         "locator": {"kind": "paragraph", "value": f"synthetic-paragraph-{ordinal}"},
                         "scope": f"Exact selected target {target_id}",
