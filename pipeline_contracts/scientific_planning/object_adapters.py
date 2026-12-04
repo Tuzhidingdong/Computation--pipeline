@@ -336,6 +336,9 @@ def build_resource_profile(resource_result: Mapping[str, Any], *, structure_mapp
         }
 
     atom_count = structure_mapping.get("atom_count") if structure_mapping else None
+    if atom_count is None and isinstance(resource_config.get("atom_count"), int) \
+            and not isinstance(resource_config.get("atom_count"), bool):
+        atom_count = resource_config["atom_count"]
     values["atom_count"] = fixed("atom_count", atom_count, "atoms", structure_refs,
                                  "Count from the loaded hash-pinned structure Artifact.")
     system_type = model_config.get("system_type") or model_config.get("model_type")
