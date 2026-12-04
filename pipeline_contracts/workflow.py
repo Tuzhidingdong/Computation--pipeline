@@ -357,13 +357,27 @@ class WorkflowController:
                     self.store.event(rid, tid, "USER_SUPPLIED_HANDOFF_INVALID", {"reason": reason})
                     return "BLOCKED"
                 handoff = runtime.get("prepared_input_handoff")
+                existing = row.get("job_id")
                 if user_handoff is not None:
                     user_preflight = getattr(self.adapter, "preflight_user_supplied", None)
                     if not callable(user_preflight):
                         preflight = {"ready": False, "status": "BLOCKED",
                                      "reason": "adapter cannot consume a USER_SUPPLIED package"}
                     else:
-                        preflight = user_preflight(task, user_handoff)
+                        # Keep compatibility with injected/test adapters exposing
+                        # the original two-argument preflight method.
+                        try:
+                            preflight_params = inspect.signature(user_preflight).parameters
+                            accepts_kwargs = any(
+                                item.kind == inspect.Parameter.VAR_KEYWORD
+                                for item in preflight_params.values()
+                            )
+                        except (TypeError, ValueError):
+                            preflight_params, accepts_kwargs = {}, False
+                        preflight_kwargs = {}
+                        if accepts_kwargs or "existing_job_id" in preflight_params:
+                            preflight_kwargs["existing_job_id"] = existing
+                        preflight = user_preflight(task, user_handoff, **preflight_kwargs)
                 elif handoff is not None:
                     prepared_preflight = getattr(self.adapter, "preflight_prepared", None)
                     if not callable(prepared_preflight):
@@ -378,7 +392,6 @@ class WorkflowController:
                     outcome="UNAVAILABLE" if str(preflight.get("status","")).upper()=="UNAVAILABLE" else "BLOCKED"
                     self.store.update_task(rid,tid,outcome,error=reason); self.store.set_run_status(rid,outcome)
                     self.store.event(rid,tid,"PREFLIGHT_BLOCKED",{"reason":reason}); return outcome
-                existing=row.get("job_id")
                 aid=self.store.attempt_start(rid,tid,existing)
                 def on_intent(details): self.store.persist_submission_intent(rid,tid,details)
                 def on_job(job_id,details): self.store.persist_job_id(rid,tid,job_id,details)
