@@ -142,6 +142,17 @@ def _all_records(
         # to apply to each selected model; target-bearing system/model rows do not.
         if group in {"scientific_goals", "task_intents", "scientific_constraints", "method_requirements"}:
             return True
+        # Owner Intake may explicitly adjudicate the project-level model family.
+        # This one field is global by contract, and is admitted only as the
+        # source-bound, confirmed owner_decision_record emitted by Task 1.
+        # Target-specific parameters remain governed by Inventory target custody.
+        if (
+            group == "model_requirements"
+            and item.get("record_kind") == "owner_decision_record"
+            and str(item.get("field_path") or "").strip().casefold() == "model_recipe.model_type"
+            and evidence_ids
+        ):
+            return True
         if not evidence_ids:
             return False
         return False
