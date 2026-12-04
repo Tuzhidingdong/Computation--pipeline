@@ -142,7 +142,9 @@ def _parse_metrics(
                 "标准化CP2K摘要提示：" + str(item.get("code") or "PARSER_WARNING")
             )
     for field in summary.get("unreported_fields", ()):
-        warnings.append("标准化CP2K摘要未提供字段：" + str(field))
+        warnings.append(
+            "标准化CP2K摘要未提供字段：" + str(field) + "；保留 None，不进行估算。"
+        )
     return {
         "total_energy": summary.get("total_energy_ha"),
         "scf_steps": summary.get("scf_steps"),
