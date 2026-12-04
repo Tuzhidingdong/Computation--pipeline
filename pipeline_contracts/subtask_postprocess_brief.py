@@ -144,13 +144,15 @@ def _parse_metrics(api: Any, root: str | Path, aid: str, warnings: list[str]) ->
             item.kind is inspect.Parameter.VAR_KEYWORD
             for item in parameters.values()
         ) if parameters else False
-        if "operation_id" in names or accepts_kwargs:
-            parsed = operation(
-                "dft.artifact.read", project_root=str(root), artifact_id=aid
-            )
-        elif "request" in names or len(parameters) >= 3:
+        if "request" in names or (
+            "project_root" in names and "operation_id" in names and len(parameters) >= 3
+        ):
             parsed = operation(
                 str(root), "dft.artifact.read", {"artifact_id": aid}
+            )
+        elif "operation_id" in names or accepts_kwargs:
+            parsed = operation(
+                "dft.artifact.read", project_root=str(root), artifact_id=aid
             )
         else:
             # Positional-only/opaque wrappers: prefer the canonical positional
