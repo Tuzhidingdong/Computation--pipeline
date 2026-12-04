@@ -607,6 +607,11 @@ def validate_fragment_atom_provenance(
         candidate = _candidate(request)
         candidate_id = str(candidate.get("candidate_id") or "")
         builder_request_id = str(_mapping(candidate.get("builder_request")).get("request_id") or "") or None
+        if str(candidate.get("model_family") or "").upper() == "MOLECULE":
+            warnings.append(
+                "Geometry PASS covers finite Cartesian integrity, atom identity, cell and PBC only; "
+                "no universal bond-length cutoff, force-field optimization, energy validation or scientific approval is implied."
+            )
         digest = _candidate_sha(candidate)
         _check(checks, violations, "candidate_sha256_recomputed",
                _sha(candidate.get("candidate_sha256")) == digest,
@@ -783,6 +788,156 @@ def _provenance_ids(value: Any):
     )
 
 
+def _validate_molecule_candidate_topology(
+    request: Mapping[str, Any], candidate: Mapping[str, Any], *,
+    output_dir: str | Path | None = None,
+) -> dict[str, Any]:
+    """Independently compare a molecular candidate definition with source SMILES and structure bytes."""
+    checks, violations, blockers = [], [], []
+    hashes: dict[str, str] = {}
+    parser_versions: dict[str, str] = {}
+    candidate_id = str(candidate.get("candidate_id") or "")
+    builder_request_id = str(_mapping(candidate.get("builder_request")).get("request_id") or "")
+    source_refs = candidate.get("source_artifact_refs")
+    artifact_ids = sorted({
+        str(item.get("artifact_id"))
+        for item in source_refs or []
+        if isinstance(item, Mapping) and item.get("artifact_id")
+    })
+    policy = _mapping(request.get("topology_policy"))
+    try:
+        if not policy or not policy.get("policy_id") or not policy.get("version"):
+            raise _Blocked("an explicit versioned molecule topology_policy is required")
+        if not builder_request_id or not _SHA256.fullmatch(builder_request_id):
+            raise _Blocked("molecule candidate builder_request_id must be a 64-character SHA-256 identity")
+        if not artifact_ids:
+            raise _Blocked("molecule candidate must preserve at least one registered source Artifact ID")
+        digest = _candidate_sha(candidate)
+        if _sha(candidate.get("candidate_sha256")) != digest:
+            raise ValueError("molecule candidate definition SHA-256 does not match its canonical content")
+        hashes["candidate"] = digest
+
+        identity = _mapping(candidate.get("molecular_identity"))
+        smiles = identity.get("canonical_smiles")
+        if not isinstance(smiles, str) or not smiles.strip():
+            raise _Blocked("molecular_identity.canonical_smiles is required")
+        try:
+            from rdkit import Chem, rdBase
+        except ImportError as exc:
+            raise _Blocked("RDKit is required for independent molecular topology reconstruction") from exc
+        molecule = Chem.MolFromSmiles(smiles)
+        if molecule is None:
+            raise ValueError("RDKit could not reconstruct the candidate's source-backed canonical SMILES")
+        molecule = Chem.AddHs(molecule)
+        canonical = Chem.MolToSmiles(Chem.RemoveHs(molecule), canonical=True, isomericSmiles=True)
+        if canonical != smiles:
+            raise ValueError("molecular_identity.canonical_smiles is not the canonical isomeric RDKit representation")
+        parser_versions["RDKit"] = str(rdBase.rdkitVersion)
+
+        atom_rows = candidate.get("atoms")
+        if not isinstance(atom_rows, list) or len(atom_rows) != molecule.GetNumAtoms():
+            raise ValueError("candidate atom inventory differs from the explicit-H source molecular graph")
+        atom_ids = []
+        for index, (atom, row) in enumerate(zip(molecule.GetAtoms(), atom_rows)):
+            if not isinstance(row, Mapping):
+                raise ValueError("candidate atom rows must be objects")
+            atom_id = str(row.get("atom_id") or "")
+            if not atom_id or row.get("atom_index") != index:
+                raise ValueError("candidate atom IDs/indexes are missing, duplicated or reordered")
+            expected = (
+                atom.GetSymbol(), int(atom.GetFormalCharge()), int(atom.GetIsotope()),
+                bool(atom.GetIsAromatic()), str(atom.GetChiralTag()),
+            )
+            observed = (
+                str(row.get("element")), row.get("formal_charge"), row.get("isotope"),
+                row.get("aromatic"), row.get("chiral_tag"),
+            )
+            if observed != expected:
+                raise ValueError(f"candidate atom identity differs from RDKit source graph at index {index}")
+            atom_ids.append(atom_id)
+        if len(set(atom_ids)) != len(atom_ids):
+            raise ValueError("candidate atom IDs are not unique")
+
+        expected_bonds = []
+        for bond in molecule.GetBonds():
+            first, second = int(bond.GetBeginAtomIdx()), int(bond.GetEndAtomIdx())
+            expected_bonds.append({
+                "atom1_id": atom_ids[first],
+                "atom2_id": atom_ids[second],
+                "atom1_index": first,
+                "atom2_index": second,
+                "bond_order": float(bond.GetBondTypeAsDouble()),
+                "bond_type": str(bond.GetBondType()),
+                "aromatic": bool(bond.GetIsAromatic()),
+                "stereo": str(bond.GetStereo()),
+            })
+        observed_graph_bonds = identity.get("bonds")
+        if not isinstance(observed_graph_bonds, list) or observed_graph_bonds != expected_bonds:
+            raise ValueError("molecular_identity.bonds differ from the graph reconstructed from canonical SMILES")
+        expected_internal = [
+            {key: value for key, value in bond.items()
+             if key in {"atom1_id", "atom2_id", "bond_order", "bond_type", "aromatic", "stereo"}}
+            for bond in expected_bonds
+        ]
+        if candidate.get("internal_bonds") != expected_internal:
+            raise ValueError("candidate.internal_bonds differ from the independently reconstructed RDKit graph")
+        _check(checks, violations, "source_smiles_graph_identity", True,
+               "Canonical SMILES was independently parsed and its explicit-H atoms and bonds match the immutable candidate definition.",
+               observed={"atoms": len(atom_rows), "bonds": len(expected_bonds), "canonical_smiles": canonical})
+
+        structure_path = request.get("structure_path") or _mapping(request.get("output_record")).get("path")
+        if not structure_path:
+            raise _Blocked("registered candidate structure_path is required")
+        path = Path(str(structure_path))
+        _, actual_sha = _file_bytes(path)
+        expected_sha = _sha(request.get("expected_structure_sha256"))
+        if expected_sha is None:
+            raise _Blocked("expected_structure_sha256 is required")
+        hashes["builder_structure"] = actual_sha
+        _check(checks, violations, "builder_structure_sha256", actual_sha == expected_sha,
+               "Exact registered molecular structure bytes were re-opened and SHA-256 recomputed.",
+               observed=actual_sha, expected=expected_sha)
+        try:
+            from ase.io import read as ase_read
+            ase_version = importlib.metadata.version("ase")
+            atoms = ase_read(str(path), index=0)
+        except (ImportError, importlib.metadata.PackageNotFoundError) as exc:
+            raise _Blocked("ASE is required to independently read the registered molecular structure") from exc
+        except Exception as exc:
+            raise ValueError(f"ASE could not parse the registered molecular structure: {exc}") from exc
+        parser_versions["ASE"] = ase_version
+        actual_ids = atoms.arrays.get("atom_id")
+        if actual_ids is None:
+            raise _Blocked("registered molecular structure lacks stable atom_id values")
+        actual_ids = [str(item) for item in actual_ids.tolist()]
+        actual_symbols = [str(item) for item in atoms.get_chemical_symbols()]
+        expected_symbols = [str(row.get("element")) for row in atom_rows]
+        if actual_ids != atom_ids or actual_symbols != expected_symbols:
+            raise ValueError("registered structure atom IDs/elements differ from the independently reconstructed molecular graph")
+        _check(checks, violations, "builder_structure_atom_graph_binding", True,
+               "ASE read-back atom order and stable IDs bind the structure bytes to the source molecular graph.",
+               observed={"atoms": len(actual_ids), "stable_atom_ids": actual_ids})
+        hashes["molecular_graph"] = canonical_sha256({
+            "canonical_smiles": canonical,
+            "atoms": atom_rows,
+            "bonds": expected_bonds,
+        })
+    except _Blocked as exc:
+        blockers.append({"code": "TOPOLOGY_VALIDATION_BLOCKED", "message": str(exc)})
+    except Exception as exc:
+        violations.append({"code": "MOLECULE_TOPOLOGY_FAILED", "message": str(exc)})
+    report = _report(
+        "validate_candidate_topology", request, checks, violations, blockers,
+        ["Topology validation reconstructs the graph from reviewed SMILES; it does not establish energetic stability or scientific approval."],
+        input_sha256s=hashes, output_sha256s={
+            "builder_structure": hashes["builder_structure"]
+        } if "builder_structure" in hashes else {},
+        candidate_id=candidate_id, builder_request_id=builder_request_id,
+        source_artifact_ids=artifact_ids, policy=policy, parser_versions=parser_versions,
+    )
+    return _persist(report, output_dir)
+
+
 def _validate_topology(
     request: Mapping[str, Any], *, operation_id: str,
     output_dir: str | Path | None = None,
@@ -936,6 +1091,15 @@ def validate_coordination_topology(
 def validate_candidate_topology(
     request: Mapping[str, Any], *, output_dir: str | Path | None = None,
 ) -> dict[str, Any]:
+    # Molecular conformer candidates use a source-SMILES graph contract rather
+    # than FragmentRecord assembly. Rebuild that graph independently; all other
+    # candidate families retain the strict FragmentRecord/sidecar path below.
+    try:
+        candidate = _candidate(request)
+    except _Blocked:
+        candidate = {}
+    if str(candidate.get("model_family") or "").upper() == "MOLECULE":
+        return _validate_molecule_candidate_topology(request, candidate, output_dir=output_dir)
     # ModelRecipe DAG stage callable; its receipt is checked independently by
     # validate_topology_report_lineage.
     return _validate_topology(request, operation_id="validate_candidate_topology", output_dir=output_dir)
