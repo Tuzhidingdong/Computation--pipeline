@@ -1390,3 +1390,49 @@ def test_user_answer_cannot_satisfy_a_formal_owner_model_family_decision():
     )
     assert result["decision_records"] == []
     assert result["decision_proposals"] == []
+
+
+def test_molecule_formula_and_atom_count_are_normalized_to_an_element_inventory():
+    pytest.importorskip("pymatgen")
+    planning_input = _planning_input()
+    planning_input["model_requirements"] = [
+        _claim("model_requirements.smiles", "[H][H]"),
+        _claim("model_requirements.composition.formula", "H2"),
+        _claim("model_requirements.composition.atom_count", 2),
+        _claim("model_requirements.random_seed", 314159),
+    ]
+
+    result = plan_model_recipe_from_context(
+        planning_input,
+        capability_routes=_supported_molecule_route(),
+        target_id="target-1",
+    )
+
+    assert result["status"] == "READY"
+    recipe = result["model_recipe"]
+    assert recipe["composition"] == {"H": 2}
+    assert recipe["status"] == "READY_FOR_REVIEW"
+    validate_object(recipe, "ModelRecipe")
+
+
+def test_molecule_formula_conflicting_with_the_declared_atom_count_blocks_normalization():
+    pytest.importorskip("pymatgen")
+    planning_input = _planning_input()
+    planning_input["model_requirements"] = [
+        _claim("model_requirements.smiles", "[H][H]"),
+        _claim("model_requirements.composition.formula", "H2"),
+        _claim("model_requirements.composition.atom_count", 3),
+        _claim("model_requirements.random_seed", 314159),
+    ]
+
+    result = plan_model_recipe_from_context(
+        planning_input,
+        capability_routes=_supported_molecule_route(),
+        target_id="target-1",
+    )
+
+    assert result["status"] == "BLOCKED"
+    assert any(
+        item["code"] == "MOLECULE_COMPOSITION_ATOM_COUNT_MISMATCH"
+        for item in result["evidence_gaps"]
+    )
