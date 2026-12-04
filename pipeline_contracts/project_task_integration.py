@@ -92,12 +92,12 @@ def build_dedup_target(
         (method, parameters, dict(task)),
         ("cutoff", "cutoff_energy", "cutoff_ry", "cutoff_ev", "plane_wave_cutoff"),
     )
-    method_parameters = {
-        "functional": functional,
-        "basis": basis,
-        "pseudopotential": pseudopotential,
-        "cutoff_ry": cutoff,
-    }
+    # Keep the complete immutable method mapping. The dedup engine compares
+    # canonical fingerprints, so projecting it to a subset would create false
+    # positives or false negatives when method settings are added.
+    method_parameters = dict(method)
+    if not method_parameters:
+        method_parameters = _mapping(parameters.get("method_parameters") or parameters.get("key_parameters"))
     return {
         "task_id": str(task.get("task_id") or task.get("stage_id") or task.get("id") or ""),
         "operation": operation,
