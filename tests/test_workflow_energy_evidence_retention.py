@@ -62,7 +62,7 @@ class _EnergyAdapter:
 def test_energy_postprocess_retains_source_and_derived_artifact_refs(tmp_path):
     store = WorkflowStore(tmp_path / "workflow.sqlite")
     try:
-        plan = _Plan()
+        plan = _Plan(metadata={})
         run_id = store.create_run(plan, "real")
         store.add_task(run_id, {
             "task_id": "energy-1",
