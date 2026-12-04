@@ -5970,7 +5970,8 @@ class ProjectPipeline:
                         validator=None, calculator_bindings: Mapping[str, Mapping[str, Any]] | None = None,
                         project_profile: Mapping[str, Any] | None = None,
                         project_profile_path: str | Path | None = None,
-                        data_analysis_project_root: str | Path | None = None) -> dict:
+                        data_analysis_project_root: str | Path | None = None,
+                        source_resolutions: list[Mapping[str, Any]] | None = None) -> dict:
         """Build/register/review candidates from a Project Run.
 
         The default path is Manifest-first ModelRecipe planning. Existing callers that
@@ -6783,6 +6784,7 @@ class ProjectPipeline:
             scientific_context_store=context_store,
             semantic_transport=semantic_transport,
             target_id=_target_id if _target_scope_batch else None,
+            source_resolutions=source_resolutions,
         )
         planner_status = str(planning_flow.get("status") or "").upper()
         if planner_status != "READY":
