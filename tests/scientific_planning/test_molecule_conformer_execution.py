@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 from pathlib import Path
 
 import pytest
@@ -25,7 +26,15 @@ def _sha(value):
     ).encode("utf-8")).hexdigest()
 
 
-def _recipe(smiles="CCO", constraint=None):
+def _lp(path):
+    """Windows MAX_PATH-safe spelling for reading pytest's deep temp receipts."""
+    text = str(path)
+    if os.name == "nt" and len(os.path.abspath(text)) >= 240:
+        return "\\\\?\\" + os.path.abspath(text)
+    return text
+
+
+def _recipe(smiles="CCO", constraint=None, parameter_sources=None, target_id="synthetic-target-298"):
     from rdkit import Chem
     explicit = Chem.AddHs(Chem.MolFromSmiles(smiles))
     symbols = [atom.GetSymbol() for atom in explicit.GetAtoms()]
@@ -68,7 +77,7 @@ def _recipe(smiles="CCO", constraint=None):
         "operation_id": OPERATION_ID,
         "inputs": ["confirmed_molecular_identity"],
         "parameters": {"smiles": smiles},
-        "parameter_sources": [{
+        "parameter_sources": parameter_sources if parameter_sources is not None else [{
             "parameter_path": "smiles",
             "source_kind": "APPROVED_DECISION",
             "decision_id": decision["decision_id"],
@@ -81,7 +90,7 @@ def _recipe(smiles="CCO", constraint=None):
         "recipe_id": "recipe-molecule-298",
         "project_id": "synthetic-project",
         "project_run_id": "synthetic-run-298",
-        "target_id": "synthetic-target-298",
+        "target_id": target_id,
         "model_type": "MOLECULE",
         "plugin_id": "rdkit_conformer",
         "plugin_version": "1.0.0",
@@ -219,7 +228,7 @@ def test_same_run_resume_reuses_only_exact_bytes_and_does_not_rebuild(tmp_path):
 def test_tampered_resume_is_rejected_without_second_builder_invocation(tmp_path):
     registry = CountingRegistry()
     first = _execute(tmp_path, _recipe(), registry)
-    Path(first["structure_path"]).write_bytes(b"tampered")
+    Path(_lp(first["structure_path"])).write_bytes(b"tampered")
     second = _execute(tmp_path, _recipe(), registry)
     assert second["status"] == "FAILED_VALIDATION"
     assert second["diagnostics"][0]["code"] == "MOLECULE_RESUME_READBACK_FAILED"
@@ -372,7 +381,7 @@ def test_write_synthetic_end_to_end_execution_transcript_for_ci(tmp_path):
     result = _execute(tmp_path, _recipe(), registry)
     assert result["status"] == "STRUCTURE_BUILT_FOR_REVIEW", result
 
-    receipt_path = Path(result["generation_receipt_path"])
+    receipt_path = Path(_lp(result["generation_receipt_path"]))
     generation_receipt = json.loads(receipt_path.read_text(encoding="utf-8"))
     transcript = {
         "schema_version": "issue298_synthetic_execution_transcript/1.0.0",
@@ -402,7 +411,7 @@ def test_write_synthetic_end_to_end_execution_transcript_for_ci(tmp_path):
 def test_seed_is_derived_and_optimization_remains_off_by_default(tmp_path):
     registry = CountingRegistry()
     result = _execute(tmp_path, _recipe(), registry)
-    receipt = json.loads(Path(result["generation_receipt_path"]).read_text(encoding="utf-8"))
+    receipt = json.loads(Path(_lp(result["generation_receipt_path"])).read_text(encoding="utf-8"))
     assert receipt["seed_derivation"]["algorithm"] == "SHA256_RUN_TARGET_RECIPE_MOLECULAR_GRAPH_V1"
     assert receipt["seed_derivation"]["random_seed"] > 0
     assert receipt["builder_parameters"]["optimize"] is False
@@ -420,5 +429,103 @@ def test_missing_official_registrar_keeps_verified_structure_but_says_not_regist
         capability_registry=registry, operation_registry=registry, artifact_registrar=None,
     )
     assert result["status"] == "ARTIFACT_REGISTRATION_BLOCKED"
-    assert Path(result["structure_path"]).is_file()
+    assert Path(_lp(result["structure_path"])).is_file()
     assert registry.invocations == 1
+
+
+def _user_answer_sources(smiles, target_id="synthetic-target-298", **overrides):
+    row = {
+        "parameter_path": "smiles",
+        "source_kind": "USER_ANSWER",
+        "value_sha256": _sha(smiles),
+        "user_answer_record_id": "scr-3864dcf031364e53a6dbe4a22a888c5a",
+        "user_answer_record_sha256": "12d09ff37fbe292af10dd1b334614f8e9aedec362e2b421556d3fc2b23703c4d",
+        "original_answer": smiles,
+        "normalized_value": smiles,
+        "unit": None,
+        "responder_trust_level": "UNVERIFIED",
+        "confirmation_status": "UNCONFIRMED",
+        "responder_id": None,
+        "source_refs": [],
+        "dependencies": {
+            "parent_manifest_sha256": "1" * 64,
+            "parent_planning_input_sha256": "2" * 64,
+            "profile_sha256": "3" * 64,
+            "target_id": target_id,
+        },
+    }
+    row.update(overrides)
+    return [row]
+
+
+def test_user_answer_smiles_builds_but_is_never_evidence_or_approval(tmp_path):
+    registry = CountingRegistry()
+    recipe = _recipe(smiles="[H][H]", parameter_sources=_user_answer_sources("[H][H]"))
+    result = _execute(tmp_path, recipe, registry)
+
+    assert result["status"] == "STRUCTURE_BUILT_FOR_REVIEW", result
+    assert result["scientific_state"] == "IDEALIZED_UNRELAXED_NOT_APPROVED"
+    assert result["owner_approval_status"] == "NOT_REQUESTED"
+    assert result["independent_validation"]["atom_count"] == 2
+    receipt = json.loads(Path(_lp(result["generation_receipt_path"])).read_text(encoding="utf-8"))
+    provenance = receipt["user_answer_provenance"]
+    assert len(provenance) == 1
+    assert provenance[0]["source_kind"] == "USER_ANSWER"
+    assert provenance[0]["trust_level"] == "UNVERIFIED"
+    assert provenance[0]["confirmation_status"] == "UNCONFIRMED"
+    assert provenance[0]["is_evidence"] is False
+    assert provenance[0]["is_owner_approval"] is False
+    assert receipt["resolved_identity_evidence"] == []
+    assert recipe["evidence_gaps"] == []
+
+
+def test_user_answer_with_a_foreign_responder_is_blocked(tmp_path):
+    registry = CountingRegistry()
+    recipe = _recipe(
+        smiles="[H][H]",
+        parameter_sources=_user_answer_sources("[H][H]", responder_id="someone"),
+    )
+    result = _execute(tmp_path, recipe, registry)
+
+    assert result["status"] == "BLOCKED_PROVENANCE"
+    assert result["diagnostics"][0]["code"] == "IDENTITY_USER_ANSWER_PROVENANCE_INVALID"
+    assert registry.invocations == 0
+
+
+def test_user_answer_with_source_refs_is_not_evidence(tmp_path):
+    registry = CountingRegistry()
+    recipe = _recipe(
+        smiles="[H][H]",
+        parameter_sources=_user_answer_sources("[H][H]", source_refs=[{"source_id": "literature"}]),
+    )
+    result = _execute(tmp_path, recipe, registry)
+
+    assert result["status"] == "BLOCKED_PROVENANCE"
+    assert result["diagnostics"][0]["code"] == "IDENTITY_USER_ANSWER_PROVENANCE_INVALID"
+    assert registry.invocations == 0
+
+
+def test_user_answer_mismatched_normalized_value_is_blocked(tmp_path):
+    registry = CountingRegistry()
+    recipe = _recipe(
+        smiles="[H][H]",
+        parameter_sources=_user_answer_sources("[H][H]", normalized_value="O"),
+    )
+    result = _execute(tmp_path, recipe, registry)
+
+    assert result["status"] == "BLOCKED_PROVENANCE"
+    assert result["diagnostics"][0]["code"] == "IDENTITY_USER_ANSWER_PROVENANCE_INVALID"
+    assert registry.invocations == 0
+
+
+def test_user_answer_out_of_run_target_scope_is_blocked(tmp_path):
+    registry = CountingRegistry()
+    recipe = _recipe(
+        smiles="[H][H]",
+        parameter_sources=_user_answer_sources("[H][H]", target_id="another-target"),
+    )
+    result = _execute(tmp_path, recipe, registry)
+
+    assert result["status"] == "BLOCKED_PROVENANCE"
+    assert result["diagnostics"][0]["code"] == "IDENTITY_USER_ANSWER_PROVENANCE_INVALID"
+    assert registry.invocations == 0
