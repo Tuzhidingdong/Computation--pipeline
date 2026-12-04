@@ -248,12 +248,20 @@ def _fake_data_analysis_checkout(root: Path, *, operation_status: str = "impleme
     registries.mkdir(parents=True)
     operations = {
         "registry_version": "1.0.0",
-        "operations": [{
-            "operation_id": "eis.plot",
-            "operation_version": "1.0.0",
-            "status": operation_status,
-            "outputs": ["nyquist_and_bode_assets", "figure_manifests", "preflight_reports"],
-        }],
+        "operations": [
+            {
+                "operation_id": "eis.plot",
+                "operation_version": "1.0.0",
+                "status": operation_status,
+                "outputs": ["nyquist_and_bode_assets", "figure_manifests", "preflight_reports"],
+            },
+            {
+                "operation_id": "visualization.condition_response",
+                "operation_version": "1.0.0",
+                "status": "implemented_pending_validation",
+                "outputs": ["condition_response_figures", "plot_data_tables", "plot_manifest"],
+            },
+        ],
     }
     capabilities = {
         "registry_version": "1.0.0",
@@ -366,6 +374,13 @@ def test_full_report_contains_narrative_parameter_table_three_sheets_and_review_
     tmp_path: Path,
 ):
     root, api, request = _fixture(tmp_path)
+    second = dict(request["subtasks"][0])
+    second["task_id"] = "TASK-CU20-S1-REPEAT"
+    second["parsed_results"] = {
+        **dict(second["parsed_results"]),
+        "total_energy_ha": -123.556,
+    }
+    request["subtasks"].append(second)
 
     result = build_manuscript_grade_deliverables(
         request,
@@ -403,6 +418,7 @@ def test_full_report_contains_narrative_parameter_table_three_sheets_and_review_
     _, conclusions, _ = _read_deliverable(root, api, result, "scientific_conclusions.md")
     assert b"scientific_review: NOT_ASSESSED" in conclusions
     assert b"同条件数值对照" in conclusions
+    assert b"0.1" in conclusions
 
 
 def test_default_executor_dispatches_registered_renderer_and_registers_derived_artifacts(
@@ -483,6 +499,7 @@ def test_registered_but_unavailable_operation_is_not_promoted_to_renderer(tmp_pa
 
     catalog = executor.list_registered_operations()
 
-    assert len(catalog) == 1
-    assert catalog[0]["status"] == "implemented_pending_validation"
-    assert "not implemented" in catalog[0]["runtime_unavailable_reason"]
+    operations = {item["operation_id"]: item for item in catalog}
+    assert set(operations) == {"eis.plot", "visualization.condition_response"}
+    assert operations["visualization.condition_response"]["status"] == "implemented_pending_validation"
+    assert "not implemented" in operations["visualization.condition_response"]["runtime_unavailable_reason"]
