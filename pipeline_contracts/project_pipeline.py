@@ -6247,6 +6247,8 @@ class ProjectPipeline:
         information_gap_loop, context_store, semantic_transport,
     ) -> dict:
         """Run one complete, isolated Planner/IGL/Builder custody chain per selected target."""
+        from .scientific_planning.bundle import canonical_sha256
+
         scope = self.validate_structure_selection(run_id)
         selected_ids = [
             str(value) for value in (scope["selection"].get("selected_target_ids") or [])
@@ -7862,6 +7864,8 @@ class ProjectPipeline:
                         decision_overrides: list[Mapping[str, Any]] | None = None,
                         source_resolutions: list[Mapping[str, Any]] | None = None) -> dict:
         """Plan one explicit target at a time for multi-target DOCX Manifest Runs."""
+        from .scientific_planning.bundle import canonical_sha256
+
         run_root = self._run_root(run_id)
         inventory_path = run_root / "structure_inventory.json"
         if inventory_path.is_file():
