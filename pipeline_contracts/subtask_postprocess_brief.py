@@ -4,9 +4,10 @@ from __future__ import annotations
 from dataclasses import asdict, dataclass, field
 from enum import Enum
 import hashlib
-import inspect
 from pathlib import Path
 from typing import Any, Mapping, Sequence
+
+from .collection_and_parser_adapter import extract_standardized_cp2k_artifact_summary
 
 
 class QCVerdict(str, Enum):
@@ -116,70 +117,41 @@ def _verify_artifact(api: Any, root: str | Path, ref: Any) -> dict[str, Any]:
             "verified": True, "format_id": checked.format_id, "size_bytes": checked.size_bytes}
 
 
-def _parse_metrics(api: Any, root: str | Path, aid: str, warnings: list[str]) -> dict[str, Any]:
-    keys = {
-        "total_energy": ("total_energy", "total_energy_hartree", "energy_hartree", "final_energy"),
-        "scf_steps": ("scf_steps", "scf_step_count", "number_of_scf_steps", "scf_iterations"),
-        "optimization_steps": ("optimization_steps", "geo_opt_steps", "geometry_steps", "optimization_step_count"),
-        "max_force": ("max_force", "maximum_force", "max_force_au"),
-        "max_displacement": ("max_displacement", "maximum_displacement", "max_displacement_bohr"),
+def _parse_metrics(
+    api: Any,
+    root: str | Path,
+    aid: str,
+    warnings: list[str],
+    *,
+    run_type: str,
+    cst_qc: Mapping[str, Any],
+    input_parameters: Mapping[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Project the canonical CP2K summary into the legacy brief display fields."""
+    summary = extract_standardized_cp2k_artifact_summary(
+        aid,
+        data_analysis_api=api,
+        project_root=root,
+        run_type=run_type,
+        input_parameters=input_parameters,
+        structured_result=cst_qc,
+    )
+    for item in summary.get("warnings", ()):
+        if isinstance(item, Mapping):
+            warnings.append(
+                "标准化CP2K摘要提示：" + str(item.get("code") or "PARSER_WARNING")
+            )
+    for field in summary.get("unreported_fields", ()):
+        warnings.append(
+            "标准化CP2K摘要未提供字段：" + str(field) + "；保留 None，不进行估算。"
+        )
+    return {
+        "total_energy": summary.get("total_energy_ha"),
+        "scf_steps": summary.get("scf_steps"),
+        "optimization_steps": summary.get("optimization_steps"),
+        "max_force": summary.get("max_force"),
+        "max_displacement": summary.get("max_displacement"),
     }
-    result = {key: None for key in keys}
-    if getattr(api, "supports_dft_analysis", False) is not True:
-        warnings.append("Data_analysis 未声明 supports_dft_analysis；未调用 DFT 解析操作。")
-        return result
-    try:
-        operation = api.run_dft_operation
-        # The pinned DataAnalysisArtifactAPI exposes
-        # run_dft_operation(operation_id, **parameters). Keep compatibility
-        # with older host adapters whose positional contract was
-        # (project_root, operation_id, request).
-        try:
-            signature = inspect.signature(operation)
-            parameters = signature.parameters
-        except (TypeError, ValueError):
-            parameters = {}
-        names = set(parameters)
-        accepts_kwargs = any(
-            item.kind is inspect.Parameter.VAR_KEYWORD
-            for item in parameters.values()
-        ) if parameters else False
-        if "request" in names or (
-            "project_root" in names and "operation_id" in names and len(parameters) >= 3
-        ):
-            parsed = operation(
-                str(root), "dft.artifact.read", {"artifact_id": aid}
-            )
-        elif "operation_id" in names or accepts_kwargs:
-            parsed = operation(
-                "dft.artifact.read", project_root=str(root), artifact_id=aid
-            )
-        else:
-            # Positional-only/opaque wrappers: prefer the canonical positional
-            # operation id with named API parameters rather than reviving the
-            # incorrect (root, operation, request) call.
-            parsed = operation(
-                "dft.artifact.read", project_root=str(root), artifact_id=aid
-            )
-        def flatten(value: Any) -> dict[str, Any]:
-            out: dict[str, Any] = {}
-            if isinstance(value, Mapping):
-                for key, item in value.items():
-                    if isinstance(item, Mapping):
-                        out.update(flatten(item))
-                    else:
-                        out[str(key).lower().replace("-", "_")] = item
-            return out
-        flat = flatten(parsed)
-        for name, aliases in keys.items():
-            value = next((v for k, v in flat.items() if k.rsplit(".", 1)[-1] in aliases
-                          and isinstance(v, (int, float)) and not isinstance(v, bool)), None)
-            result[name] = value
-            if value is None:
-                warnings.append("解析结果未提供 " + name + "；保留 None，不进行估算。")
-    except Exception as exc:
-        warnings.append("Data_analysis DFT 解析失败，数值指标保留 None：" + type(exc).__name__ + ": " + str(exc))
-    return result
 
 
 def _actions(verdict: QCVerdict, downstream: Sequence[Mapping[str, Any]],
@@ -249,7 +221,19 @@ def evaluate_recovered_subtask(
     else:
         verdict = QCVerdict.PASSED_CONVERGED
 
-    metrics = _parse_metrics(data_analysis_api, project_root, checks["cp2k_output"]["artifact_id"], warnings)
+    metrics = _parse_metrics(
+        data_analysis_api,
+        project_root,
+        checks["cp2k_output"]["artifact_id"],
+        warnings,
+        run_type=run_type,
+        cst_qc=cst_qc,
+        input_parameters=(
+            subtask.get("method_parameters")
+            if isinstance(subtask.get("method_parameters"), Mapping)
+            else None
+        ),
+    )
     facts: list[str] = []
     if metrics["total_energy"] is not None:
         facts.append("官方解析结果报告总能量 " + str(metrics["total_energy"]) + "（单位语义以 Data_analysis reader 为准）。")

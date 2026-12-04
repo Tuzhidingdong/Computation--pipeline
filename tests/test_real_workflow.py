@@ -429,6 +429,12 @@ class RealWorkflowArtifactLifecycleTests(unittest.TestCase):
                     final = controller.run(run_id, plan)
                 self.assertEqual(final, "COMPLETED", json.dumps(controller.report(run_id)["tasks"], default=str))
                 tasks = store.tasks(run_id)
+                geo_result = json.loads(tasks[0]["result_json"])
+                standardized = geo_result["qc"]["cst"]
+                self.assertIn("unreported_fields", standardized)
+                self.assertIsNone(standardized["total_energy_ha"])
+                self.assertIn("total_energy_ha", standardized["unreported_fields"])
+                self.assertTrue(standardized["program_normal_termination"])
                 self.assertEqual([item["operation"] for item in tasks], ["cp2k.geo_opt", "cp2k.energy"])
                 self.assertTrue(all(item["status"] == "COMPLETED" for item in tasks))
                 self.assertEqual(len(hpc.submissions), 2)
@@ -668,3 +674,90 @@ class UserSuppliedResumeRecoveryTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+def test_workflow_controller_reuses_verified_geo_opt_and_gates_energy_preflight():
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        structure = root / "synthetic-structure.xyz"
+        structure.write_text("synthetic structure fixture\n", encoding="utf-8")
+        example = Path(__file__).parents[1] / "examples" / "cp2k_geo_opt_energy_plan.json"
+        loaded = CalculationPlan.load(example)
+        raw = loaded.as_dict()
+        raw["project_root"] = str(root)
+        raw["structure"]["path"] = str(structure)
+        plan = CalculationPlan.from_mapping(raw)
+
+        class PreflightGateAdapter:
+            execution_mode = "real"
+
+            def __init__(self):
+                self.preflight_operations = []
+                self.execute_calls = []
+
+            def preflight(self, task):
+                self.preflight_operations.append(task["operation"])
+                return {
+                    "ready": False,
+                    "status": "BLOCKED",
+                    "reason": "synthetic downstream preflight gate",
+                }
+
+            def execute(self, task, **kwargs):
+                self.execute_calls.append(task["operation"])
+                raise AssertionError("blocked downstream task must not be submitted")
+
+        adapter = PreflightGateAdapter()
+        store = WorkflowStore(root / "workflow.sqlite")
+        sync_calls = []
+        reuse_calls = []
+
+        def reuse_callback(active_plan, task):
+            reuse_calls.append(task["operation"])
+            if task["operation"] != "cp2k.geo_opt":
+                return {"reusable": False}
+            return {
+                "reusable": True,
+                "decision": {"scientific_fingerprint": {"fixture": "verified"}},
+                "result": {
+                    "status": "COMPLETED",
+                    "execution_mode": "real",
+                    "converged": True,
+                    "output_artifacts": [
+                        {
+                            "artifact_id": "VERIFIED-CP2K-OUTPUT",
+                            "sha256": "1" * 64,
+                            "kind": "cp2k_output",
+                            "verified": True,
+                        },
+                        {
+                            "artifact_id": "VERIFIED-OPTIMIZED-STRUCTURE",
+                            "sha256": "2" * 64,
+                            "kind": "optimized_structure",
+                            "verified": True,
+                        },
+                    ],
+                    "qc": {"qc_status": "PASSED", "passed": True},
+                },
+            }
+
+        controller = WorkflowController(
+            store,
+            adapter,
+            task_reuse_callback=reuse_callback,
+            after_task_callback=lambda run_id, task, active_plan: sync_calls.append(task["task_id"]),
+        )
+        try:
+            workflow_run_id = controller.create(plan)
+            status = controller.run(workflow_run_id, plan)
+            rows = store.tasks(workflow_run_id)
+            assert status == "BLOCKED"
+            assert [row["operation"] for row in rows] == ["cp2k.geo_opt", "cp2k.energy"]
+            assert rows[0]["status"] == "COMPLETED"
+            assert rows[1]["status"] == "BLOCKED"
+            assert reuse_calls == ["cp2k.geo_opt", "cp2k.energy"]
+            assert sync_calls == [rows[0]["task_id"]]
+            assert adapter.preflight_operations == ["cp2k.energy"]
+            assert adapter.execute_calls == []
+        finally:
+            store.close()
+

@@ -418,10 +418,12 @@ _FIELD_ALIASES: dict[str, tuple[str, ...]] = {
     "program_normal_termination": ("program_normal_termination", "normal_termination", "terminated_normally"),
     "scf_converged": ("scf_converged", "scf_convergence_reached", "scf_convergence"),
     "geometry_optimization_completed": ("geometry_optimization_completed", "geo_opt_completed", "optimization_completed", "geometry_optimization_converged"),
-    "total_energy_ha": ("total_energy_ha", "total_energy_hartree", "energy_hartree", "total_energy_au", "total_energy_ha_value"),
+    "total_energy_ha": ("total_energy_ha", "total_energy_hartree", "energy_hartree", "total_energy_au", "total_energy_ha_value", "final_energy_hartree", "final_energy_ha"),
     "total_energy_ev": ("total_energy_ev", "energy_ev", "total_energy_electronvolt"),
-    "scf_steps": ("scf_steps", "scf_step_count", "number_of_scf_steps"),
-    "optimization_steps": ("optimization_steps", "geometry_optimization_steps", "geo_opt_steps"),
+    "scf_steps": ("scf_steps", "scf_step_count", "number_of_scf_steps", "scf_iterations"),
+    "optimization_steps": ("optimization_steps", "geometry_optimization_steps", "geo_opt_steps", "geometry_steps", "optimization_step_count"),
+    "max_force": ("max_force", "maximum_force", "max_force_au", "max_force_ha_per_bohr", "maximum_force_ha_per_bohr"),
+    "max_displacement": ("max_displacement", "maximum_displacement", "max_displacement_bohr", "maximum_displacement_bohr"),
     "method_parameters": ("method_parameters", "effective_method_parameters", "input_parameters"),
 }
 
@@ -730,6 +732,8 @@ def extract_standardized_cp2k_summary(
                     _append_warning(warnings, "PARSER_RESULT_UNSTRUCTURED", "parser returned a non-mapping result; structured fields were not inferred")
             except Exception as exc:
                 _append_warning(warnings, "CP2K_PARSER_FAILED", f"{type(exc).__name__}: {exc}", parser=parser_name)
+
+    elif parser is not None:
         _append_warning(warnings, "PARSER_SKIPPED_NO_OUTPUT_PATH", "parser was not invoked because no output_path was supplied")
 
     explicit_payload = _plain_mapping(structured_result)
@@ -755,6 +759,8 @@ def extract_standardized_cp2k_summary(
         "total_energy_ev": None,
         "scf_steps": None,
         "optimization_steps": None,
+        "max_force": None,
+        "max_displacement": None,
         "method_parameters": None,
         "sources": {},
         "warnings": warnings,
@@ -766,7 +772,7 @@ def extract_standardized_cp2k_summary(
     payloads = ((parser_payload, "parser"), (explicit_payload, "structured_result"))
     bool_fields = {"program_normal_termination", "scf_converged", "geometry_optimization_completed"}
     int_fields = {"scf_steps", "optimization_steps"}
-    float_fields = {"total_energy_ha", "total_energy_ev"}
+    float_fields = {"total_energy_ha", "total_energy_ev", "max_force", "max_displacement"}
 
     for field, aliases in _FIELD_ALIASES.items():
         selected: Any = None
@@ -847,6 +853,94 @@ def extract_standardized_cp2k_summary(
 __all__ = [
     "CP2KSummaryError",
     "OutputCollectionError",
+    "extract_standardized_cp2k_artifact_summary",
     "extract_standardized_cp2k_summary",
     "plan_output_collection",
 ]
+
+def extract_standardized_cp2k_artifact_summary(
+    artifact_id: str,
+    *,
+    data_analysis_api: Any,
+    project_root: str | Path,
+    run_type: str | None = None,
+    input_parameters: Mapping[str, Any] | None = None,
+    structured_result: Mapping[str, Any] | Any | None = None,
+) -> dict[str, Any]:
+    """Read a registered CP2K Artifact, call the Provider parser compatibly, and normalize once.
+
+    Provider-specific run_dft_operation signature differences live here rather
+    than in recovery/report callers. Canonical Artifact read-back and local
+    path/hash checks are required before and after parsing.
+    """
+    from .data_analysis_artifact_readback import read_data_analysis_artifact
+
+    checked = read_data_analysis_artifact(
+        artifact_id, project_root=project_root, api=data_analysis_api,
+    )
+    output_path = Path(checked.resolved_path)
+    try:
+        allowed_root = Path(project_root).expanduser().resolve(strict=True)
+        output_sha_before = _sha256_file(output_path)
+    except OSError as exc:
+        raise CP2KSummaryError("verified CP2K Artifact path is unavailable") from exc
+    if output_sha_before.lower() != checked.sha256.lower():
+        raise CP2KSummaryError("CP2K Artifact bytes changed after canonical read-back")
+
+    parser = None
+    if getattr(data_analysis_api, "supports_dft_analysis", False) is True:
+        operation = getattr(data_analysis_api, "run_dft_operation", None)
+        if callable(operation):
+            def parser(path: Path, **kwargs: Any) -> Any:
+                # Support the pinned operation_id/**parameters contract and the
+                # previous (project_root, operation_id, request) host adapter.
+                try:
+                    signature = inspect.signature(operation)
+                    parameters = signature.parameters
+                except (TypeError, ValueError):
+                    parameters = {}
+                names = set(parameters)
+                accepts_kwargs = any(
+                    item.kind is inspect.Parameter.VAR_KEYWORD
+                    for item in parameters.values()
+                ) if parameters else False
+                if "request" in names or (
+                    "project_root" in names and "operation_id" in names and len(parameters) >= 3
+                ):
+                    return operation(
+                        str(allowed_root), "dft.artifact.read", {"artifact_id": artifact_id}
+                    )
+                if "operation_id" in names or accepts_kwargs:
+                    return operation(
+                        "dft.artifact.read",
+                        project_root=str(allowed_root),
+                        artifact_id=artifact_id,
+                    )
+                return operation(
+                    "dft.artifact.read",
+                    project_root=str(allowed_root),
+                    artifact_id=artifact_id,
+                )
+
+    summary = extract_standardized_cp2k_summary(
+        output_path=output_path,
+        parser=parser,
+        structured_result=structured_result,
+        input_parameters=input_parameters,
+        run_type=run_type,
+        allowed_root=allowed_root,
+    )
+    try:
+        output_sha_after = _sha256_file(output_path)
+    except OSError as exc:
+        raise CP2KSummaryError("CP2K Artifact bytes became unavailable during parsing") from exc
+    if output_sha_after.lower() != checked.sha256.lower():
+        raise CP2KSummaryError("CP2K Artifact bytes changed while its standardized summary was extracted")
+    summary["output_path"] = output_path.relative_to(allowed_root).as_posix()
+    if parser is None:
+        summary["warnings"] = list(summary.get("warnings") or []) + [{
+            "code": "DATA_ANALYSIS_DFT_PARSER_UNAVAILABLE",
+            "message": "Data_analysis DFT reader was not declared; only explicit output text and structured fields were used",
+        }]
+    return summary
+

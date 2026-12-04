@@ -84,6 +84,14 @@ def _nested_sources(value: Mapping[str, Any]) -> list[Mapping[str, Any]]:
         nested = value.get(key)
         if isinstance(nested, Mapping):
             sources.append(nested)
+            # CalculationPlan.structure and compiled task.input carry the
+            # structure digest as a scoped sha256 field. Normalize only
+            # those two containers; never treat an arbitrary nested SHA (for
+            # example, a CP2K deck digest) as the geometry identity.
+            if key in {"input", "structure"}:
+                digest = nested.get("input_structure_sha256") or nested.get("sha256")
+                if isinstance(digest, str):
+                    sources.append({"input_structure_sha256": digest})
     return sources
 
 

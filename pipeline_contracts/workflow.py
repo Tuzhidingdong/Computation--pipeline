@@ -170,7 +170,17 @@ class WorkflowStore:
         self._db.execute("DELETE FROM workflow_locks WHERE run_id=? AND owner_token=?",(rid,token))
 
 class WorkflowController:
-    def __init__(self,store:WorkflowStore,adapter:WorkflowAdapter|None): self.store,self.adapter=store,adapter
+    def __init__(
+        self,
+        store: WorkflowStore,
+        adapter: WorkflowAdapter | None,
+        *,
+        task_reuse_callback=None,
+        after_task_callback=None,
+    ):
+        self.store, self.adapter = store, adapter
+        self.task_reuse_callback = task_reuse_callback
+        self.after_task_callback = after_task_callback
     def create_user_supplied(self, plan, tasks):
         """Persist an already verified USER_SUPPLIED task set without compiling a generated Plan."""
         if not getattr(plan, "metadata", {}).get("source_kind") == "USER_SUPPLIED":
@@ -358,6 +368,77 @@ class WorkflowController:
                     return "BLOCKED"
                 handoff = runtime.get("prepared_input_handoff")
                 existing = row.get("job_id")
+                if (
+                    callable(self.task_reuse_callback)
+                    and not existing
+                    and user_handoff is None
+                ):
+                    try:
+                        reuse = self.task_reuse_callback(plan, task)
+                    except Exception as exc:
+                        reason = f"subtask reuse coordination failed closed: {type(exc).__name__}: {exc}"
+                        self.store.update_task(rid, tid, "BLOCKED", error=reason)
+                        self.store.set_run_status(rid, "BLOCKED")
+                        self.store.event(rid, tid, "SUBTASK_REUSE_COORDINATION_BLOCKED", {
+                            "reason": f"{type(exc).__name__}: {exc}",
+                        })
+                        return "BLOCKED"
+                    if isinstance(reuse, Mapping) and reuse.get("reusable") is True:
+                        reused_result = reuse.get("result")
+                        if not isinstance(reused_result, Mapping) or not reused_result.get("output_artifacts"):
+                            reason = "reuse coordinator did not provide byte-verified output Artifacts"
+                            self.store.update_task(rid, tid, "BLOCKED", error=reason)
+                            self.store.set_run_status(rid, "BLOCKED")
+                            self.store.event(rid, tid, "SUBTASK_REUSE_COORDINATION_BLOCKED", {
+                                "reason": reason,
+                            })
+                            return "BLOCKED"
+                        self.store.update_task(
+                            rid, tid, "COMPLETED", result=dict(reused_result), merge_result=True,
+                        )
+                        if task.get("operation") == "cp2k.geo_opt":
+                            optimized = next((
+                                item for item in reused_result.get("output_artifacts", ())
+                                if isinstance(item, Mapping)
+                                and item.get("kind") == "optimized_structure"
+                                and item.get("artifact_id") and item.get("sha256")
+                            ), None)
+                            if reused_result.get("converged") is not True or optimized is None:
+                                reason = "reused GEO_OPT result lacks verified convergence or optimized structure"
+                                self.store.update_task(rid, tid, "BLOCKED", error=reason)
+                                self.store.set_run_status(rid, "BLOCKED")
+                                self.store.event(rid, tid, "REUSED_GEO_OPT_DOWNSTREAM_BLOCKED", {
+                                    "reason": reason,
+                                })
+                                return "BLOCKED"
+                            next_task = compile_energy_task(plan, task, optimized)
+                            self.store.add_task(rid, next_task)
+                            self.store.event(rid, tid, "DYNAMIC_TASK_ADDED", {
+                                "task_id": next_task["task_id"],
+                                "condition": "reused_geo_opt_converged",
+                                "parent_artifact_id": optimized["artifact_id"],
+                                "parent_sha256": optimized["sha256"],
+                            })
+                        self.store.event(rid, tid, "REUSABLE_SUBTASK_RESULT_ACCEPTED", {
+                            "source_workflow_run_id": reused_result.get("reused_from_workflow_run_id"),
+                            "artifact_ids": list(reused_result.get("reused_from_artifact_ids") or ()),
+                            "fingerprint": (
+                                reuse.get("decision", {}).get("scientific_fingerprint")
+                                if isinstance(reuse.get("decision"), Mapping) else None
+                            ),
+                        })
+                        if callable(self.after_task_callback):
+                            try:
+                                self.after_task_callback(rid, task, plan)
+                            except Exception as exc:
+                                reason = f"post-task progress synchronization failed closed: {type(exc).__name__}: {exc}"
+                                self.store.update_task(rid, tid, "BLOCKED", error=reason)
+                                self.store.set_run_status(rid, "BLOCKED")
+                                self.store.event(rid, tid, "PLAN_PROGRESS_SYNC_BLOCKED", {
+                                    "reason": f"{type(exc).__name__}: {exc}",
+                                })
+                                return "BLOCKED"
+                        continue
                 if user_handoff is not None:
                     user_preflight = getattr(self.adapter, "preflight_user_supplied", None)
                     if not callable(user_preflight):
@@ -492,6 +573,18 @@ class WorkflowController:
                     else:
                         self.store.update_task(rid,tid,"FAILED_PERMANENT",error="No registered workflow executor.")
                         self.store.set_run_status(rid,"FAILED"); return "FAILED"
+                    if callable(self.after_task_callback):
+                        try:
+                            self.after_task_callback(rid, task, plan)
+                        except Exception as exc:
+                            reason = f"post-task progress synchronization failed closed: {type(exc).__name__}: {exc}"
+                            self.store.update_task(rid, tid, "BLOCKED", error=reason)
+                            self.store.set_run_status(rid, "BLOCKED")
+                            self.store.event(rid, tid, "PLAN_PROGRESS_SYNC_BLOCKED", {
+                                "reason": f"{type(exc).__name__}: {exc}",
+                            })
+                            self.store.attempt_finish(rid, tid, aid, "BLOCKED", result.job_id, [reason])
+                            return "BLOCKED"
                     self.store.attempt_finish(rid,tid,aid,"COMPLETED",result.job_id,result.diagnostics)
                 except BackendSubmissionUnknown as exc:
                     self.store.update_task(

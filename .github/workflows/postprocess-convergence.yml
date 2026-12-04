@@ -1,0 +1,47 @@
+name: Postprocess convergence E2E
+
+on:
+  push:
+    branches:
+      - feat/postprocess-pipeline-convergence
+  pull_request:
+    branches:
+      - main
+    paths:
+      - "pipeline_contracts/**"
+      - "tests/test_collection_and_parser_adapter.py"
+      - "tests/test_plan_dedup_coordinator.py"
+      - "tests/test_project_task_integration.py"
+      - "tests/test_real_workflow.py"
+      - "tests/test_manuscript_and_viz_delivery.py"
+      - ".github/workflows/postprocess-convergence.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  postprocess-e2e:
+    name: Postprocess E2E (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os:
+          - ubuntu-latest
+          - windows-latest
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install finite-cluster test dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements-finite-cluster-modelrecipe.txt
+      - name: Run postprocess convergence regression and E2E suites
+        run: |
+          python -m pytest -q tests/test_collection_and_parser_adapter.py tests/test_plan_dedup_coordinator.py tests/test_project_task_integration.py tests/test_real_workflow.py tests/test_manuscript_and_viz_delivery.py tests/test_project_pipeline_e2e.py
+      - name: Compile Pipeline contract modules
+        run: python -m compileall -q pipeline_contracts

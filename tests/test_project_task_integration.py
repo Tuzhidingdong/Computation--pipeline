@@ -65,10 +65,19 @@ class FakeDataAnalysis:
 class FakeWorkflowStore:
     def __init__(self, rows):
         self._rows = rows
+        self.events = []
 
     def tasks(self, workflow_run_id: str):
         assert workflow_run_id == "workflow-1"
         return self._rows
+
+    def event(self, workflow_run_id, task_id, event, payload):
+        self.events.append({
+            "workflow_run_id": workflow_run_id,
+            "task_id": task_id,
+            "event": event,
+            "payload": dict(payload),
+        })
 
 
 def test_build_dedup_target_preserves_full_method_and_task_physics():
@@ -162,3 +171,4 @@ def test_recovery_emits_verified_metrics_and_plan_completion(tmp_path):
     assert progress["all_tasks_completed"] is True
     assert recovery["scientific_review"] == "NOT_ASSESSED"
     assert recovery["scientific_approval"] == "NOT_CLAIMED"
+    assert any(item["event"] == "PLAN_PROGRESS_SNAPSHOT_UPDATED" for item in store.events)

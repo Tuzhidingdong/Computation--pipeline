@@ -131,13 +131,14 @@ def check_dedup_targets(
         if task_id and selected_id != task_id:
             continue
         target = build_dedup_target(plan_data, project_id, stage)
-        match = find_reusable_subtask_result(
-            target, data_analysis_api, project_root, workflow_store
+        from .plan_dedup_coordinator import coordinate_subtask_reuse
+        decision = coordinate_subtask_reuse(
+            target, data_analysis_api, project_root, workflow_store,
         )
         results.append({
             "task_id": selected_id,
             "target": target,
-            **match.to_dict(),
+            **decision.to_dict(),
         })
     if task_id and not results:
         raise KeyError(f"CalculationPlan has no task {task_id!r}")
@@ -325,6 +326,174 @@ def _quality_passed(task: Mapping[str, Any], result: Mapping[str, Any]) -> bool:
     )
 
 
+def _build_reused_task_payload(
+    task: Mapping[str, Any],
+    decision: Any,
+    workflow_store: Any,
+) -> dict[str, Any]:
+    """Translate canonical coordinator receipts into a completed WorkflowStore result."""
+    refs = list(getattr(decision, "artifact_references", ()) or ())
+    outputs: list[dict[str, Any]] = []
+    for reference in refs:
+        artifact_id = reference.get("object_id") or reference.get("artifact_id")
+        digest = str(reference.get("sha256") or "").lower()
+        kind = str(reference.get("kind") or reference.get("role") or "").lower()
+        if artifact_id and len(digest) == 64 and kind:
+            outputs.append({
+                "artifact_id": str(artifact_id),
+                "sha256": digest,
+                "kind": kind,
+                "source_system": "Data_analysis",
+                "verified": True,
+                "reused": True,
+            })
+    if not outputs:
+        raise ValueError("reuse coordinator returned no byte-verified output references")
+
+    prior_result: dict[str, Any] = {}
+    prior_run_id = getattr(decision, "matched_workflow_run_id", None)
+    matched_ids = {str(item.get("artifact_id")) for item in outputs}
+    if prior_run_id:
+        for row in workflow_store.tasks(str(prior_run_id)):
+            candidate = _mapping(row.get("result_json"))
+            candidate_ids = {
+                str(item.get("artifact_id"))
+                for item in _task_outputs(candidate)
+                if item.get("artifact_id")
+            }
+            if matched_ids.intersection(candidate_ids):
+                prior_result = candidate
+                break
+
+    prior_cst = _cst_qc(prior_result)
+    if prior_cst and not _quality_passed(task, prior_result):
+        prior_cst = {}
+    qc: dict[str, Any] = {
+        "qc_status": "PASSED",
+        "passed": True,
+        "source": "same-project historical QC plus canonical Artifact byte verification",
+    }
+    if prior_cst:
+        qc["cst"] = prior_cst
+    kinds = {item["kind"] for item in outputs}
+    is_geo_opt = _run_type(task) == "GEO_OPT"
+    return {
+        "status": "COMPLETED",
+        "scheduler_state": "REUSED_VERIFIED_RESULT",
+        "application_exit_code": 0,
+        "output_artifacts": outputs,
+        "execution_output_artifacts": outputs,
+        "converged": bool(is_geo_opt and "optimized_structure" in kinds),
+        "qc": qc,
+        "analysis_run_id": prior_result.get("analysis_run_id"),
+        "evidence_package_id": prior_result.get("evidence_package_id"),
+        "source_kind": "REUSED_SUBTASK_RESULT",
+        "reused_from_workflow_run_id": prior_run_id,
+        "reused_from_artifact_ids": sorted(matched_ids),
+        "scientific_qc": "NOT_ASSESSED",
+        "scientific_approval": "NOT_CLAIMED",
+        "execution_mode": "real",
+    }
+
+
+def coordinate_workflow_task_reuse(
+    plan: Any,
+    project_id: str,
+    task: Mapping[str, Any],
+    data_analysis_api: Any,
+    project_root: str | Path,
+    workflow_store: Any,
+) -> dict[str, Any]:
+    """Run exact project-scoped reuse coordination before preparing/submitting one task."""
+    from .plan_dedup_coordinator import coordinate_subtask_reuse
+
+    target = build_dedup_target(plan, project_id, task)
+    decision = coordinate_subtask_reuse(
+        target, data_analysis_api, project_root, workflow_store,
+    )
+    payload = decision.to_dict()
+    if not decision.reusable:
+        return {"reusable": False, "decision": payload}
+    return {
+        "reusable": True,
+        "decision": payload,
+        "result": _build_reused_task_payload(task, decision, workflow_store),
+    }
+
+
+def synchronize_workflow_plan_progress(
+    workflow_store: Any,
+    workflow_run_id: str,
+    plan: Any,
+    data_analysis_api: Any,
+    project_root: str | Path,
+) -> dict[str, Any]:
+    """Persist a verified plan-progress snapshot after each completed/reused task."""
+    plan_data = _as_dict(plan)
+    rows = workflow_store.tasks(workflow_run_id)
+    specifications: list[dict[str, Any]] = []
+    task_states: dict[str, dict[str, Any]] = {}
+    for row in rows:
+        task = _mapping(row.get("task_json"))
+        result = _mapping(row.get("result_json"))
+        task_id = str(row.get("task_id") or task.get("task_id") or "")
+        if not task_id:
+            continue
+        dependencies = row.get("dependencies_json") or task.get("dependencies") or []
+        if isinstance(dependencies, str):
+            try:
+                dependencies = json.loads(dependencies)
+            except (TypeError, ValueError):
+                dependencies = []
+        if not isinstance(dependencies, (list, tuple)):
+            dependencies = []
+        specifications.append({
+            "id": str(task.get("stage_id") or task.get("id") or task_id),
+            "task_id": task_id,
+            "operation": task.get("operation"),
+            "depends_on": [str(item) for item in dependencies],
+            "name": task.get("name") or task.get("stage_id") or task_id,
+            "system_label": task.get("system_label") or task.get("system"),
+            "outputs": task.get("expected_outputs") or task.get("outputs") or [],
+        })
+        outputs = _task_outputs(result)
+        cst = _cst_qc(result)
+        task_states[task_id] = {
+            **task,
+            **result,
+            "status": str(row.get("status") or "PENDING").upper(),
+            "registered_artifacts": outputs,
+            "output_artifacts": outputs,
+            "qc_passed": _quality_passed(task, result),
+            "converged": (
+                result.get("converged") is True
+                or cst.get("geometry_optimization_completed") is True
+            ),
+            "workflow_run_id": workflow_run_id,
+        }
+    project_id = plan_data.get("project_id") or _mapping(plan_data.get("metadata")).get("project_id")
+    progress_plan = {
+        "plan_id": str(plan_data.get("plan_id") or workflow_run_id),
+        "project_id": project_id,
+        "metadata": {"project_id": project_id},
+        "calculations": specifications,
+    }
+    from .plan_dedup_coordinator import sync_plan_after_subtask_recovery
+
+    snapshot = sync_plan_after_subtask_recovery(
+        progress_plan,
+        task_states=task_states,
+        workflow_store=workflow_store,
+        data_analysis_api=data_analysis_api,
+        project_root=project_root,
+    )
+    payload = snapshot.to_dict()
+    workflow_store.event(
+        workflow_run_id, None, "PLAN_PROGRESS_SNAPSHOT_UPDATED", payload,
+    )
+    return payload
+
+
 def evaluate_workflow_recovery(
     workflow_store: Any,
     workflow_run_id: str,
@@ -392,7 +561,8 @@ def evaluate_workflow_recovery(
                 {"task_id": task_id, "case_id": task.get("stage_id"),
                  "run_type": run_type,
                  "system_label": task.get("system_label"),
-                 "spin_label": _mapping(task.get("parameters")).get("spin_label")},
+                 "spin_label": _mapping(task.get("parameters")).get("spin_label"),
+                 "method_parameters": _mapping(plan_data.get("method"))},
                 {
                     "cp2k_output": by_kind["cp2k_output"],
                     **({"optimized_structure": by_kind["optimized_structure"]}
@@ -467,10 +637,18 @@ def evaluate_workflow_recovery(
         "calculations": specs,
     }
     try:
-        progress = evaluate_plan_progress(
-            progress_plan, task_states=states, workflow_store=None,
-            data_analysis_api=data_analysis_api, project_root=project_root,
-        ).to_dict()
+        from .plan_dedup_coordinator import sync_plan_after_subtask_recovery
+        snapshot = sync_plan_after_subtask_recovery(
+            progress_plan,
+            task_states=states,
+            workflow_store=workflow_store,
+            data_analysis_api=data_analysis_api,
+            project_root=project_root,
+        )
+        progress = snapshot.to_dict()
+        event_writer = getattr(workflow_store, "event", None)
+        if callable(event_writer):
+            event_writer(workflow_run_id, None, "PLAN_PROGRESS_SNAPSHOT_UPDATED", progress)
     except Exception as exc:
         progress = {
             "status": "PROGRESS_EVALUATION_BLOCKED",
@@ -549,12 +727,17 @@ def generate_project_final_report(
     data_analysis_api: Any,
     project_root: str | Path,
     force_partial_report: bool = False,
+    data_analysis_source_root: str | Path | None = None,
+    visualization_executor: Any | None = None,
 ) -> dict[str, Any]:
-    """Build a Data_analysis provenance receipt from verified task Artifacts, then report."""
+    """Build a Data_analysis provenance receipt, then four manuscript-grade deliverables."""
     from .final_project_report import (
         BLOCKED_WAITING_FOR_SUBTASKS,
         evaluate_final_report_gate,
-        generate_final_project_report as generate_report,
+    )
+    from .manuscript_and_viz_delivery import (
+        DefaultDataAnalysisVisualizationExecutor,
+        build_manuscript_grade_deliverables,
     )
 
     plan_data = _as_dict(calculation_plan)
@@ -706,20 +889,26 @@ def generate_project_final_report(
         "warnings": list(analysis_run.get("warnings") or []),
         "blocking_reasons": [],
     }
-    result = generate_report(
-        {
-            "project_id": project_id,
-            "project_run_id": project_run_id,
-            "all_tasks_completed": all_completed,
-            "explicit_user_request": force_partial_report,
-            "subtasks": report_tasks,
-            "calculation_plan": plan_data,
-            "calculation_plan_frozen": calculation_plan_frozen,
-            "analysis_receipt": receipt,
-            "input_deck_parameters": _mapping(plan_data.get("method")),
-        },
+    request = {
+        "project_id": project_id,
+        "project_run_id": project_run_id,
+        "all_tasks_completed": all_completed,
+        "explicit_user_request": force_partial_report,
+        "subtasks": report_tasks,
+        "calculation_plan": plan_data,
+        "calculation_plan_frozen": calculation_plan_frozen,
+        "analysis_receipt": receipt,
+        "input_deck_parameters": _mapping(plan_data.get("method")),
+    }
+    executor = visualization_executor or DefaultDataAnalysisVisualizationExecutor(
+        data_analysis_api, source_root=data_analysis_source_root,
+    )
+    result = build_manuscript_grade_deliverables(
+        request,
         data_analysis_api=data_analysis_api,
         project_root=project_root,
+        visualization_executor=executor,
+        data_analysis_source_root=data_analysis_source_root,
     )
     payload = result.to_dict() if callable(getattr(result, "to_dict", None)) else dict(result)
     payload["workflow_run_id"] = workflow_run_id
@@ -731,6 +920,8 @@ __all__ = [
     "apply_user_supplied_dedup_hits",
     "build_dedup_target",
     "check_dedup_targets",
+    "coordinate_workflow_task_reuse",
     "evaluate_workflow_recovery",
     "generate_project_final_report",
+    "synchronize_workflow_plan_progress",
 ]

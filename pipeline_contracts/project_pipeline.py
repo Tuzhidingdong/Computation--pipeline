@@ -9771,30 +9771,10 @@ class ProjectPipeline:
         if len(stages) != 1:
             raise ValueError("prepared real execution currently requires exactly one initial cp2k.geo_opt stage")
         task = compile_initial_tasks(plan)[0]
-        # Read-only same-project deduplication runs before backend preflight,
-        # WorkflowRun creation, and any scheduler submission.
-        from .project_task_integration import build_dedup_target
-        from .plan_progress import find_reusable_subtask_result
+        # The WorkflowController invokes the same-project reuse coordinator
+        # before backend preflight and any scheduler submission.
         project_info = self.lifecycle.run_info(run_id)
-        dedup_target = build_dedup_target(
-            plan, str(project_info.get("project_id") or ""), task,
-        )
-        dedup = find_reusable_subtask_result(
-            dedup_target, data_analysis_api, artifact_root, self.store,
-        )
-        if dedup.reusable:
-            payload = {
-                "status": "REUSABLE_HIT",
-                "project_run_id": run_id,
-                "task_id": str(task["task_id"]),
-                "matched_artifact_ids": list(dedup.matched_artifact_ids),
-                "matched_workflow_run_id": dedup.matched_workflow_run_id,
-                "reason": dedup.reason,
-                "workflow_run_created": False,
-                "submission_authorized": False,
-            }
-            self.store.event(run_id, None, "SUBTASK_DEDUP_REUSABLE_HIT", payload)
-            return payload
+        project_id = str(project_info.get("project_id") or "")
         handoff = {
             "schema_version": "1.0.0",
             "project_run_id": run_id,
@@ -9883,7 +9863,28 @@ class ProjectPipeline:
                 "backend": backend_id, "resource_profile": resources_ref,
             }
 
-        controller = WorkflowController(self.store, adapter)
+        from .project_task_integration import (
+            coordinate_workflow_task_reuse,
+            synchronize_workflow_plan_progress,
+        )
+
+        def reuse_task(active_plan, active_task):
+            return coordinate_workflow_task_reuse(
+                active_plan, project_id, active_task,
+                data_analysis_api, artifact_root, self.store,
+            )
+
+        def sync_progress(active_workflow_run_id, active_task, active_plan):
+            return synchronize_workflow_plan_progress(
+                self.store, active_workflow_run_id, active_plan,
+                data_analysis_api, artifact_root,
+            )
+
+        controller = WorkflowController(
+            self.store, adapter,
+            task_reuse_callback=reuse_task,
+            after_task_callback=sync_progress,
+        )
         existing_workflow = None
         self.store._db.execute("BEGIN IMMEDIATE")
         try:
@@ -10474,6 +10475,7 @@ class ProjectPipeline:
         data_analysis_api: Any,
         data_analysis_project_root: str | Path,
         force_partial_report: bool = False,
+        data_analysis_source_root: str | Path | None = None,
     ) -> dict:
         """Gate and register the four provenance-first final Project deliverables."""
         from .calculation_plan import CalculationPlan
@@ -10555,6 +10557,7 @@ class ProjectPipeline:
                 data_analysis_api=data_analysis_api,
                 project_root=selected_root,
                 force_partial_report=force_partial_report,
+                data_analysis_source_root=data_analysis_source_root,
             )
         self.store.event(project_run_id, None, "FINAL_PROJECT_REPORT_GATE_AND_DELIVERY", {
             "status": payload.get("status"),
