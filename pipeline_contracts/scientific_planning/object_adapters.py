@@ -323,7 +323,9 @@ def build_resource_profile(resource_result: Mapping[str, Any], *, structure_mapp
     values: dict[str, dict] = {}
 
     def fixed(name: str, value: Any, unit: str | None, source_refs: list[dict], rationale: str) -> dict:
-        status = "EVIDENCED" if value is not None and source_refs else "MISSING"
+        status = "EVIDENCED" if value is not None and (
+            source_refs or resource_config.get("source_ref")
+        ) else "MISSING"
         return {
             "status": status, "value": value, "unit": unit,
             "source_evidence_refs": deepcopy(source_refs), "applicable_scope": "current task and system",

@@ -259,6 +259,8 @@ def _engine_request(config: Mapping[str, Any], structure: Mapping[str, Any] | No
     axes = ["X", "Y", "Z"]
     periodicity = "".join(axis for axis, flag in zip(axes, pbc or []) if bool(flag)) if pbc is not None else None
     periodicity = periodicity or ("NONE" if pbc is not None else None)
+    if periodicity is None and isinstance(config.get("structure"), Mapping):
+        periodicity = config["structure"].get("periodicity")
     method_config = config.get("method") or {}
     execution_config = config.get("execution") or {}
     execution = config.get("execution") or {}
@@ -701,6 +703,10 @@ def plan_project_run(pipeline, run_id: str, *, profile_path: str | Path | None =
         source_resolved_fields.add(field_path)
         if field_path == "task_type":
             config["task_type"] = resolution.get("value")
+            source_resolution_objects.append(dict(resolution))
+            continue
+        if field_path == "structure.periodicity":
+            config.setdefault("structure", {})["periodicity"] = resolution.get("value")
             source_resolution_objects.append(dict(resolution))
             continue
         try:
