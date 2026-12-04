@@ -230,7 +230,8 @@ def validate_molecule_candidate(
     expected_symbols = [row["element"] for row in atom_rows]
     if symbols != expected_symbols:
         raise ValueError("registered structure atom element/order map differs from the reviewed SMILES graph")
-    if any(not all(map(lambda value: value == value and abs(value) != float("inf"), row)) for row in atoms.get_positions()):
+    import math
+    if any(not math.isfinite(float(value)) for row in atoms.get_positions() for value in row):
         raise ValueError("registered structure has non-finite Cartesian coordinates")
 
     recipe_sha = str(candidate_result.get("model_recipe_sha256") or "").lower()
