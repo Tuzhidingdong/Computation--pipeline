@@ -684,6 +684,70 @@ def test_information_gap_replan_uses_only_fresh_verified_user_answer_request(tmp
     assert stale_blockers[0]["code"] == "INFORMATION_GAP_REPLAN_STALE_INPUT"
 
 
+def test_information_gap_replan_uses_the_stage_scoped_planner_result(tmp_path):
+    import json
+    from pipeline_contracts.text_intake import (
+        _build_information_gap_replan_request,
+        _canonical_sha256,
+    )
+
+    run_root = tmp_path / "run"
+    intake = run_root / "text_intake"
+    intake.mkdir(parents=True)
+    planning_input = {
+        "schema_version": "manifest-planning-input/v1",
+        "project": {"project_id": "sample-project", "project_run_id": "run-one"},
+        "evidence_refs": [],
+    }
+    full_result = {"status": "BLOCKED", "evidence_gaps": [{"field_path": "all_fields"}]}
+    scoped_result = {"status": "BLOCKED", "evidence_gaps": [{"field_path": "stage_field"}]}
+    (intake / "latest_result.json").write_text(json.dumps({
+        "information_gap_loop": {"session_id": "ig-session-scoped"},
+        "model_recipe_planner_result": full_result,
+        "information_gap_policy": {
+            "status": "WAITING_FOR_NEXT_STEP_INPUT",
+            "scoped_planner_result": scoped_result,
+        },
+    }), encoding="utf-8")
+    replan_profile = {"schema_version": "1.0.0"}
+    profile = {
+        "status": "FOUND",
+        "profile": replan_profile,
+        "profile_ref": {"canonical_sha256": _canonical_sha256(replan_profile)},
+    }
+    answer = {
+        "record_id": "user-answer-record-scoped",
+        "record_sha256": "d" * 64,
+        "source_kind": "USER_ANSWER",
+        "field_path": "planning.stage_field",
+        "original_answer": "explicit",
+        "normalized_value": "explicit",
+        "dependencies": {},
+    }
+
+    class ScopedLoop:
+        def build_replan_request(self, **kwargs):
+            assert kwargs["session_id"] == "ig-session-scoped"
+            assert kwargs["planner_result"] == scoped_result
+            return {
+                "schema_version": "information-gap-replan/v1",
+                "status": "READY",
+                "replan_status": "READY_FOR_REPLAN",
+                "planning_input": planning_input,
+                "planning_input_sha256": _canonical_sha256(planning_input),
+                "user_answer_context": [answer],
+                "user_answers_are_not_evidence": True,
+                "user_answers_are_not_owner_approval": True,
+            }
+
+    request, blockers = _build_information_gap_replan_request(
+        ScopedLoop(), run_root=run_root, planning_input=planning_input,
+        profile_result=profile,
+    )
+    assert blockers == []
+    assert request["status"] == "READY"
+
+
 def test_information_gap_binding_reuses_loop_context_store_and_requires_exact_connection(tmp_path):
     import sqlite3
     from pipeline_contracts.text_intake import _resolve_information_gap_components

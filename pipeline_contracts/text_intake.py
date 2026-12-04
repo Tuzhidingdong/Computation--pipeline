@@ -1116,7 +1116,15 @@ def _build_information_gap_replan_request(
             "message": "A prior clarification session cannot be resumed until its verified Project Profile is resolved again.",
         }]
     profile_sha = _profile_digest(profile_result)
-    previous_planner = previous.get("model_recipe_planner_result")
+    # The clarification session is evaluated against the stage-scoped Planner
+    # result selected by the next-step policy, not the unfiltered result. Reuse
+    # that exact object so the session digest check compares like with like.
+    policy = previous.get("information_gap_policy")
+    scoped_planner = policy.get("scoped_planner_result") if isinstance(policy, Mapping) else None
+    previous_planner = (
+        scoped_planner if isinstance(scoped_planner, Mapping)
+        else previous.get("model_recipe_planner_result")
+    )
     if profile_sha is None or not isinstance(previous_planner, Mapping):
         return None, [{
             "code": "INFORMATION_GAP_PREVIOUS_ATTEMPT_INVALID",
