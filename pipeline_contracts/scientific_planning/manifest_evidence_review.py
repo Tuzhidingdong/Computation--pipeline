@@ -957,9 +957,11 @@ def _proposal_from_planner(proposal: Mapping[str, Any], refs_by_id: Mapping[str,
             "recommendation_rationale": option.get("recommendation_rationale"),
         })
     question = str(proposal.get("question") or f"Resolve the evidence-backed alternatives for {subject}.")
-    issue_id = "evidence-issue-" + canonical_sha256({
-        "decision_id": decision_id, "subject": subject, "options": options,
-    })[:20]
+    issue_id = str(proposal.get("issue_id") or (
+        "evidence-issue-" + canonical_sha256({
+            "decision_id": decision_id, "subject": subject, "options": options,
+        })[:20]
+    ))
     return {
         "issue_id": issue_id,
         "source": {"kind": "model_recipe_planner", "decision_id": decision_id},
@@ -1685,10 +1687,14 @@ def build_manifest_evidence_review(
             else:
                 category = "SCIENTIFIC_DECISION_REQUIRED"
                 resolution_status = "APPROVED_BY_USER" if approved else "AWAITING_USER_APPROVAL"
-                blocking = approved is None
+                # A genuine scientific choice remains a downstream execution
+                # blocker, but it does not invalidate the underlying source evidence
+                # package. The exact alternative still requires an approved DecisionRecord.
+                blocking = False
+                downstream = approved is None
                 reason = (
-                    "Multiple source-backed values exist for this field. An applicable schema-valid approved DecisionRecord must select the current alternative."
-                    if blocking else
+                    "Multiple source-backed values exist for this field. An applicable schema-valid approved DecisionRecord must select the current alternative before downstream execution."
+                    if downstream else
                     "Multiple source-backed values were compared; the existing APPROVED_BY_USER DecisionRecord selects one current candidate."
                 )
             candidate_list = [
@@ -1702,7 +1708,7 @@ def build_manifest_evidence_review(
                  "decision_status": resolution_status,
                  "resolution_status": resolution_status,
                  "owner_approval_id": owner_resolution.get("approval_id") if owner_resolution else None},
-                reason, blocking=blocking,
+                reason, blocking=blocking, downstream=downstream if multi and all_source_valid else False,
                 required_decision=(
                     {"type": "APPROVED_BY_USER DecisionRecord", "field_path": field_path}
                     if category == "SCIENTIFIC_DECISION_REQUIRED" else None
@@ -2506,7 +2512,7 @@ def build_manifest_evidence_review(
                 {"planner_status": planner_result.get("status"),
                  "decision_status": decision.get("status") if isinstance(decision, Mapping) else "PENDING"},
                 "Existing ModelRecipe Planner identified a scientific choice requiring an approved DecisionRecord; this package does not select an option.",
-                blocking=True,
+                blocking=False, downstream=True,
                 required_decision={"type": "APPROVED_BY_USER DecisionRecord", "decision_id": proposal_input["issue_id"]},
                 extra={"dossier_proposal_issue_id": proposal_input["issue_id"]},
             ))
@@ -2527,8 +2533,8 @@ def build_manifest_evidence_review(
                 why = str(gap.get("reason") or gap.get("why_decisive") or "Required Pipeline software capability is unavailable or not implemented.")
             elif code in {"MODEL_FAMILY_UNRESOLVED", "MODEL_SCIENTIFIC_ROLE_MISSING"}:
                 category = "SCIENTIFIC_DECISION_REQUIRED"
-                blocking = True
-                downstream = False
+                blocking = False
+                downstream = True
                 why = str(gap.get("why_decisive") or gap.get("minimum_question") or "A decisive scientific interpretation remains unresolved.")
                 proposals.append(_proposal_from_candidates(path, [], refs_by_id=refs_by_id, question=str(gap.get("minimum_question") or why)))
             elif "APPROVED_DECISION" in code.upper() and "MISMATCH" in code.upper():
@@ -2603,7 +2609,7 @@ def build_manifest_evidence_review(
     pending_decisions = [
         item for item in review_items
         if item.get("category") == "SCIENTIFIC_DECISION_REQUIRED"
-        and item.get("blocks_evidence_review")
+        and item.get("blocks_downstream_execution")
     ]
     blocking_source_conflicts = [
         item for item in review_items

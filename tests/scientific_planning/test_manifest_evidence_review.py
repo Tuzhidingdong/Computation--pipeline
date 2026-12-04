@@ -281,7 +281,10 @@ def test_two_source_backed_values_for_one_field_require_a_scientific_decision():
     assert len(proposal["options"]) == 2
     assert proposal["recommended_option_id"] is None
     assert proposal["option_enumeration_status"] == "DECLARED"
-    assert package["gate"]["status"] == "EVIDENCE_REVIEW_BLOCKED"
+    assert decisions[0]["blocks_evidence_review"] is False
+    assert decisions[0]["blocks_downstream_execution"] is True
+    assert package["gate"]["pending_scientific_decisions"] >= 1
+    assert package["gate"]["status"] == "EVIDENCE_REVIEW_READY"
 
 
 def test_stale_approved_decision_with_wrong_source_sha_is_rejected():
@@ -349,7 +352,15 @@ def test_one_model_target_does_not_hide_a_pending_scientific_decision():
         and item["field_path"] == "model_type"
         for item in package["review_items"]
     )
-    assert package["gate"]["status"] == "EVIDENCE_REVIEW_BLOCKED"
+    pending = next(
+        item for item in package["review_items"]
+        if item["category"] == "SCIENTIFIC_DECISION_REQUIRED"
+        and item["field_path"] == "model_type"
+    )
+    assert pending["blocks_evidence_review"] is False
+    assert pending["blocks_downstream_execution"] is True
+    assert package["gate"]["pending_scientific_decisions"] >= 1
+    assert package["gate"]["status"] == "EVIDENCE_REVIEW_READY"
 
 
 def test_multiple_manifest_model_targets_defer_project_recipe_but_keep_each_scope_visible():
@@ -504,7 +515,8 @@ def test_existing_wp1_owner_approvals_are_reused_not_asked_again():
     assert any(
         item["field_path"] == "model_type"
         and item["category"] == "SCIENTIFIC_DECISION_REQUIRED"
-        and item["blocks_evidence_review"]
+        and item["blocks_evidence_review"] is False
+        and item["blocks_downstream_execution"] is True
         for item in package["review_items"]
     )
     spin_diagnostic = [
@@ -1220,3 +1232,67 @@ def test_issue206_run_metadata_without_manifest_secondary_registry_is_not_promot
         for item in package["source_lineage"]["evidence_sources"]
     }
     assert set(registry) == {"manifest-primary"}
+
+
+def test_planner_decision_proposal_is_pending_downstream_not_evidence_review_blocker(monkeypatch):
+    import pipeline_contracts.scientific_planning.manifest_evidence_review as module
+
+    manifest = _base_manifest()
+    planning = _planning_input(manifest)
+    evidence_ref = planning["evidence_refs"][1]
+    proposal = {
+        "decision_record": {
+            "decision_id": "SYNTHETIC_TEST-ase-vibrations-cp2k",
+            "status": "PROPOSED",
+            "subject": "method.ase_vibrations_cp2k",
+        },
+        "subject": "method.ase_vibrations_cp2k",
+        "issue_id": "SYNTHETIC_TEST-ase-vibrations-cp2k",
+        "question": "SYNTHETIC_TEST choose whether to enable ASE vibrations with CP2K.",
+        "source_evidence_refs": [evidence_ref],
+        "options": [
+            {
+                "option_id": "enable",
+                "label": "SYNTHETIC_TEST enable",
+                "value": True,
+                "supporting_evidence_ids": [evidence_ref["evidence_id"]],
+                "supporting_evidence_refs": [evidence_ref],
+            },
+            {
+                "option_id": "defer",
+                "label": "SYNTHETIC_TEST defer",
+                "value": False,
+                "challenging_evidence_ids": [evidence_ref["evidence_id"]],
+                "challenging_evidence_refs": [evidence_ref],
+            },
+        ],
+    }
+    monkeypatch.setattr(
+        module,
+        "plan_model_recipe_from_context",
+        lambda *args, **kwargs: {
+            "status": "DECISION_REQUIRED",
+            "model_recipe": None,
+            "decision_records": [],
+            "decision_proposals": [proposal],
+            "evidence_gaps": [],
+            "implementation_gaps": [],
+            "required_capabilities": [],
+            "provenance": {"planner": "SYNTHETIC_TEST"},
+        },
+    )
+    package = _build(manifest, planning)
+    item = next(
+        value for value in package["review_items"]
+        if value["category"] == "SCIENTIFIC_DECISION_REQUIRED"
+        and value.get("dossier_proposal_issue_id") == proposal["issue_id"]
+    )
+    assert item["blocks_evidence_review"] is False
+    assert item["blocks_downstream_execution"] is True
+    assert package["gate"]["status"] == "EVIDENCE_REVIEW_READY"
+    assert package["gate"]["pending_scientific_decisions"] == 1
+    dossier_proposal = next(
+        value for value in package["decision_dossier_proposal_inputs"]
+        if value["issue_id"] == proposal["issue_id"]
+    )
+    assert len(dossier_proposal["options"]) == 2

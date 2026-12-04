@@ -93,8 +93,84 @@ def _record_path(record: Mapping[str, Any]) -> str:
     return str(record.get("field_path") or record.get("field") or record.get("source_field") or record.get("key") or "").strip()
 
 
-def _all_records(planning_input: Mapping[str, Any]) -> list[tuple[str, Mapping[str, Any]]]:
+def _all_records(
+    planning_input: Mapping[str, Any], *, target_id: str | None = None,
+) -> list[tuple[str, Mapping[str, Any]]]:
     result: list[tuple[str, Mapping[str, Any]]] = []
+    target_scope = planning_input.get("target_scope")
+    scoped_target_id = str(target_scope.get("target_id") or "") if isinstance(target_scope, Mapping) else ""
+    if target_id and isinstance(target_scope, Mapping) and scoped_target_id != str(target_id):
+        raise ValueError("ModelRecipe Planner target_id differs from the source-bound PlanningInput target_scope")
+    source_paths = set(
+        str(value) for value in (target_scope.get("source_paths") or [])
+        if isinstance(value, str) and value
+    ) if isinstance(target_scope, Mapping) else set()
+    source_ids = set(
+        str(value) for value in (target_scope.get("source_evidence_ids") or [])
+        if isinstance(value, str) and value
+    ) if isinstance(target_scope, Mapping) else set()
+    evidence_owners = target_scope.get("evidence_owners") if isinstance(target_scope, Mapping) else {}
+    evidence_owners = evidence_owners if isinstance(evidence_owners, Mapping) else {}
+
+    def belongs_to_scope(group: str, item: Mapping[str, Any]) -> bool:
+        if not target_id or not isinstance(target_scope, Mapping):
+            return True
+        path = str(
+            item.get("source_manifest_path") or item.get("source_path")
+            or item.get("source_field") or ""
+        ).strip()
+        path_match = bool(path) and any(
+            path == source_path or source_path.startswith(path + ".")
+            for source_path in source_paths
+        )
+        raw_ids = item.get("evidence_ids")
+        if not isinstance(raw_ids, list):
+            raw_ids = [item.get("evidence_id")] if item.get("evidence_id") else []
+        evidence_ids = [str(value) for value in raw_ids if str(value)]
+        owned_by_other = [
+            evidence_id for evidence_id in evidence_ids
+            if isinstance(evidence_owners.get(evidence_id), list)
+            and evidence_owners[evidence_id]
+            and str(target_id) not in {str(owner) for owner in evidence_owners[evidence_id]}
+        ]
+        if owned_by_other:
+            return False
+        owned_by_target = bool(set(evidence_ids).intersection(source_ids))
+        if path_match or owned_by_target:
+            return True
+        # Explicitly global research goals and work-package instructions continue
+        # to apply to each selected model; target-bearing system/model rows do not.
+        if group in {"scientific_goals", "task_intents", "scientific_constraints", "method_requirements"}:
+            return True
+        # Owner Intake may explicitly adjudicate the project-level model family.
+        # This one field is global by contract, and is admitted only as the
+        # source-bound, confirmed owner_decision_record emitted by Task 1.
+        # Target-specific parameters remain governed by Inventory target custody.
+        if (
+            group == "model_requirements"
+            and item.get("record_kind") == "owner_decision_record"
+            and str(item.get("field_path") or "").strip().casefold() == "model_recipe.model_type"
+            and evidence_ids
+        ):
+            return True
+        if not evidence_ids:
+            return False
+        return False
+
+    if target_id and isinstance(target_scope, Mapping):
+        for target_record in target_scope.get("target_manifest_records") or []:
+            if not isinstance(target_record, Mapping) or not isinstance(target_record.get("raw_record"), Mapping):
+                continue
+            result.append(("model_requirements", {
+                "record_kind": "selected_manifest_target",
+                "source_manifest_path": str(target_record.get("source_path") or ""),
+                "raw_value": deepcopy(dict(target_record["raw_record"])),
+                "claim_status": target_record["raw_record"].get(
+                    "claim_status", target_record["raw_record"].get("confirmation_status")
+                ),
+                "evidence_ids": deepcopy(target_record.get("evidence_ids") or []),
+            }))
+
     for group in (
         "scientific_goals", "systems", "task_intents", "model_requirements",
         "scientific_constraints", "method_requirements",
@@ -103,15 +179,15 @@ def _all_records(planning_input: Mapping[str, Any]) -> list[tuple[str, Mapping[s
         if not isinstance(raw, Sequence) or isinstance(raw, (str, bytes)):
             continue
         for item in raw:
-            if isinstance(item, Mapping):
+            if isinstance(item, Mapping) and belongs_to_scope(group, item):
                 result.append((group, item))
 
-    # Preserve unclassified source fields losslessly. The selected model capability
-    # decides which ones are valid Builder inputs; there is no Planner-wide allow-list.
+    # Preserve only selected-target unclassified source fields when an explicit
+    # target scope is active. No sibling target's evidence-backed Claim is copied.
     unmapped = planning_input.get("unresolved_or_unmapped", [])
     if isinstance(unmapped, Sequence) and not isinstance(unmapped, (str, bytes)):
         for item in unmapped:
-            if not isinstance(item, Mapping):
+            if not isinstance(item, Mapping) or not belongs_to_scope("model_requirements", item):
                 continue
             raw_claim = item.get("raw_value")
             if not isinstance(raw_claim, Mapping) or "field" not in raw_claim or "value" not in raw_claim:
@@ -439,6 +515,7 @@ def _decision_proposal(
     options: list[dict[str, Any]],
     project_run_id: str,
     question: str,
+    target_id: str,
 ) -> tuple[dict, dict]:
     """Return a schema-compatible DecisionRecord and a richer Dossier proposal view."""
     evidence: list[dict] = []
@@ -476,6 +553,7 @@ def _decision_proposal(
     })[:16]
     record = {
         "decision_id": decision_id,
+        "target_id": target_id,
         "subject": field_path,
         "selection_mode": "C_MISSING_DECISIVE_INFORMATION",
         "status": "AWAITING_USER_APPROVAL",
@@ -719,6 +797,10 @@ def plan_model_recipe_from_context(
     input_provenance = planning_input.get("provenance") if isinstance(planning_input.get("provenance"), Mapping) else {}
     project_id = str(project.get("project_id") or planning_input.get("project_id") or "")
     project_run_id = str(project.get("project_run_id") or planning_input.get("project_run_id") or "")
+    target_scope = planning_input.get("target_scope") if isinstance(planning_input.get("target_scope"), Mapping) else {}
+    recipe_target_id = str(
+        target_id or project.get("target_id") or target_scope.get("target_id") or "run-level"
+    )
     manifest_sha256 = str(
         project.get("manifest_sha256") or planning_input.get("manifest_sha256")
         or input_provenance.get("manifest_sha256") or ""
@@ -871,7 +953,7 @@ def plan_model_recipe_from_context(
             "provenance": {"planner": "pipeline.model_recipe_planner/1.0.0"},
         }
     evidence_by_id = {str(item["evidence_id"]): item for item in evidence_refs}
-    records = _all_records(planning_input)
+    records = _all_records(planning_input, target_id=target_id)
     fields = _collect_fields(records, evidence_by_id)
     source_ref_ids = {ref["evidence_id"] for ref in evidence_refs}
     approved = [dict(item) for item in approved_decisions if isinstance(item, Mapping)]
@@ -1048,6 +1130,7 @@ def plan_model_recipe_from_context(
             field_path="model_recipe.model_type",
             options=model_type_options,
             project_run_id=project_run_id,
+            target_id=recipe_target_id,
             question="Which evidence-backed model family is the intended representation of the scientific system?",
         )
         decision_records.append(record)
@@ -1117,6 +1200,7 @@ def plan_model_recipe_from_context(
         record, proposal = _decision_proposal(
             field_path="model_recipe.composition", options=composition_options,
             project_run_id=project_run_id,
+            target_id=recipe_target_id,
             question="Which evidence-backed composition applies to the requested model?",
         )
         decision_records.append(record)
@@ -1125,6 +1209,7 @@ def plan_model_recipe_from_context(
         record, proposal = _decision_proposal(
             field_path="model_recipe.topology", options=topology_options,
             project_run_id=project_run_id,
+            target_id=recipe_target_id,
             question="Which evidence-backed bonding/coordination topology represents the intended chemical state?",
         )
         decision_records.append(record)
@@ -1138,7 +1223,7 @@ def plan_model_recipe_from_context(
         if len(options) > 1:
             record, proposal = _decision_proposal(
                 field_path=f"model_recipe.electronic_state.{name}", options=options,
-                project_run_id=project_run_id, question=question,
+                project_run_id=project_run_id, target_id=recipe_target_id, question=question,
             )
             decision_records.append(record)
             decision_proposals.append(proposal)
@@ -1201,6 +1286,7 @@ def plan_model_recipe_from_context(
                     field_path=subject,
                     options=options,
                     project_run_id=project_run_id,
+            target_id=recipe_target_id,
                     question=question,
                 )
                 decision_records.append(record)
@@ -1564,6 +1650,7 @@ def plan_model_recipe_from_context(
                     field_path=subject,
                     options=options,
                     project_run_id=project_run_id,
+                    target_id=recipe_target_id,
                     question=(
                         f"Which source-backed {name} value should be used by the registered model capability? "
                         "The Planner will not select a first option or invent a default."

@@ -670,7 +670,11 @@ class LiteratureEngineMockEndToEndTests(unittest.TestCase):
                         "code": "FIELD_UNRESOLVED",
                         "field_path": "scientific_intent.research_goal.research_object",
                     }],
-                    "evidence": [],
+                    "evidence": [{
+                        "evidence_id": "ev-source-1",
+                        "source": {"part": "word/document.xml", "paragraph": 5},
+                        "block_kind": "paragraph",
+                    }],
                 }
                 parent_id = pipeline.lifecycle.create("synthetic-source-revision", manifest)
                 parent_root = pipeline._run_root(parent_id)
