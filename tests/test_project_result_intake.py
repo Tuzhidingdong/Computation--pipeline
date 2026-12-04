@@ -786,6 +786,6 @@ def test_result_intake_provenance_drives_plan_progress_and_exact_reuse(tmp_path)
         api,
         root,
     )
-    assert decision.reusable is True
+    assert decision.reusable is True, decision.reason
     assert decision.match_status == "REUSABLE_HIT"
     assert derived["artifact_id"] in decision.matched_artifact_ids

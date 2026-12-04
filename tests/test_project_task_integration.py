@@ -211,7 +211,13 @@ def test_final_report_packages_subrecord_operation_id_inside_parameters(tmp_path
                 "sha256": api.records["ART-OUT"]["sha256"],
                 "kind": "cp2k_output",
             }],
-            "qc": {"status": "PASSED"},
+            "qc": {
+                "status": "PASSED",
+                "cst": {
+                    "program_normal_termination": True,
+                    "scf_converged": True,
+                },
+            },
         }),
         "dependencies_json": "[]",
     }])

@@ -479,7 +479,8 @@ def _target_fingerprint(target: Mapping[str, Any]) -> dict[str, Any]:
 
 
 def _artifact_kind(record: Mapping[str, Any]) -> str:
-    for key in ("output_kind", "artifact_kind", "kind", "role", "format_id"):
+    """Prefer explicit result-kind lineage over the derived container format."""
+    for key in ("output_kind", "artifact_kind", "kind", "role"):
         value = record.get(key)
         if value:
             return str(value).strip().lower()
@@ -489,7 +490,8 @@ def _artifact_kind(record: Mapping[str, Any]) -> str:
             value = provenance.get(key)
             if value:
                 return str(value).strip().lower()
-    return ""
+    value = record.get("format_id")
+    return str(value).strip().lower() if value else ""
 
 
 def coordinate_subtask_reuse(
