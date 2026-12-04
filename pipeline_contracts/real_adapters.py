@@ -8,6 +8,7 @@ from __future__ import annotations
 import hashlib
 import importlib
 import importlib.metadata
+import inspect
 import json
 import os
 import re
@@ -130,6 +131,45 @@ def load_data_analysis_api() -> SimpleNamespace:
         open_artifact=getattr(artifact_store, "open_artifact", None),
         run_job_analysis=getattr(job_api, "run_job_analysis", None) if job_api else None,
     )
+
+
+def ensure_cp2k_output_tools_end_compat() -> bool:
+    """Bridge the pinned Data_analysis reader glue to cp2k-output-tools 0.5.0.
+
+    The pinned Data_analysis ``dft_readers`` wraps ``match_program_info`` as
+    ``matcher(text, end=len(text))`` to work around an old ``regex`` endpos
+    defect, but the installed ``cp2k-output-tools`` 0.5.0 function accepts only
+    ``content``. When needed, install a guarded, idempotent adapter that slices
+    the text instead. This changes no scientific parsing result and leaves the
+    pinned Data_analysis checkout untouched.
+    """
+    try:
+        blocks = importlib.import_module("cp2k_output_tools.blocks")
+    except (ImportError, ModuleNotFoundError):
+        return False
+    original = getattr(blocks, "match_program_info", None)
+    if not callable(original):
+        return False
+    try:
+        parameters = inspect.signature(original).parameters
+    except (TypeError, ValueError):
+        return False
+    if "end" in parameters:
+        return False
+
+    def _compatible_match(content: str, *, end: int | None = None):
+        return original(content if end is None else content[:end])
+
+    _compatible_match.__wrapped__ = original
+    blocks.match_program_info = _compatible_match
+    builtin = getattr(blocks, "builtin_matchers", None)
+    if isinstance(builtin, (list, tuple)):
+        replaced = [_compatible_match if item is original else item for item in builtin]
+        if type(builtin) is list:
+            blocks.builtin_matchers = replaced
+        else:
+            blocks.builtin_matchers = tuple(replaced)
+    return True
 
 
 def _local_artifact_path(
@@ -492,6 +532,7 @@ class RealDataAnalysisAdapter:
 
             reader_id = request.parameters.get("reader_id")
             reader_results: list[dict[str, Any]] = []
+            ensure_cp2k_output_tools_end_compat()
             reader_catalogues: list[dict[str, Any]] = []
             for artifact in request.input_artifacts:
                 if not artifact.sha256:
