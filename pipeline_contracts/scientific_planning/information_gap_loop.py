@@ -1043,6 +1043,11 @@ class InformationGapLoop:
         if not value_contract:
             value_contract = "Provide one explicit value for this field; preserve units stated by the source. No default will be assumed."
         source_refs = []
+        supplied_refs = source.get("source_refs", [])
+        if isinstance(supplied_refs, Sequence) and not isinstance(supplied_refs, (str, bytes)):
+            for ref in supplied_refs:
+                if isinstance(ref, Mapping) and dict(ref) not in source_refs:
+                    source_refs.append(deepcopy(dict(ref)))
         for item in existing:
             for ref in item.get("source_refs", []):
                 if isinstance(ref, Mapping) and dict(ref) not in source_refs:
