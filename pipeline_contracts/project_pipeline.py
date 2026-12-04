@@ -9467,20 +9467,31 @@ class ProjectPipeline:
             project_run_id, "WORKFLOW_EXECUTION"
         )["outputs"].get("workflow_run_id")
         if not workflow_run_id:
-            missing = [{
+            pending_tasks = [{
                 "task_id": str(item.get("task_id") or item.get("id") or f"subtask-{index + 1}"),
-                "status": "PENDING", "quality_status": "MISSING",
+                "status": "PENDING",
+                "qc": {"status": "NOT_ASSESSED"},
                 "reason": "no Workflow Run has been created for this calculation task",
             } for index, item in enumerate(plan.calculations)]
+            gate = evaluate_final_report_gate(
+                all_tasks_completed=False,
+                explicit_user_request=force_partial_report,
+                subtasks=pending_tasks,
+            )
+            missing = [dict(item) for item in gate.missing_subtasks]
             payload = {
-                "status": BLOCKED_WAITING_FOR_SUBTASKS,
+                "status": (
+                    BLOCKED_WAITING_FOR_SUBTASKS
+                    if not force_partial_report else "BLOCKED_NO_QC_PASSED_RESULTS"
+                ),
                 "project_run_id": project_run_id,
-                "gate": {
-                    "status": BLOCKED_WAITING_FOR_SUBTASKS,
-                    "allowed": False, "report_mode": None,
-                    "missing_subtasks": missing,
-                },
+                "gate": gate.to_dict(),
                 "missing_subtasks": missing,
+                "reason": (
+                    "no Workflow Run exists; there are no registered calculation outputs "
+                    "from which to build even an interim report"
+                    if force_partial_report else None
+                ),
             }
         else:
             project_info = self.lifecycle.run_info(project_run_id)
