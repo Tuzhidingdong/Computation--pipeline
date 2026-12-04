@@ -17,7 +17,11 @@ import time
 import uuid
 from typing import Any, Callable, Protocol
 
-from .owner_facing_choices import build_owner_facing_question, is_internal_engineering_requirement
+from .owner_facing_choices import (
+    build_owner_facing_question,
+    is_internal_engineering_requirement,
+    parse_compact_owner_choices,
+)
 
 _SHA256 = re.compile(r"^[0-9a-fA-F]{64}$")
 _CONFIRMED = {
@@ -944,7 +948,17 @@ class InformationGapLoop:
                 )
                 question["existing_source_information"] = transient_options
                 question["conflicting_options"] = transient_options
-        persisted_owner = self._question_rows(session_id, statuses=("OWNER_AUTHORIZATION_REQUIRED",))
+        persisted_owner_all = self._question_rows(session_id, statuses=("OWNER_AUTHORIZATION_REQUIRED",))
+        persisted_owner = []
+        for question in persisted_owner_all:
+            if is_internal_engineering_requirement(question.get("field_path"), question):
+                classified.append({
+                    "kind": "INTERNAL_ENGINEERING_HANDLED_BY_EXECUTION_AGENT",
+                    "code": "LEGACY_INTERNAL_ENGINEERING_QUESTION",
+                    "field_path": question.get("field_path"), "user_question": False,
+                })
+                continue
+            persisted_owner.append(question)
         owner_option_map = {
             str(item.get("decision_key") or item.get("field_path") or "owner_decision"): item
             for item in owner_requirements
@@ -1236,6 +1250,55 @@ class InformationGapLoop:
             "literature_evidence_created": False,
             "owner_decision_record_created": False,
             "owner_approval_granted": False,
+        }
+
+    def submit_compact_choices(
+        self, questions: Sequence[Mapping[str, Any]], response: str,
+    ) -> dict[str, Any]:
+        """Resolve a short A/B/C reply and record all ordinary answers as USER_ANSWER."""
+        parsed = parse_compact_owner_choices(questions, response)
+        if parsed.get("status") != "RESOLVED":
+            return {
+                **parsed,
+                "recorded_answers": [],
+                "status": "NEEDS_FOLLOW_UP",
+                "reason": "At least one selected option requires source lookup or deferral; no partial answer was recorded.",
+            }
+        answers = parsed.get("answers", [])
+        if not answers or not parsed.get("all_choices_accounted_for"):
+            raise InformationGapError("Compact choices must account for every displayed Owner question")
+        rows = []
+        for answer in answers:
+            if answer.get("formal_authorization_required"):
+                raise InformationGapError(
+                    "A compact clarification choice cannot submit a formal Owner authorization or DecisionRecord"
+                )
+            question_id = _text(answer.get("question_id"))
+            if not question_id:
+                raise InformationGapError("Compact choices require a persisted InformationGap question_id")
+            row = self._db.execute(
+                "SELECT status,response_mode FROM information_gap_questions WHERE question_id=?",
+                (question_id,),
+            ).fetchone()
+            if row is None:
+                raise KeyError(question_id)
+            if row["status"] != "PENDING" or row["response_mode"] != "USER_ANSWER":
+                raise InformationGapError("Each compact choice must target an open ordinary clarification question")
+            rows.append((question_id, answer))
+        recorded = []
+        for question_id, answer in rows:
+            result = self.submit_answer(
+                question_id,
+                f'{answer["question_number"]}{answer["option_id"]}',
+                normalized_value=answer.get("value"),
+            )
+            recorded.append(result)
+        return {
+            "status": "ANSWERS_RECORDED",
+            "recorded_answers": recorded,
+            "authorization_granted": False,
+            "freeze_granted": False,
+            "submission_authorized": False,
         }
 
     def build_replan_request(
