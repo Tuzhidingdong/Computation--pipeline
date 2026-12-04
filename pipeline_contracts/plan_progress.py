@@ -580,16 +580,35 @@ def _find_raw_lineage_witness(
         if not isinstance(child_record.get("provenance"), Mapping):
             continue
         child_sources = _artifact_sources(child_record)
-        child_project_id = _first(child_sources, ("project_id",))
+        child_identity = _identity_from_sources(child_sources)
+        child_project_id = child_identity.get("project_id")
+        child_input_sha = child_identity.get("input_structure_sha256")
+        child_method = child_identity.get("method_parameters")
+        if (
+            not isinstance(child_project_id, str)
+            or not child_project_id.strip()
+            or not isinstance(child_identity.get("operation"), str)
+            or not child_identity.get("operation")
+            or not isinstance(child_input_sha, str)
+            or not _SHA256.fullmatch(child_input_sha)
+            or not isinstance(child_method, Mapping)
+            or not child_method
+        ):
+            continue
+        try:
+            _json_fingerprint(dict(child_method))
+        except ValueError:
+            continue
         if project_id and child_project_id != project_id:
+            continue
+        if raw_project_id and child_project_id != raw_project_id:
             continue
         if workflow_run_id:
             child_run_id = _first(child_sources, ("workflow_run_id", "run_id", "project_run_id"))
             if child_run_id is not None and str(child_run_id) != str(workflow_run_id):
                 continue
         if target is not None:
-            identity = _identity_from_sources(child_sources)
-            if not _identity_matches(target, identity):
+            if not _identity_matches(target, child_identity):
                 continue
         elif not _matches_target_sources(child_sources, target_spec, project_id):
             continue
@@ -1029,7 +1048,8 @@ def evaluate_plan_progress(
         convergence_required = _operation(spec.get("operation")) == "GEO_OPT"
         is_converged = _converged([state])
         artifact_ids = _artifact_ids(state)
-        verification_spec = dict(spec)
+        verification_spec = dict(state)
+        verification_spec.update(dict(spec))
         if project_id is not None:
             verification_spec.setdefault("project_id", str(project_id))
         registered, verified_ids, artifact_error = _verify_registered_artifacts(
