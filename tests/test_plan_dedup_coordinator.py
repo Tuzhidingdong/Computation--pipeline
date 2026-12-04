@@ -13,7 +13,7 @@ from pipeline_contracts.plan_dedup_coordinator import (
     sync_plan_after_subtask_recovery,
 )
 from pipeline_contracts.project_task_integration import coordinate_workflow_task_reuse
-from pipeline_contracts.plan_progress import evaluate_plan_progress
+from pipeline_contracts.plan_progress import evaluate_plan_progress, _list_artifact_records
 
 
 METHOD = {
@@ -683,3 +683,53 @@ def test_raw_parent_lineage_remains_fail_closed_when_either_artifact_is_tampered
     )
     assert decision.reusable is False
     assert decision.match_status != "REUSABLE_HIT"
+
+
+@pytest.mark.parametrize("mismatch", ["project_id", "input_structure_sha256", "method_parameters"])
+def test_raw_parent_lineage_rejects_derived_provenance_fingerprint_mismatch(
+    tmp_path: Path, mismatch: str
+):
+    api = RegistryBackedDataAnalysis(tmp_path)
+    raw_id, derived_id = api.add_raw_output_with_derived_records()
+    derived = api.records[derived_id]
+    if mismatch == "project_id":
+        derived["provenance"]["project_id"] = "another-project"
+    elif mismatch == "input_structure_sha256":
+        derived["provenance"]["input_structure_sha256"] = "f" * 64
+    else:
+        derived["provenance"]["method_parameters"]["cutoff_ry"] = 600
+    api._persist_registry_record(derived_id)
+    state = _raw_parent_lineage_state(raw_id, derived_id)
+
+    report = evaluate_plan_progress(
+        _raw_parent_lineage_plan(),
+        task_states={"energy": state},
+        data_analysis_api=api,
+        project_root=tmp_path,
+    )
+    assert report.completion_ratio == 0.0
+    assert report.failed_or_unconverged_tasks == 1
+
+    decision = coordinate_subtask_reuse(_target(operation="cp2k.energy"), api, tmp_path)
+    assert decision.reusable is False
+    assert decision.match_status != "REUSABLE_HIT"
+
+
+def test_registry_artifact_scan_rejects_illegal_json_filename(tmp_path: Path):
+    api = RegistryBackedDataAnalysis(tmp_path)
+    api.add_raw_output_with_derived_records()
+    (api.registry / "invalid artifact name.json").write_text("{}", encoding="utf-8")
+
+    assert _list_artifact_records(api, tmp_path) == []
+
+
+def test_registry_artifact_scan_rejects_symlink_entries(tmp_path: Path):
+    api = RegistryBackedDataAnalysis(tmp_path)
+    raw_id, _ = api.add_raw_output_with_derived_records()
+    link = api.registry / "ART-SYMLINK.json"
+    try:
+        link.symlink_to(api.registry / f"{raw_id}.json")
+    except (OSError, NotImplementedError):
+        pytest.skip("symlink creation is unavailable on this runner")
+
+    assert _list_artifact_records(api, tmp_path) == []
