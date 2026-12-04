@@ -16,6 +16,7 @@ class FakeDataAnalysis:
     def __init__(self, root: Path, project_id: str):
         self.root = root
         self.project_id = project_id
+        self.supports_dft_analysis = True
         self.records = {}
         self.paths = {}
 
