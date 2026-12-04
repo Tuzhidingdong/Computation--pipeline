@@ -2559,6 +2559,7 @@ def prepare_manifest_model_planning(
     information_gap_loop=None,
     request_mode: str | None = None,
     workflow_plan_adapter=None,
+    source_resolutions: list[Mapping[str, Any]] | None = None,
     target_id: str | None = None,
 ) -> dict:
     """Run Task 1 -> Task 2 and persist the existing seven-object PlanningBundle.
@@ -3278,8 +3279,11 @@ def prepare_manifest_model_planning(
             "component_plan_sha256", "semantic_provider",
         }
     }
-    raw_source_resolutions = manifest.get("source_resolutions")
-    source_resolutions = (
+    raw_source_resolutions = (
+        source_resolutions if source_resolutions is not None
+        else manifest.get("source_resolutions")
+    )
+    resolved_source_rows = (
         deepcopy(raw_source_resolutions)
         if isinstance(raw_source_resolutions, list) else []
     )
@@ -3290,7 +3294,7 @@ def prepare_manifest_model_planning(
         manifest_planning_input=planning_input,
         model_recipe_planner_result=core_planner_result,
         decision_overrides=planning_decision_overrides,
-        source_resolutions=source_resolutions,
+        source_resolutions=resolved_source_rows,
         defer_model_generation=True,
     )
     planning_directory = Path(planning_result["planning_directory"])
