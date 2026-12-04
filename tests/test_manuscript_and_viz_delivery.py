@@ -356,7 +356,7 @@ def test_explicit_partial_report_marks_all_four_deliverables(tmp_path: Path):
     _, manifest_bytes, _ = _read_deliverable(root, api, result, "visualization_bundle")
     _, conclusions, _ = _read_deliverable(root, api, result, "scientific_conclusions.md")
     assert b"PARTIAL_INTERIM_REPORT" in methods
-    assert b"学术方法叙述草稿" in methods
+    assert "学术方法叙述草稿".encode("utf-8") in methods
     assert b"TASK-CU20-S3" in methods
     assert b"PARTIAL_INTERIM_REPORT" in conclusions
     assert b"scientific_review: NOT_ASSESSED" in conclusions
@@ -391,7 +391,7 @@ def test_full_report_contains_narrative_parameter_table_three_sheets_and_review_
     assert result.status == "COMPLETED"
     assert result.report_mode == "FULL_REPORT"
     _, methods, _ = _read_deliverable(root, api, result, "computational_methods.md")
-    assert b"本研究的计算任务依据" in methods
+    assert "本研究的计算任务依据".encode("utf-8") in methods
     assert b"PBE" in methods and b"D3(BJ)" in methods
     assert b"DZVP-MOLOPT-SR-GTH" in methods and b"600" in methods
     assert "[未在已验证输入中声明]".encode() in methods
@@ -417,7 +417,7 @@ def test_full_report_contains_narrative_parameter_table_three_sheets_and_review_
     assert manifest["report_mode"] == "FULL_REPORT"
     _, conclusions, _ = _read_deliverable(root, api, result, "scientific_conclusions.md")
     assert b"scientific_review: NOT_ASSESSED" in conclusions
-    assert b"同条件数值对照" in conclusions
+    assert "同条件数值对照".encode("utf-8") in conclusions
     assert b"0.1" in conclusions
 
 
