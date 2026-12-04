@@ -17,7 +17,11 @@ from pipeline_contracts.models import (
     HpcState, HpcStatus, JobReference, TaskStatus,
 )
 from pipeline_contracts.workflow import WorkflowController, WorkflowStore
-from pipeline_contracts.real_workflow import RealCP2KWorkflowAdapter, build_real_workflow_adapter
+from pipeline_contracts.hpc_callable import BackendCallableUnavailable
+from pipeline_contracts.real_workflow import (
+    RealCP2KWorkflowAdapter, UserSuppliedRealCP2KWorkflowAdapter,
+    build_real_workflow_adapter,
+)
 
 
 class FakeDataAnalysisAPI:
@@ -601,6 +605,62 @@ class RealWorkflowArtifactLifecycleTests(unittest.TestCase):
             self.assertEqual(result.evidence_package_id, "EVIDENCE-REAL-001")
             self.assertEqual(da.analysis_request.upstream_job_reference, "654321")
             self.assertEqual(da.analysis_request.input_artifacts[0].artifact_id, "ART-OUTPUT-2")
+
+
+
+class UserSuppliedResumeRecoveryTests(unittest.TestCase):
+    def _adapter_stub(self):
+        adapter = object.__new__(UserSuppliedRealCP2KWorkflowAdapter)
+        adapter._verify_user_supplied_handoff = unittest.mock.Mock(return_value={"verified": True})
+        adapter._assert_confirmed_cp2k_executable = unittest.mock.Mock()
+        adapter.execute = unittest.mock.Mock(return_value=SimpleNamespace(status="RUNNING"))
+        return adapter
+
+    def test_existing_job_always_rechecks_local_handoff_and_skips_remote_validate_input(self):
+        adapter = self._adapter_stub()
+        handoff = {"source_kind": "USER_SUPPLIED"}
+        task = {"task_id": "case-1"}
+        result = adapter.execute_user_supplied(task, handoff, existing_job_id="job-123")
+
+        adapter._verify_user_supplied_handoff.assert_called_once_with(task, handoff)
+        adapter._assert_confirmed_cp2k_executable.assert_not_called()
+        adapter.execute.assert_called_once()
+        self.assertEqual(adapter.execute.call_args.kwargs["existing_job_id"], "job-123")
+        self.assertEqual(result.status, "RUNNING")
+
+    def test_transient_failures_are_recoverable_unavailable_not_permanent(self):
+        for error in (
+            BackendCallableUnavailable("backend temporarily unavailable"),
+            ConnectionError("connection interrupted"),
+            TimeoutError("backend request timed out"),
+        ):
+            with self.subTest(error=type(error).__name__):
+                adapter = self._adapter_stub()
+                adapter._verify_user_supplied_handoff.side_effect = error
+                result = adapter.execute_user_supplied(
+                    {"task_id": "case-1"}, {"source_kind": "USER_SUPPLIED"},
+                    existing_job_id="job-123",
+                )
+                self.assertEqual(result.status, "UNAVAILABLE")
+                self.assertEqual(result.job_id, "job-123")
+                adapter._assert_confirmed_cp2k_executable.assert_not_called()
+                adapter.execute.assert_not_called()
+
+    def test_transient_remote_validation_failure_before_submit_is_unavailable(self):
+        for error in (
+            BackendCallableUnavailable("validate_input transport unavailable"),
+            ConnectionError("connection interrupted"),
+            TimeoutError("validate_input timed out"),
+        ):
+            with self.subTest(error=type(error).__name__):
+                adapter = self._adapter_stub()
+                adapter._assert_confirmed_cp2k_executable.side_effect = error
+                result = adapter.execute_user_supplied(
+                    {"task_id": "case-1"}, {"source_kind": "USER_SUPPLIED"},
+                )
+                self.assertEqual(result.status, "UNAVAILABLE")
+                self.assertIsNone(result.job_id)
+                adapter.execute.assert_not_called()
 
 
 if __name__ == "__main__":
