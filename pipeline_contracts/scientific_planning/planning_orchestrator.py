@@ -429,6 +429,107 @@ def filter_resolved_manifest_fields(
     return result, resolved_fields
 
 
+def _confirmed_manifest_research_questions(
+    manifest_planning_input: Mapping[str, Any],
+) -> list[str]:
+    """Return unique source-backed research questions from confirmed Manifest claims.
+
+    The Manifest adapter's normal field_claim shape stores its value/status/field
+    in raw_value/claim_status/source_field. It must not be silently dropped merely
+    because it does not use the legacy raw_claim wrapper. Every accepted claim is
+    still required to bind exact Evidence IDs (and, for field claims, exact
+    source locators) to the PlanningInput EvidenceRefs.
+    """
+    source_evidence = {
+        str(item.get("evidence_id")): dict(item)
+        for item in (manifest_planning_input.get("evidence_refs") or [])
+        if isinstance(item, Mapping) and item.get("evidence_id")
+    }
+    confirmed_questions = []
+    for record in manifest_planning_input.get("scientific_goals", []):
+        if not isinstance(record, Mapping):
+            continue
+        raw_claim = record.get("raw_claim")
+        raw_value = record.get("raw_value")
+        source_path = str(record.get("source_manifest_path") or "").strip().casefold()
+        record_kind = str(record.get("record_kind") or "")
+        if isinstance(raw_claim, Mapping):
+            field_name = str(raw_claim.get("field") or "").strip().casefold()
+            claim_status = str(
+                raw_claim.get("status") or record.get("claim_status") or ""
+            ).strip().casefold()
+            value = raw_claim.get("value")
+            evidence_ids = raw_claim.get("evidence_ids") or record.get("evidence_ids") or []
+        elif record_kind == "explicit_goal_field":
+            field_name = source_path.split("[", 1)[0].split(".")[-1]
+            claim_status = str(
+                (raw_value.get("status") if isinstance(raw_value, Mapping) else None)
+                or record.get("claim_status") or ""
+            ).strip().casefold()
+            value = (
+                raw_value.get("value") if isinstance(raw_value, Mapping) and "value" in raw_value
+                else raw_value
+            )
+            evidence_ids = record.get("evidence_ids") or (
+                raw_value.get("evidence_ids") if isinstance(raw_value, Mapping) else []
+            ) or []
+        elif record_kind in {"field_claim", "owner_decision_record"}:
+            field_name = str(
+                record.get("source_field") or record.get("field_path") or ""
+            ).strip().casefold()
+            claim_status = str(record.get("claim_status") or "").strip().casefold()
+            value = raw_value.get("value") if isinstance(raw_value, Mapping) and "value" in raw_value else raw_value
+            evidence_ids = record.get("evidence_ids") or (
+                raw_value.get("evidence_ids") if isinstance(raw_value, Mapping) else []
+            ) or []
+        else:
+            continue
+
+        field_leaf = field_name.rsplit(".", 1)[-1]
+        if (
+            field_leaf != "research_question"
+            or claim_status not in {"user_confirmed", "confirmed"}
+            or not isinstance(value, str) or not value.strip()
+            or not isinstance(evidence_ids, list) or not evidence_ids
+            or any(not isinstance(item, str) or not item for item in evidence_ids)
+            or len(set(evidence_ids)) != len(evidence_ids)
+            or not all(item in source_evidence for item in evidence_ids)
+        ):
+            continue
+
+        # The normal Manifest field_claim/owner_decision_record contract carries
+        # the adapter-generated locator projection. Verify it has not been
+        # detached from or substituted for the exact source EvidenceRefs.
+        if record_kind in {"field_claim", "owner_decision_record"}:
+            locator_rows = record.get("docx_locators")
+            if not isinstance(locator_rows, list):
+                continue
+            actual_locators = {}
+            malformed = False
+            for row in locator_rows:
+                if (
+                    not isinstance(row, Mapping)
+                    or not isinstance(row.get("evidence_id"), str)
+                    or row["evidence_id"] in actual_locators
+                    or not isinstance(row.get("locator"), Mapping)
+                ):
+                    malformed = True
+                    break
+                actual_locators[row["evidence_id"]] = dict(row["locator"])
+            expected_locators = {
+                evidence_id: dict(source_evidence[evidence_id].get("locator") or {})
+                for evidence_id in evidence_ids
+            }
+            if malformed or actual_locators != expected_locators or any(
+                not locator.get("kind") or not locator.get("value")
+                for locator in expected_locators.values()
+            ):
+                continue
+
+        confirmed_questions.append(value.strip())
+    return list(dict.fromkeys(confirmed_questions))
+
+
 def plan_project_run(pipeline, run_id: str, *, profile_path: str | Path | None = None,
                      data_analysis_api=None, data_analysis_project_root: str | Path | None = None,
                      runtime_verified_version: str | None = None,
@@ -461,49 +562,7 @@ def plan_project_run(pipeline, run_id: str, *, profile_path: str | Path | None =
         # Only a uniquely identified, explicitly user-confirmed research_question
         # may fill the existing Intent contract. Other high-level records remain
         # intact in manifest_planning_input for Task 2; prose is never reinterpreted.
-        confirmed_questions = []
-        source_evidence = {
-            str(item.get("evidence_id")): dict(item)
-            for item in (manifest_planning_input.get("evidence_refs") or [])
-            if isinstance(item, Mapping) and item.get("evidence_id")
-        }
-        for record in manifest_planning_input.get("scientific_goals", []):
-            if not isinstance(record, Mapping):
-                continue
-            raw_claim = record.get("raw_claim")
-            raw_value = record.get("raw_value")
-            source_path = str(record.get("source_manifest_path") or "").strip().casefold()
-            if isinstance(raw_claim, Mapping):
-                field_name = str(raw_claim.get("field") or "").strip().casefold()
-                claim_status = str(
-                    raw_claim.get("status") or record.get("claim_status") or ""
-                ).strip().casefold()
-                value = raw_claim.get("value")
-                evidence_ids = raw_claim.get("evidence_ids") or record.get("evidence_ids") or []
-            elif str(record.get("record_kind") or "") == "explicit_goal_field":
-                field_name = source_path.split("[", 1)[0].split(".")[-1]
-                claim_status = str(
-                    (raw_value.get("status") if isinstance(raw_value, Mapping) else None)
-                    or record.get("claim_status") or ""
-                ).strip().casefold()
-                value = (
-                    raw_value.get("value") if isinstance(raw_value, Mapping) and "value" in raw_value
-                    else raw_value
-                )
-                evidence_ids = record.get("evidence_ids") or (
-                    raw_value.get("evidence_ids") if isinstance(raw_value, Mapping) else []
-                ) or []
-            else:
-                continue
-            field_leaf = field_name.rsplit(".", 1)[-1]
-            if (
-                field_leaf == "research_question"
-                and claim_status in {"user_confirmed", "confirmed"}
-                and isinstance(value, str) and value.strip()
-                and isinstance(evidence_ids, list) and evidence_ids
-                and all(str(evidence_id) in source_evidence for evidence_id in evidence_ids)
-            ):
-                confirmed_questions.append(value.strip())
+        confirmed_questions = _confirmed_manifest_research_questions(manifest_planning_input)
         # start-resolved may also carry a separately adjudicated source resolution.
         # It is accepted only when every attached EvidenceRef is byte-identical to
         # the current frozen-source EvidenceRef in this Planning Input.
