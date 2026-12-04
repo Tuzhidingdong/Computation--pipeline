@@ -25,6 +25,47 @@ class ComputationPipelineSkillContractTests(unittest.TestCase):
         readme = README_PATH.read_text(encoding="utf-8")
         self.assertIn("skills/computation-pipeline/SKILL.md", readme)
 
+    def test_owner_facing_scientific_only_gate_is_mandatory(self):
+        for required in (
+            "Owner-Facing Scientific-Only Gate",
+            "Never ask the Owner",
+            "owner_authorizer factory path",
+            "CLI argument/flag names",
+            "JSON Schema",
+            "single-target or multi-target batches",
+            "question_zh / question_en",
+            "Word/source clue",
+            "A/B/C options",
+            "core-hour/resource consumption",
+            "recommended option",
+            "Fast / Balanced / High-Accuracy",
+            "1A, 2B",
+            "system, not the Owner, assembles",
+            "Freeze",
+            "--authorize-submit",
+        ):
+            self.assertIn(required, self.skill)
+
+        self.assertIn(
+            "Inspect pipeline_contracts/",
+            self.skill,
+        )
+        self.assertIn(
+            "pending_questions[].owner_facing.question_zh",
+            self.skill,
+        )
+        self.assertIn(
+            "Do not ask the Owner to author, paste, debug, or format a Project Profile JSON file.",
+            self.skill,
+        )
+
+    def test_skill_does_not_request_owner_to_supply_implementation_json(self):
+        self.assertNotIn(
+            "Ask the user to provide the existing approved local Project Profile JSON",
+            self.skill,
+        )
+        self.assertIn("do not convert it into an Owner question.", self.skill)
+
     def test_project_intake_commands_modes_and_options_match_cli(self):
         for command in ("start-input", "resume-input", "start-text", "resume-text"):
             self.assert_project_command(command)
