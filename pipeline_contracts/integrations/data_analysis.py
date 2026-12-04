@@ -20,7 +20,7 @@ import subprocess
 import sys
 from typing import Any, Iterator, Mapping
 
-EXPECTED_DATA_ANALYSIS_COMMIT = "1edf2d28ee7d16df02ebceeeaae53d3c43c8cc11"
+EXPECTED_DATA_ANALYSIS_COMMIT = "2a167cd0a432e1925b657e34d9be0e27ad15d0f3"
 EXPECTED_DATA_ANALYSIS_REPOSITORY = "Tuzhidingdong/Data_analysis"
 
 
