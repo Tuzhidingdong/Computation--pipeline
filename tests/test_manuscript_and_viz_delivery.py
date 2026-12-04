@@ -630,6 +630,7 @@ def test_end_to_end_postprocess_recovery_reuse_visualization_and_four_deliverabl
             api.add_artifact(artifact_id, payload, format_id=format_id, role="output")
             record = api.read_artifact_record(root, artifact_id)
             record["output_kind"] = kind
+            record["project_id"] = project_id
             record["provenance"].update({
                 "project_id": project_id,
                 "project_run_id": project_run_id,
@@ -736,7 +737,10 @@ def test_end_to_end_postprocess_recovery_reuse_visualization_and_four_deliverabl
             "scientific_conclusions.md",
         }
         assert plot_calls
-        assert report.scientific_review == "NOT_ASSESSED"
+        _, conclusions, _ = _read_deliverable(
+            root, api, report, "scientific_conclusions.md",
+        )
+        assert b"scientific_review: NOT_ASSESSED" in conclusions
     finally:
         store.close()
 
