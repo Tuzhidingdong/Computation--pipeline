@@ -267,7 +267,7 @@ def _confirm_identity(recipe: Mapping[str, Any], step: Mapping[str, Any], smiles
                 "is_owner_approval": False,
                 "original_answer": str(original_answer),
                 "normalized_value": str(normalized_answer),
-                "clarification_refs": deepcopy(source_refs),
+                "clarification_refs": [dict(source_ref) for source_ref in source_refs],
                 "original_answer_sha256": _sha(original_answer),
                 "canonical_smiles_sha256": _sha(canonical),
                 "dependency_target_id": dependencies.get("target_id"),

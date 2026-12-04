@@ -1647,6 +1647,124 @@ def test_h2_and_h2cco_runtime_readiness_flows_to_input_generation_options_withou
         assert gate["runtime_readiness"]["inventory_mutated"] is False
         assert canonical_sha256(inventory_target) == canonical_sha256(original_inventory_target)
 
+        # Exercise the public generate_models() entrypoint as well as the isolated
+        # readiness gate. The fake Builder returns a deliberate downstream stop;
+        # reaching it proves that target readiness no longer blocks generation.
+        from pathlib import Path
+        from types import SimpleNamespace
+        from pipeline_contracts.project_pipeline import ProjectPipeline
+        from pipeline_contracts.scientific_planning import planning_orchestrator
+        import pipeline_contracts.project_pipeline as project_pipeline_module
+        import pipeline_contracts.model_plugins.structure as structure_module
+
+        run_root_parent = tmp_path / ("generate-models-" + target_id)
+        output_root = run_root_parent / "runs"
+        run_root = output_root / "synthetic-run-001"
+        run_root.mkdir(parents=True)
+        (run_root / "manifest.json").write_text("{}\n", encoding="utf-8")
+        data_root = run_root_parent / "Data_analysis_project"
+        data_root.mkdir(parents=True)
+        run_manifest = {
+            "project": {"project_id": h2_input["project"]["project_id"]},
+            "diagnostics": [],
+        }
+        frozen_scope = {
+            "inventory": {
+                "inventory_sha256": inventory_sha,
+                "targets": [original_inventory_target],
+            },
+            "selection": {
+                "selected_target_ids": [target_id],
+                "selection_sha256": "b" * 64,
+            },
+        }
+
+        class LifecycleStub:
+            def manifest(self, run_id):
+                assert run_id == "synthetic-run-001"
+                return deepcopy(run_manifest)
+
+            def stage(self, run_id, stage_name):
+                if stage_name == "MODEL_APPROVAL":
+                    return {"status": "PENDING", "outputs": {}}
+                if stage_name in {"DOCX_INGEST", "EVIDENCE_REVIEW"}:
+                    return {"status": "COMPLETED", "outputs": {}}
+                return {"status": "PENDING", "outputs": {}}
+
+        class StoreStub:
+            def event(self, *args, **kwargs):
+                return None
+
+        class PipelineHarness(ProjectPipeline):
+            def __init__(self):
+                self.lifecycle = LifecycleStub()
+                self.store = StoreStub()
+                self.output_root = output_root
+
+            def validate_structure_selection(self, run_id):
+                assert run_id == "synthetic-run-001"
+                return deepcopy(frozen_scope)
+
+        api = SimpleNamespace(
+            register_inputs=lambda *args, **kwargs: None,
+            read_artifact_record=lambda *args, **kwargs: {},
+            resolve_artifact_path=lambda *args, **kwargs: None,
+        )
+        planning_flow = {
+            "status": "READY",
+            "planning": {},
+            "planning_input": h2cco_input if smiles == "C=C=O" else h2_input,
+            "model_recipe": recipe,
+            "model_recipe_sha256": (recipe.get("planning_metadata") or {}).get("object_sha256"),
+            "model_recipe_planner_result": {"status": "READY", "model_recipe": recipe},
+        }
+        builder_calls = []
+
+        def fake_builder(builder_recipe, **kwargs):
+            builder_calls.append({
+                "recipe": builder_recipe,
+                "parameters": deepcopy(builder_recipe["construction_steps"][0]["parameters"]),
+                "output_dir": str(kwargs["output_dir"]),
+            })
+            return {
+                "status": "IMPLEMENTATION_GAP",
+                "diagnostics": [{"code": "SYNTHETIC_TEST_STOP_AFTER_READINESS"}],
+            }
+
+        monkeypatch.setattr(
+            project_pipeline_module, "_legacy_docx_review_is_complete",
+            lambda *args, **kwargs: True,
+        )
+        monkeypatch.setattr(
+            planning_orchestrator, "prepare_manifest_model_planning",
+            lambda *args, **kwargs: planning_flow,
+        )
+        monkeypatch.setattr(
+            planning_orchestrator, "_load_required_model_flow_function",
+            lambda *args, **kwargs: fake_builder,
+        )
+        monkeypatch.setattr(
+            structure_module, "make_structure_artifact_registrar",
+            lambda **kwargs: SimpleNamespace(),
+        )
+        generated = PipelineHarness().generate_models(
+            "synthetic-run-001",
+            model_config={"capability_routes": route},
+            data_analysis_api=api,
+            preview_renderer=None,
+            data_analysis_project_root=data_root,
+        )
+        assert generated["status"] == "IMPLEMENTATION_GAP", generated
+        assert generated["stage"] == "STRUCTURE_BUILDER"
+        assert len(builder_calls) == 1
+        assert builder_calls[0]["parameters"]["smiles"] == smiles
+        assert builder_calls[0]["parameters"]["random_seed"] == 0
+        assert not any(
+            item.get("code") == "SELECTED_TARGET_NOT_READY"
+            for item in generated.get("diagnostics", [])
+        )
+        assert canonical_sha256(original_inventory_target) == canonical_sha256(inventory_target)
+
         options_context = {
             "atom_count": atom_count,
             "elements": elements,

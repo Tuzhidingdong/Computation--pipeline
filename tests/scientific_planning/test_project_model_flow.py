@@ -1703,6 +1703,7 @@ def test_single_selected_target_is_bound_into_manifest_planner_call():
         pipeline, run_id, _ = ProjectPipelineManifestModelFlowTests()._make_run(root)
         try:
             inventory, selection = _confirm_synthetic_scope_selection(pipeline, run_id)
+            frozen_selection_sha = pipeline.validate_structure_selection(run_id)["selection"]["selection_sha256"]
             target_id = selection["selection"]["selected_target_ids"][0]
             assert len(selection["selection"]["selected_target_ids"]) == 1
             data_root = root / "Data_analysis_project"
@@ -1733,7 +1734,7 @@ def test_single_selected_target_is_bound_into_manifest_planner_call():
             # The original Selection and frozen Inventory are untouched.
             current = pipeline.validate_structure_selection(run_id)
             assert current["inventory"]["inventory_sha256"] == inventory["inventory_sha256"]
-            assert current["selection"]["selection_sha256"] == selection["selection_sha256"]
+            assert current["selection"]["selection_sha256"] == frozen_selection_sha
         finally:
             pipeline.close()
 
