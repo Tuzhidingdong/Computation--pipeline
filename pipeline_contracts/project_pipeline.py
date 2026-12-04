@@ -7368,6 +7368,10 @@ class ProjectPipeline:
                     "candidate_sha256": candidate.get("candidate_sha256"),
                     "builder_request_id": (candidate.get("builder_request") or {}).get("request_id")
                         if isinstance(candidate.get("builder_request"), Mapping) else None,
+                    "builder_request": (
+                        copy.deepcopy(dict(candidate.get("builder_request") or {}))
+                        if isinstance(candidate.get("builder_request"), Mapping) else {}
+                    ),
                     "builder_metadata": metadata,
                     "atom_ids": atom_ids,
                     "composition": actual_composition,
@@ -7465,7 +7469,12 @@ class ProjectPipeline:
                     if not source_resolved.is_file() or _sha256(source_resolved).lower() != expected_source_sha:
                         raise RuntimeError("persisted Project source parent Artifact SHA-256 mismatch")
                     item["parent_artifact_ids"] = [source_id]
+                    item["parent_artifact_refs"] = [{
+                        "artifact_id": source_id,
+                        "sha256": expected_source_sha,
+                    }]
                 else:
+                    parent_artifact_refs = []
                     for parent_id in item["parent_artifact_ids"]:
                         parent_value = Path(
                             data_analysis_api.resolve_artifact_path(str(artifact_root), parent_id)
@@ -7493,6 +7502,20 @@ class ProjectPipeline:
                             raise ValueError(
                                 f"{candidate_id}: Data_analysis parent Artifact SHA-256 mismatch for {parent_id}"
                             )
+                        actual_parent_sha = _sha256(parent_path).lower() if parent_path.is_file() else ""
+                        if not re.fullmatch(r"[0-9a-f]{64}", actual_parent_sha):
+                            raise ValueError(
+                                f"{candidate_id}: registered parent Artifact {parent_id} has no verified SHA-256"
+                            )
+                        if expected_parent_sha and actual_parent_sha != expected_parent_sha:
+                            raise ValueError(
+                                f"{candidate_id}: registered parent Artifact {parent_id} SHA-256 differs from the ModelRecipe ObjectRef"
+                            )
+                        parent_artifact_refs.append({
+                            "artifact_id": parent_id,
+                            "sha256": actual_parent_sha,
+                        })
+                    item["parent_artifact_refs"] = parent_artifact_refs
 
                 object_ref = item.get("data_analysis_artifact_ref")
                 if not isinstance(object_ref, Mapping):
@@ -7535,8 +7558,10 @@ class ProjectPipeline:
                     "object_ref": object_ref,
                     "artifact_ref": artifact_ref,
                     "source_artifact_ids": list(item["parent_artifact_ids"]),
+                    "source_artifact_refs": copy.deepcopy(item.get("parent_artifact_refs") or []),
                     "candidate_sha256": item.get("candidate_sha256"),
                     "builder_request_id": item.get("builder_request_id"),
+                    "builder_request": copy.deepcopy(item.get("builder_request") or {}),
                     "independent_validation_reports": copy.deepcopy(item.get("independent_validation_reports") or []),
                     "composition": dict(item["composition"]),
                     "atom_count": item["atom_count"],
@@ -7583,6 +7608,72 @@ class ProjectPipeline:
                 / candidate_id / "independent_validation_receipt.json"
             )
             try:
+                # The legacy ModelRecipe 1.0 molecule route has a verified RDKit/ASE
+                # Builder read-back but historically did not dispatch the #169
+                # independent validators. Build the exact candidate definition
+                # from its reviewed SMILES only after the parent Artifacts and the
+                # structure Artifact have both been resolved and SHA-verified.
+                if (
+                    str(recipe.get("model_type") or "").upper() == "MOLECULE"
+                    and not candidate_result.get("independent_validation_reports")
+                ):
+                    from .scientific_planning.molecule_candidate_validation import (
+                        validate_molecule_candidate,
+                    )
+                    validation_root = (
+                        execution_root / "model_validation" / ("recipe-" + recipe_sha[:16])
+                        / candidate_id
+                    )
+                    validation_bundle = validate_molecule_candidate(
+                        model_recipe=recipe,
+                        candidate_result=candidate_result,
+                        source_artifact_refs=candidate_result.get("source_artifact_refs"),
+                        output_dir=validation_root,
+                    )
+                    candidate_result.update(validation_bundle)
+                    matching_item = next(
+                        item for item in normalized
+                        if str(item.get("candidate_id") or "") == candidate_id
+                    )
+                    matching_item["candidate_sha256"] = validation_bundle["candidate_sha256"]
+                    matching_item["builder_request_id"] = validation_bundle["builder_request_id"]
+                    matching_item["builder_request"] = copy.deepcopy(validation_bundle["builder_request"])
+                    matching_item["independent_validation_reports"] = copy.deepcopy(
+                        validation_bundle["independent_validation_reports"]
+                    )
+                    candidate_metadata = dict(matching_item.get("builder_metadata") or {})
+                    candidate_metadata.update(validation_bundle["validation_provenance"])
+                    candidate_metadata["candidate_definition_sha256"] = validation_bundle["candidate_definition_sha256"]
+                    candidate_metadata["candidate_definition_path"] = validation_bundle["candidate_definition_path"]
+                    candidate_metadata["builder_request"] = copy.deepcopy(validation_bundle["builder_request"])
+                    candidate_metadata["independent_validation_reports"] = copy.deepcopy(
+                        validation_bundle["independent_validation_reports"]
+                    )
+                    matching_item["builder_metadata"] = candidate_metadata
+                    _write_json(Path(matching_item["metadata_path"]), candidate_metadata)
+                    candidate_result["builder_metadata"] = candidate_metadata
+                    candidate_result["candidate_validation_provenance"] = copy.deepcopy(
+                        validation_bundle["validation_provenance"]
+                    )
+                    # Keep the canonical structure-generation result in sync with
+                    # the immutable sidecar metadata; never mutate the structure
+                    # Artifact bytes or its ObjectRef identity.
+                    raw_candidates = builder_result.get("candidate_structures")
+                    if isinstance(raw_candidates, list):
+                        for raw_candidate in raw_candidates:
+                            if isinstance(raw_candidate, dict) and str(raw_candidate.get("candidate_id") or "") == candidate_id:
+                                raw_candidate.update({
+                                    "candidate_sha256": validation_bundle["candidate_sha256"],
+                                    "candidate_definition_sha256": validation_bundle["candidate_definition_sha256"],
+                                    "candidate_definition_path": validation_bundle["candidate_definition_path"],
+                                    "builder_request_id": validation_bundle["builder_request_id"],
+                                    "builder_request": copy.deepcopy(validation_bundle["builder_request"]),
+                                    "independent_validation_reports": copy.deepcopy(
+                                        validation_bundle["independent_validation_reports"]
+                                    ),
+                                    "validation_provenance": copy.deepcopy(validation_bundle["validation_provenance"]),
+                                })
+                                break
                 receipt = _build_candidate_validation_receipt(
                     project_id=str(run_info["project_id"]),
                     project_run_id=run_id,
@@ -7606,7 +7697,7 @@ class ProjectPipeline:
                 candidate_result["independent_validation_receipt"] = receipt
                 candidate_result["independent_validation_receipt_path"] = receipt["receipt_path"]
                 candidate_result["independent_validation_receipt_sha256"] = receipt["receipt_sha256"]
-            except (OSError, TypeError, ValueError, FileExistsError) as exc:
+            except (OSError, TypeError, ValueError, RuntimeError, FileExistsError) as exc:
                 independent_validation_diagnostics.append({
                     "code": "INDEPENDENT_VALIDATION_RECEIPT_BLOCKED",
                     "candidate_id": candidate_id,
