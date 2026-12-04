@@ -22,7 +22,7 @@ import threading
 from functools import wraps
 from typing import Any, Iterator, Mapping
 
-EXPECTED_DATA_ANALYSIS_COMMIT = "2a167cd0a432e1925b657e34d9be0e27ad15d0f3"
+EXPECTED_DATA_ANALYSIS_COMMIT = "d43329a58ea34a037337c2e7b6af78856f1598aa"
 EXPECTED_DATA_ANALYSIS_REPOSITORY = "Tuzhidingdong/Data_analysis"
 _CP2K_OUTPUT_COMPAT_LOCK = threading.RLock()
 
