@@ -1533,8 +1533,17 @@ def test_same_run_independent_validation_review_approval_and_freeze_round_trip()
 
         planning_input_path = _write_json(run_root / "manifest_planning_input.json", {
             "schema_version": "manifest-planning-input/v1",
-            "project": {"project_id": _PROJECT_ID, "project_run_id": run_id},
+            "project": {
+                "project_id": _PROJECT_ID,
+                "project_run_id": run_id,
+                "target_id": selection_result["selection"]["selected_target_ids"][0],
+            },
             "project_run_id": run_id,
+            "provenance": {
+                "manifest_sha256": _sha(run_root / "manifest.json"),
+                "structure_inventory_sha256": inventory_sha,
+                "structure_selection_sha256": selection_sha,
+            },
             "evidence_refs": [{
                 "evidence_id": "ev-model-neb",
                 "source_type": "document",
