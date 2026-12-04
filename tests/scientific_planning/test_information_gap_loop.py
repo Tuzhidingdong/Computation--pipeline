@@ -7,6 +7,7 @@ import sqlite3
 import pytest
 
 from pipeline_contracts.workflow import WorkflowStore
+from pipeline_contracts.scientific_context.store import ScientificContextStore
 from pipeline_contracts.scientific_planning.information_gap_loop import (
     ContextStoreUnavailable,
     InformationGapError,
@@ -629,3 +630,32 @@ def test_supplied_structure_in_manifest_is_recognized_when_planner_recipe_is_blo
         item["kind"] == "IRRELEVANT_BUILDER_INPUT_BYPASSED_BY_SUPPLIED_STRUCTURE"
         for item in result["classified_blockers"]
     )
+
+def test_answer_literal_round_trips_through_real_context_store(workflow_store):
+    context = ScientificContextStore(workflow_store)
+    loop = _loop(workflow_store, context)
+    first = loop.evaluate(
+        project_id="project-synthetic",
+        project_run_id="run-synthetic-1",
+        planning_input=_planning_input(),
+        planner_result=_missing("model_recipe.construction_steps.parameters.smiles"),
+        profile={},
+        profile_sha256=PROFILE_SHA,
+        target_id="target-1",
+    )
+    question = first["pending_questions"][0]
+    recorded = loop.submit_answer(question["question_id"], "[H][H]")
+
+    assert recorded["status"] == "ANSWER_RECORDED"
+    records = context.get_records(
+        project_id="project-synthetic",
+        project_run_id="run-synthetic-1",
+        target_id="target-1",
+        source_kind="USER_ANSWER",
+    )
+    assert len(records) == 1
+    assert records[0]["value"] == "[H][H]"
+    assert records[0]["original_answer"] == "[H][H]"
+    assert records[0]["trust_level"] == "UNVERIFIED"
+    assert records[0]["confirmation_status"] == "UNCONFIRMED"
+    assert records[0]["created_by"] is None
