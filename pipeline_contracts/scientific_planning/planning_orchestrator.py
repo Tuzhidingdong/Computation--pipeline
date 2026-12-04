@@ -576,6 +576,11 @@ def plan_project_run(pipeline, run_id: str, *, profile_path: str | Path | None =
         # may fill the existing Intent contract. Other high-level records remain
         # intact in manifest_planning_input for Task 2; prose is never reinterpreted.
         confirmed_questions = _confirmed_manifest_research_questions(manifest_planning_input)
+        source_evidence = {
+            str(item.get("evidence_id")): dict(item)
+            for item in (manifest_planning_input.get("evidence_refs") or [])
+            if isinstance(item, Mapping) and item.get("evidence_id")
+        }
         # start-resolved may also carry a separately adjudicated source resolution.
         # It is accepted only when every attached EvidenceRef is byte-identical to
         # the current frozen-source EvidenceRef in this Planning Input.
