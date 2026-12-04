@@ -1699,7 +1699,21 @@ class MultiTargetScopedExecutionTests(unittest.TestCase):
             pipeline, run_id, inventory, selection = self._setup_multi_run(root)
             try:
                 selected_ids = selection["selection"]["selected_target_ids"]
-                self.assertEqual(selected_ids, ["SYNTHETIC_TEST-H2", "SYNTHETIC_TEST-H2CCO"])
+                inventory_targets = inventory["inventory"]["targets"]
+                source_to_inventory_id = {}
+                for inventory_target in inventory_targets:
+                    for source_record in inventory_target.get("source_records", []):
+                        raw_record = source_record.get("raw_record")
+                        source_id = raw_record.get("target_id") if isinstance(raw_record, Mapping) else None
+                        if source_id:
+                            source_to_inventory_id[str(source_id)] = inventory_target["target_id"]
+                expected_selected_ids = {
+                    source_to_inventory_id["SYNTHETIC_TEST-H2"],
+                    source_to_inventory_id["SYNTHETIC_TEST-H2CCO"],
+                }
+                unselected_target_id = source_to_inventory_id["SYNTHETIC_TEST-unclassified"]
+                self.assertEqual(set(selected_ids), expected_selected_ids)
+                self.assertEqual(len(selected_ids), 2)
                 for target_id in selected_ids:
                     gate = pipeline._single_target_structure_selection_gate(
                         run_id, expected_model_family="MOLECULE", target_id=target_id,
@@ -1707,7 +1721,7 @@ class MultiTargetScopedExecutionTests(unittest.TestCase):
                     self.assertEqual(gate["status"], "READY")
                     self.assertEqual(gate["target"]["target_id"], target_id)
                 unselected = pipeline._single_target_structure_selection_gate(
-                    run_id, expected_model_family="MOLECULE", target_id="SYNTHETIC_TEST-unclassified",
+                    run_id, expected_model_family="MOLECULE", target_id=unselected_target_id,
                 )
                 self.assertEqual(unselected["status"], "BLOCKED")
                 self.assertEqual(
@@ -1722,7 +1736,7 @@ class MultiTargetScopedExecutionTests(unittest.TestCase):
                 selection_path = pipeline._run_root(run_id) / "structure_selection.json"
                 original_selection = json.loads(selection_path.read_text(encoding="utf-8"))
                 altered_selection = dict(original_selection)
-                altered_selection["selected_target_ids"] = ["SYNTHETIC_TEST-H2", "SYNTHETIC_TEST-unclassified"]
+                altered_selection["selected_target_ids"] = [selected_ids[0], unselected_target_id]
                 _write_json(selection_path, altered_selection)
                 stale_selection = pipeline._single_target_structure_selection_gate(
                     run_id, expected_model_family="MOLECULE", target_id=selected_ids[0],
@@ -2174,7 +2188,13 @@ class MultiTargetScopedExecutionTests(unittest.TestCase):
                     )
                 self.assertEqual(result["status"], "AWAITING_APPROVAL")
                 self.assertEqual(invoked, selected_ids)
-                self.assertNotIn("SYNTHETIC_TEST-unclassified", invoked)
+                selected_set = set(selected_ids)
+                unselected_target_ids = {
+                    item["target_id"] for item in inventory["inventory"]["targets"]
+                    if item["target_id"] not in selected_set
+                }
+                self.assertEqual(len(unselected_target_ids), 1)
+                self.assertTrue(unselected_target_ids.isdisjoint(invoked))
                 self.assertEqual(result["target_ids"], selected_ids)
                 target_ids = {item["target_id"] for item in result["pipeline_result"]["candidate_results"]}
                 self.assertEqual(target_ids, set(selected_ids))
