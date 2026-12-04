@@ -318,7 +318,7 @@ class UserSuppliedCliEndToEndTests(unittest.TestCase):
                         "--state-db", str(state_db),
                         "--authorize-submit",
                     ])
-                    self.assertEqual(resume_code, 0)
+                    self.assertEqual(resume_code, 0, json.dumps(resumed, ensure_ascii=False, sort_keys=True))
                     self.assertEqual(resumed["workflow_run_id"], ran["workflow_run_id"])
                     self.assertEqual(resumed["status"], "COMPLETED")
 
