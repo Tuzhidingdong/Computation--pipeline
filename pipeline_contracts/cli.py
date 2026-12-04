@@ -23,7 +23,13 @@ def _project_result_exit_code(result) -> int:
     for item in (result, nested):
         if isinstance(item, dict):
             statuses.extend([item.get("status"), item.get("project_status")])
-    if "BLOCKED" in statuses or "EVIDENCE_REVIEW_BLOCKED" in statuses or (
+    if any(
+        isinstance(status, str) and (
+            status == "BLOCKED" or status.startswith("BLOCKED_")
+            or status == "EVIDENCE_REVIEW_BLOCKED"
+        )
+        for status in statuses
+    ) or (
         isinstance(result, dict)
         and result.get("planning_status") in {"BLOCKED", "NEEDS_DECISION", "UNSUPPORTED"}
     ):
