@@ -6009,6 +6009,7 @@ class ProjectPipeline:
                 preview_renderer=preview_renderer, calculator_bindings=calculator_bindings,
                 project_profile=project_profile, project_profile_path=project_profile_path,
                 data_analysis_project_root=data_analysis_project_root,
+                source_resolutions=source_resolutions,
             )
         automatic = not legacy_override
         compilation_provenance = None
@@ -6245,6 +6246,7 @@ class ProjectPipeline:
         calculator_bindings, project_profile, project_profile_path,
         data_analysis_project_root, request_mode, workflow_plan_adapter,
         information_gap_loop, context_store, semantic_transport,
+        source_resolutions=None,
     ) -> dict:
         """Run one complete, isolated Planner/IGL/Builder custody chain per selected target."""
         from .scientific_planning.bundle import canonical_sha256
@@ -6283,6 +6285,7 @@ class ProjectPipeline:
                     data_analysis_project_root=data_analysis_project_root, request_mode=request_mode,
                     workflow_plan_adapter=workflow_plan_adapter, information_gap_loop=information_gap_loop,
                     context_store=context_store, semantic_transport=semantic_transport,
+                    source_resolutions=source_resolutions,
                     _target_id=target_id, _target_scope_batch=True, _defer_lifecycle=True,
                 )
             except (FileNotFoundError, KeyError, OSError, TypeError, ValueError, RuntimeError) as exc:
@@ -6589,6 +6592,7 @@ class ProjectPipeline:
         information_gap_loop=None,
         context_store=None,
         semantic_transport=None,
+        source_resolutions: list[Mapping[str, Any]] | None = None,
         _target_id: str | None = None,
         _target_scope_batch: bool = False,
         _defer_lifecycle: bool = False,
@@ -6726,6 +6730,7 @@ class ProjectPipeline:
                         data_analysis_project_root=data_analysis_project_root, request_mode=request_mode,
                         workflow_plan_adapter=workflow_plan_adapter, information_gap_loop=information_gap_loop,
                         context_store=context_store, semantic_transport=semantic_transport,
+                        source_resolutions=source_resolutions,
                     )
                 except (FileNotFoundError, KeyError, OSError, TypeError, ValueError, RuntimeError) as exc:
                     return persist_status(
