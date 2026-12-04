@@ -269,12 +269,23 @@ def apply_user_supplied_dedup_hits(
 
 
 def _task_outputs(result: Mapping[str, Any]) -> list[dict[str, Any]]:
-    value = result.get("output_artifacts") or result.get("artifacts") or ()
-    if isinstance(value, Mapping):
-        value = [value]
-    if not isinstance(value, (list, tuple)):
-        return []
-    return [dict(item) for item in value if isinstance(item, Mapping)]
+    """Return raw execution and Data_analysis-derived Artifact refs without loss."""
+    values = []
+    for key in ("output_artifacts", "analysis_derived_artifacts", "artifacts"):
+        value = result.get(key) or ()
+        if isinstance(value, Mapping):
+            value = [value]
+        if isinstance(value, (list, tuple)):
+            values.extend(dict(item) for item in value if isinstance(item, Mapping))
+    deduplicated: dict[str, dict[str, Any]] = {}
+    anonymous: list[dict[str, Any]] = []
+    for item in values:
+        artifact_id = item.get("artifact_id") or item.get("id")
+        if isinstance(artifact_id, str) and artifact_id:
+            deduplicated.setdefault(artifact_id, item)
+        else:
+            anonymous.append(item)
+    return [*deduplicated.values(), *anonymous]
 
 
 def _run_type(task: Mapping[str, Any]) -> str:
