@@ -180,6 +180,10 @@ def build_input_generation_tiers(system_context: Mapping[str, Any]) -> dict[str,
         else "large (101–300 atoms)" if atom_count <= 300
         else "very_large (>300 atoms)"
     )
+    target_id_value = system_context.get("target_id")
+    target_id = str(target_id_value).strip() if target_id_value is not None else None
+    if target_id_value is not None and not target_id:
+        raise ValueError("target_id must be a non-empty identifier when provided")
 
     source = system_context.get("base_parameters")
     if not isinstance(source, Mapping):
@@ -293,6 +297,7 @@ def build_input_generation_tiers(system_context: Mapping[str, Any]) -> dict[str,
             "boundary_conditions": boundary,
             "system_type": system_type,
             "size_class": size_class,
+            **({"target_id": target_id} if target_id is not None else {}),
         },
         "baseline_parameters": baseline,
         "tiers": tiers,
