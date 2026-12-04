@@ -7756,7 +7756,7 @@ class ProjectPipeline:
                     receipt_path.parent / "candidate_artifact_provenance.json"
                 )
                 artifact_provenance_serialized = (
-                    json.dumps(artifact_provenance, ensure_ascii=False, sort_keys=True, indent=2) + "\\n"
+                    json.dumps(artifact_provenance, ensure_ascii=False, sort_keys=True, indent=2) + chr(10)
                 )
                 if artifact_provenance_path.is_symlink():
                     raise ValueError("candidate Artifact provenance path must not be a symlink")
