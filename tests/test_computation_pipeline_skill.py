@@ -84,6 +84,25 @@ class ComputationPipelineSkillContractTests(unittest.TestCase):
         ):
             self.assertIn(f"project {command}", self.skill)
 
+    def test_input_generation_three_tier_contract_is_mandatory_and_documented(self):
+        for token in (
+            "input-generation-options",
+            "--input-generation-tier",
+            "--input-generation-overrides-file",
+            "Fast",
+            "Balanced",
+            "High-Accuracy",
+        ):
+            self.assertIn(token, self.cli)
+            self.assertIn(token, self.skill)
+
+        self.assertIn("requires_scientific_revalidation", self.skill)
+        self.assertIn("input_generation", self.cli)
+        self.assertIn("vacuum", self.skill.lower())
+        self.assertIn("CUTOFF", self.skill)
+        self.assertIn("EPS_SCF", self.skill)
+        self.assertIn("not model approval", self.skill.lower())
+
     def test_user_supplied_actions_and_approval_flags_match_cli(self):
         self.assertIn("user_sub.add_parser", self.cli)
         for action in ("import", "validate", "confirm", "run", "resume"):

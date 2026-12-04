@@ -440,6 +440,28 @@ def _project_cli(args) -> int:
             if not isinstance(plan_data, dict):
                 raise ValueError("CalculationPlan file must contain a JSON object")
             result = pipeline.freeze_calculation_plan(args.project_run_id, plan_data)
+        elif args.project_action == "input-generation-options":
+            run_root = pipeline._run_root(args.project_run_id)
+            approval_stage = pipeline.lifecycle.stage(args.project_run_id, "MODEL_APPROVAL")
+            bound_artifact_root = (
+                approval_stage["outputs"].get("data_analysis_project_root")
+                or args.data_analysis_project_root
+            )
+            integrations = load_integration_factory(
+                args.integration_factory,
+                project_root=run_root, run_root=run_root,
+                factory_options={
+                    "source_root": args.data_analysis_source_root,
+                    "data_analysis_project_root": bound_artifact_root,
+                },
+            )
+            result = pipeline.input_generation_tier_options(
+                args.project_run_id,
+                data_analysis_api=integrations["data_analysis_api"],
+                data_analysis_project_root=integrations.get(
+                    "data_analysis_project_root", bound_artifact_root
+                ),
+            )
         elif args.project_action == "prepare-inputs":
             run_root = pipeline._run_root(args.project_run_id)
             approval_stage = pipeline.lifecycle.stage(args.project_run_id, "MODEL_APPROVAL")
@@ -457,6 +479,13 @@ def _project_cli(args) -> int:
             )
             from .integrations.chem_scitoolkit import build_chem_scitoolkit_integration
             chem_integration = build_chem_scitoolkit_integration(args.chem_scitoolkit_source_root)
+            overrides = None
+            if args.input_generation_overrides_file:
+                overrides = json.loads(
+                    Path(args.input_generation_overrides_file).read_text(encoding="utf-8")
+                )
+                if not isinstance(overrides, dict):
+                    raise ValueError("--input-generation-overrides-file must contain a JSON object")
             result = pipeline.prepare_cp2k_inputs(
                 args.project_run_id,
                 data_analysis_api=integrations["data_analysis_api"],
@@ -464,6 +493,8 @@ def _project_cli(args) -> int:
                 data_analysis_project_root=integrations.get(
                     "data_analysis_project_root", bound_artifact_root
                 ),
+                input_generation_tier=args.input_generation_tier,
+                input_generation_overrides=overrides,
             )
         elif args.project_action == "check-dedup":
             from .integrations.data_analysis import build_data_analysis_integration
@@ -1125,6 +1156,19 @@ def main(argv=None):
     p.add_argument("--state-db", required=True)
     p.add_argument("--output-root", required=True)
     p=project_sub.add_parser(
+        "input-generation-options",
+        help="show structure- and frozen-Plan-derived Fast/Balanced/High-Accuracy CP2K input proposals; does not generate or register an input",
+    )
+    p.add_argument("project_run_id")
+    p.add_argument("--state-db", required=True)
+    p.add_argument("--output-root", required=True)
+    p.add_argument("--integration-factory", required=True,
+                   help="Data_analysis module:function factory for the official Artifact resolver")
+    p.add_argument("--data-analysis-source-root", required=True,
+                   help="exact reviewed Data_analysis checkout")
+    p.add_argument("--data-analysis-project-root",
+                   help="existing Data_analysis project workspace; defaults to the root recorded at candidate approval")
+    p=project_sub.add_parser(
         "prepare-inputs",
         help="prepare and register local CP2K input files from the approved structure Artifact and frozen Plan; never executes",
     )
@@ -1139,6 +1183,11 @@ def main(argv=None):
                    help="existing Data_analysis project workspace; defaults to the root recorded at candidate approval")
     p.add_argument("--chem-scitoolkit-source-root", required=True,
                    help="clean chem-scitoolkit PR #1 checkout at the reviewed pinned commit")
+    p.add_argument("--input-generation-tier", required=True,
+                   choices=("Fast", "Balanced", "High-Accuracy"),
+                   help="explicit user-selected CP2K input-generation tier; obtain options first")
+    p.add_argument("--input-generation-overrides-file",
+                   help="optional UTF-8 JSON object containing allow-listed parameter overrides")
     for name in ("preflight-prepared-inputs", "execute-prepared-inputs"):
         p=project_sub.add_parser(
             name,

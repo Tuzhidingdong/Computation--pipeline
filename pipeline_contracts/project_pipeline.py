@@ -8126,6 +8126,72 @@ class ProjectPipeline:
             raise ValueError("candidate structure bytes changed after explicit approval")
         return approval, candidate, resolved, artifact_root
 
+    def input_generation_tier_options(
+        self, run_id: str, *, data_analysis_api,
+        data_analysis_project_root: str | Path | None = None,
+    ) -> dict:
+        """Return structure- and frozen-Plan-derived CP2K tier proposals without generating input."""
+        for stage_name in ("MODEL_APPROVAL", "MODEL_ARTIFACT_FREEZE", "CALCULATION_PLAN"):
+            if _stage_status(self.lifecycle, run_id, stage_name) != "COMPLETED":
+                raise RuntimeError("input-generation options require completed " + stage_name)
+        execution_stage = self.lifecycle.stage(run_id, "WORKFLOW_EXECUTION")
+        if execution_stage["status"] != "PENDING" or execution_stage["outputs"].get("workflow_run_id"):
+            raise RuntimeError("input-generation options are available only before Workflow Execution")
+        outputs = self.lifecycle.stage(run_id, "CALCULATION_PLAN")["outputs"]
+        plan_path = Path(outputs.get("plan_path") or "").resolve(strict=True)
+        if _sha256(plan_path).lower() != str(outputs.get("plan_file_sha256") or "").lower():
+            raise ValueError("on-disk CalculationPlan SHA-256 differs from its frozen lifecycle record")
+        plan = CalculationPlan.from_mapping(_load_json(plan_path))
+        plan.require_valid()
+        if plan.plan_id != outputs.get("plan_id") or plan.sha256 != outputs.get("plan_sha256"):
+            raise ValueError("on-disk CalculationPlan differs from the lifecycle-frozen Plan")
+        _approval, _candidate, structure_path, _artifact_root = self._approved_model_inputs(
+            run_id, data_analysis_api, data_analysis_project_root
+        )
+        stages = [item for item in plan.calculations if item.get("operation") == "cp2k.geo_opt"]
+        if len(stages) != 1:
+            raise ValueError("CP2K tier comparison requires exactly one declared cp2k.geo_opt stage")
+        calculation = stages[0]
+        method = dict(plan.method)
+        scf = method.get("scf")
+        if not isinstance(scf, Mapping):
+            raise ValueError("CalculationPlan method.scf must explicitly define method, eps_scf and max_scf")
+        try:
+            from ase.io import read as ase_read
+        except ImportError as exc:
+            raise RuntimeError("ASE is required to inspect the approved structure for CP2K tier comparison") from exc
+        atoms = ase_read(str(structure_path), index=0)
+        symbols = list(atoms.get_chemical_symbols())
+        positions = atoms.get_positions().tolist()
+        optimization = method.get("optimization")
+        if not isinstance(optimization, Mapping):
+            optimization = calculation.get("optimization")
+        if not isinstance(optimization, Mapping):
+            optimization = {}
+        from .input_generation_tiers import build_input_generation_tiers
+        return build_input_generation_tiers({
+            "atom_count": len(symbols),
+            "elements": symbols,
+            "boundary_conditions": str(method["cell_periodicity"]),
+            "center_coordinates": bool(method["center_coordinates"]),
+            "system_type": str(method.get("system_type") or plan.structure.get("system_type") or ""),
+            "cell": dict(plan.structure.get("cell") or {}),
+            "positions": positions,
+            "base_parameters": {
+                "cutoff_ry": method["cutoff_ry"],
+                "rel_cutoff_ry": method["rel_cutoff_ry"],
+                "scf": dict(scf),
+                "max_opt_steps": optimization.get(
+                    "max_opt_steps",
+                    optimization.get("max_steps", calculation.get("max_opt_steps", calculation.get("max_steps"))),
+                ),
+                "max_force_hartree_per_bohr": optimization.get(
+                    "max_force_hartree_per_bohr",
+                    optimization.get("max_force", calculation.get("max_force_hartree_per_bohr")),
+                ),
+            },
+        })
+
     def freeze_calculation_plan(self, run_id: str, raw_plan: Mapping[str, Any]) -> dict:
         """Validate and freeze a CalculationPlan without creating a Workflow Run."""
         if _stage_status(self.lifecycle, run_id, "MODEL_APPROVAL") != "COMPLETED":
@@ -8208,6 +8274,8 @@ class ProjectPipeline:
         data_analysis_api,
         chem_scitoolkit: Mapping[str, Any],
         data_analysis_project_root: str | Path | None = None,
+        input_generation_tier: str | None = None,
+        input_generation_overrides: Mapping[str, Any] | None = None,
     ) -> dict:
         """Create and register local CP2K input decks from a frozen plan and approved structure.
 
@@ -8220,6 +8288,8 @@ class ProjectPipeline:
             raise RuntimeError("CP2K input preparation requires a frozen model Artifact")
         if _stage_status(self.lifecycle, run_id, "CALCULATION_PLAN") != "COMPLETED":
             raise RuntimeError("CP2K input preparation requires a frozen, validated CalculationPlan")
+        if input_generation_tier is None:
+            raise ValueError("an explicit input_generation_tier selection is required before CP2K input generation")
         execution_stage = self.lifecycle.stage(run_id, "WORKFLOW_EXECUTION")
         if execution_stage["status"] != "PENDING" or execution_stage["outputs"].get("workflow_run_id"):
             raise RuntimeError("CP2K input preparation must occur before Workflow Execution")
@@ -8319,6 +8389,58 @@ class ProjectPipeline:
         ]
         if len(set(atom_ids)) != len(atom_ids) or any(not item for item in atom_ids):
             raise ValueError("approved structure atom IDs must be non-empty and unique")
+        optimization = method.get("optimization")
+        if not isinstance(optimization, Mapping):
+            optimization = calculation.get("optimization")
+        if not isinstance(optimization, Mapping):
+            optimization = {}
+        scf_source = method.get("scf")
+        if not isinstance(scf_source, Mapping):
+            raise ValueError("CalculationPlan method.scf must explicitly define method, eps_scf and max_scf")
+        from .input_generation_tiers import (
+            apply_cp2k_optimization_parameters,
+            build_input_generation_tiers,
+            resolve_input_generation_selection,
+        )
+        tier_context = {
+            "atom_count": len(symbols),
+            "elements": symbols,
+            "boundary_conditions": str(method["cell_periodicity"]),
+            "center_coordinates": bool(method["center_coordinates"]),
+            "system_type": str(method.get("system_type") or plan.structure.get("system_type") or ""),
+            "cell": dict(cell),
+            "positions": positions,
+            "base_parameters": {
+                "cutoff_ry": method["cutoff_ry"],
+                "rel_cutoff_ry": method["rel_cutoff_ry"],
+                "scf": dict(scf_source),
+                "max_opt_steps": optimization.get(
+                    "max_opt_steps",
+                    optimization.get("max_steps", calculation.get("max_opt_steps", calculation.get("max_steps"))),
+                ),
+                "max_force_hartree_per_bohr": optimization.get(
+                    "max_force_hartree_per_bohr",
+                    optimization.get("max_force", calculation.get("max_force_hartree_per_bohr")),
+                ),
+            },
+        }
+        tier_catalog = build_input_generation_tiers(tier_context)
+        input_generation = resolve_input_generation_selection(
+            tier_catalog,
+            input_generation_tier,
+            input_generation_overrides,
+            system_context=tier_context,
+        )
+        effective_parameters = input_generation["effective_parameters"]
+        method = deepcopy(method)
+        method["cutoff_ry"] = effective_parameters["cutoff_ry"]
+        method["rel_cutoff_ry"] = effective_parameters["rel_cutoff_ry"]
+        method["scf"] = {
+            **dict(method["scf"]),
+            "eps_scf": effective_parameters["eps_scf"],
+            "max_scf": effective_parameters["max_scf"],
+        }
+        cell = dict(effective_parameters["cell"])
         kind_labels_by_atom_id = (
             plan.structure.get("kind_labels_by_atom_id")
             or plan.structure.get("atom_kind_labels")
@@ -8398,6 +8520,7 @@ class ProjectPipeline:
             "print_sections": list(method["print_sections"]) if isinstance(method.get("print_sections"), list) else None,
         }
         input_text = builder.build_finite_system(**builder_parameters)
+        input_text = apply_cp2k_optimization_parameters(input_text, effective_parameters)
         if not isinstance(input_text, str) or "&GLOBAL" not in input_text or "&COORD" not in input_text or "&KIND " not in input_text:
             raise ValueError("chem-scitoolkit Builder did not return a complete finite-system CP2K input deck")
 
@@ -8452,6 +8575,7 @@ class ProjectPipeline:
                     "input_sha256": input_sha,
                     "basis_potential_assets": basis_potential_assets,
                     "input_parameters": builder_parameters,
+                    "input_generation": deepcopy(input_generation),
                     "parser_linter_result": dict(linter_result),
                     "remote_basis_potential_module_check": "DEFERRED_TO_EXISTING_HPC_SKILL",
                     "dft_configuration_profile": (
@@ -8515,6 +8639,7 @@ class ProjectPipeline:
                 "resolved_path": str(resolved_input),
                 "parser_linter_result": dict(linter_result),
                 "builder_parameters": builder_parameters,
+                "input_generation": deepcopy(input_generation),
                 "execution_status": "NOT_STARTED",
                 "workflow_run_created": False,
                 "scheduler_submission": "NOT_REQUESTED",
@@ -8535,6 +8660,8 @@ class ProjectPipeline:
                 "input_sha256": input_sha,
                 "input_parent_artifact_ids": [str(approval["artifact_id"])],
                 "input_artifact_record_sha256": input_artifact_record_sha256,
+                "input_generation_tier": input_generation["selected_tier"],
+                "input_generation": deepcopy(input_generation),
                 "preparation_report_sha256": _sha256(report_path),
                 "input_path": str(input_path),
                 "parser_linter_result": dict(linter_result),
@@ -8619,6 +8746,15 @@ class ProjectPipeline:
             raise FileNotFoundError("the immutable CP2K input preparation report is unavailable")
         report = _load_json(report_path)
         report_sha = _sha256(report_path)
+        input_generation = report.get("input_generation")
+        if (
+            isinstance(input_generation, Mapping)
+            and input_generation.get("requires_scientific_revalidation")
+        ):
+            raise RuntimeError(
+                "prepared CP2K input differs from the frozen CalculationPlan; scientific revalidation "
+                "and a newly reviewed/frozen Plan are required before execution"
+            )
         if report.get("status") != "PREPARED_AND_REGISTERED" or report.get("execution_status") != "NOT_STARTED":
             raise RuntimeError("only a newly prepared, registered CP2K input can enter prepared execution")
         if (

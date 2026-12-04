@@ -102,6 +102,34 @@ Explain that project-specific context required by the registered adapter is not 
 
 Important distinction: a formal DOCX Manifest evidence confirmation, Owner authorization, model approval, or Freeze is **not** an ordinary `USER_ANSWER`. The DOCX next-step adapter explicitly separates its formal evidence-review gate from user clarification. Use the corresponding official Project operation and actual authorization boundary; never downgrade an approval gate into a conversational answer.
 
+### Input-generation tier decision (mandatory before CP2K deck generation)
+
+Whenever the workflow is preparing a new CP2K input deck (including `project prepare-inputs`), first obtain the source-derived comparison from the official `project input-generation-options` command. The comparison is based on the exact approved structure and frozen CalculationPlan and must show atom count, element composition, system type, periodic/non-periodic boundary conditions, and all three Fast / Balanced / High-Accuracy proposals.
+
+Present the complete comparison to the user before generating any input:
+
+| Dimension | Fast (exploration) | Balanced (default recommendation) | High-Accuracy (benchmark) |
+|---|---|---|---|
+| Vacuum / box margin | Source-derived margin when geometry permits; otherwise unresolved | Same source-derived margin; no invented padding | Same source-derived margin; no invented padding |
+| CUTOFF / REL_CUTOFF | Lower relative proposal from the frozen Plan baseline | Preserve the frozen Plan baseline | Higher relative proposal from the frozen Plan baseline |
+| EPS_SCF | Looser relative threshold | Preserve the frozen Plan threshold | Tighter relative threshold |
+| SCF strategy | Preserve the Plan's OT / DIAGONALIZATION choice; lower iteration budget | Preserve the Plan strategy and iteration budget | Preserve the Plan strategy; larger iteration budget |
+| Geometry optimization | Show source-derived maximum steps and force criterion; missing values remain unresolved | Same Plan baseline | Show tighter / larger relative values only when the Plan supplies a baseline |
+| Estimated runtime | Relative-to-Balanced heuristic only | Approximately 1.0× comparison baseline | Relative-to-Balanced heuristic only |
+
+Use exact numeric values from the returned tier catalog; do not manually invent or silently substitute missing values. Include each tier's trade-offs, unresolved fields, and runtime caveats. Absolute minutes / hours / days may be stated only when same-system historical timing evidence and the actual resource profile are available. Otherwise report only the relative heuristic and state that absolute timing is unknown. For finite clusters, slabs, wires, or other non-periodic systems, show a vacuum margin only when it can be computed from resolved coordinates and an orthogonal cell; otherwise mark it unresolved and ask for an explicit value if required.
+
+Ask the user to select exactly one tier (`Fast`, `Balanced`, or `High-Accuracy`) and collect any explicit allow-listed overrides. Do not run `project prepare-inputs` before that choice. The CLI accepts `--input-generation-tier` and an optional UTF-8 JSON object via `--input-generation-overrides-file`. The current allow-list covers vacuum / cell dimensions, `cutoff_ry`, `rel_cutoff_ry`, `eps_scf`, `max_scf`, `max_opt_steps`, and `max_force_hartree_per_bohr`; unknown fields, non-finite values, values outside defined ranges, non-integers, inadequate vacuum clearance, and contradictory vacuum / cell overrides are rejected.
+
+Example sequence (retain the exact project Run and existing integration arguments):
+
+```bash
+python -m pipeline_contracts.cli project input-generation-options <PROJECT_RUN_ID> --state-db <STATE_DB> --output-root <RUNS_ROOT> --integration-factory <MODULE:FACTORY> --data-analysis-source-root <DATA_ANALYSIS_SOURCE>
+python -m pipeline_contracts.cli project prepare-inputs <PROJECT_RUN_ID> --state-db <STATE_DB> --output-root <RUNS_ROOT> --integration-factory <MODULE:FACTORY> --data-analysis-source-root <DATA_ANALYSIS_SOURCE> --chem-scitoolkit-source-root <CHEM_SCITOOLKIT_SOURCE> --input-generation-tier Balanced --input-generation-overrides-file <OVERRIDES_JSON>
+```
+
+The `cp2k_input_preparation.json` record and Data_analysis derived Artifact provenance retain the schema version, selected tier, frozen Plan baseline, preset values, explicit overrides, effective builder values, system summary, unresolved fields, and relative runtime estimate. The frozen CalculationPlan is not silently rewritten. Tier selection is not model approval, scientific validation, Freeze, backend authorization, or HPC submission. A parameter variant that differs from the frozen Plan is marked `requires_scientific_revalidation`; it cannot be submitted through `project execute-prepared-inputs` until the variant has been scientifically reviewed and represented by a newly reviewed / frozen Plan. Preserve every existing approval, exact Artifact lineage, parser/linter, `--authorize-submit`, and backend-issued authorization gate.
+
 ## Original user-supplied CP2K package
 
 Use `user-supplied {import,validate,confirm,run,resume}` only when the user intends to preserve and execute original supplied structure / CP2K decks. This is a separate path from generating a new model or preparing generated inputs.
@@ -125,7 +153,7 @@ Use these commands only when the retained Run state and the returned next-step c
 - **Inspect existing state:** `project status`, `project review`, `project report`, and `project decisions`.
 - **Inventory and scope:** `project structure-inventory`, `project select-structures`, and `project bind-secondary-evidence`.
 - **Evidence and explicit decisions:** `project evidence-review`, `project confirm`, `project approve-evidence-owner`, `project submit-owner-decision`, `project approve-decision`, `project revoke-owner-decision`, and `project attach-validation-reports`.
-- **Model and calculation preparation:** `project plan`, `project generate-models`, `project approve`, `project freeze-plan`, and `project prepare-inputs`.
+- **Model and calculation preparation:** `project plan`, `project generate-models`, `project approve`, `project freeze-plan`, `project input-generation-options`, and `project prepare-inputs`.
 - **Execution boundary:** `project preflight-prepared-inputs` is read-only; `project execute-prepared-inputs` is the explicit submission operation and has a required authorization gate.
 - **Research:** `project research` performs the configured bounded literature-research route; honor its external-AI, PaperQA2, full-text, and local-evidence consent flags independently.
 
@@ -157,6 +185,7 @@ The checked-in CLI exposes these relevant route names:
 
 - `project start-input`, `project resume-input`;
 - `project start-text`, `project resume-text`;
+- `project input-generation-options`, `project prepare-inputs`;
 - `user-supplied import`, `user-supplied validate`, `user-supplied confirm`, `user-supplied run`, `user-supplied resume`.
 
 The unified `start-input` modes are `DOCX`, `TEXT`, `STRUCTURE_ONLY`, `STRUCTURE_AND_INPUTS`, and `RESULT_FILE`. Re-check `pipeline_contracts/cli.py` before relying on any future flag or newly added subcommand.
