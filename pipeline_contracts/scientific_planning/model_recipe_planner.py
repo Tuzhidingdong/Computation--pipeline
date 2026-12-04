@@ -515,6 +515,7 @@ def _decision_proposal(
     options: list[dict[str, Any]],
     project_run_id: str,
     question: str,
+    target_id: str,
 ) -> tuple[dict, dict]:
     """Return a schema-compatible DecisionRecord and a richer Dossier proposal view."""
     evidence: list[dict] = []
@@ -552,6 +553,7 @@ def _decision_proposal(
     })[:16]
     record = {
         "decision_id": decision_id,
+        "target_id": target_id,
         "subject": field_path,
         "selection_mode": "C_MISSING_DECISIVE_INFORMATION",
         "status": "AWAITING_USER_APPROVAL",
@@ -795,6 +797,10 @@ def plan_model_recipe_from_context(
     input_provenance = planning_input.get("provenance") if isinstance(planning_input.get("provenance"), Mapping) else {}
     project_id = str(project.get("project_id") or planning_input.get("project_id") or "")
     project_run_id = str(project.get("project_run_id") or planning_input.get("project_run_id") or "")
+    target_scope = planning_input.get("target_scope") if isinstance(planning_input.get("target_scope"), Mapping) else {}
+    recipe_target_id = str(
+        target_id or project.get("target_id") or target_scope.get("target_id") or "run-level"
+    )
     manifest_sha256 = str(
         project.get("manifest_sha256") or planning_input.get("manifest_sha256")
         or input_provenance.get("manifest_sha256") or ""
@@ -1124,6 +1130,7 @@ def plan_model_recipe_from_context(
             field_path="model_recipe.model_type",
             options=model_type_options,
             project_run_id=project_run_id,
+            target_id=recipe_target_id,
             question="Which evidence-backed model family is the intended representation of the scientific system?",
         )
         decision_records.append(record)
@@ -1193,6 +1200,7 @@ def plan_model_recipe_from_context(
         record, proposal = _decision_proposal(
             field_path="model_recipe.composition", options=composition_options,
             project_run_id=project_run_id,
+            target_id=recipe_target_id,
             question="Which evidence-backed composition applies to the requested model?",
         )
         decision_records.append(record)
@@ -1201,6 +1209,7 @@ def plan_model_recipe_from_context(
         record, proposal = _decision_proposal(
             field_path="model_recipe.topology", options=topology_options,
             project_run_id=project_run_id,
+            target_id=recipe_target_id,
             question="Which evidence-backed bonding/coordination topology represents the intended chemical state?",
         )
         decision_records.append(record)
@@ -1214,7 +1223,7 @@ def plan_model_recipe_from_context(
         if len(options) > 1:
             record, proposal = _decision_proposal(
                 field_path=f"model_recipe.electronic_state.{name}", options=options,
-                project_run_id=project_run_id, question=question,
+                project_run_id=project_run_id, target_id=recipe_target_id, question=question,
             )
             decision_records.append(record)
             decision_proposals.append(proposal)
@@ -1277,6 +1286,7 @@ def plan_model_recipe_from_context(
                     field_path=subject,
                     options=options,
                     project_run_id=project_run_id,
+            target_id=recipe_target_id,
                     question=question,
                 )
                 decision_records.append(record)
@@ -1640,6 +1650,7 @@ def plan_model_recipe_from_context(
                     field_path=subject,
                     options=options,
                     project_run_id=project_run_id,
+                    target_id=recipe_target_id,
                     question=(
                         f"Which source-backed {name} value should be used by the registered model capability? "
                         "The Planner will not select a first option or invent a default."
