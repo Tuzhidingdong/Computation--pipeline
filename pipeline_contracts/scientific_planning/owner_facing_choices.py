@@ -86,7 +86,7 @@ def _guidance(field_path: str) -> tuple[str, str, str, str]:
             "资源数量本身不提高科学精度；应满足经验证的任务需求和集群规则",
             "更多资源可能提高并行度，也可能因扩展效率不足而增加总核时",
         )
-    label = field_path.rsplit(".", 1)[-1].replace("_", " ").replace("-", " ")
+    label = "待确认的科学参数"
     return (
         label, "这是决定计算模型或研究方法能否正确回答科学问题的一项输入",
         "影响取决于具体体系和候选值；必须依据 Word 原文、证据或可复核候选项判断",
