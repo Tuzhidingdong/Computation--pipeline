@@ -1960,6 +1960,30 @@ class MultiTargetScopedExecutionTests(unittest.TestCase):
                         def __call__(self, artifact, report, binding):
                             return self.register_with_provenance(artifact, report, binding)["object_ref"]
 
+                    def resolve_inventory_evidence(ref, expected=smiles_by_target[target_id]):
+                        # Inventory EvidenceRefs retain the source's declared URI (often
+                        # a document filename), not a fabricated absolute filesystem path.
+                        # Resolve bytes only through this Run's frozen DOCX_INGEST output.
+                        self.assertIn(ref["evidence_id"], target_evidence_ids)
+                        self.assertEqual(dict(ref), evidence_by_id[ref["evidence_id"]])
+                        declared_source = pipeline.lifecycle.manifest(run_id)["source_document"]
+                        expected_uri = declared_source.get("source_uri") or declared_source.get("file_name")
+                        self.assertEqual(ref.get("source_uri"), expected_uri)
+                        self.assertEqual(str(ref["source_sha256"]).lower(), source_sha)
+                        source_bytes = source_docx.read_bytes()
+                        actual_sha = hashlib.sha256(source_bytes).hexdigest()
+                        self.assertEqual(actual_sha, source_sha)
+                        return {
+                            "status": "VERIFIED",
+                            "evidence_id": ref["evidence_id"],
+                            "source_sha256": str(ref["source_sha256"]).lower(),
+                            "source_readback_sha256": actual_sha,
+                            "locator": dict(ref["locator"]),
+                            "identity_type": "SMILES",
+                            "identity_status": "UNAMBIGUOUS",
+                            "identity_value": expected,
+                        }
+
                     result = execute_molecule_conformer_step(
                         project_id=project_id,
                         project_run_id=run_id,
@@ -1968,16 +1992,7 @@ class MultiTargetScopedExecutionTests(unittest.TestCase):
                         run_root=scope_root,
                         capability_registry=TargetRegistry(target_id),
                         operation_registry=TargetRegistry(target_id),
-                        evidence_resolver=lambda ref, expected=smiles_by_target[target_id]: {
-                            "status": "VERIFIED",
-                            "evidence_id": ref["evidence_id"],
-                            "source_sha256": _sha(Path(ref["source_uri"])),
-                            "source_readback_sha256": _sha(Path(ref["source_uri"])),
-                            "locator": dict(ref["locator"]),
-                            "identity_type": "SMILES",
-                            "identity_status": "UNAMBIGUOUS",
-                            "identity_value": expected,
-                        },
+                        evidence_resolver=resolve_inventory_evidence,
                         artifact_registrar=ScopedCustodyRegistrar(scope_root, target_id),
                     )
                     self.assertEqual(result["status"], "STRUCTURE_BUILT_FOR_REVIEW", result)
