@@ -1635,8 +1635,37 @@ def _confirm_synthetic_multi_target_selection(pipeline: ProjectPipeline, run_id:
     with patch("pipeline_contracts.model_plugins.structure.plugin_routes", return_value=plugin_routes):
         inventory_result = pipeline.build_structure_inventory(run_id)
         inventory = inventory_result["inventory"]
+        # Structure Inventory assigns custody IDs from the normalized source
+        # identity; these intentionally differ from source Manifest target_id.
+        # Resolve the explicit source IDs through each target's retained source
+        # record rather than pretending Manifest IDs are Inventory IDs.
+        source_targets = {}
+        for inventory_target in inventory["targets"]:
+            for source_record in inventory_target.get("source_records", []):
+                raw_record = source_record.get("raw_record")
+                source_id = raw_record.get("target_id") if isinstance(raw_record, Mapping) else None
+                if source_id in {
+                    "SYNTHETIC_TEST-H2", "SYNTHETIC_TEST-H2CCO",
+                    "SYNTHETIC_TEST-unclassified",
+                }:
+                    previous = source_targets.get(source_id)
+                    if previous is not None and previous["target_id"] != inventory_target["target_id"]:
+                        raise AssertionError(f"SYNTHETIC_TEST source target {source_id!r} maps to multiple Inventory IDs")
+                    source_targets[source_id] = inventory_target
+        required_source_ids = (
+            "SYNTHETIC_TEST-H2", "SYNTHETIC_TEST-H2CCO",
+            "SYNTHETIC_TEST-unclassified",
+        )
+        if set(source_targets) != set(required_source_ids):
+            raise AssertionError(f"SYNTHETIC_TEST source target mapping is incomplete: {source_targets}")
         by_id = {item["target_id"]: item for item in inventory["targets"]}
-        selected_ids = ["SYNTHETIC_TEST-H2", "SYNTHETIC_TEST-H2CCO"]
+        selected_ids = [
+            source_targets["SYNTHETIC_TEST-H2"]["target_id"],
+            source_targets["SYNTHETIC_TEST-H2CCO"]["target_id"],
+        ]
+        unselected_target_id = source_targets["SYNTHETIC_TEST-unclassified"]["target_id"]
+        if unselected_target_id in selected_ids:
+            raise AssertionError("SYNTHETIC_TEST unclassified target must remain unselected")
         if any(by_id[target_id].get("status") != "READY" for target_id in selected_ids):
             raise AssertionError(f"SYNTHETIC_TEST molecule targets are not READY: {by_id}")
         selection_result = pipeline.select_structure_targets(
