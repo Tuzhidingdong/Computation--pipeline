@@ -271,7 +271,7 @@ def apply_user_supplied_dedup_hits(
 def _task_outputs(result: Mapping[str, Any]) -> list[dict[str, Any]]:
     """Return raw execution and Data_analysis-derived Artifact refs without loss."""
     values = []
-    for key in ("output_artifacts", "analysis_derived_artifacts", "artifacts"):
+    for key in ("execution_output_artifacts", "output_artifacts", "analysis_derived_artifacts", "artifacts"):
         value = result.get(key) or ()
         if isinstance(value, Mapping):
             value = [value]
