@@ -690,7 +690,6 @@ class UserSuppliedCliEndToEndTests(unittest.TestCase):
                     "--resource-profile", "fixture-small",
                     "--data-analysis-source-root", str(root),
                     "--data-analysis-project-root", str(workspace),
-                    "--structure-custody-root", str(custody_root),
                     "--state-db", str(state_db),
                     "--authorize-submit",
                 ])
