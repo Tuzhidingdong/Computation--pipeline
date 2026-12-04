@@ -296,6 +296,34 @@ def test_compact_owner_choices_do_not_partially_record_when_choice_needs_follow_
     assert context.records == []
 
 
+def test_engineering_owner_requirement_remains_a_technical_blocker(workflow_store):
+    context = FakeScientificContextStore()
+    planner_result = _missing("model_requirements.model_family")
+    planner_result["evidence_gaps"] = []
+    planner_result["owner_decision_requirements"] = [{
+        "decision_key": "owner_authorizer",
+        "message": "The trusted integration callback is missing.",
+    }]
+    result = _loop(workflow_store, context).evaluate(
+        project_id="project-synthetic",
+        project_run_id="run-synthetic-1",
+        planning_input=_planning_input(),
+        planner_result=planner_result,
+        profile={},
+        profile_sha256=PROFILE_SHA,
+        target_id="target-1",
+    )
+
+    assert result["pending_questions"] == []
+    assert result["owner_decision_requirements"] == []
+    assert result["replan_status"] == "BLOCKED_TECHNICAL"
+    assert result["blocking_technical_failures"]
+    assert any(
+        item["kind"] == "INTERNAL_ENGINEERING_HANDLED_BY_EXECUTION_AGENT"
+        for item in result["classified_blockers"]
+    )
+
+
 def test_existing_supplied_structure_bypasses_builder_geometry_questions(workflow_store):
     context = FakeScientificContextStore()
     planning_input = _planning_input()
