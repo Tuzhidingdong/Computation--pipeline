@@ -1,0 +1,53 @@
+name: Unified collection and parser adapter
+
+on:
+  pull_request:
+    paths:
+      - "pipeline_contracts/collection_and_parser_adapter.py"
+      - "tests/test_collection_and_parser_adapter.py"
+      - ".github/workflows/collection-and-parser-adapter.yml"
+  push:
+    branches:
+      - "feat/unified-collection-and-parser-adapter"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  linux:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install focused test dependency
+        run: python -m pip install "pytest>=8.0"
+      - name: Run focused contract tests
+        run: python -m pytest -q tests/test_collection_and_parser_adapter.py
+      - name: Compile pipeline contracts
+        if: always()
+        run: python -m compileall -q pipeline_contracts
+
+  native-windows:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    env:
+      PYTHONUTF8: "0"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install focused test dependency
+        shell: pwsh
+        run: python -m pip install "pytest>=8.0"
+      - name: Run focused contract tests
+        shell: pwsh
+        run: python -X utf8=0 -m pytest -q tests/test_collection_and_parser_adapter.py
+      - name: Compile pipeline contracts
+        if: always()
+        shell: pwsh
+        run: python -X utf8=0 -m compileall -q pipeline_contracts
