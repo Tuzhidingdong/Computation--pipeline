@@ -9,6 +9,7 @@ from pipeline_contracts.integrations.data_analysis import wrap_cp2k_output_reade
 from pipeline_contracts.collection_and_parser_adapter import (
     CP2KSummaryError,
     OutputCollectionError,
+    extract_standardized_cp2k_artifact_summary,
     extract_standardized_cp2k_summary,
     plan_output_collection,
 )
@@ -302,18 +303,44 @@ def test_cp2k_pipe_version_banner_extracts_numeric_version() -> None:
     ["[hartree]", "(a.u.)"],
 )
 def test_cp2k_explicit_energy_dialects_are_read_from_verified_output_bytes(tmp_path: Path, unit_marker: str) -> None:
-    output = _write(
-        tmp_path,
-        "cp2k-2025-output.out",
-        (
-            "CP2K version 2025.2\\n"
-            f"ENERGY| Total FORCE_EVAL ( QS ) energy {unit_marker}: -7.250000D+00\\n"
-            "PROGRAM ENDED AT 2026-12-04 12:00:00\\n"
-        ).encode("utf-8"),
-    )
-    summary = extract_standardized_cp2k_summary(
-        output_path=output,
-        allowed_root=tmp_path,
+    raw = (
+        "CP2K version 2025.2\\n"
+        f"ENERGY| Total FORCE_EVAL ( QS ) energy {unit_marker}: -7.250000D+00\\n"
+        "PROGRAM ENDED AT 2026-12-04 12:00:00\\n"
+    ).encode("utf-8")
+    output = _write(tmp_path, "cp2k-2025-output.out", raw)
+    record = {
+        "artifact_id": "ART-CP2K-OUTPUT-01",
+        "schema_version": "1.0.0",
+        "sha256": hashlib.sha256(raw).hexdigest(),
+        "size_bytes": len(raw),
+        "format_id": "cp2k_output",
+        "source_class": "computational_output",
+        "parent_artifact_ids": [],
+        "storage_mode": "local_copy",
+        "stored_relative_path": output.name,
+    }
+
+    class VerifiedArtifactAPI:
+        supports_dft_analysis = False
+
+        def read_artifact_record(self, project_root, artifact_id):
+            assert artifact_id == record["artifact_id"]
+            return dict(record)
+
+        def load_artifact_record(self, project_root, artifact_id):
+            return self.read_artifact_record(project_root, artifact_id)
+
+        def resolve_artifact_path(self, project_root, artifact_id):
+            return output
+
+        def open_artifact(self, project_root, artifact_id):
+            return output.open("rb")
+
+    summary = extract_standardized_cp2k_artifact_summary(
+        record["artifact_id"],
+        data_analysis_api=VerifiedArtifactAPI(),
+        project_root=tmp_path,
     )
     assert summary["cp2k_version"] == "2025.2"
     assert summary["total_energy_ha"] == pytest.approx(-7.25)
