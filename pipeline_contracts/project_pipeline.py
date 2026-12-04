@@ -7697,6 +7697,101 @@ class ProjectPipeline:
                 candidate_result["independent_validation_receipt"] = receipt
                 candidate_result["independent_validation_receipt_path"] = receipt["receipt_path"]
                 candidate_result["independent_validation_receipt_sha256"] = receipt["receipt_sha256"]
+
+                # Persist a Project Run provenance record that points back to the
+                # exact registered Data_analysis Artifact bytes. ObjectRefs remain
+                # unchanged; the sidecar supplies the immutable validation lineage.
+                validator_report_refs = [{
+                    "validator_id": str(report.get("validator_id") or ""),
+                    "status": str(report.get("status") or ""),
+                    "report_id": str(report.get("report_id") or ""),
+                    "report_path": str(report.get("report_path") or ""),
+                    "report_file_sha256": str(report.get("report_file_sha256") or ""),
+                    "output_report_sha256": str(report.get("output_report_sha256") or ""),
+                } for report in candidate_result.get("independent_validation_reports") or []
+                    if isinstance(report, Mapping)]
+                if {item["validator_id"] for item in validator_report_refs} != {
+                    "validate_candidate_geometry", "validate_candidate_topology",
+                }:
+                    raise ValueError("Artifact provenance requires exactly one Geometry and one Topology receipt")
+                provenance_body = {
+                    "schema_version": "ProjectCandidateArtifactProvenance/1.0.0",
+                    "project_id": str(run_info["project_id"]),
+                    "project_run_id": run_id,
+                    "target_id": str((scope.get("target") or {}).get("target_id") or ""),
+                    "manifest_sha256": manifest_sha,
+                    "structure_inventory_sha256": str(scope["inventory"].get("inventory_sha256") or ""),
+                    "structure_selection_sha256": str(scope["selection"].get("selection_sha256") or ""),
+                    "model_recipe_id": str(recipe.get("recipe_id") or ""),
+                    "model_recipe_sha256": recipe_sha,
+                    "candidate_id": candidate_id,
+                    "candidate_definition_sha256": str(candidate_result.get("candidate_sha256") or ""),
+                    "builder_request_id": str(candidate_result.get("builder_request_id") or ""),
+                    "artifact": {
+                        "artifact_id": str(candidate_result.get("artifact_id") or ""),
+                        "structure_sha256": str(candidate_result.get("structure_sha256") or ""),
+                        "object_ref": copy.deepcopy(candidate_result.get("object_ref") or {}),
+                        "artifact_ref": copy.deepcopy(candidate_result.get("artifact_ref") or {}),
+                    },
+                    "independent_validator_reports": validator_report_refs,
+                    "independent_validation_receipt": {
+                        "receipt_path": str(receipt.get("receipt_path") or ""),
+                        "receipt_sha256": str(receipt.get("receipt_sha256") or ""),
+                        "receipt_file_sha256": str(receipt.get("receipt_file_sha256") or ""),
+                    },
+                    "status": "PASS",
+                }
+                if (
+                    not re.fullmatch(r"[0-9a-f]{64}", provenance_body["candidate_definition_sha256"])
+                    or not re.fullmatch(r"[0-9a-f]{64}", provenance_body["builder_request_id"])
+                    or not provenance_body["artifact"]["artifact_id"]
+                    or not re.fullmatch(r"[0-9a-f]{64}", provenance_body["artifact"]["structure_sha256"])
+                ):
+                    raise ValueError("candidate Artifact provenance is missing a registered identity or SHA-256")
+                artifact_provenance = {
+                    **provenance_body,
+                    "provenance_sha256": canonical_sha256(provenance_body),
+                }
+                artifact_provenance_path = (
+                    receipt_path.parent / "candidate_artifact_provenance.json"
+                )
+                artifact_provenance_serialized = (
+                    json.dumps(artifact_provenance, ensure_ascii=False, sort_keys=True, indent=2) + "\\n"
+                )
+                if artifact_provenance_path.is_symlink():
+                    raise ValueError("candidate Artifact provenance path must not be a symlink")
+                if artifact_provenance_path.exists():
+                    if (
+                        not artifact_provenance_path.is_file()
+                        or artifact_provenance_path.read_text(encoding="utf-8") != artifact_provenance_serialized
+                    ):
+                        raise FileExistsError("candidate Artifact provenance already exists with different content")
+                else:
+                    artifact_provenance_path.write_text(
+                        artifact_provenance_serialized, encoding="utf-8",
+                    )
+                    artifact_provenance_path.chmod(0o444)
+                candidate_result["artifact_provenance"] = artifact_provenance
+                candidate_result["artifact_provenance_path"] = str(artifact_provenance_path.resolve())
+                candidate_result["artifact_provenance_file_sha256"] = _sha256(artifact_provenance_path)
+                registrations[candidate_id]["artifact_provenance"] = artifact_provenance
+                matching_item = next(
+                    item for item in normalized
+                    if str(item.get("candidate_id") or "") == candidate_id
+                )
+                candidate_metadata = dict(matching_item.get("builder_metadata") or {})
+                candidate_metadata["candidate_artifact_provenance"] = artifact_provenance
+                candidate_metadata["candidate_artifact_provenance_path"] = str(artifact_provenance_path.resolve())
+                matching_item["builder_metadata"] = candidate_metadata
+                _write_json(Path(matching_item["metadata_path"]), candidate_metadata)
+                candidate_result["builder_metadata"] = candidate_metadata
+                raw_candidates = builder_result.get("candidate_structures")
+                if isinstance(raw_candidates, list):
+                    for raw_candidate in raw_candidates:
+                        if isinstance(raw_candidate, dict) and str(raw_candidate.get("candidate_id") or "") == candidate_id:
+                            raw_candidate["candidate_artifact_provenance"] = artifact_provenance
+                            raw_candidate["candidate_artifact_provenance_path"] = str(artifact_provenance_path.resolve())
+                            break
             except (OSError, TypeError, ValueError, RuntimeError, FileExistsError) as exc:
                 independent_validation_diagnostics.append({
                     "code": "INDEPENDENT_VALIDATION_RECEIPT_BLOCKED",
@@ -7975,6 +8070,12 @@ class ProjectPipeline:
             run_id, "MODEL_VALIDATE", "COMPLETED",
             outputs={"candidate_ids": [item["candidate_id"] for item in candidate_results],
                      "validation_reports": [item["validation_report_path"] for item in normalized],
+                     "independent_validation_receipts": [
+                         item.get("independent_validation_receipt_path") for item in candidate_results
+                     ],
+                     "artifact_provenance_records": [
+                         item.get("artifact_provenance_path") for item in candidate_results
+                     ],
                      "artifact_refs": [item["artifact_ref"] for item in candidate_results]},
         )
         self.lifecycle.transition(
