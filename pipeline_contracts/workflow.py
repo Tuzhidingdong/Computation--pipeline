@@ -311,8 +311,14 @@ class WorkflowController:
             if accepts_kwargs or key in params: kwargs[key]=val
         return method(*positional,existing_job_id=job,**kwargs)
     def run(self,rid,plan):
-        if self.store.run_info(rid)["status"]=="UNAVAILABLE":
-            return "UNAVAILABLE"
+        info = self.store.run_info(rid)
+        if info["status"] == "UNAVAILABLE":
+            # A transient status/poll failure after a durable Job ID is
+            # recoverable.  Only an unavailable run with no persisted job is
+            # terminal here; resume must still attach and poll the real job,
+            # never submit it again.
+            if not any(task.get("job_id") for task in self.store.tasks(rid)):
+                return "UNAVAILABLE"
         if self.adapter is None:
             self.store.set_run_status(rid,"UNAVAILABLE"); self.store.event(rid,None,"ADAPTER_UNAVAILABLE",{"message":"No real adapter injected; no Mock fallback."}); return "UNAVAILABLE"
         lock=self.store.acquire_run_lock(rid)
