@@ -1707,7 +1707,7 @@ def test_h2_and_h2cco_runtime_readiness_flows_to_input_generation_options_withou
             def require_valid(self):
                 return None
 
-        monkeypatch.setattr(CalculationPlan, "from_mapping", lambda _raw: PlanStub())
+        monkeypatch.setattr(CalculationPlan, "from_mapping", staticmethod(lambda _raw: PlanStub()))
 
         xyz_path = tmp_path / f"{target_id}.xyz"
         xyz_rows = [f"{atom_count}", "SYNTHETIC_TEST target structure"]

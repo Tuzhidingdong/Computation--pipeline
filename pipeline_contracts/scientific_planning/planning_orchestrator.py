@@ -549,6 +549,8 @@ def _confirmed_source_resolution_research_questions(
     evidence_refs: Sequence[Mapping[str, Any]],
 ) -> list[str]:
     """Accept only start-resolved questions attached to exact frozen EvidenceRefs."""
+    from .bundle import canonical_sha256
+
     source_evidence = {
         str(item.get("evidence_id")): dict(item)
         for item in evidence_refs
