@@ -8978,10 +8978,18 @@ class ProjectPipeline:
         if str(receipt_seed.get("model_recipe_sha256") or "").lower() != model_recipe_sha:
             raise ValueError("independent validation receipt is not bound to the current ModelRecipe")
 
+        # generate-models establishes target runtime readiness against the exact
+        # ModelRecipe; the approval re-check must use the same context or it
+        # falsely reports a READY target as missing builder parameters.
+        approval_model_recipe = (
+            _load_json(Path(model_recipe_path_value))
+            if model_recipe_path_value and Path(model_recipe_path_value).is_file() else None
+        )
         scope = self._single_target_structure_selection_gate(
             run_id,
             expected_model_family=str(candidate.get("model_type") or pipeline_result.get("model_type") or ""),
             target_id=candidate_target_id or None,
+            model_recipe=approval_model_recipe,
         )
         if scope.get("status") != "READY":
             raise RuntimeError(
