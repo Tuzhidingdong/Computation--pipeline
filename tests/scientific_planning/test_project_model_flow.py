@@ -1905,7 +1905,9 @@ class MultiTargetScopedExecutionTests(unittest.TestCase):
                             claim("model_requirements.random_seed", 314159 + ordinal),
                             claim("model_requirements.composition", expected_composition[target_id]),
                             claim("model_requirements.charge", 0),
-                            claim("model_requirements.multiplicity", 1),
+                            # Do not invent/approve a spin state for the RDKit-only
+                            # conformer route; explicit multiplicity requires the
+                            # separately registered electronic-state validator.
                         ],
                         "scientific_constraints": [],
                         "method_requirements": [],
@@ -1927,7 +1929,7 @@ class MultiTargetScopedExecutionTests(unittest.TestCase):
                     self.assertEqual(recipe["model_type"], "MOLECULE")
                     self.assertEqual(recipe["construction_steps"][0]["parameters"]["smiles"], smiles_by_target[target_id])
                     self.assertEqual(recipe["electronic_state"]["charge"], 0)
-                    self.assertEqual(recipe["electronic_state"]["multiplicity"], 1)
+                    self.assertIsNone(recipe["electronic_state"]["multiplicity"])
                     self.assertEqual(planning_input["project"]["target_id"], target_id)
                     self.assertEqual(planning_input["provenance"]["manifest_sha256"], manifest_sha)
                     self.assertEqual(planning_input["provenance"]["structure_inventory_sha256"], inventory_sha)
