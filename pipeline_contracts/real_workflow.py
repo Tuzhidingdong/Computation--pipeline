@@ -1029,6 +1029,7 @@ class RealCP2KWorkflowAdapter:
                         status="FAILED_PERMANENT", job_id=job.job_id,
                         scheduler_state="COMPLETED", application_exit_code=0,
                         output_artifacts=tuple(outputs), converged=False,
+                        qc={"cst": dict(validation), "scientific_qc": "not_assessed"},
                         diagnostics=("CP2K output did not report GEOMETRY OPTIMIZATION COMPLETED",),
                         execution_mode="real", runtime=runtime_receipt,
                     )
@@ -1447,17 +1448,27 @@ class UserSuppliedRealCP2KWorkflowAdapter(RealCP2KWorkflowAdapter):
                 "backend validate_input evidence differs from the exact CP2K executable/version/parser identity approved for this USER_SUPPLIED case"
             )
 
-    def preflight_user_supplied(self, task: Mapping[str, Any], handoff: Mapping[str, Any]) -> Mapping[str, Any]:
+    def preflight_user_supplied(
+        self, task: Mapping[str, Any], handoff: Mapping[str, Any],
+        existing_job_id: str | None = None,
+    ) -> Mapping[str, Any]:
         try:
+            # Local immutable handoff/package/report/authorization/deck/dependency
+            # hashes are checked on every pass. A durable Job ID changes only the
+            # remote executable validation: it has already been confirmed for the
+            # exact authorized package and must not be staged/checked again.
             verified = self._verify_user_supplied_handoff(task, handoff)
             self._prepared_execution = True
             base = self.preflight(task)
             if not base.get("ready"):
                 return base
-            self._assert_confirmed_cp2k_executable(verified, task)
+            if not existing_job_id:
+                self._assert_confirmed_cp2k_executable(verified, task)
             return {**dict(base), "status": "USER_SUPPLIED_TECHNICAL_PREFLIGHT_PASSED",
                     "source_kind": "USER_SUPPLIED", "scientific_review": "NOT_ASSESSED",
                     "scientific_approval": "NOT_CLAIMED"}
+        except (BackendCallableUnavailable, ConnectionError, TimeoutError) as exc:
+            return {"ready": False, "status": "UNAVAILABLE", "reason": f"{type(exc).__name__}: {exc}"}
         except Exception as exc:
             return {"ready": False, "status": "BLOCKED", "reason": f"{type(exc).__name__}: {exc}"}
 
@@ -1476,13 +1487,26 @@ class UserSuppliedRealCP2KWorkflowAdapter(RealCP2KWorkflowAdapter):
                 execution_mode="real")
         state["user_supplied_input_handoff"] = dict(handoff)
         try:
+            # This remains a local read-only integrity check even when resuming
+            # an already-submitted task. Never repeat remote validate_input for
+            # a persisted Job ID.
             verified = self._verify_user_supplied_handoff(task, handoff)
-            self._assert_confirmed_cp2k_executable(verified, task)
+            if not existing_job_id:
+                self._assert_confirmed_cp2k_executable(verified, task)
+            return self.execute(
+                task, existing_job_id=existing_job_id, runtime_state=state,
+                on_submission_intent=on_submission_intent, on_job_submitted=on_job_submitted,
+            )
+        except (BackendCallableUnavailable, ConnectionError, TimeoutError) as exc:
+            return ExecutionResult(
+                "UNAVAILABLE", job_id=getattr(exc, "job_id", None) or existing_job_id,
+                diagnostics=(f"{type(exc).__name__}: {exc}",), execution_mode="real",
+            )
+        except BackendSubmissionUnknown:
+            raise
         except Exception as exc:
             return ExecutionResult("FAILED_PERMANENT", job_id=existing_job_id,
                 diagnostics=(f"{type(exc).__name__}: {exc}",), execution_mode="real")
-        return self.execute(task, existing_job_id=existing_job_id, runtime_state=state,
-                            on_submission_intent=on_submission_intent, on_job_submitted=on_job_submitted)
 
     def _prepare_task(self, task: Mapping[str, Any], runtime_state: Mapping[str, Any] | None) -> dict[str, Any]:
         handoff = dict(runtime_state or {}).get("user_supplied_input_handoff")

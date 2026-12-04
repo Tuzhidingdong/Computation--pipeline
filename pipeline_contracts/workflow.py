@@ -311,15 +311,21 @@ class WorkflowController:
             if accepts_kwargs or key in params: kwargs[key]=val
         return method(*positional,existing_job_id=job,**kwargs)
     def run(self,rid,plan):
-        if self.store.run_info(rid)["status"]=="UNAVAILABLE":
-            return "UNAVAILABLE"
+        info = self.store.run_info(rid)
+        if info["status"] == "UNAVAILABLE":
+            # A transient status/poll failure after a durable Job ID is
+            # recoverable.  Only an unavailable run with no persisted job is
+            # terminal here; resume must still attach and poll the real job,
+            # never submit it again.
+            if not any(task.get("job_id") for task in self.store.tasks(rid)):
+                return "UNAVAILABLE"
         if self.adapter is None:
             self.store.set_run_status(rid,"UNAVAILABLE"); self.store.event(rid,None,"ADAPTER_UNAVAILABLE",{"message":"No real adapter injected; no Mock fallback."}); return "UNAVAILABLE"
         lock=self.store.acquire_run_lock(rid)
         if lock is None:
             self.store.event(rid,None,"RUN_LOCKED",{"pid":os.getpid()}); return "LOCKED"
         try:
-            self.store.set_run_status(rid,"RUNNING"); processed=set()
+            self.store.set_run_status(rid,"RUNNING"); processed=set(); deferred_status=None
             while True:
                 row=next((x for x in self.store.tasks(rid) if x["status"]!="COMPLETED" and x["task_id"] not in processed),None)
                 if row is None: break
@@ -351,13 +357,27 @@ class WorkflowController:
                     self.store.event(rid, tid, "USER_SUPPLIED_HANDOFF_INVALID", {"reason": reason})
                     return "BLOCKED"
                 handoff = runtime.get("prepared_input_handoff")
+                existing = row.get("job_id")
                 if user_handoff is not None:
                     user_preflight = getattr(self.adapter, "preflight_user_supplied", None)
                     if not callable(user_preflight):
                         preflight = {"ready": False, "status": "BLOCKED",
                                      "reason": "adapter cannot consume a USER_SUPPLIED package"}
                     else:
-                        preflight = user_preflight(task, user_handoff)
+                        # Keep compatibility with injected/test adapters exposing
+                        # the original two-argument preflight method.
+                        try:
+                            preflight_params = inspect.signature(user_preflight).parameters
+                            accepts_kwargs = any(
+                                item.kind == inspect.Parameter.VAR_KEYWORD
+                                for item in preflight_params.values()
+                            )
+                        except (TypeError, ValueError):
+                            preflight_params, accepts_kwargs = {}, False
+                        preflight_kwargs = {}
+                        if accepts_kwargs or "existing_job_id" in preflight_params:
+                            preflight_kwargs["existing_job_id"] = existing
+                        preflight = user_preflight(task, user_handoff, **preflight_kwargs)
                 elif handoff is not None:
                     prepared_preflight = getattr(self.adapter, "preflight_prepared", None)
                     if not callable(prepared_preflight):
@@ -372,7 +392,6 @@ class WorkflowController:
                     outcome="UNAVAILABLE" if str(preflight.get("status","")).upper()=="UNAVAILABLE" else "BLOCKED"
                     self.store.update_task(rid,tid,outcome,error=reason); self.store.set_run_status(rid,outcome)
                     self.store.event(rid,tid,"PREFLIGHT_BLOCKED",{"reason":reason}); return outcome
-                existing=row.get("job_id")
                 aid=self.store.attempt_start(rid,tid,existing)
                 def on_intent(details): self.store.persist_submission_intent(rid,tid,details)
                 def on_job(job_id,details): self.store.persist_job_id(rid,tid,job_id,details)
@@ -391,7 +410,16 @@ class WorkflowController:
                         "evidence_package_id":result.evidence_package_id,"diagnostics":list(result.diagnostics),
                         "execution_mode":result.execution_mode,**dict(result.runtime)}
                     if result.job_id and not existing: on_job(result.job_id,payload)
-                    if result.status in {"SUBMITTED","QUEUED","RUNNING","SUBMISSION_UNKNOWN","INTERRUPTED_RECOVERY","RETRY_WAIT","BLOCKED","UNAVAILABLE","FAILED_INFRASTRUCTURE","CANCELLED"}:
+                    if result.status in {"SUBMITTED","QUEUED","RUNNING"}:
+                        self.store.update_task(rid,tid,result.status,job_id=result.job_id,result=payload,error="; ".join(result.diagnostics) or None,merge_result=True)
+                        self.store.attempt_finish(rid,tid,aid,result.status,result.job_id,result.diagnostics)
+                        # Independent tasks can be submitted in the same pass;
+                        # remember the first active state and continue with the
+                        # remaining dependency-free tasks.
+                        if deferred_status is None:
+                            deferred_status = result.status
+                        continue
+                    if result.status in {"SUBMISSION_UNKNOWN","INTERRUPTED_RECOVERY","RETRY_WAIT","BLOCKED","UNAVAILABLE","FAILED_INFRASTRUCTURE","CANCELLED"}:
                         self.store.update_task(rid,tid,result.status,job_id=result.job_id,result=payload,error="; ".join(result.diagnostics) or None,merge_result=True)
                         self.store.attempt_finish(rid,tid,aid,result.status,result.job_id,result.diagnostics)
                         self.store.set_run_status(rid,result.status); return result.status
@@ -468,6 +496,8 @@ class WorkflowController:
                     self.store.update_task(rid,tid,"FAILED_PERMANENT",job_id=existing,error=message)
                     self.store.attempt_finish(rid,tid,aid,"FAILED_PERMANENT",existing,[message])
                     self.store.set_run_status(rid,"FAILED"); return "FAILED"
+            if deferred_status is not None:
+                self.store.set_run_status(rid,deferred_status); return deferred_status
             states=[x["status"] for x in self.store.tasks(rid)]
             final="COMPLETED" if states and all(x=="COMPLETED" for x in states) else "BLOCKED"
             self.store.set_run_status(rid,final); return final

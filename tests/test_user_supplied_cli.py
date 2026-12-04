@@ -13,6 +13,7 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 from pipeline_contracts.cli import main
+from pipeline_contracts.hpc_callable import file_uri_to_path
 from pipeline_contracts.integrations.data_analysis import (
     DataAnalysisArtifactAPI,
     EXPECTED_DATA_ANALYSIS_COMMIT,
@@ -317,7 +318,7 @@ class UserSuppliedCliEndToEndTests(unittest.TestCase):
                         "--state-db", str(state_db),
                         "--authorize-submit",
                     ])
-                    self.assertEqual(resume_code, 0)
+                    self.assertEqual(resume_code, 0, json.dumps(resumed, ensure_ascii=False, sort_keys=True))
                     self.assertEqual(resumed["workflow_run_id"], ran["workflow_run_id"])
                     self.assertEqual(resumed["status"], "COMPLETED")
 
@@ -390,6 +391,8 @@ class UserSuppliedCliEndToEndTests(unittest.TestCase):
 
             next_artifact = {"value": 0}
             api_calls = {"list_readers": 0, "list_operations": 0, "get_operation": 0}
+            registered_output_ids = []
+            output_validation_calls = []
 
             def register_inputs(project_root, input_path, *, source_class, received_from):
                 project = Path(project_root).resolve(strict=True)
@@ -420,6 +423,8 @@ class UserSuppliedCliEndToEndTests(unittest.TestCase):
                     "format_id": "cp2k_input" if incoming.suffix.lower() == ".inp" else incoming.suffix.lstrip("."),
                     "received_from": received_from,
                 }
+                if source_class == "computational_output":
+                    registered_output_ids.append(artifact_id)
                 record_dir = project / "registry" / "artifacts"
                 record_dir.mkdir(parents=True, exist_ok=True)
                 record_path = record_dir / f"{artifact_id}.json"
@@ -531,21 +536,93 @@ class UserSuppliedCliEndToEndTests(unittest.TestCase):
                         backend_id="beilong",
                     )
 
+                def attach_task(self, task_manifest, prepared_reference=None, runtime_state=None, backend_job_reference=None):
+                    hpc_calls.append("attach")
+
                 def get_status(self, job_reference):
                     hpc_calls.append("status")
+                    status_count = hpc_calls.count("status")
+                    if status_count == 1:
+                        return SimpleNamespace(
+                            state=SimpleNamespace(value="SUBMITTED"),
+                            scheduler_state="SUBMITTED",
+                            diagnostics=(),
+                        )
                     return SimpleNamespace(
-                        state=SimpleNamespace(value="SUBMITTED"),
-                        scheduler_state="SUBMITTED",
+                        state=SimpleNamespace(value="AWAITING_VALIDATION"),
+                        scheduler_state="COMPLETED",
                         diagnostics=(),
+                    )
+
+                def get_record(self, job_reference):
+                    return SimpleNamespace(
+                        scheduler_state="COMPLETED",
+                        application_exit_code=0,
+                    )
+
+                def retrieve_selected_outputs(self, job_reference, output_roles):
+                    hpc_calls.append("collect")
+                    output_root = root / "synthetic-hpc-outputs"
+                    output_root.mkdir(parents=True, exist_ok=True)
+                    staged = []
+                    for role in output_roles:
+                        output_names = {
+                            "cp2k_output": "cp2k.out",
+                            "optimized_structure": "optimized_structure.xyz",
+                            "slurm_stdout": "slurm.out",
+                            "slurm_stderr": "slurm.err",
+                        }
+                        output_path = output_root / output_names.get(role, f"{role}.dat")
+                        if role == "cp2k_output":
+                            output_bytes = (
+                                b"CP2K version 2025.2\\n"
+                                b"SCF run converged\\n"
+                                b"PROGRAM ENDED AT synthetic time\\n"
+                            )
+                        elif role == "optimized_structure":
+                            output_bytes = (
+                                b"1\\nsynthetic optimized structure\\n"
+                                b"X 5.0 5.0 5.0\\n"
+                            )
+                        else:
+                            output_bytes = f"synthetic {role}\\n".encode("utf-8")
+                        output_path.write_bytes(output_bytes)
+                        digest = hashlib.sha256(output_bytes).hexdigest()
+                        staged.append(SimpleNamespace(
+                            artifact_id="STAGED-" + role,
+                            sha256=digest,
+                            uri=output_path.resolve().as_uri(),
+                            source_system="HPC:beilong",
+                        ))
+                    return tuple(staged)
+
+                def verify_hashes(self, staged_artifacts):
+                    return SimpleNamespace(
+                        verified=all(
+                            hashlib.sha256(Path(file_uri_to_path(item.uri)).read_bytes()).hexdigest()
+                            == item.sha256
+                            for item in staged_artifacts
+                        ),
+                        failures=(),
                     )
 
                 def execution_state(self, task_id):
                     return {}
 
             synthetic_hpc = SyntheticNativeHpcCallable()
+            def validate_output(**kwargs):
+                output_validation_calls.append(dict(kwargs))
+                return {
+                    "status": "passed",
+                    "program_normal_termination": True,
+                    "scf_converged": True,
+                    "geometry_optimization_completed": True,
+                    "cp2k_version": "2025.2",
+                }
+
             fake_workflows = SimpleNamespace(
                 validate_cp2k_input=lambda **kwargs: {"status": "passed"},
-                validate_cp2k_output=lambda **kwargs: {"status": "passed"},
+                validate_cp2k_output=validate_output,
             )
             original_import_module = importlib.import_module
 
@@ -620,16 +697,36 @@ class UserSuppliedCliEndToEndTests(unittest.TestCase):
                     "--state-db", str(state_db),
                     "--authorize-submit",
                 ])
+                resume_code, resumed = self._invoke([
+                    "user-supplied", "resume", ran["workflow_run_id"],
+                    "--runtime-config", str(runtime_file),
+                    "--backend", "beilong",
+                    "--resource-profile", "fixture-small",
+                    "--data-analysis-source-root", str(root),
+                    "--data-analysis-project-root", str(workspace),
+                    "--state-db", str(state_db),
+                    "--authorize-submit",
+                ])
 
             self.assertEqual(run_code, 0)
+            self.assertEqual(resume_code, 0)
+            self.assertEqual(resumed["workflow_run_id"], ran["workflow_run_id"])
+            self.assertEqual(resumed["status"], "COMPLETED")
             self.assertEqual(ran["source_kind"], "USER_SUPPLIED")
             self.assertEqual(ran["status"], "SUBMITTED")
             self.assertEqual(ran["execution_mode"], "real")
             self.assertEqual(ran["independent_tasks"], 1)
-            self.assertEqual(hpc_calls.count("backend_preflight"), 1)
+            self.assertEqual(hpc_calls.count("backend_preflight"), 2)
+            # validate_input is intentionally not repeated during the one-pass
+            # resume after the durable Job ID has been recorded.
             self.assertEqual(hpc_calls.count("validate_input"), 2)
             self.assertEqual(hpc_calls.count("prepare"), 1)
             self.assertEqual(hpc_calls.count("submit"), 1)
+            self.assertEqual(hpc_calls.count("status"), 2)
+            self.assertEqual(hpc_calls.count("collect"), 1)
+            self.assertEqual(len(output_validation_calls), 1)
+            self.assertEqual(output_validation_calls[0]["run_type"], "ENERGY")
+            self.assertGreaterEqual(len(registered_output_ids), 1)
             self.assertGreaterEqual(api_calls["list_readers"], 1)
             self.assertGreaterEqual(api_calls["list_operations"], 1)
             self.assertGreaterEqual(api_calls["get_operation"], 2)
@@ -644,6 +741,26 @@ class UserSuppliedCliEndToEndTests(unittest.TestCase):
                 )
             with self.assertRaises(TypeError):
                 api.open_artifact(workspace, structure_id, "wb")
+
+            # Collected CP2K output has been registered as a Data_analysis
+            # Artifact, resolved back from its registry, and byte-read for a
+            # second digest check before the task is marked completed.
+            output_id = registered_output_ids[0]
+            output_record = api.load_artifact_record(workspace, output_id)
+            self.assertEqual(output_record["artifact_id"], output_id)
+            with api.open_artifact(workspace, output_id) as stream:
+                self.assertEqual(
+                    hashlib.sha256(stream.read()).hexdigest(),
+                    output_record["sha256"],
+                )
+            for extra_output_id in registered_output_ids[1:]:
+                extra_record = api.load_artifact_record(workspace, extra_output_id)
+                self.assertEqual(extra_record["artifact_id"], extra_output_id)
+                with api.open_artifact(workspace, extra_output_id) as stream:
+                    self.assertEqual(
+                        hashlib.sha256(stream.read()).hexdigest(),
+                        extra_record["sha256"],
+                    )
             self.assertEqual(
                 api.run_dft_analysis("dft.artifact.read", format_id="cp2k_output")["status"],
                 "synthetic",
