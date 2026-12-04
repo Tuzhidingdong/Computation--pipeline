@@ -249,6 +249,53 @@ def test_engineering_clarification_is_not_escalated_to_owner(workflow_store):
     assert result["blocking_technical_failures"]
 
 
+def test_compact_owner_choices_are_recorded_as_user_answers_not_approval(workflow_store):
+    context = FakeScientificContextStore()
+    loop = _loop(workflow_store, context)
+    planning_input = _planning_input(_claim("model_requirements.charge", 1))
+    result = loop.evaluate(
+        project_id="project-synthetic",
+        project_run_id="run-synthetic-1",
+        planning_input=planning_input,
+        planner_result=_missing("model_requirements.charge"),
+        profile={"charge": 2},
+        profile_sha256=PROFILE_SHA,
+        target_id="target-1",
+    )
+
+    assert result["pending_questions"][0]["blocker_kind"] == "SOURCE_CONFLICT"
+    submitted = loop.submit_compact_choices(result["pending_questions"], "1A")
+
+    assert submitted["status"] == "ANSWERS_RECORDED"
+    assert len(context.records) == 1
+    assert context.records[0]["source_kind"] == "USER_ANSWER"
+    assert context.records[0]["field_path"] == "model_requirements.charge"
+    assert context.records[0]["normalized_value"] in {1, 2}
+    assert submitted["authorization_granted"] is False
+    assert submitted["freeze_granted"] is False
+    assert submitted["submission_authorized"] is False
+
+
+def test_compact_owner_choices_do_not_partially_record_when_choice_needs_follow_up(workflow_store):
+    context = FakeScientificContextStore()
+    loop = _loop(workflow_store, context)
+    result = loop.evaluate(
+        project_id="project-synthetic",
+        project_run_id="run-synthetic-1",
+        planning_input=_planning_input(),
+        planner_result=_missing("model_requirements.charge"),
+        profile={},
+        profile_sha256=PROFILE_SHA,
+        target_id="target-1",
+    )
+
+    submitted = loop.submit_compact_choices(result["pending_questions"], "1C")
+
+    assert submitted["status"] == "NEEDS_FOLLOW_UP"
+    assert submitted["recorded_answers"] == []
+    assert context.records == []
+
+
 def test_existing_supplied_structure_bypasses_builder_geometry_questions(workflow_store):
     context = FakeScientificContextStore()
     planning_input = _planning_input()
