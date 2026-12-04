@@ -5796,7 +5796,10 @@ class ProjectPipeline:
                 "structure_inventory_sha256": scope["inventory"].get("inventory_sha256"),
                 "structure_selection_sha256": scope["selection"].get("selection_sha256"),
                 "diagnostics": [{
-                    "code": "PLANNED_MODEL_FAMILY_NOT_BOUND_TO_SELECTED_TARGET",
+                    "code": (
+                        "TARGET_SCOPED_EXECUTOR_NOT_IMPLEMENTED"
+                        if not target_id else "PLANNED_MODEL_FAMILY_NOT_BOUND_TO_SELECTED_TARGET"
+                    ),
                     "message": "The Task 2 READY ModelRecipe has no model family that can be matched to the selected target.",
                 }],
                 "no_builder_invoked": True,
@@ -8702,11 +8705,17 @@ class ProjectPipeline:
             planning_path.relative_to(root)
         except ValueError as exc:
             raise ValueError("Manifest Planning Input is outside this Project Run") from exc
-        if planning_file_sha and _sha256(planning_path).lower() != planning_file_sha:
+        planning_file_digest = _sha256(planning_path).lower()
+        if planning_file_sha and planning_file_digest != planning_file_sha:
             raise ValueError("Manifest Planning Input bytes changed after candidate generation")
         planning_input = _load_json_mapping(planning_path, label="same-Run Manifest Planning Input")
-        if canonical_sha256(planning_input).lower() != planning_sha:
-            raise ValueError("Manifest Planning Input canonical SHA-256 changed after candidate generation")
+        # Both digest forms exist in retained same-Run receipts: current
+        # Manifest-first runs carry canonical JSON SHA plus a separate file SHA;
+        # earlier single-target receipts used the exact file SHA in this field.
+        # Accept either only when it matches the bytes read from this exact path.
+        canonical_planning_digest = canonical_sha256(planning_input).lower()
+        if planning_sha not in {canonical_planning_digest, planning_file_digest}:
+            raise ValueError("Manifest Planning Input canonical/file SHA-256 changed after candidate generation")
         if str(planning_input.get("project_run_id") or "") != run_id:
             raise ValueError("Manifest Planning Input belongs to a different Project Run")
         if candidate_target_id and str((planning_input.get("project") or {}).get("target_id") or "") != candidate_target_id:
