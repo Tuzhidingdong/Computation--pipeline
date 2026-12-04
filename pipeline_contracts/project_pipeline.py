@@ -2029,6 +2029,7 @@ class ProjectPipeline:
                             project_id=project_id, imported_by=imported_by or "project-input-router",
                             data_analysis_api=data_analysis_api,
                             data_analysis_project_root=data_analysis_project_root,
+                            source_resolutions=source_resolutions,
                             target_id=target_id,
                         )
                 return {**dict(result), "input_mode": selected_mode}
