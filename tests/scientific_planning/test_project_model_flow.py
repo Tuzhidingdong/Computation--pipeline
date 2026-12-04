@@ -1786,6 +1786,8 @@ class MultiTargetScopedExecutionTests(unittest.TestCase):
             builder_invocations = {target_id: 0 for target_id in selected_ids}
             registrations = {target_id: [] for target_id in selected_ids}
             execution_results = {}
+            data_analysis_root = root / "Data_analysis_multi_target"
+            data_analysis_api = _FakeDataAnalysis(data_analysis_root)
 
             class TargetRegistry:
                 def __init__(self, target_id):
@@ -1906,6 +1908,44 @@ class MultiTargetScopedExecutionTests(unittest.TestCase):
                         pipeline._run_root(run_id) / "target_scopes"
                         / canonical_sha256({"target_id": target_id})[:20]
                     )
+                    from pipeline_contracts.model_plugins.structure.data_analysis_artifact_bridge import (
+                        StructureDataAnalysisArtifactRegistrar,
+                    )
+
+                    class ScopedCustodyRegistrar:
+                        """Resolve this target's immutable handoff, then use the official Data_analysis bridge."""
+
+                        def __init__(self, scope_root, target):
+                            self.scope_root = scope_root
+                            self.target = target
+                            self.data_analysis_api = data_analysis_api
+                            self.data_analysis_project_root = data_analysis_root
+
+                        def register_with_provenance(self, artifact, report, binding):
+                            record_path = next(
+                                (
+                                    candidate for candidate in self.scope_root.rglob("structure_artifact.json")
+                                    if candidate.is_file()
+                                    and json.loads(candidate.read_text(encoding="utf-8")).get("artifact_id")
+                                    == artifact.get("artifact_id")
+                                ),
+                                None,
+                            )
+                            if record_path is None:
+                                raise AssertionError("exact target StructureArtifact custody record was not found")
+                            custody_root = record_path.parents[4]
+                            bridge = StructureDataAnalysisArtifactRegistrar(
+                                custody_root=custody_root,
+                                data_analysis_api=data_analysis_api,
+                                data_analysis_project_root=data_analysis_root,
+                            )
+                            details = bridge.register_with_provenance(artifact, report, binding)
+                            registrations[self.target].append(details)
+                            return details
+
+                        def __call__(self, artifact, report, binding):
+                            return self.register_with_provenance(artifact, report, binding)["object_ref"]
+
                     result = execute_molecule_conformer_step(
                         project_id=project_id,
                         project_run_id=run_id,
@@ -1924,18 +1964,7 @@ class MultiTargetScopedExecutionTests(unittest.TestCase):
                             "identity_status": "UNAMBIGUOUS",
                             "identity_value": expected,
                         },
-                        artifact_registrar=lambda artifact, report, binding, tid=target_id: (
-                            registrations[tid].append({
-                                "artifact_id": artifact["artifact_id"],
-                                "sha256": artifact["sha256"],
-                                "binding_target_id": binding["target_id"],
-                            }) or {
-                                "object_type": "DataAnalysisArtifact",
-                                "object_id": f"SYNTHETIC_TEST-DataAnalysis-{ordinal}-{tid}",
-                                "schema_version": "1.0.0",
-                                "sha256": artifact["sha256"],
-                            }
-                        ),
+                        artifact_registrar=ScopedCustodyRegistrar(scope_root, target_id),
                     )
                     self.assertEqual(result["status"], "STRUCTURE_BUILT_FOR_REVIEW", result)
                     self.assertEqual(result["target_id"], target_id)
@@ -1947,7 +1976,20 @@ class MultiTargetScopedExecutionTests(unittest.TestCase):
                     )
                     self.assertEqual(result["independent_validation"]["composition"], expected_composition[target_id])
                     self.assertEqual(result["structure_sha256"], result["independent_validation"]["sha256"])
-                    self.assertEqual(registrations[target_id][0]["binding_target_id"], target_id)
+                    self.assertEqual(registrations[target_id][0]["provenance"]["target_id"], target_id)
+                    self.assertEqual(registrations[target_id][0]["object_ref"], result["data_analysis_artifact_ref"])
+                    artifact_id = result["data_analysis_artifact_ref"]["object_id"]
+                    record = data_analysis_api.read_artifact_record(data_analysis_root, artifact_id)
+                    resolved_artifact = Path(data_analysis_api.resolve_artifact_path(data_analysis_root, artifact_id))
+                    self.assertEqual(record["sha256"], result["structure_sha256"])
+                    self.assertEqual(_sha(resolved_artifact), result["structure_sha256"])
+                    self.assertEqual(record["source_class"], "computational_output")
+                    marker = "pipeline-structure-artifact-bridge/1:"
+                    self.assertTrue(record["received_from"].startswith(marker))
+                    bridge_scope = json.loads(record["received_from"][len(marker):])
+                    self.assertEqual(bridge_scope["project_id"], project_id)
+                    self.assertEqual(bridge_scope["project_run_id"], run_id)
+                    self.assertEqual(bridge_scope["target_id"], target_id)
                     self.assertTrue(Path(result["generation_receipt_path"]).is_file())
                     receipt = json.loads(Path(result["generation_receipt_path"]).read_text(encoding="utf-8"))
                     self.assertEqual(receipt["project_run_id"], run_id)
@@ -1960,6 +2002,7 @@ class MultiTargetScopedExecutionTests(unittest.TestCase):
                 self.assertEqual(builder_invocations, {target_id: 1 for target_id in selected_ids})
                 self.assertEqual(set(registrations), selected_set)
                 self.assertTrue(all(len(rows) == 1 for rows in registrations.values()))
+                self.assertEqual(len(data_analysis_api.registrations), 2)
                 self.assertNotIn(unselected_id, planned_targets)
                 self.assertNotIn(unselected_id, builder_invocations)
                 self.assertNotIn(unselected_id, registrations)
