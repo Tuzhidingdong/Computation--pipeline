@@ -680,6 +680,33 @@ def test_default_executor_auto_discovers_dft_plots_and_preserves_registered_line
     checkout = _fake_data_analysis_checkout(tmp_path)
     executor = DefaultDataAnalysisVisualizationExecutor(api, source_root=checkout)
 
+    # The checkout deliberately omits DFT operation entries in operations.json:
+    # discovery must come from the public list_dft_operations() API.
+    public_operations = {
+        item["operation_id"]: item for item in api.list_dft_operations()
+    }
+    required_dft_operations = {
+        "dft.cube.read",
+        "dft.cube.slice.plot",
+        "dft.pdos.plot",
+        "dft.scf.convergence.plot",
+    }
+    assert required_dft_operations <= public_operations.keys()
+    assert all(
+        public_operations[operation_id]["status"] == "implemented"
+        for operation_id in required_dft_operations
+    )
+    discovered_visualizations = {
+        item["operation_id"]: item
+        for item in executor.list_registered_operations()
+    }
+    required_plot_operations = required_dft_operations - {"dft.cube.read"}
+    assert required_plot_operations <= discovered_visualizations.keys()
+    assert all(
+        discovered_visualizations[operation_id]["status"] == "implemented"
+        for operation_id in required_plot_operations
+    )
+
     result = build_manuscript_grade_deliverables(
         request,
         data_analysis_api=api,
