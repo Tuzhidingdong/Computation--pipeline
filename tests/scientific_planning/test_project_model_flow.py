@@ -1575,3 +1575,621 @@ class ProjectPipelineManifestModelFlowTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def _confirm_synthetic_multi_target_selection(pipeline: ProjectPipeline, run_id: str):
+    """Create two READY molecule targets plus one deliberately unselected unclassified target."""
+    manifest = pipeline.lifecycle.manifest(run_id)
+    manifest["evidence"] = [
+        {
+            "evidence_id": f"SYNTHETIC_TEST-multi-target-evidence-{index}",
+            "source": {"paragraph": index},
+            "block_kind": "paragraph",
+        }
+        for index in (1, 2, 3)
+    ]
+    manifest["model_targets"] = [
+        {
+            "target_id": "SYNTHETIC_TEST-H2",
+            "name": "SYNTHETIC_TEST H2",
+            "role": "model_target",
+            "model_type": "MOLECULE",
+            "composition": {"H": 2},
+            "atom_count": 2,
+            "smiles": "[H][H]",
+            "charge": 0,
+            "multiplicities": [1],
+            "random_seed": 7,
+            "evidence_ids": ["SYNTHETIC_TEST-multi-target-evidence-1"],
+        },
+        {
+            "target_id": "SYNTHETIC_TEST-H2CCO",
+            "name": "SYNTHETIC_TEST H2CCO",
+            "role": "model_target",
+            "model_type": "MOLECULE",
+            "composition": {"C": 2, "H": 2, "O": 1},
+            "atom_count": 5,
+            "smiles": "C=C=O",
+            "charge": 0,
+            "multiplicities": [1],
+            "random_seed": 7,
+            "evidence_ids": ["SYNTHETIC_TEST-multi-target-evidence-2"],
+        },
+        {
+            "target_id": "SYNTHETIC_TEST-unclassified",
+            "name": "SYNTHETIC_TEST unclassified context",
+            "role": "context",
+            "evidence_ids": ["SYNTHETIC_TEST-multi-target-evidence-3"],
+        },
+    ]
+    pipeline.lifecycle.update_manifest(run_id, manifest)
+    run_root = pipeline._run_root(run_id)
+    _write_json(run_root / "manifest.json", manifest)
+    plugin_routes = {
+        "molecule/conformer": {
+            "status": "SUPPORTED",
+            "provider": "SYNTHETIC_TEST",
+            "entrypoint": "synthetic_test_builder",
+        },
+    }
+    with patch("pipeline_contracts.model_plugins.structure.plugin_routes", return_value=plugin_routes):
+        inventory_result = pipeline.build_structure_inventory(run_id)
+        inventory = inventory_result["inventory"]
+        by_id = {item["target_id"]: item for item in inventory["targets"]}
+        selected_ids = ["SYNTHETIC_TEST-H2", "SYNTHETIC_TEST-H2CCO"]
+        if any(by_id[target_id].get("status") != "READY" for target_id in selected_ids):
+            raise AssertionError(f"SYNTHETIC_TEST molecule targets are not READY: {by_id}")
+        selection_result = pipeline.select_structure_targets(
+            run_id, mode="SPECIFIED", target_ids=selected_ids,
+            selected_by="SYNTHETIC_TEST reviewer",
+            rationale="SYNTHETIC_TEST explicitly selects only H2 and H2CCO.",
+            expected_inventory_sha256=inventory_result["inventory_sha256"],
+        )
+        pipeline.validate_structure_selection(run_id)
+    if selection_result.get("builder_invoked") or selection_result.get("artifact_registered"):
+        raise AssertionError("SYNTHETIC_TEST Selection must not invoke Builder or register Artifacts")
+    return inventory_result, selection_result
+
+
+class MultiTargetScopedExecutionTests(unittest.TestCase):
+    def _setup_multi_run(self, root: Path):
+        pipeline, run_id, _ = ProjectPipelineManifestModelFlowTests()._make_run(root)
+        inventory, selection = _confirm_synthetic_multi_target_selection(pipeline, run_id)
+        return pipeline, run_id, inventory, selection
+
+    def test_multi_target_gate_is_exact_and_manifest_selection_tampering_fails_closed(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            pipeline, run_id, inventory, selection = self._setup_multi_run(root)
+            try:
+                selected_ids = selection["selection"]["selected_target_ids"]
+                self.assertEqual(selected_ids, ["SYNTHETIC_TEST-H2", "SYNTHETIC_TEST-H2CCO"])
+                for target_id in selected_ids:
+                    gate = pipeline._single_target_structure_selection_gate(
+                        run_id, expected_model_family="MOLECULE", target_id=target_id,
+                    )
+                    self.assertEqual(gate["status"], "READY")
+                    self.assertEqual(gate["target"]["target_id"], target_id)
+                unselected = pipeline._single_target_structure_selection_gate(
+                    run_id, expected_model_family="MOLECULE", target_id="SYNTHETIC_TEST-unclassified",
+                )
+                self.assertEqual(unselected["status"], "BLOCKED")
+                self.assertEqual(
+                    unselected["diagnostics"][0]["code"], "SELECTED_TARGET_SCOPE_INVALID",
+                )
+                no_target = pipeline._single_target_structure_selection_gate(
+                    run_id, expected_model_family="MOLECULE",
+                )
+                self.assertEqual(no_target["status"], "BLOCKED")
+                self.assertEqual(no_target["diagnostics"][0]["code"], "TARGET_SCOPE_REQUIRED")
+
+                selection_path = pipeline._run_root(run_id) / "structure_selection.json"
+                original_selection = json.loads(selection_path.read_text(encoding="utf-8"))
+                altered_selection = dict(original_selection)
+                altered_selection["selected_target_ids"] = ["SYNTHETIC_TEST-H2", "SYNTHETIC_TEST-unclassified"]
+                _write_json(selection_path, altered_selection)
+                stale_selection = pipeline._single_target_structure_selection_gate(
+                    run_id, expected_model_family="MOLECULE", target_id=selected_ids[0],
+                )
+                self.assertEqual(stale_selection["status"], "BLOCKED")
+                _write_json(selection_path, original_selection)
+
+                manifest_path = pipeline._run_root(run_id) / "manifest.json"
+                original_manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+                altered_manifest = dict(original_manifest)
+                altered_manifest["tamper_probe"] = "SYNTHETIC_TEST"
+                _write_json(manifest_path, altered_manifest)
+                stale_manifest = pipeline._single_target_structure_selection_gate(
+                    run_id, expected_model_family="MOLECULE", target_id=selected_ids[0],
+                )
+                self.assertEqual(stale_manifest["status"], "BLOCKED")
+                self.assertTrue(stale_manifest["no_builder_invoked"])
+                self.assertTrue(stale_manifest["no_artifact_registered"])
+            finally:
+                pipeline.close()
+
+    def test_multi_target_dispatch_runs_only_selected_targets_and_keeps_per_target_sha_lineage(self):
+        from pipeline_contracts.scientific_planning.bundle import canonical_sha256
+
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            pipeline, run_id, inventory, selection = self._setup_multi_run(root)
+            selected_ids = selection["selection"]["selected_target_ids"]
+            manifest_sha = _sha(pipeline._run_root(run_id) / "manifest.json")
+            inventory_sha = inventory["inventory_sha256"]
+            selection_sha = selection["selection"]["selection_sha256"]
+            data_root = root / "Data_analysis"
+            data_root.mkdir()
+
+            class ReviewAdapter:
+                def build_review_package(self, candidates, output_dir, *, preview_renderer):
+                    path = Path(output_dir) / "review_package.json"
+                    _write_json(path, {
+                        "review_status": "AWAITING_USER_REVIEW",
+                        "candidate_ids": [item["candidate_id"] for item in candidates],
+                        "target_ids": [item["target_id"] for item in candidates],
+                    })
+                    return path
+
+            invoked = []
+
+            def fake_child(run_id_value, *, _target_id, _target_scope_batch, _defer_lifecycle, **kwargs):
+                self.assertEqual(run_id_value, run_id)
+                self.assertTrue(_target_scope_batch)
+                self.assertTrue(_defer_lifecycle)
+                invoked.append(_target_id)
+                scope_key = canonical_sha256({"target_id": _target_id})[:20]
+                scope_root = pipeline._run_root(run_id) / "target_scopes" / scope_key
+                scope_root.mkdir(parents=True, exist_ok=True)
+                planning_input = {
+                    "project_run_id": run_id,
+                    "project": {"project_id": pipeline.lifecycle.run_info(run_id).get("project_id"), "project_run_id": run_id, "target_id": _target_id},
+                    "provenance": {
+                        "manifest_sha256": manifest_sha,
+                        "structure_inventory_sha256": inventory_sha,
+                        "structure_selection_sha256": selection_sha,
+                    },
+                    "evidence_refs": [],
+                }
+                planning_path = _write_json(scope_root / "manifest_planning_input.json", planning_input)
+                recipe_path = _write_json(scope_root / "model_recipe.json", {
+                    "recipe_id": f"recipe-{_target_id}", "target_id": _target_id,
+                })
+                builder_path = _write_json(scope_root / "structure_generation_result.json", {
+                    "target_id": _target_id, "validated": True,
+                })
+                candidate_id = f"candidate-{_target_id}"
+                candidate_artifact = {
+                    "candidate_id": candidate_id,
+                    "target_id": _target_id,
+                    "artifact_id": f"artifact-{_target_id}",
+                    "structure_sha256": "b" * 64,
+                    "object_ref": {"object_type": "DataAnalysisArtifact", "object_id": f"artifact-{_target_id}", "schema_version": "1.0.0", "sha256": "b" * 64},
+                    "artifact_ref": {"artifact_id": f"artifact-{_target_id}", "sha256": "b" * 64, "verified": True},
+                }
+                custody_body = {
+                    "schema_version": "project_target_structure_custody/1.0.0",
+                    "project_id": pipeline.lifecycle.run_info(run_id).get("project_id"),
+                    "project_run_id": run_id,
+                    "target_id": _target_id,
+                    "manifest_sha256": manifest_sha,
+                    "structure_inventory_sha256": inventory_sha,
+                    "structure_selection_sha256": selection_sha,
+                    "target_identity_sha256": "c" * 64,
+                    "planning_input_path": str(scope_root / "manifest_planning_input.json"),
+                    "planning_input_sha256": canonical_sha256(planning_input),
+                    "planning_input_file_sha256": _sha(scope_root / "manifest_planning_input.json"),
+                    "planning_bundle_id": f"bundle-{_target_id}",
+                    "planning_bundle_sha256": "a" * 64,
+                    "model_recipe_id": f"recipe-{_target_id}",
+                    "model_recipe_sha256": _sha(recipe_path),
+                    "structure_generation_result_path": str(builder_path),
+                    "structure_generation_result_sha256": _sha(builder_path),
+                    "artifacts": [candidate_artifact],
+                }
+                custody_record = {**custody_body, "custody_sha256": canonical_sha256(custody_body)}
+                custody_path = _write_json(scope_root / "structure_artifact_custody.json", custody_record)
+                meta = {
+                    "target_id": _target_id,
+                    "manifest_sha256": manifest_sha,
+                    "structure_inventory_sha256": inventory_sha,
+                    "structure_selection_sha256": selection_sha,
+                    "model_recipe_id": f"recipe-{_target_id}",
+                    "model_recipe_sha256": _sha(recipe_path),
+                    "model_recipe_path": str(recipe_path),
+                    "planning_bundle_id": f"bundle-{_target_id}",
+                    "planning_bundle_sha256": "a" * 64,
+                    "manifest_planning_input_path": str(planning_path),
+                    "manifest_planning_input_sha256": canonical_sha256(planning_input),
+                    "manifest_planning_input_file_sha256": _sha(planning_path),
+                    "model_type": "MOLECULE",
+                    "structure_generation_result_path": str(builder_path),
+                    "structure_artifact_custody_path": str(custody_path),
+                    "structure_artifact_custody_sha256": _sha(custody_path),
+                }
+                return {
+                    "status": "TARGET_SCOPE_READY",
+                    "target_id": _target_id,
+                    "target_execution": {
+                        "metadata": meta,
+                        "candidate_results": [{
+                            "candidate_id": candidate_id,
+                            "target_id": _target_id,
+                            "model_type": "MOLECULE",
+                            "artifact_id": f"artifact-{_target_id}",
+                            "structure_sha256": "b" * 64,
+                            "object_ref": candidate_artifact["object_ref"],
+                            "artifact_ref": candidate_artifact["artifact_ref"],
+                        }],
+                        "review_candidates": [{
+                            "candidate_id": candidate_id,
+                            "target_id": _target_id,
+                            "structure_path": str(builder_path),
+                        }],
+                        "registrations": {candidate_id: {"artifact_id": f"artifact-{_target_id}"}},
+                    },
+                }
+
+            try:
+                with patch.object(pipeline, "_generate_models_from_manifest_planning", side_effect=fake_child), patch.object(
+                    pipeline, "_project_adapter_for_run", return_value=ReviewAdapter(),
+                ):
+                    result = pipeline._run_selected_target_model_scopes(
+                        run_id, model_config=None, data_analysis_api=None, preview_renderer=lambda *args: None,
+                        calculator_bindings=None, project_profile=None, project_profile_path=None,
+                        data_analysis_project_root=data_root, request_mode=None, workflow_plan_adapter=None,
+                        information_gap_loop=None, context_store=None, semantic_transport=None,
+                    )
+                self.assertEqual(result["status"], "AWAITING_APPROVAL")
+                self.assertEqual(invoked, selected_ids)
+                self.assertNotIn("SYNTHETIC_TEST-unclassified", invoked)
+                self.assertEqual(result["target_ids"], selected_ids)
+                target_ids = {item["target_id"] for item in result["pipeline_result"]["candidate_results"]}
+                self.assertEqual(target_ids, set(selected_ids))
+                self.assertEqual(
+                    pipeline.lifecycle.stage(run_id, "MODEL_APPROVAL")["status"], "AWAITING_APPROVAL",
+                )
+                stored = json.loads(Path(result["pipeline_result_path"]).read_text(encoding="utf-8"))
+                self.assertEqual(stored["structure_inventory_sha256"], inventory_sha)
+                self.assertEqual(stored["structure_selection_sha256"], selection_sha)
+                self.assertEqual(set(stored["target_recipes"]), set(selected_ids))
+            finally:
+                pipeline.close()
+
+    def test_multi_target_dispatch_rejects_cross_target_and_mutated_parent_sha_bindings(self):
+        from pipeline_contracts.scientific_planning.bundle import canonical_sha256
+
+        tamper_modes = ("planning_target_id", "manifest_sha256", "selection_sha256", "candidate_target_id")
+        for tamper_mode in tamper_modes:
+            with self.subTest(tamper_mode=tamper_mode), tempfile.TemporaryDirectory() as temp:
+                root = Path(temp)
+                pipeline, run_id, inventory, selection = self._setup_multi_run(root)
+                selected_ids = selection["selection"]["selected_target_ids"]
+                manifest_sha = _sha(pipeline._run_root(run_id) / "manifest.json")
+                inventory_sha = inventory["inventory_sha256"]
+                selection_sha = selection["selection"]["selection_sha256"]
+                data_root = root / "Data_analysis"
+                data_root.mkdir()
+
+                class ReviewAdapter:
+                    def build_review_package(self, candidates, output_dir, *, preview_renderer):
+                        path = Path(output_dir) / "review_package.json"
+                        _write_json(path, {"review_status": "AWAITING_USER_REVIEW"})
+                        return path
+
+                def fake_child(run_id_value, *, _target_id, **kwargs):
+                    scope_root = pipeline._run_root(run_id) / "target_scopes" / canonical_sha256({"target_id": _target_id})[:20]
+                    scope_root.mkdir(parents=True, exist_ok=True)
+                    bad_target = selected_ids[1] if tamper_mode in {"planning_target_id", "candidate_target_id"} and _target_id == selected_ids[0] else _target_id
+                    planning_input = {
+                        "project_run_id": run_id,
+                        "project": {"project_id": "synthetic-project", "target_id": bad_target},
+                        "provenance": {
+                            "manifest_sha256": "f" * 64 if tamper_mode == "manifest_sha256" else manifest_sha,
+                            "structure_inventory_sha256": inventory_sha,
+                            "structure_selection_sha256": "e" * 64 if tamper_mode == "selection_sha256" else selection_sha,
+                        },
+                        "evidence_refs": [],
+                    }
+                    planning_path = _write_json(scope_root / "manifest_planning_input.json", planning_input)
+                    recipe_path = _write_json(scope_root / "model_recipe.json", {"recipe_id": f"recipe-{_target_id}"})
+                    builder_path = _write_json(scope_root / "structure_generation_result.json", {"target_id": _target_id})
+                    candidate_target = bad_target if tamper_mode == "candidate_target_id" else _target_id
+                    candidate_id = f"candidate-{_target_id}"
+                    custody_artifact = {
+                        "candidate_id": candidate_id,
+                        "target_id": _target_id,
+                        "artifact_id": f"artifact-{_target_id}",
+                        "structure_sha256": "b" * 64,
+                        "object_ref": {"artifact_id": f"artifact-{_target_id}", "sha256": "b" * 64},
+                        "artifact_ref": {"artifact_id": f"artifact-{_target_id}", "sha256": "b" * 64},
+                    }
+                    custody_body = {
+                        "schema_version": "project_target_structure_custody/1.0.0",
+                        "project_id": "synthetic-project",
+                        "project_run_id": run_id,
+                        "target_id": _target_id,
+                        "manifest_sha256": manifest_sha,
+                        "structure_inventory_sha256": inventory_sha,
+                        "structure_selection_sha256": selection_sha,
+                        "target_identity_sha256": "c" * 64,
+                        "planning_input_path": str(planning_path),
+                        "planning_input_sha256": canonical_sha256(planning_input),
+                        "planning_input_file_sha256": _sha(planning_path),
+                        "planning_bundle_id": "bundle",
+                        "planning_bundle_sha256": "a" * 64,
+                        "model_recipe_id": f"recipe-{_target_id}",
+                        "model_recipe_sha256": _sha(recipe_path),
+                        "structure_generation_result_path": str(builder_path),
+                        "structure_generation_result_sha256": _sha(builder_path),
+                        "artifacts": [custody_artifact],
+                    }
+                    custody_path = _write_json(
+                        scope_root / "structure_artifact_custody.json",
+                        {**custody_body, "custody_sha256": canonical_sha256(custody_body)},
+                    )
+                    meta = {
+                        "target_id": _target_id,
+                        "manifest_sha256": manifest_sha,
+                        "structure_inventory_sha256": inventory_sha,
+                        "structure_selection_sha256": selection_sha,
+                        "model_recipe_id": f"recipe-{_target_id}",
+                        "model_recipe_sha256": _sha(recipe_path),
+                        "model_recipe_path": str(recipe_path),
+                        "planning_bundle_id": "bundle",
+                        "planning_bundle_sha256": "a" * 64,
+                        "manifest_planning_input_path": str(planning_path),
+                        "manifest_planning_input_sha256": canonical_sha256(planning_input),
+                        "manifest_planning_input_file_sha256": _sha(planning_path),
+                        "structure_artifact_custody_path": str(custody_path),
+                        "structure_artifact_custody_sha256": _sha(custody_path),
+                        "model_type": "MOLECULE",
+                        "structure_generation_result_path": str(builder_path),
+                    }
+                    return {
+                        "status": "TARGET_SCOPE_READY",
+                        "target_execution": {
+                            "metadata": meta,
+                            "candidate_results": [{
+                                "candidate_id": candidate_id,
+                                "target_id": candidate_target,
+                                "artifact_id": f"artifact-{_target_id}",
+                                "structure_sha256": "b" * 64,
+                                "object_ref": custody_artifact["object_ref"],
+                                "artifact_ref": custody_artifact["artifact_ref"],
+                            }],
+                            "review_candidates": [{"candidate_id": f"candidate-{_target_id}", "target_id": _target_id}],
+                            "registrations": {},
+                        },
+                    }
+
+                try:
+                    with patch.object(pipeline, "_generate_models_from_manifest_planning", side_effect=fake_child), patch.object(
+                        pipeline, "_project_adapter_for_run", return_value=ReviewAdapter(),
+                    ):
+                        with self.assertRaisesRegex(ValueError, "target_id|Manifest/Inventory/Selection|SHA"):
+                            pipeline._run_selected_target_model_scopes(
+                                run_id, model_config=None, data_analysis_api=None, preview_renderer=lambda *args: None,
+                                calculator_bindings=None, project_profile=None, project_profile_path=None,
+                                data_analysis_project_root=data_root, request_mode=None, workflow_plan_adapter=None,
+                                information_gap_loop=None, context_store=None, semantic_transport=None,
+                            )
+                finally:
+                    pipeline.close()
+
+
+class TargetScopedPlannerRecordTests(unittest.TestCase):
+    def test_model_recipe_planner_uses_only_selected_target_records_and_global_goals(self):
+        from pipeline_contracts.scientific_planning.model_recipe_planner import _all_records
+
+        target_a = "target-a"
+        target_b = "target-b"
+        planning_input = {
+            "project": {"target_id": target_a},
+            "target_scope": {
+                "target_id": target_a,
+                "source_paths": ["systems[0]"],
+                "source_evidence_ids": ["evidence-a"],
+                "evidence_owners": {
+                    "evidence-a": [target_a],
+                    "evidence-b": [target_b],
+                },
+            },
+            "scientific_goals": [{
+                "source_manifest_path": "claims[0]",
+                "field_path": "research_question",
+                "value": "Which source-backed target should be evaluated?",
+                "evidence_ids": ["project-goal-evidence"],
+                "claim_status": "confirmed",
+            }],
+            "systems": [
+                {
+                    "source_manifest_path": "systems[0]",
+                    "record_kind": "system_summary",
+                    "raw_value": {"model_type": "MOLECULE", "smiles": "[H][H]"},
+                    "evidence_ids": ["evidence-a"],
+                },
+                {
+                    "source_manifest_path": "systems[1]",
+                    "record_kind": "system_summary",
+                    "raw_value": {"model_type": "MOLECULE", "smiles": "C=C=O"},
+                    "evidence_ids": ["evidence-b"],
+                },
+            ],
+            "model_requirements": [
+                {
+                    "source_manifest_path": "claims[1]",
+                    "field_path": "charge",
+                    "value": 0,
+                    "evidence_ids": ["evidence-a"],
+                    "claim_status": "confirmed",
+                },
+                {
+                    "source_manifest_path": "claims[2]",
+                    "field_path": "multiplicity",
+                    "value": 1,
+                    "evidence_ids": ["evidence-b"],
+                    "claim_status": "confirmed",
+                },
+            ],
+        }
+        records = _all_records(planning_input, target_id=target_a)
+        selected_sources = {
+            str(item.get("source_manifest_path"))
+            for _, item in records if item.get("source_manifest_path")
+        }
+        self.assertIn("systems[0]", selected_sources)
+        self.assertNotIn("systems[1]", selected_sources)
+        self.assertIn("claims[1]", selected_sources)
+        self.assertNotIn("claims[2]", selected_sources)
+        self.assertIn("claims[0]", selected_sources)
+        with self.assertRaisesRegex(ValueError, "target_id"):
+            _all_records(planning_input, target_id=target_b)
+ 
+    def test_source_backed_decision_dossier_is_idempotent_and_approve_decision_can_sign(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            pipeline, run_id, docx = ProjectPipelineManifestModelFlowTests()._make_run(root)
+            evidence_a = {
+                "evidence_id": "SYNTHETIC_TEST-ase-vibrations-source-a",
+                "source_type": "document",
+                "source_uri": str(docx),
+                "source_sha256": _sha(docx),
+                "locator": {"kind": "paragraph", "value": "1"},
+            }
+            evidence_b = {
+                "evidence_id": "SYNTHETIC_TEST-ase-vibrations-source-b",
+                "source_type": "document",
+                "source_uri": str(docx),
+                "source_sha256": _sha(docx),
+                "locator": {"kind": "paragraph", "value": "2"},
+            }
+            planning_input = {"evidence_refs": [evidence_a, evidence_b]}
+            proposals = [{
+                "decision_id": "ase_vibrations_cp2k",
+                "issue_id": "ase_vibrations_cp2k",
+                "subject": "method.ase_vibrations_cp2k",
+                "question": "Should ASE vibrational analysis be run through the cited CP2K method?",
+                "source_evidence_refs": [evidence_a, evidence_b],
+                "options": [
+                    {
+                        "option_id": "enable",
+                        "label": "Enable ASE vibrational analysis",
+                        "value": True,
+                        "supporting_evidence_ids": [evidence_a["evidence_id"]],
+                        "supporting_evidence_refs": [evidence_a],
+                    },
+                    {
+                        "option_id": "defer",
+                        "label": "Defer ASE vibrational analysis",
+                        "value": False,
+                        "challenging_evidence_ids": [evidence_b["evidence_id"]],
+                        "challenging_evidence_refs": [evidence_b],
+                    },
+                ],
+            }]
+            try:
+                manifest_sha = _sha(pipeline._run_root(run_id) / "manifest.json")
+                first = pipeline._persist_manifest_decision_dossier(
+                    run_id, planning_input, proposals,
+                    manifest_sha256=manifest_sha, origin="SYNTHETIC_TEST",
+                )
+                second = pipeline._persist_manifest_decision_dossier(
+                    run_id, planning_input, proposals,
+                    manifest_sha256=manifest_sha, origin="SYNTHETIC_TEST",
+                )
+                self.assertEqual(first["dossier_id"], second["dossier_id"])
+                self.assertEqual(first["dossier_sha256"], second["dossier_sha256"])
+                dossier = pipeline.scientific_decisions(run_id)
+                decision = next(item for item in dossier["decisions"] if item["decision_id"] == "ase_vibrations_cp2k")
+                self.assertEqual(decision["status"], "PROPOSED")
+                self.assertEqual(decision["approval_status"], "PENDING")
+                self.assertEqual(
+                    {item["option_id"] for item in decision["options"]},
+                    {"enable", "defer"},
+                )
+                approved = pipeline.approve_scientific_decision(
+                    run_id,
+                    decision_id="ase_vibrations_cp2k",
+                    option_id="enable",
+                    approved_by="SYNTHETIC_TEST reviewer",
+                    rationale="SYNTHETIC_TEST explicit owner approval with source-backed options.",
+                )
+                self.assertEqual(approved["decision_status"], "APPROVED")
+                self.assertEqual(approved["approved_decision"]["value"], True)
+                self.assertEqual(approved["decision_record"]["status"], "APPROVED")
+                self.assertTrue(approved["new_project_run_id"])
+                self.assertEqual(approved["parent_project_run_id"], run_id)
+            finally:
+                pipeline.close()
+
+
+class ProjectPlanMultiTargetDispatchTests(unittest.TestCase):
+    def test_project_plan_dispatches_selected_targets_to_independent_planning_inputs(self):
+        from pipeline_contracts.scientific_planning.bundle import canonical_sha256
+        from pipeline_contracts.scientific_planning import planning_orchestrator
+
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            pipeline, run_id, _ = ProjectPipelineManifestModelFlowTests()._make_run(root)
+            inventory, selection = _confirm_synthetic_multi_target_selection(pipeline, run_id)
+            selected_ids = selection["selection"]["selected_target_ids"]
+            manifest_sha = _sha(pipeline._run_root(run_id) / "manifest.json")
+            inventory_sha = inventory["inventory_sha256"]
+            selection_sha = selection["selection"]["selection_sha256"]
+            invoked = []
+
+            def fake_prepare(pipeline_value, run_id_value, *, target_id, **kwargs):
+                self.assertIs(pipeline_value, pipeline)
+                self.assertEqual(run_id_value, run_id)
+                invoked.append(target_id)
+                scope_root = pipeline._run_root(run_id) / "target_scopes" / canonical_sha256({"target_id": target_id})[:20]
+                scope_root.mkdir(parents=True, exist_ok=True)
+                planning_input = {
+                    "project_run_id": run_id,
+                    "project": {
+                        "project_id": pipeline.lifecycle.run_info(run_id).get("project_id"),
+                        "target_id": target_id,
+                    },
+                    "provenance": {
+                        "manifest_sha256": manifest_sha,
+                        "structure_inventory_sha256": inventory_sha,
+                        "structure_selection_sha256": selection_sha,
+                    },
+                }
+                path = _write_json(scope_root / "manifest_planning_input.json", planning_input)
+                return {
+                    "status": "READY",
+                    "planning_input_path": str(path),
+                    "planning_input_sha256": canonical_sha256(planning_input),
+                    "planning_input_file_sha256": _sha(path),
+                    "planning": {
+                        "bundle_id": f"bundle-{target_id}",
+                        "bundle_sha256": "a" * 64,
+                    },
+                    "model_recipe_sha256": "b" * 64,
+                    "information_gap": {"status": "NO_GAPS", "session_id": f"session-{target_id}"},
+                    "information_gap_policy": {"status": "READY"},
+                    "decision_proposals": [],
+                    "diagnostics": [],
+                }
+
+            try:
+                with patch.object(
+                    planning_orchestrator, "prepare_manifest_model_planning", side_effect=fake_prepare,
+                ):
+                    result = pipeline.plan_scientific(run_id)
+                self.assertEqual(result["status"], "READY")
+                self.assertEqual(result["planning_mode"], "manifest_target_scoped")
+                self.assertEqual(result["target_ids"], selected_ids)
+                self.assertEqual(invoked, selected_ids)
+                self.assertFalse(result["builder_invoked"])
+                self.assertFalse(result["workflow_created"])
+                self.assertFalse(result["calculation_plan_created"])
+                self.assertEqual(set(result["target_results"]), set(selected_ids))
+                self.assertEqual(
+                    {item["information_gap"]["session_id"] for item in result["target_results"].values()},
+                    {f"session-{target_id}" for target_id in selected_ids},
+                )
+            finally:
+                pipeline.close()

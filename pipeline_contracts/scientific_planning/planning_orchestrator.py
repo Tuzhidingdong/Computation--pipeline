@@ -462,16 +462,71 @@ def plan_project_run(pipeline, run_id: str, *, profile_path: str | Path | None =
         # may fill the existing Intent contract. Other high-level records remain
         # intact in manifest_planning_input for Task 2; prose is never reinterpreted.
         confirmed_questions = []
+        source_evidence = {
+            str(item.get("evidence_id")): dict(item)
+            for item in (manifest_planning_input.get("evidence_refs") or [])
+            if isinstance(item, Mapping) and item.get("evidence_id")
+        }
         for record in manifest_planning_input.get("scientific_goals", []):
-            raw_claim = record.get("raw_claim") if isinstance(record, Mapping) else None
-            if not isinstance(raw_claim, Mapping):
+            if not isinstance(record, Mapping):
                 continue
-            field_name = str(raw_claim.get("field") or "").strip().casefold()
-            claim_status = str(raw_claim.get("status") or record.get("claim_status") or "").strip().casefold()
-            value = raw_claim.get("value")
-            if field_name == "research_question" and claim_status in {"user_confirmed", "confirmed"}:
-                if isinstance(value, str) and value.strip():
-                    confirmed_questions.append(value.strip())
+            raw_claim = record.get("raw_claim")
+            raw_value = record.get("raw_value")
+            source_path = str(record.get("source_manifest_path") or "").strip().casefold()
+            if isinstance(raw_claim, Mapping):
+                field_name = str(raw_claim.get("field") or "").strip().casefold()
+                claim_status = str(
+                    raw_claim.get("status") or record.get("claim_status") or ""
+                ).strip().casefold()
+                value = raw_claim.get("value")
+                evidence_ids = raw_claim.get("evidence_ids") or record.get("evidence_ids") or []
+            elif str(record.get("record_kind") or "") == "explicit_goal_field":
+                field_name = source_path.split("[", 1)[0].split(".")[-1]
+                claim_status = str(
+                    (raw_value.get("status") if isinstance(raw_value, Mapping) else None)
+                    or record.get("claim_status") or ""
+                ).strip().casefold()
+                value = (
+                    raw_value.get("value") if isinstance(raw_value, Mapping) and "value" in raw_value
+                    else raw_value
+                )
+                evidence_ids = record.get("evidence_ids") or (
+                    raw_value.get("evidence_ids") if isinstance(raw_value, Mapping) else []
+                ) or []
+            else:
+                continue
+            field_leaf = field_name.rsplit(".", 1)[-1]
+            if (
+                field_leaf == "research_question"
+                and claim_status in {"user_confirmed", "confirmed"}
+                and isinstance(value, str) and value.strip()
+                and isinstance(evidence_ids, list) and evidence_ids
+                and all(str(evidence_id) in source_evidence for evidence_id in evidence_ids)
+            ):
+                confirmed_questions.append(value.strip())
+        # start-resolved may also carry a separately adjudicated source resolution.
+        # It is accepted only when every attached EvidenceRef is byte-identical to
+        # the current frozen-source EvidenceRef in this Planning Input.
+        for resolution in source_resolutions or []:
+            if not isinstance(resolution, Mapping):
+                continue
+            field_leaf = str(resolution.get("field_path") or "").strip().casefold().rsplit(".", 1)[-1]
+            refs = resolution.get("source_evidence_refs")
+            if field_leaf != "research_question" or not isinstance(refs, list) or not refs:
+                continue
+            current_refs = []
+            for ref in refs:
+                if not isinstance(ref, Mapping) or not ref.get("evidence_id"):
+                    current_refs = []
+                    break
+                current = source_evidence.get(str(ref.get("evidence_id")))
+                if current is None or canonical_sha256(dict(ref)) != canonical_sha256(current):
+                    current_refs = []
+                    break
+                current_refs.append(current)
+            value = resolution.get("value")
+            if current_refs and isinstance(value, str) and value.strip():
+                confirmed_questions.append(value.strip())
         distinct_questions = list(dict.fromkeys(confirmed_questions))
         intent_config = config.setdefault("intent", {})
         if not isinstance(intent_config, dict):
@@ -2504,6 +2559,7 @@ def prepare_manifest_model_planning(
     information_gap_loop=None,
     request_mode: str | None = None,
     workflow_plan_adapter=None,
+    target_id: str | None = None,
 ) -> dict:
     """Run Task 1 -> Task 2 and persist the existing seven-object PlanningBundle.
 
@@ -2610,32 +2666,139 @@ def prepare_manifest_model_planning(
             or str(provenance.get("manifest_sha256") or "").lower() != manifest_sha.lower()):
         raise ValueError("Task 1 adapter output does not match this immutable Project Run")
     planning_input = dict(planning_input)
-    # Approval ownership was validated above; preserve the Task 1 input even when
-    # the independent Task 2 implementation is not yet present.
-    write_immutable_json(run_root / "manifest_planning_input.json", planning_input)
-
     # Load the current Project Profile, immutable target Inventory and explicit
-    # Selection before semantic compilation. Do not select ALL automatically.
+    # Selection before semantic compilation. A selected multi-target Run is
+    # compiled only for the exact target_id supplied by its dispatcher.
     semantic_context = _semantic_component_context(
         pipeline, run_id, manifest, profile_path=profile_path,
     )
 
-    # ModelRecipe Owner choices are accepted only for the exact selected target.
     selection_validator = getattr(pipeline, "validate_structure_selection", None)
-    selected_target_id = None
+    selected_target_id = str(target_id or "").strip() or None
+    target_scope = None
     if callable(selection_validator):
         try:
             target_scope = selection_validator(run_id)
-            selected_ids = list((target_scope.get("selection") or {}).get("selected_target_ids") or [])
-            if len(selected_ids) == 1:
-                selected_target_id = str(selected_ids[0])
         except (FileNotFoundError, KeyError, OSError, TypeError, ValueError, RuntimeError):
-            selected_target_id = None
-    if selected_target_id:
-        project_identity = planning_input.get("project")
-        if not isinstance(project_identity, Mapping):
-            raise ValueError("Task 1 Project identity is malformed before target-scoped decision use")
-        planning_input["project"] = {**dict(project_identity), "target_id": selected_target_id}
+            target_scope = None
+    if target_scope is not None:
+        selected_ids = [
+            str(value) for value in ((target_scope.get("selection") or {}).get("selected_target_ids") or [])
+        ]
+        inventory_targets = list((target_scope.get("inventory") or {}).get("targets") or [])
+        if selected_target_id is None:
+            if len(selected_ids) == 1:
+                selected_target_id = selected_ids[0]
+            elif len(selected_ids) > 1:
+                return {
+                    "status": "BLOCKED",
+                    "stage": "TARGET_SCOPED_PLANNING",
+                    "diagnostics": [{
+                        "code": "TARGET_SCOPE_REQUIRED",
+                        "message": "Manifest-first Task 2 planning requires a separate exact target_id for each selected target.",
+                        "selected_target_ids": selected_ids,
+                    }],
+                    "no_builder_invoked": True,
+                    "no_artifact_registered": True,
+                    "workflow_created": False,
+                }
+        if selected_target_id:
+            matches = [
+                item for item in inventory_targets
+                if isinstance(item, Mapping) and str(item.get("target_id") or "") == selected_target_id
+            ]
+            if selected_target_id not in selected_ids or len(matches) != 1:
+                return {
+                    "status": "BLOCKED",
+                    "stage": "TARGET_SCOPED_PLANNING",
+                    "diagnostics": [{
+                        "code": "SELECTED_TARGET_SCOPE_INVALID",
+                        "target_id": selected_target_id,
+                        "selected_target_ids": selected_ids,
+                        "matching_inventory_target_count": len(matches),
+                    }],
+                    "no_builder_invoked": True,
+                    "no_artifact_registered": True,
+                    "workflow_created": False,
+                }
+            project_identity = planning_input.get("project")
+            if not isinstance(project_identity, Mapping):
+                raise ValueError("Task 1 Project identity is malformed before target-scoped decision use")
+            planning_input["project"] = {**dict(project_identity), "target_id": selected_target_id}
+            provenance_value = planning_input.get("provenance") or {}
+            if not isinstance(provenance_value, Mapping):
+                raise ValueError("Task 1 provenance is malformed before target-scoped planning")
+            planning_input["provenance"] = {
+                **dict(provenance_value),
+                "structure_inventory_sha256": str((target_scope.get("inventory") or {}).get("inventory_sha256") or ""),
+                "structure_selection_sha256": str((target_scope.get("selection") or {}).get("selection_sha256") or ""),
+                "selected_target_id": selected_target_id,
+            }
+            selected_target = matches[0]
+            target_source_records = [
+                dict(item) for item in (selected_target.get("source_records") or [])
+                if isinstance(item, Mapping)
+            ]
+            all_target_rows = [
+                item for item in inventory_targets if isinstance(item, Mapping)
+            ]
+            evidence_owners: dict[str, list[str]] = {}
+            for inventory_target in all_target_rows:
+                owner_id = str(inventory_target.get("target_id") or "")
+                for evidence_id in inventory_target.get("source_evidence_ids") or []:
+                    evidence_owners.setdefault(str(evidence_id), []).append(owner_id)
+            planning_input["target_scope"] = {
+                "target_id": selected_target_id,
+                "source_paths": sorted({
+                    str(item.get("source_path")) for item in target_source_records
+                    if item.get("source_path")
+                }),
+                "source_evidence_ids": sorted({
+                    str(evidence_id)
+                    for evidence_id in (selected_target.get("source_evidence_ids") or [])
+                    if str(evidence_id)
+                }),
+                "evidence_owners": {
+                    evidence_id: sorted(set(owner_ids))
+                    for evidence_id, owner_ids in sorted(evidence_owners.items())
+                },
+                "target_identity_sha256": str(selected_target.get("identity_sha256") or ""),
+                "model_family": selected_target.get("model_family"),
+                "role": selected_target.get("role"),
+                "target_manifest_records": [
+                    {
+                        "source_path": str(item.get("source_path") or ""),
+                        "source_sha256": str(item.get("source_sha256") or ""),
+                        "evidence_ids": list(item.get("evidence_ids") or []),
+                        "raw_record": deepcopy(dict(item.get("raw_record") or {})),
+                    }
+                    for item in target_source_records
+                    if str(item.get("source_type") or "").casefold() == "manifest"
+                    and isinstance(item.get("raw_record"), Mapping)
+                ],
+            }
+    elif selected_target_id:
+        return {
+            "status": "BLOCKED",
+            "stage": "TARGET_SCOPED_PLANNING",
+            "diagnostics": [{
+                "code": "STRUCTURE_SELECTION_REQUIRED_OR_STALE",
+                "message": "An explicit target_id cannot be planned without a currently validated Inventory and SelectionRecord.",
+            }],
+            "no_builder_invoked": True,
+            "no_artifact_registered": True,
+            "workflow_created": False,
+        }
+
+    scope_root = (
+        run_root / "target_scopes" / canonical_sha256({"target_id": selected_target_id})[:20]
+        if target_id and selected_target_id else run_root
+    )
+    scope_root.mkdir(parents=True, exist_ok=True)
+    planning_input_path = scope_root / "manifest_planning_input.json"
+    # Approval ownership was validated above; preserve the Task 1 input even when
+    # the independent Task 2 implementation is not yet present.
+    write_immutable_json(planning_input_path, planning_input)
 
     owner_decisions = []
     owner_record_reader = getattr(
@@ -2793,7 +2956,7 @@ def prepare_manifest_model_planning(
                 "message": "DOCX FULL_WORKFLOW requires an explicit complete Project-owned WorkflowPlan adapter; the partial ModelRecipe/Builder frontier is not a complete scientific workflow.",
             }],
             "planning_input": planning_input,
-            "planning_input_path": str(run_root / "manifest_planning_input.json"),
+            "planning_input_path": str(planning_input_path),
             "planning_input_sha256": canonical_sha256(planning_input),
             "no_builder_invoked": True,
             "no_artifact_registered": True,
@@ -2833,7 +2996,7 @@ def prepare_manifest_model_planning(
                 "stage": "DOCX_INFORMATION_GAP_ADAPTER",
                 "diagnostics": deepcopy(gap_component_blockers),
                 "planning_input": planning_input,
-                "planning_input_path": str(run_root / "manifest_planning_input.json"),
+                "planning_input_path": str(planning_input_path),
                 "planning_input_sha256": canonical_sha256(planning_input),
                 "no_builder_invoked": True,
                 "no_artifact_registered": True,
@@ -2843,7 +3006,7 @@ def prepare_manifest_model_planning(
         # A previous waiting attempt is the only source of an answer-session ID.
         # Verify it against the exact same Run, Planning Input, Profile and prior
         # Planner result before loading USER_ANSWER records.
-        previous_flow_path = run_root / "manifest_model_flow_status.json"
+        previous_flow_path = scope_root / "manifest_model_flow_status.json"
         if previous_flow_path.exists():
             if previous_flow_path.is_symlink() or not previous_flow_path.is_file():
                 return {
@@ -2900,7 +3063,7 @@ def prepare_manifest_model_planning(
                                 "stale_answer_record_ids": information_gap_replan_request.get("stale_answer_record_ids", []),
                             }],
                             "planning_input": planning_input,
-                            "planning_input_path": str(run_root / "manifest_planning_input.json"),
+                            "planning_input_path": str(planning_input_path),
                             "planning_input_sha256": canonical_sha256(planning_input),
                             "information_gap_replan": information_gap_replan_summary,
                             "no_builder_invoked": True,
@@ -2928,7 +3091,7 @@ def prepare_manifest_model_planning(
                                 "stage": "DOCX_USER_ANSWER_REPLAN",
                                 "diagnostics": deepcopy(raw_context.get("blockers") or raw_context.get("diagnostics") or []),
                                 "planning_input": planning_input,
-                                "planning_input_path": str(run_root / "manifest_planning_input.json"),
+                                "planning_input_path": str(planning_input_path),
                                 "planning_input_sha256": canonical_sha256(planning_input),
                                 "information_gap_replan": information_gap_replan_summary,
                                 "no_builder_invoked": True,
@@ -2948,7 +3111,7 @@ def prepare_manifest_model_planning(
                         "message": str(exc),
                     }],
                     "planning_input": planning_input,
-                    "planning_input_path": str(run_root / "manifest_planning_input.json"),
+                    "planning_input_path": str(planning_input_path),
                     "planning_input_sha256": canonical_sha256(planning_input),
                     "no_builder_invoked": True,
                     "no_artifact_registered": True,
@@ -2968,7 +3131,7 @@ def prepare_manifest_model_planning(
                 "message": "Task 2 public API is not present in this checkout; no ModelSpec or structure was synthesized.",
             }],
             "planning_input": planning_input,
-            "planning_input_path": str(run_root / "manifest_planning_input.json"),
+            "planning_input_path": str(planning_input_path),
             "planning_input_sha256": canonical_sha256(planning_input),
             "manifest_sha256": manifest_sha,
         }
@@ -3003,7 +3166,7 @@ def prepare_manifest_model_planning(
                     "message": "The active ModelRecipe Planner does not accept the separately verified USER_ANSWER context.",
                 }],
                 "planning_input": planning_input,
-                "planning_input_path": str(run_root / "manifest_planning_input.json"),
+                "planning_input_path": str(planning_input_path),
                 "planning_input_sha256": canonical_sha256(planning_input),
                 "no_builder_invoked": True,
                 "no_artifact_registered": True,
@@ -3017,7 +3180,7 @@ def prepare_manifest_model_planning(
         "builder_context": builder_context,
         "resolver_policy": resolver_policy,
         "ranking_provider": ranking_provider,
-        "builder_output_dir": str(run_root / "structure_candidates" / "finite_cluster_parameter"),
+        "builder_output_dir": str(scope_root / "structure_candidates" / "finite_cluster_parameter"),
     }
     for name, value in optional_candidate_inputs.items():
         if value is not None and (name in planner_parameters or accepts_extra_kwargs):
@@ -3026,8 +3189,30 @@ def prepare_manifest_model_planning(
     if not isinstance(planner_result, Mapping):
         raise TypeError("Task 2 ModelRecipe planner must return a Mapping")
     planner_result = dict(planner_result)
+    if planner_result.get("decision_proposals"):
+        try:
+            pipeline._persist_manifest_decision_dossier(
+                run_id, planning_input, planner_result.get("decision_proposals") or [],
+                manifest_sha256=manifest_sha, origin="manifest_model_planner",
+            )
+        except (FileExistsError, OSError, TypeError, ValueError, RuntimeError) as exc:
+            return {
+                "status": "BLOCKED",
+                "stage": "DECISION_DOSSIER_PERSISTENCE",
+                "diagnostics": [{
+                    "code": "DECISION_DOSSIER_PERSISTENCE_FAILED",
+                    "error_type": type(exc).__name__,
+                    "message": str(exc),
+                }],
+                "planning_input": planning_input,
+                "planning_input_path": str(planning_input_path),
+                "planning_input_sha256": canonical_sha256(planning_input),
+                "no_builder_invoked": True,
+                "no_artifact_registered": True,
+                "workflow_created": False,
+            }
     candidate_pipeline_result, candidate_set_sidecar_ref = _persist_finite_cluster_candidate_set(
-        run_root,
+        scope_root,
         planner_result.get("candidate_pipeline_result"),
     )
     candidate_set_sidecar_path = (
@@ -3052,7 +3237,7 @@ def prepare_manifest_model_planning(
                     "message": application_error,
                 }],
                 "planning_input": planning_input,
-                "planning_input_path": str(run_root / "manifest_planning_input.json"),
+                "planning_input_path": str(planning_input_path),
                 "planning_input_sha256": canonical_sha256(planning_input),
                 "model_recipe_planner_result": planner_result,
                 "manifest_sha256": manifest_sha,
@@ -3088,7 +3273,7 @@ def prepare_manifest_model_planning(
     # handoff in the core planner result after this single registration call.
     parameter_artifact_ref = _register_validated_parameter_candidate_artifact(
         planner_result,
-        run_root=run_root,
+        run_root=scope_root,
         data_analysis_api=data_analysis_api,
         data_analysis_project_root=data_analysis_project_root,
     )
@@ -3103,6 +3288,11 @@ def prepare_manifest_model_planning(
             "component_plan_sha256", "semantic_provider",
         }
     }
+    raw_source_resolutions = manifest.get("source_resolutions")
+    source_resolutions = (
+        deepcopy(raw_source_resolutions)
+        if isinstance(raw_source_resolutions, list) else []
+    )
     planning_result = plan_project_run(
         pipeline, run_id, profile_path=profile_path,
         data_analysis_api=data_analysis_api,
@@ -3110,6 +3300,7 @@ def prepare_manifest_model_planning(
         manifest_planning_input=planning_input,
         model_recipe_planner_result=core_planner_result,
         decision_overrides=planning_decision_overrides,
+        source_resolutions=source_resolutions,
         defer_model_generation=True,
     )
     planning_directory = Path(planning_result["planning_directory"])
@@ -3121,7 +3312,7 @@ def prepare_manifest_model_planning(
         and isinstance(component_plan_result.get("component_plan"), Mapping)
         else None
     )
-    component_plan_directory = run_root / "component_plans"
+    component_plan_directory = scope_root / "component_plans"
     if component_plan is not None:
         component_plan_directory.mkdir(parents=True, exist_ok=True)
         component_plan_path = component_plan_directory / (
@@ -3362,8 +3553,9 @@ def prepare_manifest_model_planning(
         "information_gap_replan": information_gap_replan_summary,
         "user_answer_context_status": user_answer_context_status,
         "model_recipe_planner_status": planner_status,
-        "planning_input_path": str(run_root / "manifest_planning_input.json"),
+        "planning_input_path": str(planning_input_path),
         "planning_input_sha256": canonical_sha256(planning_input),
+        "planning_input_file_sha256": _sha(planning_input_path),
         "model_recipe_planner_result": planner_result,
         "information_gap_planner_result": information_gap_planner_result,
         "owner_decision_requirements": deepcopy(planner_result.get("owner_decision_requirements") or []),

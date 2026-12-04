@@ -2527,8 +2527,8 @@ def build_manifest_evidence_review(
                 why = str(gap.get("reason") or gap.get("why_decisive") or "Required Pipeline software capability is unavailable or not implemented.")
             elif code in {"MODEL_FAMILY_UNRESOLVED", "MODEL_SCIENTIFIC_ROLE_MISSING"}:
                 category = "SCIENTIFIC_DECISION_REQUIRED"
-                blocking = True
-                downstream = False
+                blocking = False
+                downstream = True
                 why = str(gap.get("why_decisive") or gap.get("minimum_question") or "A decisive scientific interpretation remains unresolved.")
                 proposals.append(_proposal_from_candidates(path, [], refs_by_id=refs_by_id, question=str(gap.get("minimum_question") or why)))
             elif "APPROVED_DECISION" in code.upper() and "MISMATCH" in code.upper():
