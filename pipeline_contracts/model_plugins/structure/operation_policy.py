@@ -135,7 +135,21 @@ def validate_operation_descriptor_provenance(recipe: Mapping[str,Any]) -> None:
         if not isinstance(rows,list): raise ValueError("parameter_sources must be a list")
         has_default=any(isinstance(x,Mapping) and x.get("source_kind")=="OPERATION_DEFAULT" for x in rows)
         if ref is None:
-            if has_default: raise ValueError("OPERATION_DEFAULT requires operation_descriptor_ref")
+            if has_default:
+                # The registered molecule conformer builder has no operation
+                # descriptor yet. Its random_seed is an operational determinism
+                # default bound to a registered default id; allow only that
+                # exact case and keep every other OPERATION_DEFAULT fail-closed.
+                default_rows = [
+                    x for x in rows
+                    if isinstance(x, Mapping) and x.get("source_kind") == "OPERATION_DEFAULT"
+                ]
+                operational_seed_only = bool(default_rows) and all(
+                    x.get("default_id") == "rdkit_conformer.random_seed.v1"
+                    for x in default_rows
+                )
+                if not operational_seed_only:
+                    raise ValueError("OPERATION_DEFAULT requires operation_descriptor_ref")
             continue
         if not isinstance(ref,Mapping): raise ValueError("operation_descriptor_ref must be an object")
         descriptor=load_operation_descriptor(str(step.get("operation_id") or ""),str(ref.get("descriptor_version") or ""))
