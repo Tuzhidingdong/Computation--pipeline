@@ -61,10 +61,12 @@ def test_resource_owner_choice_only_maps_verified_engine_task_profile():
 
     display = result["owner_facing_questions"][0]["owner_facing"]
     assert display["recommended_option_id"] == "C"
-    assert len(display["options"]) == 2
+    assert len(display["options"]) == 3
+    assert [item["option_id"] for item in display["options"]] == ["A", "B", "C"]
     assert display["options"][0]["value"]["profile_id"] == "verified-cluster"
     assert display["options"][0]["resolvable"] is True
     assert display["options"][1]["resolvable"] is False
+    assert display["options"][2]["resolvable"] is False
 
 
 def test_verified_resource_profile_is_preserved_without_reestimation():
