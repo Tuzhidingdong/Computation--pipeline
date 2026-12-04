@@ -2428,6 +2428,103 @@ class TargetScopedPlannerRecordTests(unittest.TestCase):
 
 
 class ProjectPlanMultiTargetDispatchTests(unittest.TestCase):
+    def test_start_resolved_revision_reuses_exact_frozen_manifest_evidence_refs(self):
+        from copy import deepcopy
+        from pipeline_contracts.scientific_planning.manifest_adapter import (
+            adapt_manifest_for_scientific_planning,
+        )
+
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            pipeline = ProjectPipeline(root / "workflow.sqlite", root / "runs")
+            docx = root / "SYNTHETIC_TEST-source-resolution.docx"
+            docx.write_bytes(DOCX_BYTES)
+            evidence_id = "SYNTHETIC_TEST-research-question-evidence"
+            manifest = {
+                "schema_version": "1.0.0",
+                "project": {"project_id": "synthetic-project", "source_format": "docx"},
+                "source_document": {
+                    "file_name": docx.name,
+                    "size_bytes": docx.stat().st_size,
+                    "sha256": _sha(docx),
+                    "parser": "SYNTHETIC_TEST",
+                },
+                "evidence": [{
+                    "evidence_id": evidence_id,
+                    "source": {"paragraph": 12},
+                    "block_kind": "paragraph",
+                }],
+                "diagnostics": [],
+                "unresolved_definitions": [],
+            }
+            run_id = pipeline.lifecycle.create("synthetic-project", manifest)
+            run_root = pipeline._run_root(run_id)
+            run_root.mkdir(parents=True, exist_ok=True)
+            manifest_path = _write_json(run_root / "manifest.json", manifest)
+            pipeline.lifecycle.transition(
+                run_id, "DOCX_INGEST", "COMPLETED",
+                outputs={"source_docx": str(docx), "source_sha256": _sha(docx)},
+            )
+            pipeline.lifecycle.transition(run_id, "PLAN_COMPILE", "COMPLETED")
+            pipeline.lifecycle.transition(
+                run_id, "EVIDENCE_REVIEW", "COMPLETED",
+                outputs={"reviewed": True, "reviewed_source_sha256": _sha(docx)},
+            )
+            planning_input = adapt_manifest_for_scientific_planning(
+                manifest,
+                project_id="synthetic-project",
+                project_run_id=run_id,
+                manifest_sha256=_sha(manifest_path),
+            )
+            evidence_ref = planning_input["evidence_refs"][0]
+            issue = {
+                "issue_id": "SYNTHETIC_TEST-research-question-issue",
+                "affected_fields": ["scientific_goals.research_question"],
+                "source_resolution": {
+                    "resolved_value": "SYNTHETIC_TEST source-backed research question",
+                    "evidence_locations": [{
+                        "evidence_id": evidence_id,
+                        "source_sha256": _sha(docx),
+                        "locator": dict(evidence_ref["locator"]),
+                    }],
+                },
+            }
+            dossier = {
+                "dossier_id": "SYNTHETIC_TEST-source-resolution-dossier",
+                "dossier_sha256": "a" * 64,
+                "created_at": "2026-12-04T00:00:00Z",
+            }
+            captured = {}
+
+            def fake_plan_scientific(child_run_id, *, source_resolutions, **kwargs):
+                captured["child_run_id"] = child_run_id
+                captured["source_resolutions"] = deepcopy(source_resolutions)
+                return {"status": "READY", "planning_mode": "manifest_target_scoped"}
+
+            try:
+                with patch.object(pipeline, "plan_scientific", side_effect=fake_plan_scientific):
+                    result = pipeline._create_source_resolution_revision(
+                        run_id, [issue], dossier,
+                    )
+                self.assertEqual(result["status"], "RECOMPILED")
+                exact_ref = captured["source_resolutions"][0]["source_evidence_refs"][0]
+                self.assertEqual(exact_ref, evidence_ref)
+                self.assertEqual(captured["child_run_id"], result["new_project_run_id"])
+                child_docx = Path(
+                    pipeline.lifecycle.stage(result["new_project_run_id"], "DOCX_INGEST")["outputs"]["source_docx"]
+                )
+                self.assertEqual(_sha(child_docx), _sha(docx))
+
+                run_dirs_before = {path.name for path in (root / "runs").iterdir() if path.is_dir()}
+                tampered = deepcopy(issue)
+                tampered["source_resolution"]["evidence_locations"][0]["source_sha256"] = "0" * 64
+                with self.assertRaisesRegex(ValueError, "exactly match a unique frozen DOCX Manifest EvidenceRef"):
+                    pipeline._create_source_resolution_revision(run_id, [tampered], dossier)
+                run_dirs_after = {path.name for path in (root / "runs").iterdir() if path.is_dir()}
+                self.assertEqual(run_dirs_after, run_dirs_before)
+            finally:
+                pipeline.close()
+
     def test_project_plan_dispatches_selected_targets_to_independent_planning_inputs(self):
         from pipeline_contracts.scientific_planning.bundle import canonical_sha256
         from pipeline_contracts.scientific_planning import planning_orchestrator
