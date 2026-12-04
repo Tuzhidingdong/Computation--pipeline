@@ -1,0 +1,41 @@
+name: plan-dedup-coordinator
+
+on:
+  pull_request:
+    paths:
+      - "pipeline_contracts/plan_dedup_coordinator.py"
+      - "tests/test_plan_dedup_coordinator.py"
+      - ".github/workflows/plan-dedup-coordinator.yml"
+  push:
+    branches:
+      - "feat/auto-plan-progress-and-dedup-sync"
+    paths:
+      - "pipeline_contracts/plan_dedup_coordinator.py"
+      - "tests/test_plan_dedup_coordinator.py"
+      - ".github/workflows/plan-dedup-coordinator.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  focused-tests:
+    name: focused pytest + compileall (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+        python-version: ["3.11"]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+          cache: pip
+      - name: Install test runner
+        run: python -m pip install --upgrade pytest
+      - name: Run focused coordinator tests
+        run: python -m pytest -q tests/test_plan_dedup_coordinator.py
+      - name: Compile pipeline contracts
+        run: python -m compileall -q pipeline_contracts
