@@ -90,6 +90,7 @@ def _molecule_recipe(smiles: str, target_id: str) -> dict:
     [
         ("H2", "[H][H]"),
         ("H2CCO", "C=C=O"),
+        ("H2CCO_REVERSED_INPUT_ORDER", "O=C=C"),
     ],
 )
 def test_real_rdkit_builder_to_candidate_definition_and_dual_independent_receipts(
