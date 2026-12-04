@@ -771,12 +771,16 @@ def _user_supplied_cli(args) -> int:
                 + ", ".join(missing_api_methods)
             )
         if args.user_action == "run":
-            report = json.loads(
-                Path(args.report).expanduser().resolve(strict=True).read_text(encoding="utf-8")
-            )
-            authorization = json.loads(
-                Path(args.authorization).expanduser().resolve(strict=True).read_text(encoding="utf-8")
-            )
+            report_path = Path(args.report).expanduser().resolve(strict=True)
+            report = json.loads(report_path.read_text(encoding="utf-8"))
+            authorization_path = Path(args.authorization).expanduser().resolve(strict=True)
+            authorization = json.loads(authorization_path.read_text(encoding="utf-8"))
+            # These two locations are excluded from authorization_digest by the
+            # verifier, but are required by the backend-owned USER_SUPPLIED
+            # receipt. Attach the exact user-supplied paths so the receipt is
+            # complete without changing the persisted authorization digest.
+            authorization["authorization_path"] = str(authorization_path)
+            authorization["validation_report_path"] = str(report_path)
             result = execute_user_supplied_workflow(
                 package, report, authorization,
                 runtime_config=runtime,
