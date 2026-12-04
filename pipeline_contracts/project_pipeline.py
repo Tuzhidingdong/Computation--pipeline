@@ -9771,35 +9771,10 @@ class ProjectPipeline:
         if len(stages) != 1:
             raise ValueError("prepared real execution currently requires exactly one initial cp2k.geo_opt stage")
         task = compile_initial_tasks(plan)[0]
-        # Strict same-project reuse is verified before backend preflight,
-        # WorkflowRun creation, and any scheduler submission.
-        from .project_task_integration import build_dedup_target
-        from .plan_dedup_coordinator import coordinate_subtask_reuse
+        # The WorkflowController invokes the same-project reuse coordinator
+        # before backend preflight and any scheduler submission.
         project_info = self.lifecycle.run_info(run_id)
         project_id = str(project_info.get("project_id") or "")
-        dedup_target = build_dedup_target(plan, project_id, task)
-        dedup = coordinate_subtask_reuse(
-            dedup_target, data_analysis_api, artifact_root, self.store,
-        )
-        if dedup.reusable:
-            payload = {
-                "status": "REUSABLE_HIT",
-                "project_run_id": run_id,
-                "task_id": str(task["task_id"]),
-                "matched_artifact_ids": list(dedup.matched_artifact_ids),
-                "matched_workflow_run_id": dedup.matched_workflow_run_id,
-                "artifact_references": [dict(item) for item in dedup.artifact_references],
-                "scientific_fingerprint": dict(dedup.scientific_fingerprint),
-                "reason": dedup.reason,
-                "workflow_run_created": False,
-                "submission_authorized": False,
-            }
-            self.store.event(run_id, None, "SUBTASK_DEDUP_REUSABLE_HIT", {
-                "task_id": payload["task_id"],
-                "matched_workflow_run_id": payload["matched_workflow_run_id"],
-                "matched_artifact_ids": payload["matched_artifact_ids"],
-            })
-            return payload
         handoff = {
             "schema_version": "1.0.0",
             "project_run_id": run_id,

@@ -492,7 +492,6 @@ def _project_cli(args) -> int:
                 data_analysis_api=integration["data_analysis_api"],
                 data_analysis_project_root=integration["data_analysis_project_root"],
                 force_partial_report=args.force_partial_report,
-                data_analysis_source_root=args.data_analysis_source_root,
             )
         elif args.project_action in {"preflight-prepared-inputs", "execute-prepared-inputs"}:
             run_root = pipeline._run_root(args.project_run_id)
