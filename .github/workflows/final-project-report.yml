@@ -1,0 +1,42 @@
+name: final-project-report
+
+on:
+  push:
+    paths:
+      - "pipeline_contracts/final_project_report.py"
+      - "tests/test_final_project_report.py"
+      - ".github/workflows/final-project-report.yml"
+  pull_request:
+    paths:
+      - "pipeline_contracts/final_project_report.py"
+      - "tests/test_final_project_report.py"
+      - ".github/workflows/final-project-report.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  focused-tests:
+    name: focused pytest and compileall
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os:
+          - ubuntu-latest
+          - windows-latest
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+      - name: Install focused test dependencies
+        run: python -m pip install --upgrade pip openpyxl pytest
+      - name: Run focused final report tests
+        run: python -m pytest -q tests/test_final_project_report.py
+      - name: Compile pipeline package
+        run: python -m compileall -q pipeline_contracts
