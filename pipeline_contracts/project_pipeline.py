@@ -6249,6 +6249,8 @@ class ProjectPipeline:
         """Run one complete, isolated Planner/IGL/Builder custody chain per selected target."""
         from .scientific_planning.bundle import canonical_sha256
 
+        from .scientific_planning.bundle import canonical_sha256
+
         scope = self.validate_structure_selection(run_id)
         selected_ids = [
             str(value) for value in (scope["selection"].get("selected_target_ids") or [])
