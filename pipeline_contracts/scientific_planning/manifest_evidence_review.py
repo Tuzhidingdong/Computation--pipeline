@@ -957,9 +957,11 @@ def _proposal_from_planner(proposal: Mapping[str, Any], refs_by_id: Mapping[str,
             "recommendation_rationale": option.get("recommendation_rationale"),
         })
     question = str(proposal.get("question") or f"Resolve the evidence-backed alternatives for {subject}.")
-    issue_id = "evidence-issue-" + canonical_sha256({
-        "decision_id": decision_id, "subject": subject, "options": options,
-    })[:20]
+    issue_id = str(proposal.get("issue_id") or (
+        "evidence-issue-" + canonical_sha256({
+            "decision_id": decision_id, "subject": subject, "options": options,
+        })[:20]
+    ))
     return {
         "issue_id": issue_id,
         "source": {"kind": "model_recipe_planner", "decision_id": decision_id},
@@ -1685,10 +1687,14 @@ def build_manifest_evidence_review(
             else:
                 category = "SCIENTIFIC_DECISION_REQUIRED"
                 resolution_status = "APPROVED_BY_USER" if approved else "AWAITING_USER_APPROVAL"
-                blocking = approved is None
+                # A genuine scientific choice remains a downstream execution
+                # blocker, but it does not invalidate the underlying source evidence
+                # package. The exact alternative still requires an approved DecisionRecord.
+                blocking = False
+                downstream = approved is None
                 reason = (
-                    "Multiple source-backed values exist for this field. An applicable schema-valid approved DecisionRecord must select the current alternative."
-                    if blocking else
+                    "Multiple source-backed values exist for this field. An applicable schema-valid approved DecisionRecord must select the current alternative before downstream execution."
+                    if downstream else
                     "Multiple source-backed values were compared; the existing APPROVED_BY_USER DecisionRecord selects one current candidate."
                 )
             candidate_list = [
@@ -1702,7 +1708,7 @@ def build_manifest_evidence_review(
                  "decision_status": resolution_status,
                  "resolution_status": resolution_status,
                  "owner_approval_id": owner_resolution.get("approval_id") if owner_resolution else None},
-                reason, blocking=blocking,
+                reason, blocking=blocking, downstream=downstream if multi and all_source_valid else False,
                 required_decision=(
                     {"type": "APPROVED_BY_USER DecisionRecord", "field_path": field_path}
                     if category == "SCIENTIFIC_DECISION_REQUIRED" else None
