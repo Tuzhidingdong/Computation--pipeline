@@ -482,7 +482,9 @@ def _collect_artifact_ids(value: Any) -> list[str]:
     found: list[str] = []
     if isinstance(value, Mapping):
         for key, child in value.items():
-            if key in {"artifact_id", "object_id"} and isinstance(child, str) and child.strip():
+            if (
+                key in {"artifact_id", "object_id"} or str(key).endswith("_artifact_id")
+            ) and isinstance(child, str) and child.strip():
                 found.append(child.strip())
             else:
                 found.extend(_collect_artifact_ids(child))
