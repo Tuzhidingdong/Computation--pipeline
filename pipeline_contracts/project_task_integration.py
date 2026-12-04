@@ -507,34 +507,20 @@ def _verified_artifact_reference(
     role: str,
     expected_sha256: str | None = None,
 ) -> dict[str, Any]:
-    record = data_analysis_api.load_artifact_record(str(project_root), artifact_id)
-    if not isinstance(record, Mapping) or record.get("artifact_id") != artifact_id:
-        raise ValueError(f"Data_analysis returned an invalid Artifact record for {artifact_id}")
-    resolved = Path(
-        data_analysis_api.resolve_artifact_path(str(project_root), artifact_id)
-    ).resolve(strict=True)
-    if not resolved.is_file() or resolved.is_symlink():
-        raise ValueError(f"Data_analysis Artifact is not a regular file: {artifact_id}")
-    actual = _file_sha256(resolved)
-    recorded = str(record.get("sha256") or "").lower()
-    if len(recorded) != 64 or actual != recorded:
-        raise ValueError(f"Data_analysis Artifact byte SHA-256 mismatch: {artifact_id}")
-    if expected_sha256 and actual != str(expected_sha256).lower():
-        raise ValueError(f"WorkflowStore Artifact SHA-256 differs from Data_analysis: {artifact_id}")
-    schema_version = record.get("schema_version")
-    if not isinstance(schema_version, str) or not schema_version.strip():
-        raise ValueError(f"Data_analysis Artifact {artifact_id} has no schema_version")
-    parents = record.get("parent_artifact_ids")
-    if parents is not None and not isinstance(parents, (list, tuple)):
-        raise ValueError(f"Data_analysis Artifact {artifact_id} has malformed parent_artifact_ids")
+    from .data_analysis_artifact_readback import read_data_analysis_artifact
+
+    verified = read_data_analysis_artifact(
+        artifact_id, project_root=project_root, api=data_analysis_api,
+        expected_sha256=expected_sha256,
+    )
     return {
         "object_type": "DataAnalysisArtifact",
         "object_id": artifact_id,
-        "schema_version": schema_version,
-        "sha256": actual,
-        "format_id": record.get("format_id"),
-        "size_bytes": resolved.stat().st_size,
-        "parent_artifact_ids": list(parents or []),
+        "schema_version": verified.schema_version,
+        "sha256": verified.sha256,
+        "format_id": verified.format_id,
+        "size_bytes": verified.size_bytes,
+        "parent_artifact_ids": list(verified.parent_artifact_ids),
         "role": role,
     }
 
