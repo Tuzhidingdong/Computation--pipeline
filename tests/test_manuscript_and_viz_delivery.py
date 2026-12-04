@@ -196,6 +196,9 @@ def _fixture(tmp_path: Path, *, partial: bool = False):
             "scf_steps": 23,
             "optimization_steps": 8,
             "converged": True,
+            "maximum_force_ha_per_bohr": 0.0123,
+            "dipole_debye": 1.7,
+            "nested_metric": {"x": 3.0},
         },
     }
     subtasks = [completed]
@@ -408,6 +411,11 @@ def test_full_report_contains_narrative_parameter_table_three_sheets_and_review_
     assert row["task_id"] == "TASK-CU20-S1"
     assert row["cp2k_version"] == "2025.2"
     assert row["total_energy_ha"] == -123.456
+    assert row["metric.maximum_force_ha_per_bohr"] == 0.0123
+    assert row["metric.dipole_debye"] == 1.7
+    assert row["metric.nested_metric.x"] == 3.0
+    verified_metrics = json.loads(row["verified_metrics_json"])
+    assert verified_metrics["nested_metric"]["x"] == 3.0
     provenance_rows = list(workbook["Artifact_Provenance"].iter_rows(min_row=2, values_only=True))
     assert {row[0] for row in provenance_rows} >= {"INPUT-001", "RESULT-001"}
     workbook.close()
