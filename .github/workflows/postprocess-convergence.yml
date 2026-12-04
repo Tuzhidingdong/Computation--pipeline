@@ -4,6 +4,7 @@ on:
   push:
     branches:
       - feat/postprocess-pipeline-convergence
+      - feat/dft-visualization-executor-wiring
   pull_request:
     branches:
       - main

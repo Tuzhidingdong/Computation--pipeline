@@ -16,6 +16,7 @@ import uuid
 from typing import Any, Mapping, Sequence
 
 from .calculation_plan import CalculationPlan
+from .data_analysis_artifact_readback import read_data_analysis_artifact
 from .project_result_delivery import (
     ArtifactObjectRef,
     ProjectResultDeliveryRequest,
@@ -701,13 +702,96 @@ def _run_visualizations(
             })
             continue
         try:
+            execution_parameters = dict(request.parameters)
+            execution_parameters["source_artifact_ids"] = list(request.input_artifact_ids)
+            execution_parameters["_project_root"] = str(project_root)
             execution = executor.execute(
                 descriptor,
                 input_paths=[verified_artifacts[item].path for item in request.input_artifact_ids],
                 output_dir=visual_dir,
-                parameters=dict(request.parameters),
+                parameters=execution_parameters,
             )
-            outputs = execution.get("outputs", ()) if isinstance(execution, Mapping) else ()
+            if not isinstance(execution, Mapping):
+                raise FinalProjectReportError("registered renderer returned a non-object result")
+
+            # DFT plotting operations register their own Data_analysis Artifacts.
+            # Verify the complete parent chain and Provider-read-back bytes; do
+            # not register a second copy or flatten Cube's intermediate lineage.
+            provider_artifacts = execution.get("registered_artifacts")
+            if provider_artifacts is not None:
+                if not isinstance(provider_artifacts, (list, tuple)) or not provider_artifacts:
+                    raise FinalProjectReportError("Data_analysis registered_artifacts must be a non-empty array")
+                summaries: list[dict[str, Any]] = []
+                verified_chain: dict[str, Any] = {}
+
+                def verify_chain(artifact_id: str, active: set[str]) -> set[str]:
+                    if artifact_id in active:
+                        raise FinalProjectReportError(f"Data_analysis Artifact lineage cycle detected: {artifact_id}")
+                    if artifact_id in verified_chain:
+                        return set(verified_chain[artifact_id]["ancestors"])
+                    readback = read_data_analysis_artifact(
+                        artifact_id,
+                        project_root=project_root,
+                        api=data_analysis_api,
+                    )
+                    if not readback.verified:
+                        raise FinalProjectReportError(f"Data_analysis Artifact read-back failed: {artifact_id}")
+                    ancestors: set[str] = set()
+                    for parent_id in readback.parent_artifact_ids:
+                        ancestors.add(parent_id)
+                        ancestors.update(verify_chain(parent_id, active | {artifact_id}))
+                    verified_chain[artifact_id] = {"readback": readback, "ancestors": ancestors}
+                    return set(ancestors)
+
+                for item in provider_artifacts:
+                    artifact_id = (
+                        item if isinstance(item, str)
+                        else item.get("artifact_id") or item.get("object_id")
+                        if isinstance(item, Mapping) else None
+                    )
+                    if not isinstance(artifact_id, str) or not artifact_id:
+                        raise FinalProjectReportError("Data_analysis registered visualization Artifact ID is missing")
+                    ancestors = verify_chain(artifact_id, set())
+                    if not set(request.input_artifact_ids).issubset(ancestors):
+                        raise FinalProjectReportError(
+                            f"Data_analysis visualization Artifact {artifact_id} does not retain all selected source parents"
+                        )
+                    readback = verified_chain[artifact_id]["readback"]
+                    if isinstance(item, Mapping):
+                        expected_sha = item.get("sha256")
+                        if expected_sha and str(expected_sha).lower() != readback.sha256.lower():
+                            raise FinalProjectReportError(
+                                f"Data_analysis visualization Artifact SHA-256 descriptor mismatch: {artifact_id}"
+                            )
+                    record = dict(readback.record)
+                    summary = {
+                        "artifact_id": readback.artifact_id,
+                        "object_ref": {
+                            "object_type": "DataAnalysisArtifact",
+                            "object_id": readback.artifact_id,
+                            "schema_version": readback.schema_version,
+                            "sha256": readback.sha256,
+                        },
+                        "role": str(record.get("role") or "figure"),
+                        "format_id": readback.format_id,
+                        "size_bytes": readback.size_bytes,
+                        "sha256": readback.sha256,
+                        "parent_artifact_ids": list(readback.parent_artifact_ids),
+                        "verified_readback": True,
+                        "readback": readback.to_receipt(),
+                    }
+                    summaries.append(summary)
+                    registered.append(summary)
+                records.append({
+                    "operation_id": request.operation_id,
+                    "operation_version": request.operation_version,
+                    "status": "COMPLETED",
+                    "artifacts": summaries,
+                    "warnings": list(execution.get("warnings") or ()),
+                })
+                continue
+
+            outputs = execution.get("outputs", ())
             if not isinstance(outputs, (list, tuple)) or not outputs:
                 raise FinalProjectReportError("registered renderer returned no output files")
             summaries = []
@@ -868,8 +952,22 @@ def generate_final_project_report(
     )
     _ensure_directory(root, output_dir)
 
+    visualization_requests = list(selected.requested_visualizations)
+    default_request_builder = getattr(visualization_executor, "build_default_requests", None)
+    if callable(default_request_builder):
+        discovered = default_request_builder(verified_by_id)
+        existing_keys = {
+            (item.operation_id, tuple(item.input_artifact_ids))
+            for item in visualization_requests
+        }
+        for item in discovered:
+            key = (item.operation_id, tuple(item.input_artifact_ids))
+            if key not in existing_keys:
+                visualization_requests.append(item)
+                existing_keys.add(key)
+
     visual_records, visual_artifacts = _run_visualizations(
-        requests=selected.requested_visualizations,
+        requests=visualization_requests,
         executor=visualization_executor,
         verified_artifacts=verified_by_id,
         output_dir=output_dir,
@@ -878,7 +976,7 @@ def generate_final_project_report(
         delivery_request=delivery_request,
         operation_context=operation_context,
     )
-    if not selected.requested_visualizations:
+    if not visualization_requests:
         visual_status = "NOT_REQUESTED"
     elif any(item["status"] == "COMPLETED" for item in visual_records):
         visual_status = "COMPLETED"

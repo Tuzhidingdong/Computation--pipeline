@@ -4,8 +4,10 @@ on:
   push:
     branches:
       - "feat/default-viz-and-manuscript-drafts"
+      - "feat/dft-visualization-executor-wiring"
     paths:
       - "pipeline_contracts/manuscript_and_viz_delivery.py"
+      - "pipeline_contracts/final_project_report.py"
       - "tests/test_manuscript_and_viz_delivery.py"
       - ".github/workflows/manuscript-and-viz-delivery.yml"
   pull_request:

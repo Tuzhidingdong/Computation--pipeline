@@ -41,6 +41,8 @@ class SyntheticDataAnalysisAPI:
         (self.root / "data" / "original_received").mkdir(parents=True, exist_ok=True)
         (self.root / "data" / "derived").mkdir(parents=True, exist_ok=True)
         self.register_calls: list[dict[str, Any]] = []
+        self.dft_operations: list[dict[str, Any]] = []
+        self.dft_operation_calls: list[dict[str, Any]] = []
 
     def add_artifact(
         self,
@@ -61,6 +63,8 @@ class SyntheticDataAnalysisAPI:
             "size_bytes": len(payload),
             "sha256": _sha(payload),
             "format_id": format_id,
+            "role": (provenance or {}).get("role"),
+            "original_name": path.name,
             "stored_relative_path": path.relative_to(self.root).as_posix(),
             "parent_artifact_ids": list(parents),
             "provenance": {
@@ -117,10 +121,90 @@ class SyntheticDataAnalysisAPI:
         with path.open("rb") as stream:
             yield stream
 
+    def list_dft_operations(self) -> list[dict[str, Any]]:
+        return [dict(item) for item in self.dft_operations]
+
+    def _register_synthetic_dft_visual(self, operation_id: str, name: str, *,
+                                       format_id: str, parents: list[str]) -> dict[str, Any]:
+        path = self.root / "data" / "derived" / "synthetic-dft-visuals" / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(("synthetic rendered " + operation_id + " " + name).encode("utf-8"))
+        return self.register_derived_artifact(
+            self.root,
+            path,
+            source_artifact_ids=list(parents),
+            format_id=format_id,
+            provenance={
+                "role": "figure" if format_id in {"png_image", "svg_image", "tiff_image"} else "supporting",
+                "operation": {"operation_id": operation_id, "operation_version": "1.0.0"},
+            },
+        )
+
     def run_dft_operation(self, operation_id: str, **parameters: Any) -> dict[str, Any]:
-        assert operation_id == "dft.artifact.read"
-        assert parameters.get("artifact_id")
-        return {"result": {"total_energy_hartree": -123.456, "optimization_steps": 8}}
+        self.dft_operation_calls.append({"operation_id": operation_id, "parameters": dict(parameters)})
+        if operation_id == "dft.artifact.read":
+            assert parameters.get("artifact_id")
+            return {"result": {"total_energy_hartree": -123.456, "optimization_steps": 8}}
+        project_root = Path(parameters.get("project_root", self.root)).resolve()
+        assert project_root == self.root
+        if operation_id == "dft.scf.convergence.plot":
+            source_id = parameters["source_artifact_id"]
+            image = self._register_synthetic_dft_visual(
+                operation_id, "scf-convergence.png", format_id="png_image", parents=[source_id],
+            )
+            return {"status": "completed", "derived_artifacts": [image], "warnings": []}
+        if operation_id == "dft.pdos.plot":
+            source_ids = list(parameters["artifact_ids"])
+            png = self._register_synthetic_dft_visual(
+                operation_id, "pdos.png", format_id="png_image", parents=source_ids,
+            )
+            svg = self._register_synthetic_dft_visual(
+                operation_id, "pdos.svg", format_id="svg_image", parents=source_ids,
+            )
+            return {
+                "status": "completed",
+                "result": {"figure_artifacts": [png, svg], "warnings": []},
+            }
+        if operation_id == "dft.cube.read":
+            source_id = parameters["source_artifact_id"]
+            volume = self._register_synthetic_dft_visual(
+                operation_id, "cube-volume.npy", format_id="dft_cube_volume_npy", parents=[source_id],
+            )
+            metadata = self._register_synthetic_dft_visual(
+                operation_id, "cube-volume.metadata.json", format_id="dft_cube_volume_metadata",
+                parents=[source_id, volume["artifact_id"]],
+            )
+            return {
+                "status": "parsed",
+                "data": {
+                    "shape": [4, 4, 4],
+                    "volume_artifact_id": volume["artifact_id"],
+                    "metadata_artifact_id": metadata["artifact_id"],
+                },
+                "warnings": [],
+            }
+        if operation_id == "dft.cube.slice.plot":
+            parents = [
+                parameters["volume_artifact_id"],
+                parameters["metadata_artifact_id"],
+            ]
+            volume_record = self.read_artifact_record(self.root, parameters["volume_artifact_id"])
+            parents = list(dict.fromkeys(list(volume_record["parent_artifact_ids"]) + parents))
+            generated = {}
+            for key, fmt, name in (
+                ("png", "png_image", "cube-slice.png"),
+                ("tiff", "tiff_image", "cube-slice.tiff"),
+                ("svg", "svg_image", "cube-slice.svg"),
+            ):
+                generated[key] = self._register_synthetic_dft_visual(
+                    operation_id, name, format_id=fmt, parents=parents,
+                )
+            return {
+                "status": "completed",
+                "output_artifacts": generated,
+                "warnings": [],
+            }
+        raise AssertionError(f"unexpected synthetic Data_analysis operation: {operation_id}")
 
     def resolve_artifact_path(self, project_root: str | Path, artifact_id: str) -> Path:
         record = self.read_artifact_record(project_root, artifact_id)
@@ -533,6 +617,136 @@ def test_default_executor_records_missing_inputs_and_unregistered_plot_operation
     assert result.visualization_artifacts == ()
 
 
+def _enable_synthetic_dft_visualizations(api: SyntheticDataAnalysisAPI, *,
+                                         include_cube: bool = True) -> None:
+    api.dft_operations = [
+        {
+            "operation_id": "dft.scf.convergence.plot",
+            "operation_version": "1.0.0",
+            "status": "implemented",
+            "inputs": ["registered_cp2k_output_artifact_id", "project_root"],
+            "outputs": ["scf_energy_convergence_plot_png"],
+        },
+        {
+            "operation_id": "dft.pdos.plot",
+            "operation_version": "1.0.0",
+            "status": "implemented",
+            "inputs": ["registered_cp2k_pdos_artifact_ids", "project_root"],
+            "outputs": ["PNG_and_editable_SVG_figure_artifacts"],
+        },
+    ]
+    if include_cube:
+        api.dft_operations.extend([
+            {
+                "operation_id": "dft.cube.read",
+                "operation_version": "1.0.0",
+                "status": "implemented",
+                "inputs": ["registered_gaussian_cube_artifact_id", "project_root"],
+                "outputs": ["file_backed_volume_npy_artifact", "compact_volume_metadata_json_artifact"],
+            },
+            {
+                "operation_id": "dft.cube.slice.plot",
+                "operation_version": "1.0.0",
+                "status": "implemented",
+                "inputs": ["file_backed_volume_npy_artifact_id", "volume_metadata_artifact_id"],
+                "outputs": ["cube_slice_png", "cube_slice_tiff", "cube_slice_svg"],
+            },
+        ])
+
+
+def _add_verified_dft_source(api: SyntheticDataAnalysisAPI, request: dict[str, Any],
+                             artifact_id: str, format_id: str) -> None:
+    reference = api.add_artifact(
+        artifact_id,
+        f"synthetic source bytes for {format_id}".encode("utf-8"),
+        format_id=format_id,
+        role="output",
+        parents=("INPUT-001",),
+    )
+    request["analysis_receipt"]["derived_artifacts"].append(reference)
+    request["subtasks"][0]["result_artifact_ids"].append(artifact_id)
+
+
+def test_default_executor_auto_discovers_dft_plots_and_preserves_registered_lineage(
+    tmp_path: Path,
+):
+    root, api, request = _fixture(tmp_path)
+    _enable_synthetic_dft_visualizations(api)
+    _add_verified_dft_source(api, request, "SOURCE-SCF-001", "cp2k_output")
+    _add_verified_dft_source(api, request, "SOURCE-PDOS-001", "cp2k_pdos")
+    _add_verified_dft_source(api, request, "SOURCE-CUBE-001", "gaussian_cube")
+    checkout = _fake_data_analysis_checkout(tmp_path)
+    executor = DefaultDataAnalysisVisualizationExecutor(api, source_root=checkout)
+
+    result = build_manuscript_grade_deliverables(
+        request,
+        data_analysis_api=api,
+        project_root=root,
+        visualization_executor=executor,
+    )
+
+    assert result.status == "COMPLETED"
+    calls = [item["operation_id"] for item in api.dft_operation_calls]
+    assert calls == [
+        "dft.scf.convergence.plot",
+        "dft.pdos.plot",
+        "dft.cube.read",
+        "dft.cube.slice.plot",
+    ]
+    records = {
+        item["operation_id"]: item
+        for item in result.visualization_bundle["requests"]
+    }
+    assert records["dft.scf.convergence.plot"]["status"] == "COMPLETED"
+    assert records["dft.pdos.plot"]["status"] == "COMPLETED"
+    assert records["dft.cube.slice.plot"]["status"] == "COMPLETED"
+    assert len(result.visualization_artifacts) == 6
+    assert all(item["verified_readback"] is True for item in result.visualization_artifacts)
+    assert all(item["readback"]["verified"] is True for item in result.visualization_artifacts)
+
+    parents_by_id = {
+        item["artifact_id"]: item["parent_artifact_ids"]
+        for item in result.visualization_artifacts
+    }
+    scf = records["dft.scf.convergence.plot"]["artifacts"][0]
+    pdos = records["dft.pdos.plot"]["artifacts"][0]
+    cube = records["dft.cube.slice.plot"]["artifacts"][0]
+    assert "SOURCE-SCF-001" in parents_by_id[scf["artifact_id"]]
+    assert "SOURCE-PDOS-001" in parents_by_id[pdos["artifact_id"]]
+    assert "SOURCE-CUBE-001" in parents_by_id[cube["artifact_id"]]
+    assert len(parents_by_id[cube["artifact_id"]]) >= 3
+
+    _, manifest_bytes, _ = _read_deliverable(root, api, result, "visualization_bundle")
+    manifest = json.loads(manifest_bytes)
+    assert manifest["status"] == "COMPLETED"
+    assert len(manifest["registered_visualization_artifacts"]) == 6
+    assert all(item["readback"]["bytes_sha256"] == item["sha256"]
+               for item in manifest["registered_visualization_artifacts"])
+
+
+def test_unregistered_dft_plot_is_reported_unavailable_without_placeholder(
+    tmp_path: Path,
+):
+    root, api, request = _fixture(tmp_path)
+    _add_verified_dft_source(api, request, "SOURCE-SCF-UNREGISTERED", "cp2k_output")
+    checkout = _fake_data_analysis_checkout(tmp_path)
+    executor = DefaultDataAnalysisVisualizationExecutor(api, source_root=checkout)
+
+    result = build_manuscript_grade_deliverables(
+        request,
+        data_analysis_api=api,
+        project_root=root,
+        visualization_executor=executor,
+    )
+
+    records = result.visualization_bundle["requests"]
+    unavailable = next(item for item in records if item["operation_id"] == "dft.scf.convergence.plot")
+    assert unavailable["status"] == "VISUALIZATION_CAPABILITY_UNAVAILABLE"
+    assert result.visualization_artifacts == ()
+    assert api.dft_operation_calls == []
+    assert not list((root / "data" / "derived" / "synthetic-dft-visuals").glob("*.png"))
+
+
 def test_registered_but_unavailable_operation_is_not_promoted_to_renderer(tmp_path: Path):
     root, api, _ = _fixture(tmp_path)
     checkout = _fake_data_analysis_checkout(root, operation_status="implemented_pending_validation")
@@ -713,6 +927,28 @@ def test_end_to_end_postprocess_recovery_reuse_visualization_and_four_deliverabl
         report_request["subtasks"][0]["result_artifact_ids"].extend([
             "E2E-CP2K-OUTPUT", "E2E-OPTIMIZED-STRUCTURE",
         ])
+        # The recovered CP2K output joins the verified report scope and is
+        # routed automatically to the upstream-registered SCF convergence plot.
+        cp2k_record = api.read_artifact_record(root, "E2E-CP2K-OUTPUT")
+        report_request["analysis_receipt"]["derived_artifacts"].append({
+            "object_ref": {
+                "object_type": "DataAnalysisArtifact",
+                "object_id": "E2E-CP2K-OUTPUT",
+                "schema_version": cp2k_record["schema_version"],
+                "sha256": cp2k_record["sha256"],
+            },
+            "format_id": cp2k_record["format_id"],
+            "size_bytes": cp2k_record["size_bytes"],
+            "parent_artifact_ids": cp2k_record["parent_artifact_ids"],
+            "role": "output",
+        })
+        api.dft_operations = [{
+            "operation_id": "dft.scf.convergence.plot",
+            "operation_version": "1.0.0",
+            "status": "implemented",
+            "inputs": ["registered_cp2k_output_artifact_id", "project_root"],
+            "outputs": ["scf_energy_convergence_plot_png"],
+        }]
         checkout = _fake_data_analysis_checkout(tmp_path)
         plot_calls: list[dict[str, Any]] = []
         executor = DefaultDataAnalysisVisualizationExecutor(api, source_root=checkout)
@@ -737,6 +973,15 @@ def test_end_to_end_postprocess_recovery_reuse_visualization_and_four_deliverabl
             "scientific_conclusions.md",
         }
         assert plot_calls
+        e2e_visual_requests = {
+            item["operation_id"]: item["status"]
+            for item in report.visualization_bundle["requests"]
+        }
+        assert e2e_visual_requests["dft.scf.convergence.plot"] == "COMPLETED"
+        assert any(
+            item["format_id"] == "png_image" and item["verified_readback"] is True
+            for item in report.visualization_artifacts
+        )
         _, conclusions, _ = _read_deliverable(
             root, api, report, "scientific_conclusions.md",
         )
