@@ -360,7 +360,7 @@ def test_all_completed_registers_and_reads_back_four_pieces_and_excel(tmp_path: 
     assert b"D3(BJ)" in methods
     assert b"DZVP-MOLOPT-SR-GTH" in methods
     assert b"600" in methods
-    assert b"[未在已验证输入中声明]" in methods
+    assert "[未在已验证输入中声明]".encode("utf-8") in methods
 
     workbook_record, _ = _read_deliverable(root, api, result, "project_results_summary.xlsx")
     workbook_path = root / workbook_record["stored_relative_path"]
@@ -413,7 +413,7 @@ def test_all_completed_registers_and_reads_back_four_pieces_and_excel(tmp_path: 
 
     _, conclusions = _read_deliverable(root, api, result, "scientific_conclusions.md")
     assert b"NOT_ASSESSED" in conclusions
-    assert b"does not replace" not in conclusions.lower() or b"人工科学审稿" in conclusions
+    assert b"does not replace" not in conclusions.lower() or "人工科学审稿".encode("utf-8") in conclusions
 
     # Every returned deliverable has a canonical registry record and matching bytes.
     for name in result.deliverables:
