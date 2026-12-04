@@ -78,7 +78,7 @@ def _nested_sources(value: Mapping[str, Any]) -> list[Mapping[str, Any]]:
     for key in (
         "provenance", "metadata", "calculation", "calculation_spec",
         "subtask", "task", "task_spec", "input", "parameters", "method",
-        "quality_control", "qc", "structure", "user_supplied_input_handoff",
+        "quality_control", "qc", "cst", "structure", "user_supplied_input_handoff",
         "prepared_input_handoff", "handoff",
     ):
         nested = value.get(key)
@@ -369,7 +369,14 @@ def _qc_passed(sources: Sequence[Mapping[str, Any]]) -> bool:
         if qc.get("qc_passed") is True or qc.get("passed") is True:
             return True
         status = str(qc.get("qc_status") or qc.get("status") or "").upper()
-        return status in {"PASS", "PASSED", "QC_PASSED"}
+        if status in {"PASS", "PASSED", "QC_PASSED"}:
+            return True
+    cst = _first(sources, ("cst",))
+    if isinstance(cst, Mapping):
+        return (
+            cst.get("program_normal_termination") is True
+            and cst.get("scf_converged") is True
+        )
     status = str(_first(sources, ("qc_status",)) or "").upper()
     return status in {"PASS", "PASSED", "QC_PASSED"}
 
