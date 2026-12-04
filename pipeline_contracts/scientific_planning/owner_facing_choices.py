@@ -110,7 +110,7 @@ def _source_clue(ref: Any) -> str | None:
     for key, label in (("page", "页"), ("paragraph", "段"), ("section", "节"), ("table", "表"), ("figure", "图")):
         value = locator.get(key, ref.get(key))
         if value is not None and str(value).strip():
-            parts.append(f"{label}{value}")
+            parts.append(f"第{value}{label}" if key in {"page", "paragraph"} else f"{value}{label}")
     if not parts:
         kind = _text(ref.get("source_kind") or ref.get("source_type"))
         if kind:
