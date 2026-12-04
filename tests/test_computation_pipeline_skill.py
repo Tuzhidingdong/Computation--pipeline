@@ -64,7 +64,7 @@ class ComputationPipelineSkillContractTests(unittest.TestCase):
             "Ask the user to provide the existing approved local Project Profile JSON",
             self.skill,
         )
-        self.assertIn("Do not convert it into an Owner question.", self.skill)
+        self.assertIn("do not convert it into an Owner question.", self.skill)
 
     def test_project_intake_commands_modes_and_options_match_cli(self):
         for command in ("start-input", "resume-input", "start-text", "resume-text"):
