@@ -615,8 +615,8 @@ class UserSuppliedResumeRecoveryTests(unittest.TestCase):
     def _adapter_stub(self):
         adapter = object.__new__(UserSuppliedRealCP2KWorkflowAdapter)
         adapter._verify_user_supplied_handoff = Mock(return_value={"verified": True})
-        adapter._assert_confirmed_cp2k_executable = unittest.mock.Mock()
-        adapter.execute = unittest.mock.Mock(return_value=SimpleNamespace(status="RUNNING"))
+        adapter._assert_confirmed_cp2k_executable = Mock()
+        adapter.execute = Mock(return_value=SimpleNamespace(status="RUNNING"))
         return adapter
 
     def test_existing_job_always_rechecks_local_handoff_and_skips_remote_validate_input(self):
