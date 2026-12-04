@@ -2819,3 +2819,227 @@ def test_start_resolved_research_question_requires_exact_frozen_source_evidencer
     assert _confirmed_source_resolution_research_questions([stale_sha], [evidence]) == []
     assert _confirmed_source_resolution_research_questions([accepted], unpinned_source) == []
     assert _confirmed_source_resolution_research_questions([wrong_field], [evidence]) == []
+
+
+class MoleculeGenerateModelsIndependentValidationTests(unittest.TestCase):
+    def test_h2_and_h2cco_generate_models_complete_independent_model_validate_receipt_chain(self):
+        from rdkit import Chem
+
+        for target_id, smiles in (("SYNTHETIC_TEST-H2", "[H][H]"),
+                                  ("SYNTHETIC_TEST-H2CCO", "C=C=O")):
+            with self.subTest(target_id=target_id), tempfile.TemporaryDirectory() as temp:
+                root = Path(temp)
+                pipeline, run_id, _ = ProjectPipelineManifestModelFlowTests()._make_run(root)
+                try:
+                    evidence_id = f"{target_id}-source-evidence"
+                    manifest = pipeline.lifecycle.manifest(run_id)
+                    manifest["evidence"] = [{
+                        "evidence_id": evidence_id,
+                        "source": {"paragraph": 1},
+                        "block_kind": "paragraph",
+                    }]
+                    molecule = Chem.AddHs(Chem.MolFromSmiles(smiles))
+                    composition = {}
+                    for atom in molecule.GetAtoms():
+                        composition[atom.GetSymbol()] = composition.get(atom.GetSymbol(), 0) + 1
+                    manifest["model_targets"] = [{
+                        "target_id": target_id,
+                        "name": target_id,
+                        "role": "model_target",
+                        "model_type": "MOLECULE",
+                        "composition": composition,
+                        "atom_count": molecule.GetNumAtoms(),
+                        "smiles": smiles,
+                        "random_seed": 314159,
+                        "evidence_ids": [evidence_id],
+                    }]
+                    pipeline.lifecycle.update_manifest(run_id, manifest)
+                    run_root = pipeline._run_root(run_id)
+                    _write_json(run_root / "manifest.json", manifest)
+                    fake_routes = {
+                        "molecule/conformer": {
+                            "status": "SUPPORTED",
+                            "provider": "SYNTHETIC_TEST inventory route",
+                            "entrypoint": "synthetic_test_builder",
+                        },
+                    }
+                    with patch("pipeline_contracts.model_plugins.structure.plugin_routes",
+                               return_value=fake_routes):
+                        inventory_result = pipeline.build_structure_inventory(run_id)
+                        inventory = inventory_result["inventory"]
+                        self.assertEqual(inventory["target_count"], 1)
+                        self.assertEqual(inventory["targets"][0]["status"], "READY")
+                        selected_target_id = inventory["targets"][0]["target_id"]
+                        selection = pipeline.select_structure_targets(
+                            run_id, mode="ALL", selected_by="SYNTHETIC_TEST reviewer",
+                            rationale="SYNTHETIC_TEST selects the single source-backed molecule target.",
+                            expected_inventory_sha256=inventory_result["inventory_sha256"],
+                        )
+                        pipeline.validate_structure_selection(run_id)
+                    self.assertEqual(selection["selection"]["selected_target_ids"], [selected_target_id])
+
+                    step_id = "build-" + target_id.lower().replace("_", "-")
+                    candidate_id = step_id + "-candidate-001"
+                    atom_ids = [f"{candidate_id}:atom:{index}" for index in range(molecule.GetNumAtoms())]
+                    topology_bonds = [{
+                        "atom1": atom_ids[bond.GetBeginAtomIdx()],
+                        "atom2": atom_ids[bond.GetEndAtomIdx()],
+                        "bond_order": float(bond.GetBondTypeAsDouble()),
+                        "kind": "internal",
+                    } for bond in molecule.GetBonds()]
+                    recipe = {
+                        "schema_version": "1.0.0",
+                        "recipe_id": "recipe-" + target_id,
+                        "project_id": "synthetic-project",
+                        "project_run_id": run_id,
+                        "target_id": selected_target_id,
+                        "status": "READY_FOR_REVIEW",
+                        "model_type": "MOLECULE",
+                        "plugin_id": "rdkit_conformer",
+                        "plugin_version": "1.0.0",
+                        "target_definition": {
+                            "scientific_role": "source-backed idealized molecular starting conformer for review",
+                            "model_origin": "GENERATED",
+                        },
+                        "composition": composition,
+                        "topology": {"bonds": topology_bonds},
+                        "electronic_state": {
+                            "charge": 0, "multiplicity": None, "spin_label": None,
+                            "source_evidence_refs": [],
+                        },
+                        "construction_steps": [{
+                            "step_id": step_id,
+                            "operation_id": "build_molecule_conformer_from_smiles",
+                            "inputs": ["source-backed molecular identity"],
+                            "parameters": {
+                                "smiles": smiles, "random_seed": 314159, "optimize": False,
+                            },
+                            "parameter_sources": [{
+                                "parameter_path": "smiles",
+                                "source_kind": "SOURCE_EVIDENCE",
+                                "evidence_id": evidence_id,
+                                "source_sha256": DOCX_SHA,
+                            }],
+                            "expected_artifacts": [
+                                "candidate_structure", "builder_provenance", "readback_validation",
+                            ],
+                        }],
+                        "constraints": [],
+                        "validation_contract": {
+                            "execution_status": "NOT_EXECUTED",
+                            "geometry_status": "NOT_GENERATED",
+                            "data_classification": "SYNTHETIC",
+                            "required_capabilities": [],
+                        },
+                        "source_evidence_refs": [{
+                            "evidence_id": evidence_id,
+                            "source_type": "docx",
+                            "source_sha256": DOCX_SHA,
+                            "locator": {"kind": "paragraph", "value": "1"},
+                        }],
+                        "decision_records": [],
+                        "evidence_gaps": [],
+                        "provenance": {
+                            "generated_by": {
+                                "component_id": "synthetic-project-model-flow-test",
+                                "version": "1.0.0",
+                            },
+                            "transform_sha256": "e" * 64,
+                        },
+                    }
+                    recipe_sha = hashlib.sha256(json.dumps(
+                        recipe, sort_keys=True, separators=(",", ":"),
+                        ensure_ascii=False, allow_nan=False,
+                    ).encode("utf-8")).hexdigest()
+                    recipe_path = run_root / "planning" / (target_id + "-model_recipe.json")
+                    _write_json(recipe_path, recipe)
+                    manifest_sha = _sha(run_root / "manifest.json")
+                    planning_input = _planning_input("synthetic-project", run_id, manifest_sha)
+                    planning_input["project"]["target_id"] = selected_target_id
+                    planning = {
+                        "status": "READY",
+                        "bundle_id": "SYNTHETIC_TEST-" + target_id,
+                        "bundle_sha256": "f" * 64,
+                        "files": {"model_recipe.json": str(recipe_path)},
+                    }
+                    planning_flow = {
+                        "status": "READY",
+                        "planning": planning,
+                        "model_recipe": recipe,
+                        "model_recipe_sha256": recipe_sha,
+                        "planning_input": planning_input,
+                        "model_recipe_planner_result": {
+                            "status": "READY", "model_recipe": recipe,
+                            "model_recipe_sha256": recipe_sha,
+                        },
+                        "model_recipe_planner_status": "READY",
+                        "diagnostics": [],
+                    }
+
+                    data_analysis_root = root / "Data_analysis_project"
+                    api = _FakeDataAnalysis(data_analysis_root)
+
+                    def preview_renderer(candidate, path):
+                        preview_path = Path(path)
+                        preview_path.parent.mkdir(parents=True, exist_ok=True)
+                        preview_path.write_bytes(
+                            ("SYNTHETIC_TEST preview " + str(candidate.get("candidate_id"))).encode("utf-8")
+                        )
+                        return {"status": "PASS", "path": str(preview_path)}
+
+                    with patch.object(
+                        planning_orchestrator, "prepare_manifest_model_planning",
+                        return_value=planning_flow,
+                    ):
+                        result = pipeline.generate_models(
+                            run_id, None, data_analysis_api=api,
+                            preview_renderer=preview_renderer,
+                            data_analysis_project_root=data_analysis_root,
+                        )
+
+                    self.assertEqual(result["status"], "AWAITING_APPROVAL", result)
+                    self.assertEqual(pipeline.lifecycle.stage(run_id, "MODEL_GENERATE")["status"], "COMPLETED")
+                    self.assertEqual(pipeline.lifecycle.stage(run_id, "MODEL_VALIDATE")["status"], "COMPLETED")
+                    candidate = result["pipeline_result"]["candidate_results"][0]
+                    self.assertEqual(candidate["candidate_id"], candidate_id)
+                    self.assertEqual(candidate["candidate_sha256"], candidate["candidate_definition_sha256"])
+                    self.assertEqual(len(candidate["candidate_definition_sha256"]), 64)
+                    self.assertEqual(candidate["builder_request_id"], candidate["builder_request"]["request_id"])
+                    self.assertEqual(len(candidate["builder_request_id"]), 64)
+                    reports = candidate["independent_validation_reports"]
+                    self.assertEqual(
+                        {report["validator_id"] for report in reports},
+                        {"validate_candidate_geometry", "validate_candidate_topology"},
+                    )
+                    self.assertTrue(all(report["status"] == "PASS" for report in reports))
+                    self.assertEqual(
+                        candidate["independent_validation_receipt"]["status"], "PASS",
+                    )
+                    self.assertEqual(
+                        candidate["independent_validation_receipt"]["candidate_definition_sha256"],
+                        candidate["candidate_definition_sha256"],
+                    )
+                    self.assertEqual(
+                        candidate["independent_validation_receipt"]["builder_request_id"],
+                        candidate["builder_request_id"],
+                    )
+                    self.assertEqual(len(api.registrations), 1)
+                    self.assertEqual(
+                        api.registrations[0]["sha256"], candidate["structure_sha256"],
+                    )
+                    self.assertTrue(Path(candidate["metadata_path"]).is_file())
+                    persisted_metadata = json.loads(
+                        Path(candidate["metadata_path"]).read_text(encoding="utf-8")
+                    )
+                    self.assertEqual(
+                        persisted_metadata["candidate_definition_sha256"],
+                        candidate["candidate_definition_sha256"],
+                    )
+                    self.assertEqual(
+                        persisted_metadata["builder_request_id"], candidate["builder_request_id"],
+                    )
+                    for report in reports:
+                        self.assertTrue(Path(report["report_path"]).is_file())
+                        self.assertEqual(_sha(Path(report["report_path"])), report["report_file_sha256"])
+                finally:
+                    pipeline.close()
