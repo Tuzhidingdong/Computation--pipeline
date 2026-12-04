@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, Mapping
 
@@ -12,6 +13,15 @@ from pipeline_contracts.manuscript_and_viz_delivery import (
     DefaultDataAnalysisVisualizationExecutor,
     build_manuscript_grade_deliverables,
 )
+from pipeline_contracts.collection_and_parser_adapter import (
+    extract_standardized_cp2k_summary,
+    plan_output_collection,
+)
+from pipeline_contracts.project_task_integration import (
+    coordinate_workflow_task_reuse,
+    evaluate_workflow_recovery,
+)
+from pipeline_contracts.workflow import WorkflowStore
 
 
 def _sha(payload: bytes) -> str:
@@ -20,6 +30,8 @@ def _sha(payload: bytes) -> str:
 
 class SyntheticDataAnalysisAPI:
     """Small contract double; the production module still owns verification logic."""
+
+    supports_dft_analysis = True
 
     def __init__(self, root: Path):
         self.root = root.resolve()
@@ -88,6 +100,27 @@ class SyntheticDataAnalysisAPI:
         return json.loads(
             (self.artifact_dir / f"{artifact_id}.json").read_text(encoding="utf-8")
         )
+
+    def load_artifact_record(self, project_root: str | Path, artifact_id: str) -> dict[str, Any]:
+        return self.read_artifact_record(project_root, artifact_id)
+
+    def list_artifact_records(self, project_root: str | Path) -> list[dict[str, Any]]:
+        assert Path(project_root).resolve() == self.root
+        return [
+            json.loads(path.read_text(encoding="utf-8"))
+            for path in sorted(self.artifact_dir.glob("*.json"))
+        ]
+
+    @contextmanager
+    def open_artifact(self, project_root: str | Path, artifact_id: str):
+        path = self.resolve_artifact_path(project_root, artifact_id)
+        with path.open("rb") as stream:
+            yield stream
+
+    def run_dft_operation(self, operation_id: str, **parameters: Any) -> dict[str, Any]:
+        assert operation_id == "dft.artifact.read"
+        assert parameters.get("artifact_id")
+        return {"result": {"total_energy_hartree": -123.456, "optimization_steps": 8}}
 
     def resolve_artifact_path(self, project_root: str | Path, artifact_id: str) -> Path:
         record = self.read_artifact_record(project_root, artifact_id)
@@ -511,3 +544,199 @@ def test_registered_but_unavailable_operation_is_not_promoted_to_renderer(tmp_pa
     assert set(operations) == {"eis.plot", "visualization.condition_response"}
     assert operations["visualization.condition_response"]["status"] == "implemented_pending_validation"
     assert "not implemented" in operations["visualization.condition_response"]["runtime_unavailable_reason"]
+
+def test_end_to_end_postprocess_recovery_reuse_visualization_and_four_deliverables(
+    tmp_path: Path,
+):
+    root, api, report_request = _fixture(tmp_path)
+    project_id = "PROJECT-MANUSCRIPT"
+    project_run_id = "RUN-MANUSCRIPT"
+    method = {
+        "functional": "PBE",
+        "basis": "DZVP-MOLOPT-SR-GTH",
+        "pseudopotential": "GTH-PBE",
+        "cutoff_ry": 500,
+    }
+    input_bytes = b"synthetic structure identity fixture"
+    input_sha = _sha(input_bytes)
+
+    # Stage synthetic files and run the same bounded collection + canonical summary
+    # contracts used by the real CP2K workflow adapter.
+    staged_root = tmp_path / "retrieved"
+    staged_root.mkdir()
+    output_path = staged_root / "cp2k.out"
+    structure_path = staged_root / "optimized.extxyz"
+    output_path.write_bytes(b"synthetic CP2K output fixture")
+    structure_path.write_bytes(b"synthetic optimized structure fixture")
+    collected = plan_output_collection(
+        "GEO_OPT",
+        available_files=[
+            {"role": "cp2k_output", "path": output_path.name, "sha256": _sha(output_path.read_bytes())},
+            {"role": "optimized_structure", "path": structure_path.name, "sha256": _sha(structure_path.read_bytes())},
+        ],
+        output_root=staged_root,
+    )
+    assert collected["blockers"] == []
+    assert {item["role"] for item in collected["files_to_collect"]} == {
+        "cp2k_output", "optimized_structure",
+    }
+    summary = extract_standardized_cp2k_summary(
+        output_path=output_path,
+        allowed_root=staged_root,
+        structured_result={
+            "cp2k_version": "2025.2",
+            "program_normal_termination": True,
+            "scf_converged": True,
+            "geometry_optimization_completed": True,
+        },
+    )
+    assert summary["program_normal_termination"] is True
+    assert summary["total_energy_ha"] is None
+    assert "total_energy_ha" in summary["unreported_fields"]
+
+    class PlanFixture:
+        def __init__(self, data: dict[str, Any]):
+            self.data = data
+            self.plan_id = str(data["plan_id"])
+            self.sha256 = _sha(json.dumps(data, sort_keys=True).encode("utf-8"))
+            self.metadata = {"project_run_id": project_run_id}
+
+        def as_dict(self) -> dict[str, Any]:
+            return dict(self.data)
+
+    plan_data = {
+        "plan_id": "PLAN-POSTPROCESS-E2E",
+        "project_id": project_id,
+        "structure": {"sha256": input_sha, "artifact_id": "INPUT-STRUCTURE"},
+        "method": method,
+        "calculations": [{
+            "id": "geo-task",
+            "task_id": "geo-task",
+            "operation": "cp2k.geo_opt",
+            "outputs": [{"kind": "cp2k_output"}, {"kind": "optimized_structure"}],
+        }],
+    }
+    plan = PlanFixture(plan_data)
+    store = WorkflowStore(tmp_path / "postprocess.sqlite")
+
+    try:
+        workflow_run_id = store.create_run(plan, "real")
+        artifact_payloads = {
+            "E2E-CP2K-OUTPUT": (output_path.read_bytes(), "cp2k_output", "cp2k_output"),
+            "E2E-OPTIMIZED-STRUCTURE": (structure_path.read_bytes(), "xyz", "optimized_structure"),
+        }
+        output_refs = []
+        for artifact_id, (payload, format_id, kind) in artifact_payloads.items():
+            api.add_artifact(artifact_id, payload, format_id=format_id, role="output")
+            record = api.read_artifact_record(root, artifact_id)
+            record["output_kind"] = kind
+            record["provenance"].update({
+                "project_id": project_id,
+                "project_run_id": project_run_id,
+                "workflow_run_id": workflow_run_id,
+                "task_id": "geo-task",
+                "subtask_result_id": "postprocess-e2e-result",
+                "operation": "cp2k.geo_opt",
+                "input_structure_sha256": input_sha,
+                "charge": 0,
+                "multiplicity": 1,
+                "method_parameters": method,
+                "qc_passed": True,
+                "converged": True,
+                "output_kind": kind,
+            })
+            api._write_record(record)
+            output_refs.append({
+                "artifact_id": artifact_id,
+                "sha256": _sha(payload),
+                "kind": kind,
+                "verified": True,
+            })
+
+        task = {
+            "task_id": "geo-task",
+            "stage_id": "geo-task",
+            "name": "Synthetic geometry optimization",
+            "operation": "cp2k.geo_opt",
+            "parameters": {"run_type": "GEO_OPT", "charge": 0, "multiplicity": 1},
+            "input": {"artifact_id": "INPUT-STRUCTURE", "sha256": input_sha},
+            "expected_outputs": [{"kind": "cp2k_output"}, {"kind": "optimized_structure"}],
+        }
+        result_payload = {
+            "status": "COMPLETED",
+            "execution_mode": "real",
+            "converged": True,
+            "output_artifacts": output_refs,
+            "qc": {"cst": summary, "scientific_qc": "not_assessed"},
+        }
+        store.add_task(workflow_run_id, task)
+        store.update_task(workflow_run_id, "geo-task", "COMPLETED", result=result_payload)
+        store.set_run_status(workflow_run_id, "COMPLETED")
+
+        # Recovery creates the artifact-integrity/QC brief and persists the plan snapshot.
+        recovery = evaluate_workflow_recovery(
+            store, workflow_run_id, plan, api, root, project_id=project_id,
+        )
+        assert recovery["subtask_briefs"][0]["qc_verdict"] == "PASSED_CONVERGED"
+        assert recovery["plan_progress"]["all_tasks_completed"] is True
+        assert any(
+            event["event"] == "PLAN_PROGRESS_SNAPSHOT_UPDATED"
+            for event in store.events(workflow_run_id)
+        )
+
+        # A new batch with the same scientific fingerprint receives only byte-verified
+        # canonical references; missing fields are not upgraded into scientific claims.
+        reuse = coordinate_workflow_task_reuse(
+            plan,
+            project_id,
+            {
+                "task_id": "next-batch-geo-task",
+                "stage_id": "next-batch-geo-task",
+                "operation": "cp2k.geo_opt",
+                "input": {"artifact_id": "INPUT-STRUCTURE", "sha256": input_sha},
+                "parameters": {"charge": 0, "multiplicity": 1},
+            },
+            api,
+            root,
+            store,
+        )
+        assert reuse["reusable"] is True
+        assert reuse["result"]["converged"] is True
+        assert reuse["result"]["scientific_qc"] == "NOT_ASSESSED"
+        assert {item["kind"] for item in reuse["result"]["output_artifacts"]} == {
+            "cp2k_output", "optimized_structure",
+        }
+
+        # Complete the same flow with the default registered visualization executor
+        # and all four provenance-registered manuscript deliverables.
+        report_request["subtasks"][0]["result_artifact_ids"].extend([
+            "E2E-CP2K-OUTPUT", "E2E-OPTIMIZED-STRUCTURE",
+        ])
+        checkout = _fake_data_analysis_checkout(tmp_path)
+        plot_calls: list[dict[str, Any]] = []
+        executor = DefaultDataAnalysisVisualizationExecutor(api, source_root=checkout)
+        executor._load_eis_plot_function = lambda: _fake_plot_renderer(plot_calls)
+        report_request["requested_visualizations"] = [{
+            "operation_id": "eis.plot",
+            "operation_version": "1.0.0",
+            "input_artifact_ids": ["RESULT-001"],
+            "parameters": {"export_mode": "publication"},
+        }]
+        report = build_manuscript_grade_deliverables(
+            report_request,
+            data_analysis_api=api,
+            project_root=root,
+            visualization_executor=executor,
+        )
+        assert report.status == "COMPLETED"
+        assert set(report.deliverables) == {
+            "computational_methods.md",
+            "project_results_summary.xlsx",
+            "visualization_bundle",
+            "scientific_conclusions.md",
+        }
+        assert plot_calls
+        assert report.scientific_review == "NOT_ASSESSED"
+    finally:
+        store.close()
+
