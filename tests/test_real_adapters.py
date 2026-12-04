@@ -595,10 +595,10 @@ class CSTRealAdapterTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temp:
             output = Path(temp) / "cp2k.out"
             original = (
-                "CP2K version 2025.4\\n"
-                "ENERGY| Total FORCE_EVAL ( QS ) energy [hartree] -98.1406409353985\\n"
-                "SCF run converged\\n"
-                "PROGRAM ENDED AT 2026-12-04 12:00:00\\n"
+                "CP2K version 2025.4\n"
+                "ENERGY| Total FORCE_EVAL ( QS ) energy [hartree] -98.1406409353985\n"
+                "SCF run converged\n"
+                "PROGRAM ENDED AT 2026-12-04 12:00:00\n"
             ).encode("utf-8")
             output.write_bytes(original)
             workflows = SimpleNamespace(
@@ -632,7 +632,7 @@ class CSTRealAdapterTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temp:
             output = Path(temp) / "cp2k.out"
             output.write_text(
-                "ENERGY| Total FORCE_EVAL ( QS ) energy [hartree] -98.1406409353985\\n",
+                "ENERGY| Total FORCE_EVAL ( QS ) energy [hartree] -98.1406409353985\n",
                 encoding="utf-8",
             )
             workflows = SimpleNamespace(
