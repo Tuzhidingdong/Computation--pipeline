@@ -190,6 +190,7 @@ def test_selected_multi_target_planner_clarification_rdkit_and_ase_execution_are
     invocations = {}
     validation_targets = []
     results = {}
+    recipes = {}
 
     for target_id, smiles in targets:
         target_evidence = {
@@ -261,6 +262,7 @@ def test_selected_multi_target_planner_clarification_rdkit_and_ase_execution_are
             "implementation_gaps": planned.get("implementation_gaps"),
         }
         recipe = planned["model_recipe"]
+        recipes[target_id] = recipe
         assert recipe["target_id"] == target_id
         assert recipe["model_type"] == "MOLECULE"
         assert recipe["construction_steps"][0]["parameters"]["smiles"] == smiles
@@ -352,7 +354,7 @@ def test_selected_multi_target_planner_clarification_rdkit_and_ase_execution_are
         project_id=project_id,
         project_run_id=run_id,
         target_id=sibling_target,
-        model_recipe=planned["model_recipe"],
+        model_recipe=recipes[first_target],
         run_root=tmp_path,
         capability_registry=sibling_registry,
         operation_registry=sibling_registry,
