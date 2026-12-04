@@ -376,3 +376,65 @@ def test_missing_data_analysis_capability_disables_reuse_and_plan_unlock(tmp_pat
 
     with pytest.raises(ValueError, match="data_analysis_api is required"):
         sync_plan_after_subtask_recovery(_recovery_plan(), data_analysis_api=None, project_root=tmp_path)
+
+
+class FakeWorkflowStore:
+    def __init__(self):
+        self.updates = []
+        self.events = []
+
+    def update_task(self, run_id, task_id, status, *, job_id=None, result=None, error=None, merge_result=False):
+        self.updates.append({
+            "run_id": run_id,
+            "task_id": task_id,
+            "status": status,
+            "result": dict(result or {}),
+            "error": error,
+            "merge_result": merge_result,
+        })
+
+    def event(self, run_id, task_id, event, payload):
+        self.events.append({
+            "run_id": run_id,
+            "task_id": task_id,
+            "event": event,
+            "payload": dict(payload),
+        })
+
+
+def test_recovery_is_written_back_to_owning_workflow_run_and_snapshot_event(tmp_path: Path):
+    api = FakeDataAnalysis(tmp_path)
+    artifacts = _add_recovery_artifacts(api, "geo-a")
+    store = FakeWorkflowStore()
+
+    snapshot = sync_plan_after_subtask_recovery(
+        _recovery_plan(),
+        recovered_subtasks=[
+            {
+                "workflow_run_id": "wf-current-run",
+                "subtask": {"task_id": "geo-a", "run_type": "GEO_OPT"},
+                "artifacts": artifacts,
+                "cst_qc": {
+                    "program_normal_termination": True,
+                    "scf_converged": True,
+                    "geometry_optimization_completed": True,
+                },
+            }
+        ],
+        workflow_store=store,
+        data_analysis_api=api,
+        project_root=tmp_path,
+    )
+
+    assert len(store.updates) == 1
+    update = store.updates[0]
+    assert update["run_id"] == "wf-current-run"
+    assert update["task_id"] == "geo-a"
+    assert update["status"] == "COMPLETED"
+    assert update["result"]["qc_passed"] is True
+    assert update["result"]["converged"] is True
+    assert {item["artifact_id"] for item in update["result"]["output_artifacts"]} == set(artifacts.values())
+    assert len(store.events) == 1
+    assert store.events[0]["event"] == "PLAN_PROGRESS_SNAPSHOT_UPDATED"
+    assert store.events[0]["payload"]["unlocked_follow_on_task_ids"] == ["energy-a"]
+    assert snapshot.snapshot_persisted is True

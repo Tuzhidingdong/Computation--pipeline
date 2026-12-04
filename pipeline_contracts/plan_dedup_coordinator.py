@@ -285,6 +285,53 @@ def _phase_statuses(task_details: Sequence[Mapping[str, Any]]) -> tuple[dict[str
     return tuple(result)
 
 
+def _recovery_run_id(entry: Mapping[str, Any]) -> str | None:
+    nested = entry.get("subtask") or entry.get("task")
+    candidates = [entry, nested if isinstance(nested, Mapping) else {}]
+    for candidate in candidates:
+        value = candidate.get("workflow_run_id") or candidate.get("run_id")
+        if isinstance(value, str) and value.strip():
+            return value.strip()
+    return None
+
+
+def _persist_recovered_task(
+    workflow_store: Any,
+    run_id: str | None,
+    task_id: str,
+    state: Mapping[str, Any],
+    recovery_detail: Mapping[str, Any],
+) -> bool:
+    """Write verified recovery state to the owning WorkflowStore Run, if identified."""
+    if workflow_store is None or run_id is None:
+        return False
+    update_task = getattr(workflow_store, "update_task", None)
+    if not callable(update_task):
+        raise TypeError("workflow_store with a recovery run_id must expose update_task")
+    passed = state.get("status") in {"COMPLETED", "QC_PASSED"} and state.get("qc_passed") is True
+    persisted_status = "COMPLETED" if passed else "FAILED_PERMANENT"
+    artifacts = list(state.get("registered_artifacts") or [])
+    result = {
+        "qc_passed": bool(state.get("qc_passed") is True),
+        "converged": bool(state.get("converged") is True),
+        "output_artifacts": artifacts,
+        "registered_artifacts": artifacts,
+        "recovery_qc_verdict": state.get("recovery_qc_verdict"),
+        "postprocess_brief": dict(recovery_detail),
+        "recovery_synchronized": True,
+    }
+    error = str(state.get("error") or "") or None
+    update_task(
+        run_id,
+        task_id,
+        persisted_status,
+        result=result,
+        error=error,
+        merge_result=True,
+    )
+    return True
+
+
 def sync_plan_after_subtask_recovery(
     plan: Any,
     recovered_subtasks: Any = None,
@@ -313,12 +360,21 @@ def sync_plan_after_subtask_recovery(
         for key, value in (task_states or {}).items()
     }
     recovered: list[dict[str, Any]] = []
+    recovery_run_ids: set[str] = set()
     for entry in entries:
         task_id, state, recovery_detail = _recovered_state(
             entry, data_analysis_api=data_analysis_api, project_root=project_root
         )
         merged_states[task_id] = state
-        recovered.append({"task_id": task_id, "state": dict(state), "quality_control": recovery_detail})
+        run_id = _recovery_run_id(entry)
+        if _persist_recovered_task(workflow_store, run_id, task_id, state, recovery_detail):
+            recovery_run_ids.add(str(run_id))
+        recovered.append({
+            "task_id": task_id,
+            "workflow_run_id": run_id,
+            "state": dict(state),
+            "quality_control": recovery_detail,
+        })
 
     report = evaluate_plan_progress(
         plan,
@@ -366,10 +422,23 @@ def sync_plan_after_subtask_recovery(
         task_details=report.task_details,
         recovered_subtasks=tuple(recovered),
     )
+    snapshot_persisted = False
+    event_writer = getattr(workflow_store, "event", None) if workflow_store is not None else None
+    if callable(event_writer):
+        for run_id in sorted(recovery_run_ids):
+            event_writer(
+                run_id,
+                None,
+                "PLAN_PROGRESS_SNAPSHOT_UPDATED",
+                snapshot.to_dict(),
+            )
+            snapshot_persisted = True
     if snapshot_writer is not None:
         if not callable(snapshot_writer):
             raise TypeError("snapshot_writer must be a callable accepting the serialized snapshot")
         snapshot_writer(snapshot.to_dict())
+        snapshot_persisted = True
+    if snapshot_persisted:
         snapshot = replace(snapshot, snapshot_persisted=True)
     return snapshot
 
