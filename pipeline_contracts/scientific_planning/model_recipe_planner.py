@@ -360,6 +360,31 @@ def _normalise_molecule_composition(
     return dict(sorted(normalized.items())), None
 
 
+def _dedupe_formula_and_inventory_options(
+    options: list[dict[str, Any]], atom_count: Any,
+) -> list[dict[str, Any]]:
+    """Drop a formula literal that is exactly the same inventory as another option.
+
+    A source formula and its strict element-count projection are one fact at two
+    normalization stages, not two scientific compositions to choose between.
+    """
+    inventories = [item for item in options if isinstance(item.get("value"), Mapping)]
+    kept = []
+    for item in options:
+        value = item.get("value")
+        if isinstance(value, str) and value.strip():
+            normalized, issue = _normalise_molecule_composition(
+                value, atom_count, item.get("evidence_refs") or [],
+            )
+            if (
+                issue is None and normalized is not None
+                and any(_equivalent(normalized, inventory["value"]) for inventory in inventories)
+            ):
+                continue
+        kept.append(item)
+    return kept
+
+
 def _unique_confirmed(
     fields: Mapping[str, list[dict[str, Any]]], field: str,
 ) -> tuple[Any | None, list[dict[str, Any]], list[dict[str, Any]]]:
@@ -1049,6 +1074,11 @@ def plan_model_recipe_from_context(
 
     composition, composition_options, _ = _unique_confirmed(fields, "composition")
     atom_count_value, _, _ = _unique_confirmed(fields, "atom_count")
+    if model_type == "MOLECULE" and len(composition_options) > 1:
+        deduped = _dedupe_formula_and_inventory_options(composition_options, atom_count_value)
+        if len(deduped) < len(composition_options):
+            composition_options = deduped
+            composition = composition_options[0]["value"] if len(composition_options) == 1 else None
     topology, topology_options, _ = _unique_confirmed(fields, "topology")
     charge, charge_options, _ = _unique_confirmed(fields, "charge")
     multiplicity, multiplicity_options, _ = _unique_confirmed(fields, "multiplicity")

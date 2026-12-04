@@ -1462,3 +1462,25 @@ def test_molecule_h2cco_formula_is_normalized_without_choosing_an_isomer():
     assert recipe["topology"] is None
     assert "isomer" not in str(recipe["construction_steps"]).casefold()
     validate_object(recipe, "ModelRecipe")
+
+
+def test_formula_and_its_own_normalized_inventory_are_not_a_scientific_choice():
+    pytest.importorskip("pymatgen")
+    planning_input = _planning_input()
+    planning_input["model_requirements"] = [
+        _claim("model_requirements.smiles", "CCO"),
+        _claim("model_requirements.composition.formula", "H2CCO"),
+        _claim("model_requirements.composition", {"H": 2, "C": 2, "O": 1}),
+        _claim("model_requirements.composition.atom_count", 5),
+        _claim("model_requirements.random_seed", 314159),
+    ]
+
+    result = plan_model_recipe_from_context(
+        planning_input,
+        capability_routes=_supported_molecule_route(),
+        target_id="target-1",
+    )
+
+    assert result["status"] == "READY", result.get("decision_proposals")
+    assert result["decision_proposals"] == []
+    assert result["model_recipe"]["composition"] == {"C": 2, "H": 2, "O": 1}
