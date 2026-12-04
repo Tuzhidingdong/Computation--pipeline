@@ -1903,6 +1903,7 @@ class MultiTargetScopedExecutionTests(unittest.TestCase):
                         "model_requirements": [
                             claim("model_requirements.smiles", smiles_by_target[target_id]),
                             claim("model_requirements.random_seed", 314159 + ordinal),
+                            claim("model_requirements.composition", expected_composition[target_id]),
                             claim("model_requirements.charge", 0),
                             claim("model_requirements.multiplicity", 1),
                         ],
@@ -2631,7 +2632,7 @@ class ProjectPlanMultiTargetDispatchTests(unittest.TestCase):
                 run_dirs_before = {path.name for path in (root / "runs").iterdir() if path.is_dir()}
                 tampered = deepcopy(issue)
                 tampered["source_resolution"]["evidence_locations"][0]["source_sha256"] = "0" * 64
-                with self.assertRaisesRegex(ValueError, "exactly match a unique frozen DOCX Manifest EvidenceRef"):
+                with self.assertRaisesRegex(ValueError, "source-resolution EvidenceRef"):
                     pipeline._create_source_resolution_revision(run_id, [tampered], dossier)
                 run_dirs_after = {path.name for path in (root / "runs").iterdir() if path.is_dir()}
                 self.assertEqual(run_dirs_after, run_dirs_before)
