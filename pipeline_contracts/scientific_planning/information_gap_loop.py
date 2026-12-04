@@ -856,6 +856,7 @@ class InformationGapLoop:
         for item in decision_proposals:
             field_path = str(item.get("field_path") or item.get("subject") or "owner_decision")
             if is_internal_engineering_requirement(field_path, item):
+                technical.append(deepcopy(dict(item)))
                 classified.append({
                     "kind": "INTERNAL_ENGINEERING_HANDLED_BY_EXECUTION_AGENT",
                     "code": str(item.get("code") or "INTERNAL_ENGINEERING_REQUIREMENT"),
@@ -953,6 +954,11 @@ class InformationGapLoop:
         persisted_owner = []
         for question in persisted_owner_all:
             if is_internal_engineering_requirement(question.get("field_path"), question):
+                technical.append({
+                    "field_path": question.get("field_path"),
+                    "code": "LEGACY_INTERNAL_ENGINEERING_QUESTION",
+                    "message": "A legacy persisted Owner question is an execution-agent-owned engineering requirement.",
+                })
                 classified.append({
                     "kind": "INTERNAL_ENGINEERING_HANDLED_BY_EXECUTION_AGENT",
                     "code": "LEGACY_INTERNAL_ENGINEERING_QUESTION",
