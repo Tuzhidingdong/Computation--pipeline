@@ -1,0 +1,163 @@
+from __future__ import annotations
+
+from contextlib import contextmanager
+import hashlib
+import io
+import json
+from pathlib import Path
+
+from pipeline_contracts.project_task_integration import (
+    build_dedup_target,
+    evaluate_workflow_recovery,
+)
+
+
+class FakeDataAnalysis:
+    def __init__(self, root: Path, project_id: str):
+        self.root = root
+        self.project_id = project_id
+        self.records = {}
+        self.paths = {}
+
+    def add(self, artifact_id: str, name: str, payload: bytes, format_id: str):
+        path = self.root / name
+        path.write_bytes(payload)
+        self.paths[artifact_id] = path
+        self.records[artifact_id] = {
+            "artifact_id": artifact_id,
+            "schema_version": "1.0.0",
+            "sha256": hashlib.sha256(payload).hexdigest(),
+            "size_bytes": len(payload),
+            "format_id": format_id,
+            "source_class": "original_as_received",
+            "parent_artifact_ids": [],
+            "stored_relative_path": name,
+            "project_id": self.project_id,
+        }
+
+    def load_artifact_record(self, project_root: str, artifact_id: str):
+        return dict(self.records[artifact_id])
+
+    def read_artifact_record(self, project_root: str, artifact_id: str):
+        return self.load_artifact_record(project_root, artifact_id)
+
+    def resolve_artifact_path(self, project_root: str, artifact_id: str):
+        return self.paths[artifact_id]
+
+    @contextmanager
+    def open_artifact(self, project_root: str, artifact_id: str):
+        with self.paths[artifact_id].open("rb") as stream:
+            yield stream
+
+    def run_dft_operation(self, operation_id: str, **parameters):
+        assert operation_id == "dft.artifact.read"
+        assert parameters["project_root"] == str(self.root)
+        assert parameters["artifact_id"] == "ART-OUT"
+        return {
+            "result": {
+                "total_energy_hartree": -12.345,
+                "optimization_steps": 14,
+            }
+        }
+
+
+class FakeWorkflowStore:
+    def __init__(self, rows):
+        self._rows = rows
+
+    def tasks(self, workflow_run_id: str):
+        assert workflow_run_id == "workflow-1"
+        return self._rows
+
+
+def test_build_dedup_target_preserves_full_method_and_task_physics():
+    plan = {
+        "structure": {"artifact_id": "ART-STRUCT", "sha256": "a" * 64},
+        "method": {
+            "functional": "PBE",
+            "basis": "DZVP-MOLOPT-SR-GTH",
+            "pseudopotential": "GTH-PBE",
+            "cutoff_ry": 500,
+            "relative_cutoff": 60,
+        },
+    }
+    task = {
+        "task_id": "geo-1",
+        "operation": "cp2k.geo_opt",
+        "input": {"artifact_id": "ART-STRUCT", "sha256": "a" * 64},
+        "parameters": {"charge": 0, "multiplicity": 3},
+    }
+
+    target = build_dedup_target(plan, "project-1", task)
+
+    assert target["operation"] == "cp2k.geo_opt"
+    assert target["project_id"] == "project-1"
+    assert target["input_structure_sha256"] == "a" * 64
+    assert target["charge"] == 0
+    assert target["multiplicity"] == 3
+    assert target["method_parameters"] == plan["method"]
+
+
+def test_recovery_emits_verified_metrics_and_plan_completion(tmp_path):
+    api = FakeDataAnalysis(tmp_path, "project-1")
+    api.add("ART-OUT", "job.out", b"CP2K output bytes", "cp2k_output")
+    api.add("ART-STRUCT", "optimized.xyz", b"optimized structure bytes", "optimized_structure")
+    output_refs = [
+        {
+            "artifact_id": "ART-OUT",
+            "sha256": api.records["ART-OUT"]["sha256"],
+            "kind": "cp2k_output",
+        },
+        {
+            "artifact_id": "ART-STRUCT",
+            "sha256": api.records["ART-STRUCT"]["sha256"],
+            "kind": "optimized_structure",
+        },
+    ]
+    task = {
+        "task_id": "geo-1",
+        "stage_id": "geo-1",
+        "operation": "cp2k.geo_opt",
+        "parameters": {"run_type": "GEO_OPT", "multiplicity": 3},
+        "system_label": "Cu-20",
+    }
+    result = {
+        "execution_mode": "real",
+        "output_artifacts": output_refs,
+        "converged": True,
+        "qc": {
+            "cst": {
+                "cp2k_version": "2026.1",
+                "program_normal_termination": True,
+                "scf_converged": True,
+                "geometry_optimization_completed": True,
+            }
+        },
+    }
+    store = FakeWorkflowStore([{
+        "task_id": "geo-1",
+        "stage_id": "geo-1",
+        "status": "COMPLETED",
+        "task_json": json.dumps(task),
+        "result_json": json.dumps(result),
+        "dependencies_json": "[]",
+    }])
+    plan = {
+        "plan_id": "plan-1",
+        "structure": {"artifact_id": "ART-STRUCT"},
+        "method": {"functional": "PBE"},
+        "calculations": [{"id": "geo-1", "task_id": "geo-1", "operation": "cp2k.geo_opt"}],
+    }
+
+    recovery = evaluate_workflow_recovery(
+        store, "workflow-1", plan, api, tmp_path, project_id="project-1"
+    )
+
+    brief = recovery["subtask_briefs"][0]
+    assert brief["qc_verdict"] == "PASSED_CONVERGED"
+    assert brief["metrics"]["total_energy"] == -12.345
+    progress = recovery["plan_progress"]
+    assert progress["completion_ratio"] == 100.0
+    assert progress["all_tasks_completed"] is True
+    assert recovery["scientific_review"] == "NOT_ASSESSED"
+    assert recovery["scientific_approval"] == "NOT_CLAIMED"
