@@ -730,8 +730,6 @@ def extract_standardized_cp2k_summary(
                     _append_warning(warnings, "PARSER_RESULT_UNSTRUCTURED", "parser returned a non-mapping result; structured fields were not inferred")
             except Exception as exc:
                 _append_warning(warnings, "CP2K_PARSER_FAILED", f"{type(exc).__name__}: {exc}", parser=parser_name)
-
-    elif parser is not None:
         _append_warning(warnings, "PARSER_SKIPPED_NO_OUTPUT_PATH", "parser was not invoked because no output_path was supplied")
 
     explicit_payload = _plain_mapping(structured_result)
