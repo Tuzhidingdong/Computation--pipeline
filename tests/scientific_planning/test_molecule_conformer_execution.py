@@ -63,7 +63,7 @@ def _recipe(smiles="CCO", constraint=None, parameter_sources=None, target_id="sy
         "applicable_scope": "synthetic-test",
         "project_id": "synthetic-project",
         "project_run_id": "synthetic-run-298",
-        "target_id": "synthetic-target-298",
+        "target_id": target_id,
         "owner_identity": "synthetic-owner",
         "owner_authority": "PROJECT_OWNER",
         "candidates": [],
@@ -159,6 +159,212 @@ def _execute(tmp_path, recipe, registry, **kwargs):
         artifact_registrar=_registrar,
         **kwargs,
     )
+
+
+def test_selected_multi_target_planner_clarification_rdkit_and_ase_execution_are_isolated(tmp_path):
+    from collections import Counter
+    from ase.io import read as ase_read
+    from pipeline_contracts.scientific_planning.model_recipe_planner import plan_model_recipe_from_context
+
+    project_id = "synthetic-project"
+    run_id = "synthetic-multi-target-run"
+    targets = [
+        ("synthetic-target-H2", "[H][H]"),
+        ("synthetic-target-H2CCO", "C=C=O"),
+    ]
+    global_evidence = {
+        "evidence_id": "ev-multi-target-global-goal",
+        "source_type": "document",
+        "source_uri": "synthetic://multi-target-docx",
+        "source_sha256": "d" * 64,
+        "locator": {"kind": "paragraph", "value": "word/document.xml#paragraph=1"},
+        "scope": "SYNTHETIC_TEST_ONLY",
+    }
+    global_goal = {
+        "field_path": "scientific_goals.scientific_role",
+        "value": "Generate an idealized molecular starting conformer for independent review.",
+        "claim_id": "claim-global-scientific-role",
+        "claim_status": "CONFIRMED",
+        "evidence_ids": [global_evidence["evidence_id"]],
+    }
+    invocations = {}
+    validation_targets = []
+    results = {}
+
+    for target_id, smiles in targets:
+        target_evidence = {
+            "evidence_id": f"ev-{target_id}",
+            "source_type": "document",
+            "source_uri": "synthetic://multi-target-docx",
+            "source_sha256": ("a" if target_id.endswith("H2") else "b") * 64,
+            "locator": {"kind": "paragraph", "value": f"word/document.xml#target={target_id}"},
+            "scope": f"SYNTHETIC_TEST_ONLY target={target_id}",
+        }
+        def claim(field_path, value):
+            return {
+                "field_path": field_path,
+                "value": value,
+                "claim_id": f"claim-{target_id}-{field_path.replace('.', '-')}",
+                "claim_status": "CONFIRMED",
+                "evidence_ids": [target_evidence["evidence_id"]],
+            }
+
+        planning_input = {
+            "schema_version": "manifest-planning-input/v1",
+            "project": {
+                "project_id": project_id,
+                "project_run_id": run_id,
+                "target_id": target_id,
+                "manifest_sha256": "1" * 64,
+                "frozen_docx_sha256": "2" * 64,
+            },
+            "scientific_goals": [global_goal],
+            "systems": [claim("systems.model_type", "MOLECULE")],
+            "task_intents": [claim("task_intents.task_family", "STRUCTURE")],
+            "model_requirements": [
+                claim("model_requirements.smiles", smiles),
+                claim("model_requirements.random_seed", 314159),
+            ],
+            "scientific_constraints": [],
+            "method_requirements": [],
+            "evidence_refs": [global_evidence, target_evidence],
+            "unresolved_or_unmapped": [],
+            "target_scope": {
+                "target_id": target_id,
+                "source_paths": [f"systems[{0}]", "model_requirements[0]", "model_requirements[1]"],
+                "source_evidence_ids": [target_evidence["evidence_id"]],
+                "evidence_owners": {
+                    target_evidence["evidence_id"]: [target_id],
+                    global_evidence["evidence_id"]: [],
+                },
+            },
+        }
+        planned = plan_model_recipe_from_context(
+            planning_input,
+            capability_routes={
+                "MOLECULE": {
+                    "status": "SUPPORTED",
+                    "plugin_id": "rdkit_conformer",
+                    "provider": "RDKit ETKDG + ASE I/O",
+                    "entrypoint": "build_molecule_conformer_from_smiles",
+                    "builder_operation_id": "build_molecule_conformer_from_smiles",
+                    "parameter_fields": ["smiles", "random_seed"],
+                    "required_parameters": ["smiles", "random_seed"],
+                    "structure_import": {"status": "AVAILABLE", "operation_id": "load_structure_model"},
+                }
+            },
+            target_id=target_id,
+        )
+        assert planned["status"] == "READY", {
+            "target_id": target_id,
+            "evidence_gaps": planned.get("evidence_gaps"),
+            "implementation_gaps": planned.get("implementation_gaps"),
+        }
+        recipe = planned["model_recipe"]
+        assert recipe["target_id"] == target_id
+        assert recipe["model_type"] == "MOLECULE"
+        assert recipe["construction_steps"][0]["parameters"]["smiles"] == smiles
+
+        registry = CountingRegistry()
+        invocations[target_id] = registry
+
+        # The clarification gate must stop the exact target before a Builder call
+        # when molecular identity provenance is absent, even though a formula or
+        # draft SMILES is present in the planning object.
+        clarification_recipe = dict(recipe)
+        clarification_recipe["construction_steps"] = [
+            dict(recipe["construction_steps"][0], parameter_sources=[])
+        ]
+        needs_answer = execute_molecule_conformer_step(
+            project_id=project_id, project_run_id=run_id, target_id=target_id,
+            model_recipe=clarification_recipe, run_root=tmp_path,
+            capability_registry=registry, operation_registry=registry,
+            artifact_registrar=_registrar,
+        )
+        assert needs_answer["status"] == "NEEDS_USER_DECISION", needs_answer
+        assert needs_answer["diagnostics"][0]["code"] == "MOLECULAR_IDENTITY_CONFIRMATION_REQUIRED"
+        assert registry.invocations == 0
+
+        def evidence_resolver(ref):
+            assert ref["evidence_id"] == target_evidence["evidence_id"]
+            return {
+                "status": "VERIFIED",
+                "evidence_id": ref["evidence_id"],
+                "source_sha256": ref["source_sha256"],
+                "source_readback_sha256": ref["source_sha256"],
+                "locator": dict(ref["locator"]),
+                "identity_type": "SMILES",
+                "identity_status": "UNAMBIGUOUS",
+                "identity_value": smiles,
+            }
+
+        def independent_ase_validator(request):
+            assert request["model_recipe"]["target_id"] == target_id
+            atoms = ase_read(str(request["output_path"]), index=0, format="extxyz")
+            composition = dict(sorted(Counter(atoms.get_chemical_symbols()).items()))
+            assert composition == request["molecular_identity"]["composition"]
+            assert len(atoms) == request["molecular_identity"]["atom_count"]
+            assert not any(atoms.pbc.tolist())
+            assert request["readback"]["status"] == "PASS"
+            assert request["readback"]["sha256"] == _file_sha_for_test(request["output_path"])
+            validation_targets.append(target_id)
+            return {
+                "status": "PASS",
+                "validator_id": "SYNTHETIC_TEST_independent_ASE_reopen",
+                "target_id": target_id,
+                "structure_sha256": request["readback"]["sha256"],
+            }
+
+        result = execute_molecule_conformer_step(
+            project_id=project_id,
+            project_run_id=run_id,
+            target_id=target_id,
+            model_recipe=recipe,
+            run_root=tmp_path,
+            capability_registry=registry,
+            operation_registry=registry,
+            evidence_resolver=evidence_resolver,
+            artifact_registrar=_registrar,
+            validator=independent_ase_validator,
+        )
+        assert result["status"] == "STRUCTURE_BUILT_FOR_REVIEW", result
+        assert result["artifact_registration"] == "REGISTERED"
+        assert result["builder_invocations"] == 1
+        assert result["independent_validation"]["status"] == "PASS"
+        assert Path(_lp(result["structure_path"])).is_file()
+        assert target_id in str(Path(_lp(result["attempt_path"])))
+        assert registry.invocations == 1
+        receipt = json.loads(Path(_lp(result["generation_receipt_path"])).read_text(encoding="utf-8"))
+        assert receipt["target_id"] == target_id
+        assert receipt["independent_validation"]["status"] == "PASS"
+        results[target_id] = result
+
+    assert set(results) == {item[0] for item in targets}
+    assert set(validation_targets) == {item[0] for item in targets}
+    assert len({results[target_id]["structure_sha256"] for target_id, _ in targets}) == 2
+    assert len({results[target_id]["attempt_path"] for target_id, _ in targets}) == 2
+
+    # A recipe cannot be replayed under its sibling target identity.
+    first_target, _ = targets[0]
+    sibling_target, _ = targets[1]
+    sibling_registry = CountingRegistry()
+    cross_target = execute_molecule_conformer_step(
+        project_id=project_id,
+        project_run_id=run_id,
+        target_id=sibling_target,
+        model_recipe=planned["model_recipe"],
+        run_root=tmp_path,
+        capability_registry=sibling_registry,
+        operation_registry=sibling_registry,
+        artifact_registrar=_registrar,
+    )
+    assert cross_target["status"] == "BLOCKED_RECIPE"
+    assert cross_target["diagnostics"][0]["code"] == "MODEL_RECIPE_SCOPE_MISMATCH"
+    assert sibling_registry.invocations == 0
+
+
+def _file_sha_for_test(path):
+    return hashlib.sha256(Path(_lp(path)).read_bytes()).hexdigest()
 
 
 def test_registered_molecule_builder_and_existing_artifact_boundary(tmp_path):
