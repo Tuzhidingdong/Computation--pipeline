@@ -14,6 +14,8 @@ import uuid
 from pathlib import Path
 from typing import Any, Callable, Mapping, Sequence
 
+from .project_result_delivery import VisualizationRequest
+
 from .final_project_report import (
     FinalProjectReportRequest,
     FinalProjectReportResult,
@@ -59,13 +61,12 @@ def _is_visualization_operation(operation: Mapping[str, Any]) -> bool:
 
 
 class DefaultDataAnalysisVisualizationExecutor:
-    """Dispatch only plot operations declared by Data_analysis and backed by a renderer.
+    """Dispatch registered Data_analysis renderers and DFT visualization operations.
 
-    The pinned Data_analysis checkout currently exposes EIS plotting as the
-    public data_analysis.eis.plot_eis function. Other plot operations are
-    exposed only when a callable runner is explicitly supplied or a future
-    public adapter exists. Registration metadata alone is never treated as a
-    working renderer.
+    DFT operations are discovered through the public list_dft_operations API
+    (with the checked-out registry as a read-only fallback). Execution remains
+    delegated to Data_analysis; this adapter does not implement scientific
+    parsers or plot generation itself.
     """
 
     _REQUIRED_CAPABILITIES = {
@@ -160,6 +161,27 @@ class DefaultDataAnalysisVisualizationExecutor:
         self._eis_plot_function = renderer
         return renderer
 
+    def _list_dft_operations(self) -> list[dict[str, Any]]:
+        """Read DFT operation descriptors from the Provider public API first."""
+        listing = getattr(self.data_analysis_api, "list_dft_operations", None)
+        if callable(listing):
+            rows = listing()
+            if not isinstance(rows, (list, tuple)):
+                raise RuntimeError("Data_analysis list_dft_operations() must return an array")
+            return [dict(item) for item in rows if isinstance(item, Mapping)]
+
+        if self.checkout_root is None:
+            return []
+        registry = self._load_registry("operations.json")
+        rows = registry.get("operations")
+        if not isinstance(rows, list):
+            raise RuntimeError("Data_analysis operations registry is missing its operations array")
+        return [
+            dict(item) for item in rows
+            if isinstance(item, Mapping)
+            and str(item.get("operation_id") or "").startswith("dft.")
+        ]
+
     def _runner_for(self, operation_id: str) -> Callable[..., Mapping[str, Any]] | None:
         supplied = self.operation_runners.get(operation_id)
         if callable(supplied):
@@ -170,29 +192,70 @@ class DefaultDataAnalysisVisualizationExecutor:
             except RuntimeError:
                 return None
             return self._execute_eis_plot
+        if operation_id.startswith("dft.") and callable(
+            getattr(self.data_analysis_api, "run_dft_operation", None)
+        ):
+            if operation_id == "dft.cube.slice.plot":
+                read_descriptor = self._dft_operation_descriptors.get("dft.cube.read")
+                if not isinstance(read_descriptor, Mapping) or read_descriptor.get("status") != "implemented":
+                    return None
+            return self._execute_dft_plot
         return None
 
     def list_registered_operations(self) -> Sequence[Mapping[str, Any]]:
-        """Return only upstream-registered plot operations, with runtime availability."""
+        """Return registry-backed plot operations with real runtime availability."""
         if self._catalog_cache is not None:
             return tuple(dict(item) for item in self._catalog_cache)
 
-        operations_registry = self._load_registry("operations.json")
-        capabilities_registry = self._load_registry("capabilities.json")
-        operation_rows = operations_registry.get("operations")
-        capability_rows = capabilities_registry.get("capabilities")
-        if not isinstance(operation_rows, list) or not isinstance(capability_rows, list):
-            raise RuntimeError("Data_analysis registry is missing operations/capabilities arrays")
+        operation_rows: list[dict[str, Any]] = []
+        capability_rows: list[Mapping[str, Any]] = []
+        registry_error = ""
+        if self.checkout_root is not None:
+            try:
+                operations_registry = self._load_registry("operations.json")
+                raw_operations = operations_registry.get("operations")
+                if not isinstance(raw_operations, list):
+                    raise RuntimeError("Data_analysis operations registry is missing its operations array")
+                operation_rows.extend(
+                    dict(item) for item in raw_operations if isinstance(item, Mapping)
+                )
+            except Exception as exc:
+                registry_error = f"{type(exc).__name__}: {exc}"
+            try:
+                capabilities_registry = self._load_registry("capabilities.json")
+                raw_capabilities = capabilities_registry.get("capabilities")
+                if isinstance(raw_capabilities, list):
+                    capability_rows = [
+                        item for item in raw_capabilities if isinstance(item, Mapping)
+                    ]
+            except Exception:
+                # DFT operations do not require a separately declared capability
+                # unless their own descriptor explicitly names one.
+                capability_rows = []
+
+        dft_rows = self._list_dft_operations()
+        by_id = {
+            str(item.get("operation_id")): item
+            for item in operation_rows
+            if item.get("operation_id")
+        }
+        # Public DFT API metadata is authoritative when it is available.
+        for item in dft_rows:
+            if item.get("operation_id"):
+                by_id[str(item["operation_id"])] = dict(item)
+        self._dft_operation_descriptors = {
+            operation_id: dict(item)
+            for operation_id, item in by_id.items()
+            if operation_id.startswith("dft.")
+        }
 
         capabilities = {
             str(item.get("capability_id")): item
             for item in capability_rows
-            if isinstance(item, Mapping) and item.get("capability_id")
+            if item.get("capability_id")
         }
         catalog: list[dict[str, Any]] = []
-        for raw in operation_rows:
-            if not isinstance(raw, Mapping):
-                continue
+        for raw in by_id.values():
             operation_id = str(raw.get("operation_id") or "")
             if not _is_visualization_operation(raw):
                 continue
@@ -223,13 +286,239 @@ class DefaultDataAnalysisVisualizationExecutor:
                     )
                 elif self._runner_for(operation_id) is None:
                     descriptor["status"] = "renderer_unavailable"
-                    descriptor["runtime_unavailable_reason"] = (
-                        "the upstream operation is registered but no callable public renderer is available"
+                    prerequisite = (
+                        "dft.cube.read is not registered with status implemented"
+                        if operation_id == "dft.cube.slice.plot"
+                        else "the upstream operation has no callable public dispatcher"
                     )
+                    descriptor["runtime_unavailable_reason"] = prerequisite
             catalog.append(descriptor)
 
+        if not catalog and registry_error and not dft_rows:
+            raise RuntimeError(f"Data_analysis visualization registry is unavailable: {registry_error}")
         self._catalog_cache = catalog
         return tuple(dict(item) for item in catalog)
+
+    def build_default_requests(
+        self,
+        verified_artifacts: Mapping[str, Any],
+    ) -> tuple[VisualizationRequest, ...]:
+        """Create one default request per verified DFT source Artifact format."""
+        format_routes = {
+            "cp2k_output": "dft.scf.convergence.plot",
+            "cp2k_pdos": "dft.pdos.plot",
+            "gaussian_cube": "dft.cube.slice.plot",
+        }
+        descriptors = {
+            str(item.get("operation_id")): item
+            for item in self.list_registered_operations()
+            if isinstance(item, Mapping) and item.get("operation_id")
+        }
+        requests: list[VisualizationRequest] = []
+        for artifact_id, artifact in verified_artifacts.items():
+            reference = getattr(artifact, "reference", None)
+            format_id = getattr(reference, "format_id", None)
+            operation_id = format_routes.get(str(format_id or ""))
+            if operation_id is None:
+                continue
+            descriptor = descriptors.get(operation_id) or {}
+            version = str(descriptor.get("operation_version") or "1.0.0")
+            parameters: dict[str, Any] = {"auto_discovered": True}
+            if operation_id == "dft.cube.slice.plot":
+                # A reproducible display convention: use the central Z plane.
+                # This is a visualization default, not a scientific data claim.
+                parameters.update({"axis": "Z", "slice_position": "center"})
+            requests.append(VisualizationRequest(
+                operation_id=operation_id,
+                operation_version=version,
+                input_artifact_ids=(str(artifact_id),),
+                parameters=parameters,
+            ))
+        return tuple(requests)
+
+    @staticmethod
+    def _artifact_id(item: Any) -> str | None:
+        if isinstance(item, str) and item.strip():
+            return item.strip()
+        if isinstance(item, Mapping):
+            nested = item.get("object_ref")
+            if isinstance(nested, Mapping) and nested.get("object_id"):
+                return str(nested["object_id"])
+            value = item.get("artifact_id") or item.get("object_id")
+            return str(value) if value else None
+        return None
+
+    @staticmethod
+    def _successful_operation(result: Any, operation_id: str) -> Mapping[str, Any]:
+        if not isinstance(result, Mapping):
+            raise RuntimeError(f"Data_analysis {operation_id} returned a non-object result")
+        status = str(result.get("status") or "").casefold()
+        success = {
+            "dft.cube.read": {"parsed", "completed"},
+            "dft.cube.slice.plot": {"completed", "completed_with_warnings"},
+            "dft.pdos.plot": {"completed"},
+            "dft.scf.convergence.plot": {"completed"},
+        }.get(operation_id, {"completed", "parsed"})
+        if status not in success:
+            raise RuntimeError(
+                f"Data_analysis {operation_id} did not complete (status={result.get('status')!r}): "
+                f"{result.get('error') or result.get('message') or 'no further diagnostic'}"
+            )
+        return result
+
+    def _is_image_artifact(self, artifact_id: str, project_root: Path) -> bool:
+        loader = getattr(self.data_analysis_api, "load_artifact_record", None)
+        if not callable(loader):
+            loader = getattr(self.data_analysis_api, "read_artifact_record", None)
+        if not callable(loader):
+            raise RuntimeError("Data_analysis canonical Artifact record reader is unavailable")
+        record = loader(str(project_root), artifact_id)
+        if not isinstance(record, Mapping):
+            raise RuntimeError(f"Data_analysis Artifact record is invalid: {artifact_id}")
+        format_id = str(record.get("format_id") or "").casefold()
+        role = str(record.get("role") or "").casefold()
+        locator = str(record.get("stored_relative_path") or record.get("relative_path") or "")
+        original_name = str(record.get("original_name") or "")
+        suffix = Path(original_name or locator).suffix.casefold()
+        image_formats = {
+            "png_image", "svg_image", "tiff_image", "jpg_image", "jpeg_image",
+            "pdf_image", "png", "svg", "tif", "tiff", "jpg", "jpeg", "pdf",
+        }
+        return (
+            format_id in image_formats
+            or role in {"figure", "visualization", "image"}
+            or suffix in {".png", ".svg", ".tif", ".tiff", ".jpg", ".jpeg", ".pdf"}
+        )
+
+    def _execute_dft_plot(
+        self,
+        operation: Mapping[str, Any],
+        *,
+        input_paths: Sequence[Path],
+        output_dir: Path,
+        parameters: Mapping[str, Any],
+    ) -> Mapping[str, Any]:
+        del input_paths  # Data_analysis dispatch is by verified Artifact ID, never an untrusted path.
+        api_runner = getattr(self.data_analysis_api, "run_dft_operation", None)
+        if not callable(api_runner):
+            raise RuntimeError("Data_analysis public run_dft_operation() is unavailable")
+        operation_id = str(operation.get("operation_id") or "")
+        project_root_value = parameters.get("_project_root")
+        if not isinstance(project_root_value, str) or not project_root_value.strip():
+            raise RuntimeError("internal project_root was not supplied to the DFT visualization executor")
+        project_root = Path(project_root_value).expanduser().resolve(strict=True)
+        source_ids = parameters.get("source_artifact_ids") or ()
+        if not isinstance(source_ids, (list, tuple)) or not source_ids:
+            raise RuntimeError("DFT visualization requires verified source Artifact IDs")
+        if any(not isinstance(item, str) or not item for item in source_ids):
+            raise RuntimeError("DFT visualization source Artifact IDs are invalid")
+
+        warnings: list[Any] = []
+        image_ids: list[str] = []
+        if operation_id == "dft.scf.convergence.plot":
+            kwargs: dict[str, Any] = {
+                "project_root": str(project_root),
+                "source_artifact_id": source_ids[0],
+            }
+            if "dpi" in parameters:
+                kwargs["dpi"] = parameters["dpi"]
+            result = self._successful_operation(api_runner(operation_id, **kwargs), operation_id)
+            warnings.extend(result.get("warnings") or ())
+            candidates = result.get("derived_artifacts") or ()
+            if not isinstance(candidates, (list, tuple)):
+                raise RuntimeError("Data_analysis SCF derived_artifacts must be an array")
+            for item in candidates:
+                artifact_id = self._artifact_id(item)
+                if artifact_id and self._is_image_artifact(artifact_id, project_root):
+                    image_ids.append(artifact_id)
+
+        elif operation_id == "dft.pdos.plot":
+            result = self._successful_operation(api_runner(
+                operation_id,
+                project_root=str(project_root),
+                artifact_ids=list(source_ids),
+            ), operation_id)
+            details = result.get("result")
+            if not isinstance(details, Mapping):
+                raise RuntimeError("Data_analysis PDOS plot did not return its result descriptor")
+            warnings.extend(details.get("warnings") or ())
+            candidates = details.get("figure_artifacts") or ()
+            if not isinstance(candidates, (list, tuple)):
+                raise RuntimeError("Data_analysis PDOS figure_artifacts must be an array")
+            for item in candidates:
+                artifact_id = self._artifact_id(item)
+                if artifact_id:
+                    image_ids.append(artifact_id)
+
+        elif operation_id == "dft.cube.slice.plot":
+            read_result = self._successful_operation(api_runner(
+                "dft.cube.read",
+                project_root=str(project_root),
+                source_artifact_id=source_ids[0],
+                output_dir=str(output_dir / "cube-volume"),
+            ), "dft.cube.read")
+            data = read_result.get("data")
+            if not isinstance(data, Mapping):
+                raise RuntimeError("Data_analysis Cube read did not return volume metadata")
+            volume_id = data.get("volume_artifact_id")
+            metadata_id = data.get("metadata_artifact_id")
+            shape = data.get("shape")
+            if (
+                not isinstance(volume_id, str) or not volume_id
+                or not isinstance(metadata_id, str) or not metadata_id
+                or not isinstance(shape, (list, tuple)) or len(shape) != 3
+                or any(type(value) is not int or value < 1 for value in shape)
+            ):
+                raise RuntimeError("Data_analysis Cube read did not return valid registered volume and metadata Artifacts")
+            axis = parameters.get("axis", "Z")
+            axis_number = {"X": 0, "Y": 1, "Z": 2}.get(str(axis).upper(), axis if type(axis) is int else None)
+            if type(axis_number) is not int or axis_number not in (0, 1, 2):
+                raise ValueError("Cube slice axis must be X, Y, Z or integer 0, 1, 2")
+            slice_kwargs: dict[str, Any] = {
+                "project_root": str(project_root),
+                "volume_artifact_id": volume_id,
+                "metadata_artifact_id": metadata_id,
+                "axis": axis,
+                "output_dir": str(output_dir / "cube-slices"),
+                "export_mode": str(parameters.get("export_mode") or "draft"),
+            }
+            coordinate = parameters.get("coordinate_angstrom")
+            index = parameters.get("index")
+            if coordinate is not None and index is not None:
+                raise ValueError("Cube slice accepts exactly one of index or coordinate_angstrom")
+            if coordinate is not None:
+                slice_kwargs["coordinate_angstrom"] = coordinate
+            else:
+                if index is None:
+                    index = shape[axis_number] // 2
+                slice_kwargs["index"] = index
+            plot_result = self._successful_operation(
+                api_runner("dft.cube.slice.plot", **slice_kwargs),
+                "dft.cube.slice.plot",
+            )
+            warnings.extend(read_result.get("warnings") or ())
+            warnings.extend(plot_result.get("warnings") or ())
+            generated = plot_result.get("output_artifacts")
+            if not isinstance(generated, Mapping):
+                raise RuntimeError("Data_analysis Cube slice output_artifacts must be an object")
+            for key in ("png", "tiff", "svg"):
+                artifact_id = self._artifact_id(generated.get(key))
+                if artifact_id:
+                    image_ids.append(artifact_id)
+        else:
+            raise RuntimeError(f"unsupported default DFT visualization operation: {operation_id}")
+
+        image_ids = list(dict.fromkeys(image_ids))
+        if not image_ids:
+            raise RuntimeError(
+                f"Data_analysis {operation_id} produced no registered image Artifacts; no placeholder was created"
+            )
+        return {
+            "registered_artifacts": image_ids,
+            "source_artifact_ids": list(source_ids),
+            "warnings": [str(item) for item in warnings],
+            "operation_response_status": "completed",
+        }
 
     @staticmethod
     def _safe_output_path(raw_path: Any, output_root: Path) -> Path:
@@ -371,11 +660,14 @@ class DefaultDataAnalysisVisualizationExecutor:
             raise RuntimeError(
                 f"registered Data_analysis visualization has no available renderer: {operation_id}"
             )
+        execution_parameters = dict(parameters)
+        execution_parameters.setdefault("source_artifact_ids", list(parameters.get("source_artifact_ids") or ()))
+        execution_parameters["_project_root"] = str(parameters.get("_project_root") or "")
         return runner(
             descriptor,
             input_paths=input_paths,
             output_dir=output_dir,
-            parameters=parameters,
+            parameters=execution_parameters,
         )
 
 
