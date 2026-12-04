@@ -83,7 +83,8 @@ def test_energy_postprocess_retains_source_and_derived_artifact_refs(tmp_path):
         assert result["analysis_run_id"] == "analysis-run-1"
         assert result["qc"]["qc_status"] == "PASSED"
         assert result["qc"]["cst"]["scf_converged"] is True
-        assert result["output_artifacts"][0]["artifact_id"] == "ART-CP2K-OUT"
+        assert result["output_artifacts"][0]["artifact_id"] == "ART-ANALYSIS"
         assert result["analysis_derived_artifacts"][0]["artifact_id"] == "ART-ANALYSIS"
+        assert result["execution_output_artifacts"][0]["artifact_id"] == "ART-CP2K-OUT"
     finally:
         store.close()
