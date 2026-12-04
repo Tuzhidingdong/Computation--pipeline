@@ -670,7 +670,7 @@ def _collect_dedup_groups(api: Any, project_root: str | Path, workflow_store: An
     # Link an original_as_received parent into the exact result group of its
     # derived child. The child relationship is canonical Artifact metadata;
     # bytes for both parent and child are independently read back later.
-    for child_id, child_hint in listed_by_id.items():
+    for child_id, child_hint in list(listed_by_id.items()):
         child_assignment = by_artifact.get(child_id)
         if child_assignment is None:
             continue
