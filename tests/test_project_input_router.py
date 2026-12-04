@@ -893,3 +893,21 @@ def test_structure_verification_error_is_returned_as_typed_failure_not_cli_excep
         assert result["scientific_workflow_started"] is False
     finally:
         pipeline.close()
+
+
+def test_docx_start_input_uses_the_registered_project_document_compiler(tmp_path):
+    pipeline = _pipeline(tmp_path)
+    try:
+        with patch.object(
+            pipeline, "start_docx",
+            return_value={"status": "DOCX_STARTED", "project_run_id": "docx-v41-run"},
+        ) as start_docx, patch.object(pipeline, "_continue_docx_run", return_value={"status": "OK"}):
+            pipeline.start_input(
+                "DOCX", project_id="corr_dft_v4_1", source_path=tmp_path / "plan.docx",
+                request_mode="NEXT_STEP",
+            )
+        _, kwargs = start_docx.call_args
+        assert kwargs["compiler"] == "corr_dft_v4_1"
+        assert kwargs["project_adapter_id"] == "corr_dft_v4_1"
+    finally:
+        pipeline.close()

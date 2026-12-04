@@ -1884,7 +1884,27 @@ class ProjectPipeline:
                 return {"status": "BLOCKED_INPUT", "blockers": [{
                     "code": "DOCX_SOURCE_REQUIRED", "message": "DOCX mode requires source_path.",
                 }]}
-            result = dict(self.start_docx(source_path, project_id=project_id))
+            # The unified DOCX entry must not silently fall back to the generic compiler
+            # when the project has a registered document compiler: the generic
+            # path drops project-specific Manifest content such as the verified
+            # profile overlay, which later evidence review requires.
+            docx_compiler = "generic"
+            docx_adapter_id = None
+            try:
+                candidate_adapter = get_project_adapter(
+                    project_id, required_capabilities=("document_compiler",),
+                )
+                docx_compiler = project_id
+                docx_adapter_id = project_id
+            except Exception:
+                pass
+            if docx_adapter_id is None:
+                result = dict(self.start_docx(source_path, project_id=project_id))
+            else:
+                result = dict(self.start_docx(
+                    source_path, project_id=project_id,
+                    compiler=docx_compiler, project_adapter_id=docx_adapter_id,
+                ))
             run_id = result.get("project_run_id")
             if not isinstance(run_id, str) or not run_id:
                 return {

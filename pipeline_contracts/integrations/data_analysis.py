@@ -20,7 +20,7 @@ import subprocess
 import sys
 from typing import Any, Iterator, Mapping
 
-EXPECTED_DATA_ANALYSIS_COMMIT = "1edf2d28ee7d16df02ebceeeaae53d3c43c8cc11"
+EXPECTED_DATA_ANALYSIS_COMMIT = "2a167cd0a432e1925b657e34d9be0e27ad15d0f3"
 EXPECTED_DATA_ANALYSIS_REPOSITORY = "Tuzhidingdong/Data_analysis"
 
 
@@ -387,20 +387,29 @@ def build_data_analysis_integration(
     if open_artifact is not None:
         _require_signature(open_artifact, "data_analysis.artifact_store.open_artifact",
                            ("project_root", "artifact_id"))
+    def _origin_file(function: Any) -> str:
+        # contextmanager/functools wrappers report their decorator's source file;
+        # unwrap to the function actually defined by the pinned checkout.
+        current = function
+        while getattr(current, "__wrapped__", None) is not None:
+            current = current.__wrapped__
+        source = inspect.getsourcefile(current)
+        if not source:
+            raise DataAnalysisIntegrationUnavailable(
+                "a Data_analysis API function has no inspectable source file"
+            )
+        return str(Path(source).resolve())
+
     origins = {
-        "data_analysis.register": str(Path(inspect.getsourcefile(register_inputs)).resolve()),
-        "data_analysis.artifact_store": str(Path(inspect.getsourcefile(register_derived)).resolve()),
-        "data_analysis.dft_readers": str(Path(inspect.getsourcefile(list_dft_readers)).resolve()),
-        "data_analysis.dft_operations": str(Path(inspect.getsourcefile(run_dft_operation)).resolve()),
+        "data_analysis.register": _origin_file(register_inputs),
+        "data_analysis.artifact_store": _origin_file(register_derived),
+        "data_analysis.dft_readers": _origin_file(list_dft_readers),
+        "data_analysis.dft_operations": _origin_file(run_dft_operation),
     }
     if load_artifact_record is not None:
-        origins["data_analysis.artifact_store.load_artifact_record"] = str(
-            Path(inspect.getsourcefile(load_artifact_record)).resolve()
-        )
+        origins["data_analysis.artifact_store.load_artifact_record"] = _origin_file(load_artifact_record)
     if open_artifact is not None:
-        origins["data_analysis.artifact_store.open_artifact"] = str(
-            Path(inspect.getsourcefile(open_artifact)).resolve()
-        )
+        origins["data_analysis.artifact_store.open_artifact"] = _origin_file(open_artifact)
     if any(not _inside(Path(value), package_root) for value in origins.values()):
         raise DataAnalysisIntegrationUnavailable(
             "one or more Data_analysis API functions were imported outside the pinned checkout"
