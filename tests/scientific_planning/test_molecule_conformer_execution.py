@@ -347,6 +347,13 @@ def test_selected_multi_target_planner_clarification_rdkit_and_ase_execution_are
         receipt = json.loads(Path(_lp(result["generation_receipt_path"])).read_text(encoding="utf-8"))
         assert receipt["target_id"] == target_id
         assert receipt["independent_validation"]["status"] == "PASS"
+        assert result["builder_request_id"] == receipt["builder_request_id"]
+        assert result["builder_request"]["request_id"] == result["builder_request_id"]
+        assert receipt["builder_request"] == result["builder_request"]
+        assert hashlib.sha256(json.dumps(
+            receipt["builder_request"]["request_identity"],
+            ensure_ascii=False, sort_keys=True, separators=(",", ":"), allow_nan=False,
+        ).encode("utf-8")).hexdigest() == result["builder_request_id"]
         results[target_id] = result
 
     assert set(results) == {item[0] for item in targets}
