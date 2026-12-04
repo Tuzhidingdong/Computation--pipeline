@@ -100,6 +100,7 @@ class DataAnalysisArtifactAPI:
     checkout_commit: str
     module_origins: Mapping[str, str]
     list_dft_readers_function: Any | None = None
+    read_dft_file_function: Any | None = None
     list_dft_operations_function: Any | None = None
     get_dft_operation_function: Any | None = None
     run_dft_operation_function: Any | None = None
@@ -153,6 +154,31 @@ class DataAnalysisArtifactAPI:
         return function(operation_id)
 
     def run_dft_operation(self, operation_id: str, **parameters: Any) -> dict[str, Any]:
+        # Recovery callers pass an Artifact ID with a project root; the pinned
+        # dispatcher expects a decoded path. Resolve custody first, then call
+        # the registered Reader with the recorded format, without changing
+        # checksums, scope checks or Reader selection semantics.
+        if operation_id == "dft.artifact.read" and "artifact_id" in parameters:
+            reader = self._require_function(
+                self.read_dft_file_function, "data_analysis.dft_readers.read_dft_file"
+            )
+            scope = dict(parameters)
+            artifact_id = str(scope.pop("artifact_id"))
+            project_root = scope.pop("project_root", None)
+            if project_root is None:
+                raise DataAnalysisIntegrationUnavailable(
+                    "dft.artifact.read by Artifact ID requires project_root"
+                )
+            path = self.resolve_artifact_path(project_root, artifact_id)
+            record = self.load_artifact_record(project_root, artifact_id)
+            scope.setdefault("format_id", record.get("format_id"))
+            result = reader(path, **scope)
+            if not isinstance(result, Mapping):
+                raise DataAnalysisIntegrationUnavailable(
+                    "Data_analysis read_dft_file returned a non-object"
+                )
+            return {**dict(result), "operation_id": operation_id,
+                    "operation_version": "1.0.0"}
         function = self._require_function(
             self.run_dft_operation_function, "data_analysis.dft_operations.run_dft_operation"
         )
@@ -353,6 +379,7 @@ def build_data_analysis_integration(
         dft_reader_module = importlib.import_module("data_analysis.dft_readers")
         dft_operation_module = importlib.import_module("data_analysis.dft_operations")
         list_dft_readers = getattr(dft_reader_module, "list_dft_readers")
+        read_dft_file = getattr(dft_reader_module, "read_dft_file")
         list_dft_operations = getattr(dft_operation_module, "list_dft_operations")
         get_dft_operation = getattr(dft_operation_module, "get_dft_operation")
         run_dft_operation = getattr(dft_operation_module, "run_dft_operation")
@@ -374,6 +401,8 @@ def build_data_analysis_integration(
                        ("project_root", "artifact_id"))
     _require_signature(list_dft_readers, "data_analysis.dft_readers.list_dft_readers",
                        ("format_id",))
+    _require_signature(read_dft_file, "data_analysis.dft_readers.read_dft_file",
+                       ("path", "format_id", "reader_id"))
     _require_signature(list_dft_operations, "data_analysis.dft_operations.list_dft_operations", ())
     _require_signature(get_dft_operation, "data_analysis.dft_operations.get_dft_operation",
                        ("operation_id",))
@@ -404,6 +433,7 @@ def build_data_analysis_integration(
         "data_analysis.register": _origin_file(register_inputs),
         "data_analysis.artifact_store": _origin_file(register_derived),
         "data_analysis.dft_readers": _origin_file(list_dft_readers),
+        "data_analysis.dft_readers.read_dft_file": _origin_file(read_dft_file),
         "data_analysis.dft_operations": _origin_file(run_dft_operation),
     }
     if load_artifact_record is not None:
@@ -414,6 +444,12 @@ def build_data_analysis_integration(
         raise DataAnalysisIntegrationUnavailable(
             "one or more Data_analysis API functions were imported outside the pinned checkout"
         )
+    # The pinned Reader wraps a legacy regex matcher with end=len(text); the
+    # installed cp2k-output-tools 0.5.0 matcher accepts only content. Apply the
+    # guarded, idempotent adapter once for every official integration load.
+    from ..real_adapters import ensure_cp2k_output_tools_end_compat
+    ensure_cp2k_output_tools_end_compat()
+
     api = DataAnalysisArtifactAPI(
         register_inputs_function=register_inputs,
         register_derived_artifact_function=register_derived,
@@ -422,6 +458,7 @@ def build_data_analysis_integration(
         checkout_commit=actual_commit,
         module_origins=origins,
         list_dft_readers_function=list_dft_readers,
+        read_dft_file_function=read_dft_file,
         list_dft_operations_function=list_dft_operations,
         get_dft_operation_function=get_dft_operation,
         run_dft_operation_function=run_dft_operation,
