@@ -110,6 +110,7 @@
             "enum": [
               "composition.cluster_formula",
               "composition.formula",
+              "composition.atom_count",
               "composition.element",
               "components.metal_core.formula",
               "components.metal_core.description",

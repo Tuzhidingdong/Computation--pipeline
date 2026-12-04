@@ -25,6 +25,7 @@ _SHA256_RE = re.compile(r"^[a-fA-F0-9]{64}$")
 _FORMULA_RE = re.compile(r"(?:[A-Z][a-z]?\d*)+")
 _NUMERIC_RE = re.compile(r"\d")
 _CHEMICAL_FORMULA_TOKEN_RE = re.compile(r"(?<![A-Za-z0-9])(?:[A-Z][a-z]?\d*)+(?![A-Za-z0-9])")
+_STANDALONE_INTEGER_TOKEN_RE = re.compile(r"(?<![A-Za-z0-9.])\d+(?![A-Za-z0-9.])")
 _MAX_VALIDATION_RETRIES = 2
 _SAFE_PATH_RE = re.compile(r"^[A-Za-z][A-Za-z0-9_.-]{0,199}$")
 _FORBIDDEN_PATH_PARTS = frozenset({
@@ -101,6 +102,7 @@ _OUTPUT_SCHEMA: dict[str, Any] = {
             "properties": {
                 "field_path": {"enum": [
                     "composition.cluster_formula", "composition.formula",
+                    "composition.atom_count",
                     "composition.element", "components.metal_core.formula",
                     "components.metal_core.description", "components.ligand.formula",
                     "components.ligand.description", "components.fragment.description",
@@ -169,10 +171,14 @@ _SYSTEM_PROMPT = (
     "Do not upgrade vague phrases to a formula, atom count, geometry, ligand identity, or "
     "parameter. Put model-family and role classifications in interpretations as candidates. "
     "Preserve conflicts and declared unknowns. Never invent IDs, source identities, or approvals. "
-    "Put explicit chemical formulae and stated atom counts in their corresponding structured "
-    "source-fact slots, not in free-form numeric descriptions. A digit-bearing chemical "
+    "Put explicit chemical formulae in composition.formula and a stated total atom count "
+    "in composition.atom_count (its raw_value must be the exact positive integer "
+    "substring quoted by the source). Do not place formula or atom-count facts in "
+    "free-form descriptive fields. A digit-bearing chemical "
     "formula/species identifier may appear in a description or rationale only when that exact "
-    "token appears verbatim in a cited source excerpt. Every source_fact value must be an exact, "
+    "token appears verbatim in a cited source excerpt. A standalone integer may appear in "
+    "a description or rationale only when that exact integer token appears verbatim in a "
+    "cited source excerpt. Every source_fact value must be an exact, "
     "case-sensitive substring of its evidence_quote, and each evidence_quote must be present in "
     "every cited excerpt. Never invent any numeric or physical parameter absent from the source, "
     "including bond lengths, bond angles, cell dimensions, cutoffs, temperatures, or atom counts. "
@@ -227,7 +233,7 @@ def _refs_for(ids, refs_by_id):
 
 
 def _reject_unquoted_formula_digits(value, evidence_ids, excerpts_by_id, field_label):
-    """Allow digits only inside a formula token quoted by one of the cited sources."""
+    """Allow digits only inside a formula token or standalone integer quoted by a cited source."""
     if not _NUMERIC_RE.search(value):
         return
     cited_excerpts = [
@@ -239,6 +245,15 @@ def _reject_unquoted_formula_digits(value, evidence_ids, excerpts_by_id, field_l
     for match in _CHEMICAL_FORMULA_TOKEN_RE.finditer(value):
         token = match.group(0)
         if any(token in excerpt for excerpt in cited_excerpts):
+            allowed_digit_positions.update(range(match.start(), match.end()))
+    for match in _STANDALONE_INTEGER_TOKEN_RE.finditer(value):
+        token = match.group(0)
+        quoted_integer_tokens = {
+            candidate.group(0)
+            for excerpt in cited_excerpts
+            for candidate in _STANDALONE_INTEGER_TOKEN_RE.finditer(excerpt)
+        }
+        if token in quoted_integer_tokens:
             allowed_digit_positions.update(range(match.start(), match.end()))
     if any(
         match.start() not in allowed_digit_positions
@@ -321,6 +336,11 @@ def _compile_proposal(proposal, refs_by_id, excerpts_by_id):
                     str(item.get("reason") or item.get("code") or "formula parsing is pending")
                     for item in parsed
                 }))[:500]
+        elif path == "composition.atom_count":
+            if not re.fullmatch(r"[1-9][0-9]*", raw):
+                raise ValueError("atom-count source fact must be a strict positive integer literal")
+            normalized = int(raw)
+            parser_status = "NORMALIZED"
         elif path == "structure.shape":
             normalized = _SHAPE_ALIASES.get(raw.casefold().replace(" ", "_"))
             parser_status = "NORMALIZED" if normalized else "UNMAPPED"
@@ -446,6 +466,11 @@ def _compile_proposal(proposal, refs_by_id, excerpts_by_id):
         if path in _FORMULA_SCOPES:
             projection_facts.append({
                 "field_path": path, "value": fact["raw_value"],
+                "evidence_ids": list(fact["evidence_ids"]),
+            })
+        elif path == "composition.atom_count":
+            projection_facts.append({
+                "field_path": path, "value": fact["normalized_value"],
                 "evidence_ids": list(fact["evidence_ids"]),
             })
         elif path == "structure.shape" and fact["normalized_value"] is not None:

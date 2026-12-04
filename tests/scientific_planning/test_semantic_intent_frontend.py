@@ -548,3 +548,93 @@ def test_semantic_output_validation_stops_after_two_retries_and_fails_closed():
     assert result["blockers"][0]["code"] == "SEMANTIC_OUTPUT_INVALID"
     assert len(calls) == 3
     assert calls[1]["validation_feedback"] == calls[2]["validation_feedback"]
+
+
+def test_explicit_atom_count_is_normalized_and_projected():
+    excerpt = "Generate a gas-phase H2 molecule with chemical formula H2 and 2 atoms in total."
+    source = _source(excerpt)
+    evidence_id = source["evidence_ref"]["evidence_id"]
+    proposal = _proposal(component_roles=[{
+        "role": "molecule",
+        "description": "gas-phase H2 molecule",
+        "evidence_quote": "gas-phase H2 molecule",
+        "evidence_ids": [evidence_id],
+    }], source_facts=[{
+        "field_path": "composition.formula",
+        "raw_value": "H2",
+        "evidence_quote": "chemical formula H2",
+        "evidence_ids": [evidence_id],
+    }, {
+        "field_path": "composition.atom_count",
+        "raw_value": "2",
+        "evidence_quote": "2 atoms in total",
+        "evidence_ids": [evidence_id],
+    }])
+    result = compile_semantic_intent([source], transport=_transport(proposal))
+    assert result["status"] == "CANDIDATE", result
+    intent = result["intent"]
+    count = next(row for row in intent["source_facts"]
+                 if row["field_path"] == "composition.atom_count")
+    assert count["parser_status"] == "NORMALIZED"
+    assert count["normalized_value"] == 2
+    projection = intent["parameter_projection"]["source_facts"]
+    assert {"field_path": "composition.atom_count", "value": 2,
+            "evidence_ids": [evidence_id]} in projection
+    validate_semantic_intent(intent)
+    assert deterministic_parameter_projection(intent)["source_facts"] == projection
+
+
+def test_quoted_standalone_integer_is_allowed_in_descriptive_fields():
+    excerpt = "The request specifies 5 atoms in total for H2CCO."
+    source = _source(excerpt)
+    evidence_id = source["evidence_ref"]["evidence_id"]
+    proposal = _proposal(component_roles=[{
+        "role": "molecule",
+        "description": "H2CCO molecule",
+        "evidence_quote": "H2CCO",
+        "evidence_ids": [evidence_id],
+    }], source_facts=[{
+        "field_path": "scientific_constraints",
+        "raw_value": "5 atoms in total",
+        "evidence_quote": "5 atoms in total",
+        "evidence_ids": [evidence_id],
+    }])
+    result = compile_semantic_intent([source], transport=_transport(proposal))
+    assert result["status"] == "CANDIDATE", result
+
+
+def test_unquoted_standalone_integer_is_still_rejected():
+    source = _source("The request describes a gas-phase molecule without a stated count.")
+    proposal = _proposal()
+    proposal["component_roles"][0] = {
+        "role": "molecule",
+        "description": "gas-phase molecule",
+        "evidence_quote": "gas-phase molecule",
+        "evidence_ids": ["SYNTHETIC_TEST-statement-001"],
+    }
+    proposal["component_roles"][0]["description"] = "5 atoms in total"
+    calls = []
+    result = compile_semantic_intent([source], transport=_transport(proposal, calls))
+    assert result["status"] == "BLOCKED"
+    assert result["blockers"][0]["code"] == "SEMANTIC_OUTPUT_INVALID"
+    assert len(calls) == 3
+
+
+def test_atom_count_fact_must_be_a_strict_positive_integer():
+    excerpt = "Generate H2 with 2 atoms in total."
+    source = _source(excerpt)
+    evidence_id = source["evidence_ref"]["evidence_id"]
+    proposal = _proposal(component_roles=[{
+        "role": "molecule",
+        "description": "H2 molecule",
+        "evidence_quote": "H2",
+        "evidence_ids": [evidence_id],
+    }], source_facts=[{
+        "field_path": "composition.atom_count",
+        "raw_value": "2.0",
+        "evidence_quote": "2 atoms in total",
+        "evidence_ids": [evidence_id],
+    }])
+    result = compile_semantic_intent([source], transport=_transport(proposal))
+    assert result["status"] == "BLOCKED"
+    assert result["blockers"][0]["code"] == "SEMANTIC_OUTPUT_INVALID"
