@@ -2880,7 +2880,10 @@ class MoleculeGenerateModelsIndependentValidationTests(unittest.TestCase):
 
                     step_id = "build-" + target_id.lower().replace("_", "-")
                     candidate_id = step_id + "-candidate-001"
-                    atom_ids = [f"{candidate_id}:atom:{index}" for index in range(molecule.GetNumAtoms())]
+                    atom_ids = [
+                        f"{candidate_id}:atom:{index + 1:06d}"
+                        for index in range(molecule.GetNumAtoms())
+                    ]
                     topology_bonds = [{
                         "atom1": atom_ids[bond.GetBeginAtomIdx()],
                         "atom2": atom_ids[bond.GetEndAtomIdx()],
