@@ -300,7 +300,7 @@ def test_unconfirmed_claim_is_not_promoted_to_a_model_fact():
     assert result["evidence_gaps"][0]["code"] == "MODEL_FAMILY_UNRESOLVED"
 
 
-def test_missing_builder_parameters_block_execution_without_inventing_values():
+def test_missing_random_seed_uses_versioned_operation_default_without_inventing_smiles():
     planning_input = _planning_input()
     planning_input["model_requirements"] = [_claim("model_requirements.smiles", "CCO")]
 
@@ -309,10 +309,15 @@ def test_missing_builder_parameters_block_execution_without_inventing_values():
         capability_routes=_supported_molecule_route(),
     )
 
-    assert result["status"] == "BLOCKED"
-    assert result["model_recipe"]["status"] == "BLOCKED"
-    assert any(item["field_path"].endswith("random_seed") for item in result["evidence_gaps"])
-    assert "random_seed" not in result["model_recipe"]["construction_steps"][0]["parameters"]
+    assert result["status"] == "READY"
+    recipe = result["model_recipe"]
+    assert recipe["status"] == "READY_FOR_REVIEW"
+    step = recipe["construction_steps"][0]
+    assert step["parameters"]["smiles"] == "CCO"
+    assert step["parameters"]["random_seed"] == 0
+    seed_source = next(row for row in step["parameter_sources"] if row["parameter_path"] == "random_seed")
+    assert seed_source["source_kind"] == "OPERATION_DEFAULT"
+    assert seed_source["default_id"] == "rdkit_conformer.random_seed.v1"
 
 
 def test_blocked_builder_step_never_promotes_unconfirmed_parameter_values():
@@ -1635,7 +1640,7 @@ def test_h2_and_h2cco_runtime_readiness_flows_to_input_generation_options_withou
             target_id=target_id,
             model_recipe=recipe,
         )
-        assert gate["status"] == "READY", gate
+        assert gate["status"] == "READY", (gate.get("diagnostics"), gate.get("runtime_readiness"))
         assert gate["target"]["parameters"]["smiles"] == smiles
         assert gate["target"]["parameters"]["random_seed"] == 0
         assert gate["runtime_readiness"]["inventory_sha256"] == inventory_sha
