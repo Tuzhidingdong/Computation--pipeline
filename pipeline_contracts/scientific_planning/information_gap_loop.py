@@ -838,6 +838,7 @@ class InformationGapLoop:
         for item in owner_requirements:
             field_path = str(item.get("decision_key") or item.get("field_path") or "owner_decision")
             if is_internal_engineering_requirement(field_path, item):
+                technical.append(deepcopy(dict(item)))
                 classified.append({
                     "kind": "INTERNAL_ENGINEERING_HANDLED_BY_EXECUTION_AGENT",
                     "code": str(item.get("code") or "INTERNAL_ENGINEERING_REQUIREMENT"),
@@ -1265,8 +1266,8 @@ class InformationGapLoop:
                 "reason": "At least one selected option requires source lookup or deferral; no partial answer was recorded.",
             }
         answers = parsed.get("answers", [])
-        if not answers or not parsed.get("all_choices_accounted_for"):
-            raise InformationGapError("Compact choices must account for every displayed Owner question")
+        if not answers:
+            raise InformationGapError("At least one displayed scientific/resource choice must resolve to a source-backed value")
         rows = []
         for answer in answers:
             if answer.get("formal_authorization_required"):
