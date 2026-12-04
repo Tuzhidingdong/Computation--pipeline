@@ -6721,6 +6721,8 @@ class ProjectPipeline:
                 dispatch_ids = list((dispatch_scope.get("selection") or {}).get("selected_target_ids") or [])
             except (FileNotFoundError, KeyError, OSError, TypeError, ValueError, RuntimeError):
                 dispatch_ids = []
+            if len(dispatch_ids) == 1:
+                _target_id = dispatch_ids[0]
             if len(dispatch_ids) > 1:
                 try:
                     return self._run_selected_target_model_scopes(
@@ -6788,7 +6790,7 @@ class ProjectPipeline:
             information_gap_loop=information_gap_loop,
             scientific_context_store=context_store,
             semantic_transport=semantic_transport,
-            target_id=_target_id if _target_scope_batch else None,
+            target_id=_target_id,
             source_resolutions=source_resolutions,
         )
         planner_status = str(planning_flow.get("status") or "").upper()
