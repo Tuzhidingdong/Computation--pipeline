@@ -240,7 +240,14 @@ def _confirm_identity(recipe: Mapping[str, Any], step: Mapping[str, Any], smiles
                 or row.get("confirmation_status") != "UNCONFIRMED"
                 or responder_id is not None
                 or row.get("unit") is not None
-                or not isinstance(source_refs, list) or source_refs
+                or not isinstance(source_refs, list)
+                or any(
+                    not isinstance(source_ref, Mapping)
+                    or source_ref.get("kind") != "clarification_question"
+                    or not isinstance(source_ref.get("ref"), str)
+                    or not source_ref.get("ref", "").strip()
+                    for source_ref in source_refs
+                )
                 or not isinstance(dependencies, Mapping)
                 or "target_id" not in dependencies
                 or dependencies.get("target_id") != recipe.get("target_id")
@@ -260,6 +267,7 @@ def _confirm_identity(recipe: Mapping[str, Any], step: Mapping[str, Any], smiles
                 "is_owner_approval": False,
                 "original_answer": str(original_answer),
                 "normalized_value": str(normalized_answer),
+                "clarification_refs": [dict(source_ref) for source_ref in source_refs],
                 "original_answer_sha256": _sha(original_answer),
                 "canonical_smiles_sha256": _sha(canonical),
                 "dependency_target_id": dependencies.get("target_id"),

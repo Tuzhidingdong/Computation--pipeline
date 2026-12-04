@@ -423,6 +423,15 @@ def _project_cli(args) -> int:
                 model_config = json.loads(Path(args.model_generation_config).read_text(encoding="utf-8"))
                 if not isinstance(model_config, dict):
                     raise ValueError("--model-generation-config must contain a JSON object")
+            source_resolutions = None
+            if args.source_resolutions_file:
+                source_resolutions = json.loads(
+                    Path(args.source_resolutions_file).read_text(encoding="utf-8")
+                )
+                if not isinstance(source_resolutions, list) or not all(
+                    isinstance(item, dict) for item in source_resolutions
+                ):
+                    raise ValueError("--source-resolutions-file must contain a JSON list of objects")
             result = pipeline.generate_models(
                 args.project_run_id, model_config,
                 data_analysis_api=integrations["data_analysis_api"],
@@ -434,6 +443,7 @@ def _project_cli(args) -> int:
                 data_analysis_project_root=integrations.get(
                     "data_analysis_project_root", args.data_analysis_project_root
                 ),
+                source_resolutions=source_resolutions,
             )
         elif args.project_action == "freeze-plan":
             plan_data = json.loads(Path(args.calculation_plan_file).read_text(encoding="utf-8"))
@@ -1142,6 +1152,8 @@ def main(argv=None):
     p.add_argument("--project-profile", help="versioned Project Profile; defaults to the retained Run copy")
     p.add_argument("--model-generation-config",
                    help="optional compatibility override JSON; supply model_specs only for the legacy explicit ModelSpec route")
+    p.add_argument("--source-resolutions-file",
+                   help="UTF-8 JSON list of Owner-adjudicated source resolutions forwarded to target-scoped planning")
     p.add_argument("--integration-factory", required=True,
                    help="module:function returning the existing Data_analysis API and registered 3D preview renderer")
     p.add_argument("--data-analysis-source-root", required=True,

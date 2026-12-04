@@ -543,6 +543,52 @@ def _confirmed_manifest_research_questions(
     return list(dict.fromkeys(confirmed_questions))
 
 
+
+def _confirmed_source_resolution_research_questions(
+    source_resolutions: Sequence[Mapping[str, Any]] | None,
+    evidence_refs: Sequence[Mapping[str, Any]],
+) -> list[str]:
+    """Accept only start-resolved questions attached to exact frozen EvidenceRefs."""
+    from .bundle import canonical_sha256
+
+    source_evidence = {
+        str(item.get("evidence_id")): dict(item)
+        for item in evidence_refs
+        if isinstance(item, Mapping) and item.get("evidence_id")
+    }
+    confirmed: list[str] = []
+    for resolution in source_resolutions or []:
+        if not isinstance(resolution, Mapping):
+            continue
+        field_leaf = str(resolution.get("field_path") or "").strip().casefold().rsplit(".", 1)[-1]
+        refs = resolution.get("source_evidence_refs")
+        if field_leaf != "research_question" or not isinstance(refs, list) or not refs:
+            continue
+        matched = []
+        for ref in refs:
+            if not isinstance(ref, Mapping) or not ref.get("evidence_id"):
+                matched = []
+                break
+            current = source_evidence.get(str(ref.get("evidence_id")))
+            if current is None or canonical_sha256(dict(ref)) != canonical_sha256(current):
+                matched = []
+                break
+            source_sha = str(current.get("source_sha256") or "").lower()
+            locator = current.get("locator")
+            if (
+                not isinstance(current.get("source_type"), str) or not current.get("source_type")
+                or not re.fullmatch(r"[0-9a-f]{64}", source_sha)
+                or not isinstance(locator, Mapping)
+                or not locator.get("kind") or not locator.get("value")
+            ):
+                matched = []
+                break
+            matched.append(current)
+        value = resolution.get("value")
+        if matched and isinstance(value, str) and value.strip():
+            confirmed.append(value.strip())
+    return list(dict.fromkeys(confirmed))
+
 def plan_project_run(pipeline, run_id: str, *, profile_path: str | Path | None = None,
                      data_analysis_api=None, data_analysis_project_root: str | Path | None = None,
                      runtime_verified_version: str | None = None,
@@ -576,29 +622,12 @@ def plan_project_run(pipeline, run_id: str, *, profile_path: str | Path | None =
         # may fill the existing Intent contract. Other high-level records remain
         # intact in manifest_planning_input for Task 2; prose is never reinterpreted.
         confirmed_questions = _confirmed_manifest_research_questions(manifest_planning_input)
-        # start-resolved may also carry a separately adjudicated source resolution.
-        # It is accepted only when every attached EvidenceRef is byte-identical to
-        # the current frozen-source EvidenceRef in this Planning Input.
-        for resolution in source_resolutions or []:
-            if not isinstance(resolution, Mapping):
-                continue
-            field_leaf = str(resolution.get("field_path") or "").strip().casefold().rsplit(".", 1)[-1]
-            refs = resolution.get("source_evidence_refs")
-            if field_leaf != "research_question" or not isinstance(refs, list) or not refs:
-                continue
-            current_refs = []
-            for ref in refs:
-                if not isinstance(ref, Mapping) or not ref.get("evidence_id"):
-                    current_refs = []
-                    break
-                current = source_evidence.get(str(ref.get("evidence_id")))
-                if current is None or canonical_sha256(dict(ref)) != canonical_sha256(current):
-                    current_refs = []
-                    break
-                current_refs.append(current)
-            value = resolution.get("value")
-            if current_refs and isinstance(value, str) and value.strip():
-                confirmed_questions.append(value.strip())
+        confirmed_questions.extend(
+            _confirmed_source_resolution_research_questions(
+                source_resolutions,
+                manifest_planning_input.get("evidence_refs") or [],
+            )
+        )
         distinct_questions = list(dict.fromkeys(confirmed_questions))
         intent_config = config.setdefault("intent", {})
         if not isinstance(intent_config, dict):

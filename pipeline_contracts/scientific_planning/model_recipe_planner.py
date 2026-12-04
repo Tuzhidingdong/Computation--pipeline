@@ -1659,6 +1659,31 @@ def plan_model_recipe_from_context(
                 decision_records.append(decision_record)
                 decision_proposals.append(proposal)
 
+    # RDKit ETKDG's seed is a versioned reproducibility default, not a
+    # scientific identity claim. An explicit source/Owner/USER_ANSWER value wins.
+    random_seed_was_declared = any(
+        _field_token(path) == "random_seed"
+        for group, record in records
+        for path, _value, _parent in _flatten_record(record, group)
+    )
+    if (
+        model_type in {"MOLECULE", "CONFORMER"}
+        and operation == "build_molecule_conformer_from_smiles"
+        and "random_seed" in parameter_fields
+        and "random_seed" not in params
+        and not parameter_options.get("random_seed")
+        and not random_seed_was_declared
+    ):
+        default_seed = 0
+        params["random_seed"] = default_seed
+        parameter_sources["random_seed"] = []
+        parameter_source_rows["random_seed"] = [{
+            "parameter_path": "random_seed",
+            "source_kind": "OPERATION_DEFAULT",
+            "default_id": "rdkit_conformer.random_seed.v1",
+            "value_sha256": canonical_sha256(default_seed),
+        }]
+
     missing_parameters = [] if (existing_structure_input or structure_builder_model_descriptors) else _required_parameter_gaps(
         model_type or "", params, evidence_refs, route,
     )
