@@ -519,6 +519,7 @@ class RealWorkflowArtifactLifecycleTests(unittest.TestCase):
                 self.assertEqual([x["operation"] for x in store.tasks(rid)],["cp2k.geo_opt"])
                 failed_result=json.loads(store.tasks(rid)[0]["result_json"])
                 self.assertIs(failed_result["converged"],False)
+                self.assertIs(failed_result["qc"]["cst"]["geometry_optimization_completed"],False)
                 self.assertEqual(len(hpc.submissions),1)
             finally:
                 store.close()
