@@ -971,10 +971,19 @@ def _verify_registered_artifacts(
                         f"Artifact {artifact_id} is original_as_received and has no verified "
                         "same-result derived provenance witness for project/structure/method identity"
                     )
-            elif not _matches_target_sources(sources, target_spec, project_id):
-                return False, verified, (
-                    f"Artifact {artifact_id} does not prove the requested project/structure/method identity"
-                )
+            elif isinstance(record.get("provenance"), Mapping):
+                if not _matches_target_sources(sources, target_spec, project_id):
+                    return False, verified, (
+                        f"Artifact {artifact_id} does not prove the requested project/structure/method identity"
+                    )
+            else:
+                # Compatibility for legacy Provider records that predate
+                # custody_class/provenance metadata. They retain the previous
+                # project-scope check; only explicitly original_as_received
+                # records enter the strict derived-parent witness path above.
+                record_project_id = _first(sources, ("project_id",))
+                if project_id and record_project_id != project_id:
+                    return False, verified, f"Artifact {artifact_id} does not prove project_id={project_id}"
             verified.append(artifact_id)
     except Exception as exc:
         return False, verified, f"Artifact read-back failed: {type(exc).__name__}: {exc}"
