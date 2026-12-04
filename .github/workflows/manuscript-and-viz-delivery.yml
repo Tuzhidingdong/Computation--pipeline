@@ -1,0 +1,46 @@
+name: manuscript-and-viz-delivery
+
+on:
+  push:
+    branches:
+      - "feat/default-viz-and-manuscript-drafts"
+    paths:
+      - "pipeline_contracts/manuscript_and_viz_delivery.py"
+      - "tests/test_manuscript_and_viz_delivery.py"
+      - ".github/workflows/manuscript-and-viz-delivery.yml"
+  pull_request:
+    paths:
+      - "pipeline_contracts/manuscript_and_viz_delivery.py"
+      - "tests/test_manuscript_and_viz_delivery.py"
+      - ".github/workflows/manuscript-and-viz-delivery.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  focused-tests:
+    name: focused pytest + compileall (\${{ matrix.os }})
+    runs-on: \${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os:
+          - ubuntu-latest
+          - windows-latest
+        python-version:
+          - "3.11"
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: \${{ matrix.python-version }}
+          cache: pip
+      - name: Install focused dependencies
+        run: python -m pip install --upgrade pip openpyxl pytest
+      - name: Run focused manuscript and visualization tests
+        run: python -m pytest -q tests/test_manuscript_and_viz_delivery.py
+      - name: Compile pipeline contracts
+        run: python -m compileall -q pipeline_contracts
