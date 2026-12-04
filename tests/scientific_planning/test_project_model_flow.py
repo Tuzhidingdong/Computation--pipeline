@@ -2457,6 +2457,65 @@ class TargetScopedPlannerRecordTests(unittest.TestCase):
 
 
 class ProjectPlanMultiTargetDispatchTests(unittest.TestCase):
+    def test_manifest_adapter_field_claim_projects_only_confirmed_source_backed_research_question(self):
+        from pipeline_contracts.scientific_planning.manifest_adapter import (
+            adapt_manifest_for_scientific_planning,
+        )
+        from pipeline_contracts.scientific_planning.planning_orchestrator import (
+            _confirmed_manifest_research_questions,
+        )
+
+        manifest = {
+            "schema_version": "1.0.0",
+            "project": {"project_id": "SYNTHETIC_TEST"},
+            "source_document": {
+                "file_name": "SYNTHETIC_TEST.docx",
+                "sha256": DOCX_SHA,
+            },
+            "evidence": [{
+                "evidence_id": "SYNTHETIC_TEST-research-question-evidence",
+                "source": {"paragraph": 7},
+                "block_kind": "paragraph",
+            }],
+            "claims": [{
+                "claim_id": "SYNTHETIC_TEST-research-question-claim",
+                "field": "research_question",
+                "value": "SYNTHETIC_TEST Which source-backed question should be answered?",
+                "status": "confirmed",
+                "evidence_ids": ["SYNTHETIC_TEST-research-question-evidence"],
+            }],
+        }
+        planning_input = adapt_manifest_for_scientific_planning(
+            manifest,
+            project_id="SYNTHETIC_TEST",
+            project_run_id="SYNTHETIC_TEST-run",
+            manifest_sha256="a" * 64,
+        )
+        self.assertEqual(
+            _confirmed_manifest_research_questions(planning_input),
+            ["SYNTHETIC_TEST Which source-backed question should be answered?"],
+        )
+
+        unconfirmed = json.loads(json.dumps(planning_input))
+        unconfirmed["scientific_goals"][0]["claim_status"] = "requires_confirmation"
+        self.assertEqual(_confirmed_manifest_research_questions(unconfirmed), [])
+
+        missing_evidence = json.loads(json.dumps(planning_input))
+        missing_evidence["scientific_goals"][0]["evidence_ids"] = [
+            "SYNTHETIC_TEST-not-present"
+        ]
+        self.assertEqual(_confirmed_manifest_research_questions(missing_evidence), [])
+
+        altered_locator = json.loads(json.dumps(planning_input))
+        altered_locator["scientific_goals"][0]["docx_locators"][0]["locator"] = {
+            "kind": "paragraph", "value": "999",
+        }
+        self.assertEqual(_confirmed_manifest_research_questions(altered_locator), [])
+
+        wrong_field = json.loads(json.dumps(planning_input))
+        wrong_field["scientific_goals"][0]["source_field"] = "research_goal"
+        self.assertEqual(_confirmed_manifest_research_questions(wrong_field), [])
+
     def test_start_resolved_revision_reuses_exact_frozen_manifest_evidence_refs(self):
         from copy import deepcopy
         from pipeline_contracts.scientific_planning.manifest_adapter import (
