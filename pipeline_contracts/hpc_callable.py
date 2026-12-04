@@ -423,15 +423,21 @@ class BackendCallableClient:
             "operation": operation,
             "invocation_id": str(invocation_id),
         }
+        state = str(payload.get("state") or "").upper()
         for key, value in expected.items():
             # BeiLong's published capabilities response is intentionally
-            # correlation-free (invocation_id=null); all lifecycle responses
-            # still have to echo the exact invocation ID.
-            if key == "invocation_id" and operation == "capabilities" and payload.get(key) is None:
-                continue
+            # correlation-free (invocation_id=null).  Error returns from a
+            # backend may also omit the correlation ID; preserve their original
+            # BLOCKED/FAILED/UNAVAILABLE diagnostic instead of masking it as an
+            # invocation mismatch.  A non-null mismatch and every success-state
+            # response still fail closed.
+            if key == "invocation_id" and payload.get(key) is None:
+                if operation == "capabilities":
+                    continue
+                if state in {"BLOCKED", "FAILED", "UNAVAILABLE", "SUBMISSION_UNKNOWN"}:
+                    continue
             if payload.get(key) != value:
                 raise BackendCallableUnavailable(f"backend response {key} does not match the request")
-        state = str(payload.get("state") or "").upper()
         if state not in STATES:
             raise BackendCallableUnavailable(f"backend response contains unsupported state {state!r}")
         returned_digest = payload.get("package_sha256")
