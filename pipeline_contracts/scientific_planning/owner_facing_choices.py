@@ -154,9 +154,9 @@ def build_owner_facing_question(
             "options": [], "recommended_option_id": None,
         }
     label, meaning, accuracy, runtime = _guidance(field_path)
-    raw_options = [item for item in options if isinstance(item, Mapping)]
-    additional_candidates = max(0, len(raw_options) - 2)
-    raw_options = raw_options[:2]
+    all_raw_options = [item for item in options if isinstance(item, Mapping)]
+    additional_candidates = max(0, len(all_raw_options) - 2)
+    raw_options = all_raw_options[:2] if len(all_raw_options) <= 2 else all_raw_options[:1]
     rendered: list[dict[str, Any]] = []
     for index, item in enumerate(raw_options):
         value = item.get("value")
@@ -179,6 +179,30 @@ def build_owner_facing_question(
             "core_hour_impact": _text(item.get("core_hour_impact")) or
                 "核时取决于实际节点数、并行效率和运行时长；没有匹配基准时不提供数值估算。",
             "recommended": item.get("recommended") is True,
+        })
+    if len(all_raw_options) > 2:
+        rendered.append({
+            "option_id": "B",
+            "label_zh": f"让执行端继续展示并比较其余 {len(all_raw_options) - 1} 个来源候选",
+            "label_en": "Ask the execution agent to present and compare the remaining source-backed candidates",
+            "value": None, "resolvable": False, "source_option_id": None, "source_refs": [],
+            "scientific_basis": "不能静默舍弃额外来源候选；执行端应整理完整候选及其适用性后再询问",
+            "accuracy_impact": accuracy,
+            "runtime_impact": runtime,
+            "core_hour_impact": "候选整理不启动正式计算；核时需要候选方案和匹配资源基准",
+            "recommended": False,
+        })
+    elif len(all_raw_options) == 1:
+        rendered.append({
+            "option_id": "B",
+            "label_zh": "让执行端继续查找其他来源可靠且适配当前体系的候选方案",
+            "label_en": "Ask the execution agent to find other source-backed candidates compatible with this system",
+            "value": None, "resolvable": False, "source_option_id": None, "source_refs": [],
+            "scientific_basis": "继续检索不会将未核实的配置变成默认值",
+            "accuracy_impact": accuracy,
+            "runtime_impact": "候选检索阶段不启动正式计算；运行成本待候选确认后评估",
+            "core_hour_impact": "候选检索不占正式计算核时；实际核时待选定方案和基准验证",
+            "recommended": False,
         })
     if not rendered:
         rendered.extend([
@@ -213,7 +237,7 @@ def build_owner_facing_question(
         "core_hour_impact": "本选项不产生新的计算核时", "recommended": False,
     })
     recommended = next((item["option_id"] for item in rendered if item["recommended"]), rendered[-1]["option_id"])
-    clue_list = _source_clues(source, raw_options)
+    clue_list = _source_clues(source, all_raw_options)
     word_clue = "；".join(clue_list) if clue_list else (
         "当前已登记材料中尚未定位到可核实的明确原值；执行端应继续查阅 Word 与项目证据，不得猜测。"
     )
