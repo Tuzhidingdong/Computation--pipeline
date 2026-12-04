@@ -20,8 +20,8 @@ permissions:
 
 jobs:
   focused-tests:
-    name: focused pytest + compileall (\${{ matrix.os }})
-    runs-on: \${{ matrix.os }}
+    name: focused pytest + compileall (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
@@ -36,7 +36,7 @@ jobs:
       - name: Set up Python
         uses: actions/setup-python@v5
         with:
-          python-version: \${{ matrix.python-version }}
+          python-version: ${{ matrix.python-version }}
           cache: pip
       - name: Install focused dependencies
         run: python -m pip install --upgrade pip openpyxl pytest
