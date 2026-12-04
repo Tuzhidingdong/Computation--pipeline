@@ -63,7 +63,7 @@ def _recipe(smiles="CCO", constraint=None, parameter_sources=None, target_id="sy
         "applicable_scope": "synthetic-test",
         "project_id": "synthetic-project",
         "project_run_id": "synthetic-run-298",
-        "target_id": target_id,
+        "target_id": target_id if isinstance(target_id, str) and target_id.strip() else "run-level",
         "owner_identity": "synthetic-owner",
         "owner_authority": "PROJECT_OWNER",
         "candidates": [],
