@@ -2796,8 +2796,15 @@ def prepare_manifest_model_planning(
     )
     scope_root.mkdir(parents=True, exist_ok=True)
     planning_input_path = scope_root / "manifest_planning_input.json"
-    # Approval ownership was validated above; preserve the Task 1 input even when
-    # the independent Task 2 implementation is not yet present.
+    # A Run may be replanned after a separately verified USER_ANSWER or an
+    # approved decision revision. Preserve the first immutable object and give
+    # each distinct Task-1 payload its own deterministic custody path.
+    if planning_input_path.is_file():
+        existing_input = _load_json(planning_input_path)
+        if canonical_sha256(existing_input) != canonical_sha256(planning_input):
+            planning_input_path = scope_root / (
+                "manifest_planning_input-" + canonical_sha256(planning_input)[:20] + ".json"
+            )
     write_immutable_json(planning_input_path, planning_input)
 
     owner_decisions = []
@@ -3189,28 +3196,9 @@ def prepare_manifest_model_planning(
     if not isinstance(planner_result, Mapping):
         raise TypeError("Task 2 ModelRecipe planner must return a Mapping")
     planner_result = dict(planner_result)
-    if planner_result.get("decision_proposals"):
-        try:
-            pipeline._persist_manifest_decision_dossier(
-                run_id, planning_input, planner_result.get("decision_proposals") or [],
-                manifest_sha256=manifest_sha, origin="manifest_model_planner",
-            )
-        except (FileExistsError, OSError, TypeError, ValueError, RuntimeError) as exc:
-            return {
-                "status": "BLOCKED",
-                "stage": "DECISION_DOSSIER_PERSISTENCE",
-                "diagnostics": [{
-                    "code": "DECISION_DOSSIER_PERSISTENCE_FAILED",
-                    "error_type": type(exc).__name__,
-                    "message": str(exc),
-                }],
-                "planning_input": planning_input,
-                "planning_input_path": str(planning_input_path),
-                "planning_input_sha256": canonical_sha256(planning_input),
-                "no_builder_invoked": True,
-                "no_artifact_registered": True,
-                "workflow_created": False,
-            }
+    # Task-2 proposals are deliberately not persisted here. The Literature
+    # Engine first validates their exact copy against hash-protected ModelRecipe
+    # DecisionRecords; only that validated projection may enter a Decision Dossier.
     candidate_pipeline_result, candidate_set_sidecar_ref = _persist_finite_cluster_candidate_set(
         scope_root,
         planner_result.get("candidate_pipeline_result"),
