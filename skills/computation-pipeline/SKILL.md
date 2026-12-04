@@ -78,6 +78,49 @@ The CLI can derive the original mode from the retained Run; `--mode` may be supp
 
 Use `--request-mode NEXT_STEP` by default. Select `FULL_WORKFLOW` only when the user explicitly requested that scope and the required caller-owned WorkflowPlan / integrations are configured. Do not claim that a single `NEXT_STEP` run completed the entire pipeline.
 
+## Owner-Facing Scientific-Only Gate
+
+This is a mandatory interaction boundary for every Agent and every Pipeline entry point. The Project Owner is the decision-maker for **scientific meaning and computational-resource tradeoffs**, not the Pipeline's engineer, CLI operator, JSON author, or workflow debugger.
+
+### What may be escalated to the Owner
+
+Only ask the Owner to decide a genuine scientific or computational-resource issue that cannot be recovered from the Word source, current Manifest/Evidence, an approved Project Profile, a verified capability rule, or a valid existing decision. Examples include model identity/physical role, scientifically consequential method settings (functional, basis, charge, spin, boundary conditions, convergence targets), and a real choice among verified compute/resource profiles or input-generation precision tiers.
+
+Before asking, inspect the source Word/DOCX, Manifest and Evidence references, current Project/Run context, approved profile and relevant contracts. Do not ask the Owner to repeat information already present in those sources. If evidence is not sufficient to recommend a scientific value, say so explicitly; do not turn a guess into a default.
+
+### Engineering and workflow questions are execution-agent-owned
+
+**Never ask the Owner** for any of the following, even when they appear as a blocker or missing field:
+
+- owner_authorizer factory path, callback signature, integration-factory module/path, or how to wire the authorization callback;
+- CLI argument/flag names, parameter formatting, command syntax, JSON payload shape, JSON Schema, schema validation, or a request to paste/write/fix JSON;
+- Git branch names/strategy, PR/worktree arrangement, code/module/API wiring, test layout, or internal state/database details;
+- whether a run should be split into single-target or multi-target batches, how target IDs should be dispatched, or other internal execution partitioning.
+
+The execution agent must inspect pipeline_contracts/, the checked-in CLI/parser, adapters, contracts, tests and existing integration configuration, then implement or configure the required engineering path itself. A factory default, parser mapping, schema adapter, target-scope dispatch or other deterministic wiring is not a scientific decision. If it cannot be resolved safely from repository contracts and authorized local configuration, preserve the technical blocker and report it in ordinary user-safe language; do not convert it into an Owner question.
+
+### Mandatory natural-language choice presentation
+
+Every human-facing clarification gate, formal scientific decision proposal, ResourceProfile choice, and three-tier input-generation confirmation must be presented as a **natural-language scientific/computational choice**, never as a raw field-path list or a request for a JSON object. Use the returned owner_facing presentation contract when present. Each question must include:
+
+1. question_zh / question_en: a clear ordinary-language question;
+2. physical/scientific meaning: what the choice changes in the model, electronic structure, boundary conditions, convergence, or compute allocation;
+3. Word/source clue: the exact recoverable source locator (document, page, section, table, figure or Manifest evidence); if none exists, say that the execution agent has not yet found a source-backed value;
+4. explicit A/B/C options, with the actual candidate value/label and its effect on scientific precision/validity, expected runtime direction, and core-hour/resource consumption;
+5. a recommended option and the reason it is recommended. The recommendation is advisory only; it must be grounded in the returned evidence/policy and must never be silently selected.
+
+Do not invent wall-clock estimates, speedups, core-hours, resource allocations, accuracy guarantees or a recommended scientific value. When the contract only supports qualitative comparisons, state the direction (for example, lower/higher relative to Balanced) and explicitly state that absolute runtime/core-hours cannot be estimated without a matching benchmark and verified allocation. For an unresolved scientific parameter, the choices may be (A) recover the exact value from Word/approved evidence, (B) enumerate evidence-backed candidates for the Owner to compare, or (C) defer and keep the Run blocked. Recommend deferral when no evidenced choice exists.
+
+### Fast / Balanced / High-Accuracy input-generation choices
+
+When project input-generation-options (or its returned tier proposal) provides Fast, Balanced, and High-Accuracy, show them as A/B/C in that order. Explain that Fast relaxes numerical/convergence settings for quicker exploration, Balanced retains the frozen Plan baseline, and High-Accuracy tightens numerical/convergence settings and generally costs more. Show the actual tradeoff, estimated_runtime.relative_to_balanced, absolute_estimate, unresolved fields and recommendation returned by the tier proposal; do not replace those values with guessed performance numbers. The current tier contract marks Balanced as recommended, but it still requires an explicit Owner choice. A tier choice does not rewrite the frozen CalculationPlan, revalidate a changed input, approve a model, grant Freeze, or authorize HPC submission. Any changed variant must pass the existing scientific revalidation/review/freeze lifecycle.
+
+### Compact replies and automatic mapping
+
+The Owner may reply only with short choices such as 1A, 2B (or 1B for one question). Match every answer by its displayed question number and question_id, then map the selected option's source-backed value to the corresponding internal field in the existing InformationGap/Plan contract. The system, not the Owner, assembles the structured answer/JSON. Reject unknown, duplicate, out-of-range or unavailable choices; a lookup/defer option with no resolved scientific value must trigger agent-side follow-up, not a fabricated value. Do not expose raw field paths as the Owner-facing label.
+
+A compact conversational choice is only a clarification answer. It is not Evidence, an Owner DecisionRecord, formal authorization, approval, Freeze, or --authorize-submit. Keep every existing SHA-256 dependency, evidence review, Owner authorization, model approval, Freeze, exact-package confirmation, and backend submission gate unchanged.
+
 ## Progressive clarification and same-Run continuation
 
 Treat statuses and blocker codes as machine-readable workflow state, not as a reason to guess. Read the returned question, choices, missing field paths, source references, Run ID, and relevant digests. Explain only the next unresolved item in plain language and ask the smallest useful question.
@@ -90,12 +133,13 @@ Treat statuses and blocker codes as machine-readable workflow state, not as a re
 
 ### `PROJECT_PROFILE_MISSING`
 
-Explain that project-specific context required by the registered adapter is not available yet. Ask the user to provide the existing approved local Project Profile JSON or to resolve the missing profile through the project's official resolver. Do not write a guessed profile, choose an adapter on the user's behalf, or copy private profile contents into a report. Resume the same Run with `project resume-input <PROJECT_RUN_ID> ... --profile-file <USER_SUPPLIED_LOCAL_JSON>` when that is the supported route.
+The registered adapter's project context is not available yet. First inspect the official profile resolver and existing approved local profiles/configuration yourself. Do not ask the Owner to author, paste, debug, or format a Project Profile JSON file. If a genuine scientific/project fact is missing, ask only for that fact in natural language using the scientific-only choice contract; otherwise preserve the technical blocker and report the missing approved integration/configuration in user-safe language. Resume the same Run only through the supported Project route after the approved profile is available.
 
 ### `NEEDS_USER_DECISION` and `WAITING_FOR_NEXT_STEP_INPUT`
 
-- Translate the exact returned Planner/InformationGap question into ordinary language. Ask one question at a time; include the available alternatives when the system returned them.
-- For isomer / conformer / topology ambiguity, explain that the alternatives are chemically distinct. Show only the exact candidate identifiers and source-backed distinguishing information already returned by the Planner. Ask which one the user intends; never choose based on a name, a guessed SMILES, a generated coordinate set, or model preference.
+- Display only the returned pending_questions[].owner_facing.question_zh (or question_en) and its A/B/C options, recommendation, source clue, precision/runtime/core-hour impact. Do not expose raw field_path, blocker codes, accepted JSON shapes, source payloads, schema names, CLI requirements or internal integration details as an Owner prompt.
+- For isomer / conformer / topology ambiguity, explain that the alternatives are chemically distinct. Show only the exact candidate identifiers and source-backed distinguishing information already returned by the Planner, rendered in the scientific-only choice format. Ask which one the Owner intends; never choose based on a name, a guessed SMILES, a generated coordinate set, or model preference.
+- If the returned blocker is an engineering, workflow, parser, integration, schema, CLI, provenance plumbing or target-dispatch issue, do not ask the Owner to fix it. Inspect pipeline_contracts/ and solve it within the execution boundary, or report a technical blocker without escalating implementation details.
 - Once the user answers, pass the answer through the configured official InformationGapLoop and shared ScientificContextStore contract so it is recorded and verified as a `USER_ANSWER` for the matching session, Project Run, Profile digest, and planning-input digest. Then invoke `project resume-input <PROJECT_RUN_ID> ...` with the same state DB and output root.
 - The CLI does **not** expose a generic `--answer` or `--user-answer` flag. Do not invent one and do not write directly into internal SQLite tables or Run files. If the official InformationGapLoop / ScientificContextStore integration is unavailable, stop and report that the answer cannot yet be safely attached to the Run.
 - A `USER_ANSWER` is clarification context only. It is not scientific Evidence, not an Owner DecisionRecord, not approval, and not Freeze.

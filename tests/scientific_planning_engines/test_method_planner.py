@@ -11,6 +11,22 @@ def _request(sources):
     }
 
 
+def test_owner_facing_method_choices_hide_software_and_wiring_fields():
+    result = plan_method(_request([]))
+
+    questions = result["owner_facing_questions"]
+    paths = [item["field_path"] for item in questions]
+    assert "xc_functional" in paths
+    assert "charge" in paths
+    assert "software_version" not in paths
+    for item in questions:
+        display = item["owner_facing"]
+        assert display["audience"] == "OWNER"
+        assert display["decision_required"] is True
+        assert [option["option_id"] for option in display["options"]] == ["A", "B", "C"]
+        assert display["recommended_option_id"] == "C"
+
+
 def test_missing_method_parameters_are_not_filled_with_defaults():
     result = plan_method(_request([]))
 
