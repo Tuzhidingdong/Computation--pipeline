@@ -1657,7 +1657,7 @@ def test_h2_and_h2cco_runtime_readiness_flows_to_input_generation_options_withou
         import pipeline_contracts.project_pipeline as project_pipeline_module
         import pipeline_contracts.model_plugins.structure as structure_module
 
-        run_root_parent = tmp_path / ("generate-models-" + target_id)
+        run_root_parent = tmp_path / ("generate-models-" + target_id + "-" + canonical_sha256(smiles)[:8])
         output_root = run_root_parent / "runs"
         run_root = output_root / "synthetic-run-001"
         run_root.mkdir(parents=True)
