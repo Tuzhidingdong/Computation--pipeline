@@ -607,7 +607,11 @@ def test_end_to_end_postprocess_recovery_reuse_visualization_and_four_deliverabl
     plan_data = {
         "plan_id": "PLAN-POSTPROCESS-E2E",
         "project_id": project_id,
-        "structure": {"sha256": input_sha, "artifact_id": "INPUT-STRUCTURE"},
+        "structure": {
+            "sha256": input_sha,
+            "input_structure_sha256": input_sha,
+            "artifact_id": "INPUT-STRUCTURE",
+        },
         "method": method,
         "calculations": [{
             "id": "geo-task",
@@ -659,6 +663,7 @@ def test_end_to_end_postprocess_recovery_reuse_visualization_and_four_deliverabl
             "stage_id": "geo-task",
             "name": "Synthetic geometry optimization",
             "operation": "cp2k.geo_opt",
+            "input_structure_sha256": input_sha,
             "parameters": {"run_type": "GEO_OPT", "charge": 0, "multiplicity": 1},
             "input": {"artifact_id": "INPUT-STRUCTURE", "sha256": input_sha},
             "expected_outputs": [{"kind": "cp2k_output"}, {"kind": "optimized_structure"}],
@@ -701,7 +706,7 @@ def test_end_to_end_postprocess_recovery_reuse_visualization_and_four_deliverabl
             root,
             store,
         )
-        assert reuse["reusable"] is True
+        assert reuse["reusable"] is True, reuse["decision"]
         assert reuse["result"]["converged"] is True
         assert reuse["result"]["scientific_qc"] == "NOT_ASSESSED"
         assert {item["kind"] for item in reuse["result"]["output_artifacts"]} == {
