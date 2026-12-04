@@ -9038,7 +9038,11 @@ class ProjectPipeline:
         canonical_planning_digest = canonical_sha256(planning_input).lower()
         if planning_sha not in {canonical_planning_digest, planning_file_digest}:
             raise ValueError("Manifest Planning Input canonical/file SHA-256 changed after candidate generation")
-        if str(planning_input.get("project_run_id") or "") != run_id:
+        planning_run_id = str(
+            planning_input.get("project_run_id")
+            or (planning_input.get("project") or {}).get("project_run_id") or ""
+        )
+        if planning_run_id != run_id:
             raise ValueError("Manifest Planning Input belongs to a different Project Run")
         if candidate_target_id and str((planning_input.get("project") or {}).get("target_id") or "") != candidate_target_id:
             raise ValueError("Manifest Planning Input target_id differs from the explicitly selected candidate target_id")
