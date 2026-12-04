@@ -211,4 +211,51 @@ class WorkflowTests(unittest.TestCase):
         second=compile_initial_tasks(CalculationPlan.from_mapping(raw))[0]
         self.assertNotEqual(first["task_id"],second["task_id"])
 
+
+    def test_single_resume_continues_to_other_independent_task_after_running_job(self):
+        ctl,store,_mock,plan,rid=self.setup_run()
+        first=store.tasks(rid)[0]
+        second=json.loads(first["task_json"])
+        second["task_id"]="independent-energy-task"
+        second["stage_id"]="independent-energy"
+        second["operation"]="cp2k.energy"
+        second["dependencies"]=[]
+        store.add_task(rid,second)
+        store.update_task(rid,first["task_id"],"RUNNING",job_id="job-still-running")
+        store.update_task(rid,second["task_id"],"RUNNING",job_id="job-already-complete")
+
+        class OnePassAdapter:
+            execution_mode="real"
+            def __init__(self):
+                self.checked=[]
+            def preflight(self,task):
+                return {"ready":True}
+            def execute(self,task,existing_job_id=None,**kwargs):
+                self.checked.append(existing_job_id)
+                if existing_job_id=="job-still-running":
+                    return ExecutionResult(
+                        "RUNNING",job_id=existing_job_id,scheduler_state="RUNNING",
+                        state_trace=("RUNNING",),execution_mode="real",
+                    )
+                return ExecutionResult(
+                    "COMPLETED",job_id=existing_job_id,scheduler_state="COMPLETED",
+                    application_exit_code=0,
+                    output_artifacts=({"artifact_id":"cp2k-output","sha256":"a"*64,"kind":"cp2k_output"},),
+                    execution_mode="real",
+                )
+            def analyze(self,task,artifacts):
+                return ExecutionResult(
+                    "COMPLETED",analysis_run_id="analysis-run",
+                    evidence_package_id="evidence-package",execution_mode="real",
+                )
+
+        adapter=OnePassAdapter()
+        ctl.adapter=adapter
+        self.assertEqual(ctl.resume(rid,plan),"RUNNING")
+        self.assertEqual(adapter.checked,["job-still-running","job-already-complete"])
+        states={item["task_id"]:item["status"] for item in store.tasks(rid)}
+        self.assertEqual(states[first["task_id"]],"RUNNING")
+        self.assertEqual(states[second["task_id"]],"COMPLETED")
+        self.assertEqual(store.task(rid,second["task_id"])["job_id"],"job-already-complete")
+
 if __name__=="__main__": unittest.main()
