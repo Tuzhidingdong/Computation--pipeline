@@ -6,6 +6,7 @@ create an Artifact Store, or install optional dependencies.
 from __future__ import annotations
 
 import hashlib
+import math
 import importlib
 import importlib.metadata
 import json
@@ -1111,6 +1112,40 @@ class RealCSTAdapter:
                 value = function(**arguments)
                 structured = dict(value) if isinstance(value, Mapping) else {"value": value}
                 component_version = self.chem_scitoolkit_version
+
+                # Older CST validators can reject otherwise valid CP2K output
+                # solely because their energy regex requires a colon after the
+                # explicit unit. Re-read the same output file through the
+                # deterministic Pipeline parser, but only recover when every
+                # independent termination/SCF/fatal-error gate has already
+                # passed. No raw bytes are rewritten and no energy is inferred.
+                if (
+                    request.operation == "cp2k.validate_output"
+                    and structured.get("program_normal_termination") is True
+                    and structured.get("scf_converged") is True
+                    and type(structured.get("fatal_error_count")) is int
+                    and structured.get("fatal_error_count") == 0
+                    and structured.get("final_energy_hartree") is None
+                    and str(structured.get("status") or "").casefold() == "failed_or_incomplete"
+                ):
+                    output_path = arguments.get("log_path") or primary_path
+                    if output_path is not None:
+                        try:
+                            from .collection_and_parser_adapter import extract_standardized_cp2k_summary
+
+                            summary = extract_standardized_cp2k_summary(output_path=output_path)
+                            recovered_energy = summary.get("total_energy_ha")
+                            if (
+                                isinstance(recovered_energy, (int, float))
+                                and not isinstance(recovered_energy, bool)
+                                and math.isfinite(float(recovered_energy))
+                            ):
+                                structured["final_energy_hartree"] = float(recovered_energy)
+                                structured["status"] = "passed"
+                        except Exception:
+                            # A failed deterministic read-back never relaxes the
+                            # upstream assessment or its existing failure status.
+                            pass
             elif request.operation in {"figure.apply_profile", "figure.save_profiled"}:
                 function_name = (
                     "apply_figure_profile" if request.operation == "figure.apply_profile"
