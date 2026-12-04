@@ -168,7 +168,7 @@ def _actions(verdict: QCVerdict, downstream: Sequence[Mapping[str, Any]],
     if verdict is QCVerdict.COMPLETED_NOT_CONVERGED:
         detail = "程序正常结束但几何优化未完成。阻断下游；可评估从末步已登记结构续算并增加 MAX_ITER，或检查优化器/步长设置。"
     elif verdict is QCVerdict.INTEGRITY_BLOCKED:
-        detail = "Artifact 登记/字节完整性未通过；修复来源与哈希链后重新质检。"
+        return [{"action": "BLOCK_ALL", "detail": "Artifact 登记/字节完整性未通过；修复来源与哈希链后重新质检。", "submission_authorized": False}]
     else:
         detail = "检查 PROGRAM ENDED AT、SCF 收敛记录、输出截断、walltime/作业退出码、输入参数及调度器日志。"
     return [{"action": "BLOCK_DOWNSTREAM", "detail": detail, "submission_authorized": False}]
