@@ -11,6 +11,7 @@ from pipeline_contracts.plan_dedup_coordinator import (
     coordinate_subtask_reuse,
     sync_plan_after_subtask_recovery,
 )
+from pipeline_contracts.project_task_integration import coordinate_workflow_task_reuse
 
 
 METHOD = {
@@ -382,6 +383,10 @@ class FakeWorkflowStore:
     def __init__(self):
         self.updates = []
         self.events = []
+        self.task_rows = {}
+
+    def tasks(self, run_id):
+        return list(self.task_rows.get(run_id, ()))
 
     def update_task(self, run_id, task_id, status, *, job_id=None, result=None, error=None, merge_result=False):
         self.updates.append({
@@ -438,3 +443,65 @@ def test_recovery_is_written_back_to_owning_workflow_run_and_snapshot_event(tmp_
     assert store.events[0]["event"] == "PLAN_PROGRESS_SNAPSHOT_UPDATED"
     assert store.events[0]["payload"]["unlocked_follow_on_task_ids"] == ["energy-a"]
     assert snapshot.snapshot_persisted is True
+
+def test_project_task_reuse_bridge_returns_only_canonical_verified_refs(tmp_path: Path):
+    import json
+    from pipeline_contracts.project_task_integration import _task_outputs
+
+    api = FakeDataAnalysis(tmp_path)
+    artifacts = _add_recovery_artifacts(api, "prior-geo-opt")
+    store = FakeWorkflowStore()
+    prior_task = {
+        "task_id": "prior-geo-opt-task",
+        "stage_id": "prior-geo-opt-task",
+        "operation": "cp2k.geo_opt",
+        "parameters": {"charge": 0, "multiplicity": 2},
+    }
+    prior_result = {
+        "status": "COMPLETED",
+        "execution_mode": "real",
+        "converged": True,
+        "qc": {"cst": {
+            "program_normal_termination": True,
+            "scf_converged": True,
+            "geometry_optimization_completed": True,
+        }},
+        "output_artifacts": [
+            {"artifact_id": artifacts["cp2k_output"], "kind": "cp2k_output"},
+            {"artifact_id": artifacts["optimized_structure"], "kind": "optimized_structure"},
+        ],
+    }
+    store.task_rows["wf-prior-batch-001"] = [{
+        "task_id": prior_task["task_id"],
+        "task_json": json.dumps(prior_task),
+        "result_json": json.dumps(prior_result),
+    }]
+    plan = {
+        "plan_id": "plan-current",
+        "project_id": PROJECT_ID,
+        "structure": {"sha256": INPUT_SHA},
+        "method": dict(METHOD),
+        "calculations": [],
+    }
+    target = {
+        "task_id": "new-geo-opt-task",
+        "stage_id": "new-geo-opt-task",
+        "operation": "cp2k.geo_opt",
+        "input_structure_sha256": INPUT_SHA,
+        "charge": 0,
+        "multiplicity": 2,
+    }
+
+    reuse = coordinate_workflow_task_reuse(
+        plan, PROJECT_ID, target, api, tmp_path, store,
+    )
+
+    assert reuse["reusable"] is True
+    payload = reuse["result"]
+    assert payload["source_kind"] == "REUSED_SUBTASK_RESULT"
+    assert payload["scientific_qc"] == "NOT_ASSESSED"
+    assert payload["converged"] is True
+    output_ids = {item["artifact_id"] for item in _task_outputs(payload)}
+    assert output_ids == set(reuse["decision"]["matched_artifact_ids"])
+    assert all(item["verified"] is True for item in payload["output_artifacts"])
+

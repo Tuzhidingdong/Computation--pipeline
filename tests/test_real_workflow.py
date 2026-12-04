@@ -429,6 +429,12 @@ class RealWorkflowArtifactLifecycleTests(unittest.TestCase):
                     final = controller.run(run_id, plan)
                 self.assertEqual(final, "COMPLETED", json.dumps(controller.report(run_id)["tasks"], default=str))
                 tasks = store.tasks(run_id)
+                geo_result = json.loads(tasks[0]["result_json"])
+                standardized = geo_result["qc"]["cst"]
+                self.assertIn("unreported_fields", standardized)
+                self.assertIsNone(standardized["total_energy_ha"])
+                self.assertIn("total_energy_ha", standardized["unreported_fields"])
+                self.assertTrue(standardized["program_normal_termination"])
                 self.assertEqual([item["operation"] for item in tasks], ["cp2k.geo_opt", "cp2k.energy"])
                 self.assertTrue(all(item["status"] == "COMPLETED" for item in tasks))
                 self.assertEqual(len(hpc.submissions), 2)
