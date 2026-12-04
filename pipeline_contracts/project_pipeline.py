@@ -9340,8 +9340,6 @@ class ProjectPipeline:
             raise RuntimeError("CP2K input preparation requires a frozen model Artifact")
         if _stage_status(self.lifecycle, run_id, "CALCULATION_PLAN") != "COMPLETED":
             raise RuntimeError("CP2K input preparation requires a frozen, validated CalculationPlan")
-        if input_generation_tier is None:
-            raise ValueError("an explicit input_generation_tier selection is required before CP2K input generation")
         execution_stage = self.lifecycle.stage(run_id, "WORKFLOW_EXECUTION")
         if execution_stage["status"] != "PENDING" or execution_stage["outputs"].get("workflow_run_id"):
             raise RuntimeError("CP2K input preparation must occur before Workflow Execution")
@@ -9454,6 +9452,8 @@ class ProjectPipeline:
             build_input_generation_tiers,
             resolve_input_generation_selection,
         )
+        if input_generation_tier is None:
+            raise ValueError("an explicit input_generation_tier selection is required before CP2K input generation")
         tier_context = {
             "atom_count": len(symbols),
             "elements": symbols,
