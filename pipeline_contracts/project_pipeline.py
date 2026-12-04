@@ -9445,12 +9445,24 @@ def execute_user_supplied_workflow(
         )
         controller = WorkflowController(store, adapter)
         workflow_run_id = controller.create_user_supplied(plan, tasks)
+        from .project_task_integration import (
+            apply_user_supplied_dedup_hits, evaluate_workflow_recovery,
+        )
+        reusable_subtasks = apply_user_supplied_dedup_hits(
+            store, workflow_run_id, plan, tasks, data_analysis_api, workspace,
+        )
         status = controller.run(workflow_run_id, plan)
+        recovery = evaluate_workflow_recovery(
+            store, workflow_run_id, plan, data_analysis_api, workspace,
+            project_id=str(package.manifest.get("project_id") or ""),
+        )
     finally:
         store.close()
     return {
         "workflow_run_id": workflow_run_id,
         "status": status,
+        "reusable_subtasks": reusable_subtasks,
+        "recovery": recovery,
         "state_db": str(state_path),
         "execution_mode": "real",
         "source_kind": "USER_SUPPLIED",
@@ -9489,11 +9501,16 @@ def resume_user_supplied_workflow(
         )
         controller = WorkflowController(store, adapter)
         status = controller.resume(workflow_run_id, plan)
+        from .project_task_integration import evaluate_workflow_recovery
+        recovery = evaluate_workflow_recovery(
+            store, workflow_run_id, plan, data_analysis_api, workspace,
+        )
     finally:
         store.close()
     return {
         "workflow_run_id": workflow_run_id,
         "status": status,
+        "recovery": recovery,
         "state_db": str(state_path),
         "execution_mode": "real",
         "source_kind": "USER_SUPPLIED",
