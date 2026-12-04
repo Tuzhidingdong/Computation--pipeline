@@ -4,6 +4,8 @@ from __future__ import annotations
 from copy import deepcopy
 from typing import Any, Mapping
 
+from ..owner_facing_choices import build_resource_owner_questions
+
 _RESOURCE_FIELDS = (
     "nodes", "mpi_ranks", "openmp_threads", "gpu_count",
     "memory_gb", "walltime_seconds", "scratch_gb",
@@ -53,6 +55,7 @@ def plan_resources(request: Mapping[str, Any]) -> dict[str, Any]:
                 "engine/task-specific resource profile."
             ),
             "real_execution_preflight_allowed": False, "missing_profile_fields": [],
+            "owner_facing_questions": [],
             "blockers": [], "notes": ["No resource values are inferred or copied from profiles/benchmarks in Mock mode."],
         }
     if execution_mode != "real":
@@ -148,6 +151,11 @@ def plan_resources(request: Mapping[str, Any]) -> dict[str, Any]:
         "resource_estimate_policy": "Profile values are supplied allocations, not performance predictions. Benchmark values are exact-match observations only. No nodes/MPI/OpenMP/GPU/memory/walltime/scratch estimate is synthesized.",
         "real_execution_preflight_allowed": bool(ready),
         "missing_profile_fields": missing if verified else list(_RESOURCE_FIELDS),
+        "owner_facing_questions": build_resource_owner_questions(
+            engine=engine, task_type=task, structure={"atom_count": atom_count, "system_type": system_type},
+            missing_profile_fields=missing if verified else _RESOURCE_FIELDS,
+            profile_candidates=request.get("resource_profile_candidates", []),
+        ),
         "blockers": blockers,
     }
 
