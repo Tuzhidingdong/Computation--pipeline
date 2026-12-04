@@ -17,6 +17,8 @@ import time
 import uuid
 from typing import Any, Callable, Protocol
 
+from .owner_facing_choices import build_owner_facing_question, is_internal_engineering_requirement
+
 _SHA256 = re.compile(r"^[0-9a-fA-F]{64}$")
 _CONFIRMED = {
     "CONFIRMED", "USER_CONFIRMED", "APPROVED", "APPROVED_BY_USER",
@@ -528,6 +530,8 @@ class InformationGapLoop:
 
     @staticmethod
     def _gap_kind(gap: Mapping[str, Any]) -> str:
+        if is_internal_engineering_requirement(gap.get("field_path") or gap.get("path"), gap):
+            return "TECHNICAL_FILE_OR_PROVENANCE_FAILURE"
         code = str(gap.get("code") or "").upper()
         if any(token in code for token in _CONFLICT_HINTS):
             return "SOURCE_CONFLICT"
@@ -678,6 +682,14 @@ class InformationGapLoop:
                 })
                 technical.append(deepcopy(dict(gap)))
                 continue
+            if is_internal_engineering_requirement(field_path, gap):
+                technical.append(deepcopy(dict(gap)))
+                classified.append({
+                    "kind": "INTERNAL_ENGINEERING_HANDLED_BY_EXECUTION_AGENT",
+                    "code": str(gap.get("code") or "INTERNAL_ENGINEERING_REQUIREMENT"),
+                    "field_path": field_path, "user_question": False,
+                })
+                continue
             kind = self._gap_kind(gap)
             if kind == "OWNER_DECISION_REQUIRED" or any(
                 path and (path == field_path or _field_leaf(path) == _field_leaf(field_path))
@@ -821,6 +833,13 @@ class InformationGapLoop:
         owner_questions = []
         for item in owner_requirements:
             field_path = str(item.get("decision_key") or item.get("field_path") or "owner_decision")
+            if is_internal_engineering_requirement(field_path, item):
+                classified.append({
+                    "kind": "INTERNAL_ENGINEERING_HANDLED_BY_EXECUTION_AGENT",
+                    "code": str(item.get("code") or "INTERNAL_ENGINEERING_REQUIREMENT"),
+                    "field_path": field_path, "user_question": False,
+                })
+                continue
             q = self._make_question(
                 project_id, project_run_id, target_id, field_path,
                 "FORMAL_OWNER_DECISION_OR_AUTHORIZATION_REQUIRED",
@@ -831,6 +850,13 @@ class InformationGapLoop:
             owner_questions.append(q)
         for item in decision_proposals:
             field_path = str(item.get("field_path") or item.get("subject") or "owner_decision")
+            if is_internal_engineering_requirement(field_path, item):
+                classified.append({
+                    "kind": "INTERNAL_ENGINEERING_HANDLED_BY_EXECUTION_AGENT",
+                    "code": str(item.get("code") or "INTERNAL_ENGINEERING_REQUIREMENT"),
+                    "field_path": field_path, "user_question": False,
+                })
+                continue
             q = self._make_question(
                 project_id, project_run_id, target_id, field_path,
                 "FORMAL_OWNER_DECISION_OR_AUTHORIZATION_REQUIRED",
@@ -933,6 +959,20 @@ class InformationGapLoop:
             question["existing_source_information"] = [
                 deepcopy(dict(item)) for item in options if isinstance(item, Mapping)
             ]
+        # Human-readable choices are transient presentation only. They are not
+        # persisted in WorkflowStore and cannot become USER_ANSWER/approval records.
+        for question in pending + persisted_owner:
+            field_path = str(question.get("field_path") or "")
+            safe_source = {
+                "question": question.get("question"),
+                "message": question.get("why_required"),
+                "accepted_value_shape": question.get("accepted_value_shape"),
+                "source_refs": question.get("source_refs") or [],
+            }
+            question["owner_facing"] = build_owner_facing_question(
+                field_path, str(question.get("blocker_kind") or ""),
+                safe_source, question.get("existing_source_information") or [],
+            )
         answered = [
             {
                 "field_path": item["field_path"], "record_id": item["record_id"],
@@ -952,7 +992,7 @@ class InformationGapLoop:
             replan_status = "BLOCKED_SOFTWARE"
         elif pending:
             replan_status = "WAITING_FOR_USER"
-        elif persisted_owner or owner_requirements or decision_proposals:
+        elif persisted_owner or owner_questions:
             replan_status = "OWNER_AUTHORIZATION_REQUIRED"
         elif answered:
             replan_status = "READY_TO_REPLAN"
@@ -1039,6 +1079,7 @@ class InformationGapLoop:
         # their source records; the question table keeps references and status.
         excluded = {
             "existing_source_information", "conflicting_options", "source_blocker",
+            "owner_facing",
         }
         return {
             str(key): deepcopy(value)
