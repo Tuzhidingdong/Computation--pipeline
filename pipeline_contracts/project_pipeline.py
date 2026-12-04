@@ -7937,6 +7937,7 @@ class ProjectPipeline:
                             self, run_id, profile_path=profile_path,
                             data_analysis_api=data_analysis_api,
                             data_analysis_project_root=data_analysis_project_root,
+                            source_resolutions=source_resolutions,
                             target_id=target_id,
                         )
                         if not isinstance(flow, Mapping):
