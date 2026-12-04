@@ -566,14 +566,28 @@ class UserSuppliedCliEndToEndTests(unittest.TestCase):
                     output_root.mkdir(parents=True, exist_ok=True)
                     staged = []
                     for role in output_roles:
-                        if role != "cp2k_output":
-                            raise AssertionError(f"unexpected synthetic output role: {role}")
-                        output_path = output_root / "cp2k.out"
-                        output_path.write_text(
-                            "CP2K version 2025.2\\nSCF run converged\\nPROGRAM ENDED AT synthetic time\\n",
-                            encoding="utf-8",
-                        )
-                        digest = hashlib.sha256(output_path.read_bytes()).hexdigest()
+                        output_names = {
+                            "cp2k_output": "cp2k.out",
+                            "optimized_structure": "optimized_structure.xyz",
+                            "slurm_stdout": "slurm.out",
+                            "slurm_stderr": "slurm.err",
+                        }
+                        output_path = output_root / output_names.get(role, f"{role}.dat")
+                        if role == "cp2k_output":
+                            output_bytes = (
+                                b"CP2K version 2025.2\\n"
+                                b"SCF run converged\\n"
+                                b"PROGRAM ENDED AT synthetic time\\n"
+                            )
+                        elif role == "optimized_structure":
+                            output_bytes = (
+                                b"1\\nsynthetic optimized structure\\n"
+                                b"X 5.0 5.0 5.0\\n"
+                            )
+                        else:
+                            output_bytes = f"synthetic {role}\\n".encode("utf-8")
+                        output_path.write_bytes(output_bytes)
+                        digest = hashlib.sha256(output_bytes).hexdigest()
                         staged.append(SimpleNamespace(
                             artifact_id="STAGED-" + role,
                             sha256=digest,
@@ -712,7 +726,7 @@ class UserSuppliedCliEndToEndTests(unittest.TestCase):
             self.assertEqual(hpc_calls.count("collect"), 1)
             self.assertEqual(len(output_validation_calls), 1)
             self.assertEqual(output_validation_calls[0]["run_type"], "ENERGY")
-            self.assertEqual(len(registered_output_ids), 1)
+            self.assertGreaterEqual(len(registered_output_ids), 1)
             self.assertGreaterEqual(api_calls["list_readers"], 1)
             self.assertGreaterEqual(api_calls["list_operations"], 1)
             self.assertGreaterEqual(api_calls["get_operation"], 2)
@@ -739,6 +753,14 @@ class UserSuppliedCliEndToEndTests(unittest.TestCase):
                     hashlib.sha256(stream.read()).hexdigest(),
                     output_record["sha256"],
                 )
+            for extra_output_id in registered_output_ids[1:]:
+                extra_record = api.load_artifact_record(workspace, extra_output_id)
+                self.assertEqual(extra_record["artifact_id"], extra_output_id)
+                with api.open_artifact(workspace, extra_output_id) as stream:
+                    self.assertEqual(
+                        hashlib.sha256(stream.read()).hexdigest(),
+                        extra_record["sha256"],
+                    )
             self.assertEqual(
                 api.run_dft_analysis("dft.artifact.read", format_id="cp2k_output")["status"],
                 "synthetic",
