@@ -2506,7 +2506,7 @@ def build_manifest_evidence_review(
                 {"planner_status": planner_result.get("status"),
                  "decision_status": decision.get("status") if isinstance(decision, Mapping) else "PENDING"},
                 "Existing ModelRecipe Planner identified a scientific choice requiring an approved DecisionRecord; this package does not select an option.",
-                blocking=True,
+                blocking=False, downstream=True,
                 required_decision={"type": "APPROVED_BY_USER DecisionRecord", "decision_id": proposal_input["issue_id"]},
                 extra={"dossier_proposal_issue_id": proposal_input["issue_id"]},
             ))
@@ -2603,7 +2603,7 @@ def build_manifest_evidence_review(
     pending_decisions = [
         item for item in review_items
         if item.get("category") == "SCIENTIFIC_DECISION_REQUIRED"
-        and item.get("blocks_evidence_review")
+        and item.get("blocks_downstream_execution")
     ]
     blocking_source_conflicts = [
         item for item in review_items
