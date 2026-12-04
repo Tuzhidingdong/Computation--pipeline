@@ -1931,6 +1931,7 @@ class MultiTargetScopedExecutionTests(unittest.TestCase):
                     self.assertEqual(recipe["construction_steps"][0]["parameters"]["smiles"], smiles_by_target[target_id])
                     self.assertEqual(recipe["electronic_state"]["charge"], 0)
                     self.assertIsNone(recipe["electronic_state"]["multiplicity"])
+                    self.assertIsNone(recipe["electronic_state"]["spin_label"])
                     self.assertEqual(planning_input["project"]["target_id"], target_id)
                     self.assertEqual(planning_input["provenance"]["manifest_sha256"], manifest_sha)
                     self.assertEqual(planning_input["provenance"]["structure_inventory_sha256"], inventory_sha)
