@@ -1,4 +1,4 @@
-name: subtask-postprocess-brief
+name: subtask-postprocess-brief # focused validation on Linux and native Windows
 
 on:
   pull_request:
