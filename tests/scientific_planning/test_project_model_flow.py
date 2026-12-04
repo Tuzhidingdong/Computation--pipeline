@@ -2518,10 +2518,14 @@ class ProjectPlanMultiTargetDispatchTests(unittest.TestCase):
 
         unconfirmed = json.loads(json.dumps(planning_input))
         unconfirmed["scientific_goals"][0]["claim_status"] = "requires_confirmation"
+        unconfirmed["scientific_goals"][0]["raw_claim"]["status"] = "requires_confirmation"
         self.assertEqual(_confirmed_manifest_research_questions(unconfirmed), [])
 
         missing_evidence = json.loads(json.dumps(planning_input))
         missing_evidence["scientific_goals"][0]["evidence_ids"] = [
+            "SYNTHETIC_TEST-not-present"
+        ]
+        missing_evidence["scientific_goals"][0]["raw_claim"]["evidence_ids"] = [
             "SYNTHETIC_TEST-not-present"
         ]
         self.assertEqual(_confirmed_manifest_research_questions(missing_evidence), [])
@@ -2534,6 +2538,7 @@ class ProjectPlanMultiTargetDispatchTests(unittest.TestCase):
 
         wrong_field = json.loads(json.dumps(planning_input))
         wrong_field["scientific_goals"][0]["source_field"] = "research_goal"
+        wrong_field["scientific_goals"][0]["raw_claim"]["field"] = "research_goal"
         self.assertEqual(_confirmed_manifest_research_questions(wrong_field), [])
 
     def test_start_resolved_revision_reuses_exact_frozen_manifest_evidence_refs(self):
