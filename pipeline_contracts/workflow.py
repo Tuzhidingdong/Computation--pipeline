@@ -396,6 +396,29 @@ class WorkflowController:
                         self.store.update_task(
                             rid, tid, "COMPLETED", result=dict(reused_result), merge_result=True,
                         )
+                        if task.get("operation") == "cp2k.geo_opt":
+                            optimized = next((
+                                item for item in reused_result.get("output_artifacts", ())
+                                if isinstance(item, Mapping)
+                                and item.get("kind") == "optimized_structure"
+                                and item.get("artifact_id") and item.get("sha256")
+                            ), None)
+                            if reused_result.get("converged") is not True or optimized is None:
+                                reason = "reused GEO_OPT result lacks verified convergence or optimized structure"
+                                self.store.update_task(rid, tid, "BLOCKED", error=reason)
+                                self.store.set_run_status(rid, "BLOCKED")
+                                self.store.event(rid, tid, "REUSED_GEO_OPT_DOWNSTREAM_BLOCKED", {
+                                    "reason": reason,
+                                })
+                                return "BLOCKED"
+                            next_task = compile_energy_task(plan, task, optimized)
+                            self.store.add_task(rid, next_task)
+                            self.store.event(rid, tid, "DYNAMIC_TASK_ADDED", {
+                                "task_id": next_task["task_id"],
+                                "condition": "reused_geo_opt_converged",
+                                "parent_artifact_id": optimized["artifact_id"],
+                                "parent_sha256": optimized["sha256"],
+                            })
                         self.store.event(rid, tid, "REUSABLE_SUBTASK_RESULT_ACCEPTED", {
                             "source_workflow_run_id": reused_result.get("reused_from_workflow_run_id"),
                             "artifact_ids": list(reused_result.get("reused_from_artifact_ids") or ()),
