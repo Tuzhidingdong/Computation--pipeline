@@ -57,6 +57,26 @@ def _win_long_path(path: Path) -> str | Path:
     return path
 
 
+def _normalized_absolute_path(path: str | Path) -> str:
+    """Normalize Win32 extended-length paths before containment comparisons."""
+    raw = os.path.abspath(str(path))
+    if raw.startswith("\\\\?\\UNC\\"):
+        raw = "\\\\" + raw[8:]
+    elif raw.startswith("\\\\?\\"):
+        raw = raw[4:]
+    return os.path.normcase(os.path.normpath(raw))
+
+
+def _is_within_root(path: str | Path, root: str | Path) -> bool:
+    candidate = _normalized_absolute_path(path)
+    parent = _normalized_absolute_path(root)
+    try:
+        return os.path.commonpath((candidate, parent)) == parent
+    except ValueError:
+        # Different Windows volumes / UNC roots are never contained.
+        return False
+
+
 def _read_text(path: Path) -> str:
     with open(_win_long_path(path), "r", encoding="utf-8") as stream:
         return stream.read()
@@ -98,10 +118,9 @@ def _safe_child(root: Path, relative: str) -> Path:
         current = current / part
         if os.path.islink(_win_long_path(current)):
             raise StructureBuilderHandoffError("custody path cannot traverse symlinks")
-    try:
-        Path(_win_long_path(current)).resolve(strict=False).relative_to(root)
-    except ValueError as exc:
-        raise StructureBuilderHandoffError("custody path escapes the custody root") from exc
+    resolved_current = Path(_win_long_path(current)).resolve(strict=False)
+    if not _is_within_root(resolved_current, root):
+        raise StructureBuilderHandoffError("custody path escapes the custody root")
     return current
 
 
