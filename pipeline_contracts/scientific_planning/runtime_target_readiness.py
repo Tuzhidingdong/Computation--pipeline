@@ -219,10 +219,28 @@ def evaluate_target_runtime_readiness(
                     parameter=str(name),
                 )
         if rows and len(valid_rows) != len(rows):
+            decision_ids = {
+                str(row.get("decision_id") or "")
+                for row in rows if row.get("source_kind") == "APPROVED_DECISION"
+            }
+            matching_decisions = [
+                {
+                    "decision_id": item.get("decision_id"),
+                    "status": item.get("status"),
+                    "subject": item.get("subject"),
+                    "selected_value": item.get("selected_value"),
+                    "target_id": item.get("target_id"),
+                    "approval_ref": item.get("approval_ref"),
+                }
+                for item in model_recipe.get("decision_records", [])
+                if isinstance(item, Mapping) and str(item.get("decision_id") or "") in decision_ids
+            ]
             return blocked(
                 "TARGET_READINESS_PARAMETER_SOURCE_INVALID",
                 "A ModelRecipe source row failed value, scope or provenance validation.",
                 parameter=str(name),
+                source_rows=deepcopy([dict(row) for row in rows]),
+                matching_decision_records=matching_decisions,
             )
         if not valid_rows and old_value is None:
             return blocked(

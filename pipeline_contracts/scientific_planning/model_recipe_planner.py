@@ -1661,7 +1661,11 @@ def plan_model_recipe_from_context(
 
     # RDKit ETKDG's seed is a versioned reproducibility default, not a
     # scientific identity claim. An explicit source/Owner/USER_ANSWER value wins.
-    random_seed_was_declared = bool(fields.get("random_seed"))
+    random_seed_was_declared = any(
+        _field_token(path) == "random_seed"
+        for group, record in records
+        for path, _value, _parent in _flatten_record(record, group)
+    )
     if (
         model_type in {"MOLECULE", "CONFORMER"}
         and operation == "build_molecule_conformer_from_smiles"

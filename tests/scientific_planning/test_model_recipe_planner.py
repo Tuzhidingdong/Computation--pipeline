@@ -1640,7 +1640,7 @@ def test_h2_and_h2cco_runtime_readiness_flows_to_input_generation_options_withou
             target_id=target_id,
             model_recipe=recipe,
         )
-        assert gate["status"] == "READY", (gate.get("diagnostics"), gate.get("runtime_readiness"))
+        assert gate["status"] == "READY", (gate.get("diagnostics"), gate.get("runtime_readiness"), h2_step.get("parameter_sources"), h2_recipe.get("decision_records"))
         assert gate["target"]["parameters"]["smiles"] == smiles
         assert gate["target"]["parameters"]["random_seed"] == 0
         assert gate["runtime_readiness"]["inventory_sha256"] == inventory_sha
