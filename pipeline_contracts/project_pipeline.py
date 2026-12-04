@@ -9197,9 +9197,10 @@ class ProjectPipeline:
         plan.require_valid()
         if plan.plan_id != outputs.get("plan_id") or plan.sha256 != outputs.get("plan_sha256"):
             raise ValueError("on-disk CalculationPlan differs from the lifecycle-frozen Plan")
-        _approval, _candidate, structure_path, _artifact_root = self._approved_model_inputs(
+        _approval, candidate, structure_path, _artifact_root = self._approved_model_inputs(
             run_id, data_analysis_api, data_analysis_project_root
         )
+        target_id = str(candidate.get("target_id") or "").strip() or None
         stages = [item for item in plan.calculations if item.get("operation") == "cp2k.geo_opt"]
         if len(stages) != 1:
             raise ValueError("CP2K tier comparison requires exactly one declared cp2k.geo_opt stage")
@@ -9224,6 +9225,7 @@ class ProjectPipeline:
         return build_input_generation_tiers({
             "atom_count": len(symbols),
             "elements": symbols,
+            "target_id": target_id,
             "boundary_conditions": str(method["cell_periodicity"]),
             "center_coordinates": bool(method["center_coordinates"]),
             "system_type": str(method.get("system_type") or plan.structure.get("system_type") or ""),
@@ -9393,6 +9395,7 @@ class ProjectPipeline:
         approval, candidate, resolved_structure, artifact_root = self._approved_model_inputs(
             run_id, data_analysis_api, data_analysis_project_root
         )
+        target_id = str(candidate.get("target_id") or "").strip() or None
         if (str(plan.structure.get("artifact_id") or "") != str(approval["artifact_id"])
                 or str(plan.structure.get("sha256") or "").lower() != str(approval["structure_sha256"]).lower()):
             raise ValueError("frozen CalculationPlan does not reference the exact approved structure Artifact")
@@ -9457,6 +9460,7 @@ class ProjectPipeline:
         tier_context = {
             "atom_count": len(symbols),
             "elements": symbols,
+            "target_id": target_id,
             "boundary_conditions": str(method["cell_periodicity"]),
             "center_coordinates": bool(method["center_coordinates"]),
             "system_type": str(method.get("system_type") or plan.structure.get("system_type") or ""),
@@ -9617,6 +9621,7 @@ class ProjectPipeline:
                     "component": "Computation--pipeline",
                     "operation": "local_cp2k_input_preparation",
                     "project_run_id": run_id,
+                    "target_id": target_id,
                     "builder_repository": chem_scitoolkit.get("api_repository"),
                     "builder_commit": chem_scitoolkit.get("api_commit"),
                     "builder_version": chem_scitoolkit.get("library_version"),
@@ -9674,6 +9679,7 @@ class ProjectPipeline:
                 "basis_potential_assets": basis_potential_assets,
                 "project_run_id": run_id,
                 "candidate_id": approval["candidate_id"],
+                "target_id": target_id,
                 "approved_structure_artifact_id": approval["artifact_id"],
                 "approved_structure_sha256": approval["structure_sha256"],
                 "calculation_plan_id": plan.plan_id,
@@ -9708,6 +9714,7 @@ class ProjectPipeline:
                 "calculation_plan_sha256": plan.sha256,
                 "source_structure_artifact_id": approval["artifact_id"],
                 "source_structure_sha256": approval["structure_sha256"],
+                "target_id": target_id,
                 "input_artifact_id": artifact_id,
                 "input_sha256": input_sha,
                 "input_parent_artifact_ids": [str(approval["artifact_id"])],
@@ -9732,6 +9739,7 @@ class ProjectPipeline:
                 "status": "BLOCKED",
                 "project_run_id": run_id,
                 "approved_structure_artifact_id": approval["artifact_id"],
+                "target_id": target_id,
                 "calculation_plan_id": plan.plan_id,
                 "calculation_plan_sha256": plan.sha256,
                 "input_artifact_registered": bool(registered_result),
