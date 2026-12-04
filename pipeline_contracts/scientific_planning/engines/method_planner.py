@@ -4,6 +4,8 @@ from __future__ import annotations
 from copy import deepcopy
 from typing import Any, Mapping
 
+from ..owner_facing_choices import build_method_owner_questions
+
 _FIELD_SPECS: dict[str, dict[str, Any]] = {
     "cp2k": {
         "required": [
@@ -128,6 +130,7 @@ def plan_method(request: Mapping[str, Any]) -> dict[str, Any]:
             "fields": {}, "missing_fields": [], "proposed_fields": [],
             "conflicting_fields": [], "blockers": ["execution_mode must be 'mock' or 'real'."],
             "ready_for_core_compilation": False, "parameter_defaults_applied": False,
+            "owner_facing_questions": [],
         }
     if engine not in _FIELD_SPECS:
         return {"engine": engine or None, "task_type": task_type or None,
@@ -403,6 +406,7 @@ def plan_method(request: Mapping[str, Any]) -> dict[str, Any]:
         "conflicting_fields": conflicts, "parameter_defaults_applied": False,
         "source_precedence": ["user_explicit", "frozen_source", "approved_profile", "version_verified_capability_rule", "candidate_only"],
         "ready_for_core_compilation": ready, "blockers": blockers,
+        "owner_facing_questions": build_method_owner_questions(fields, missing, proposed, conflicts),
         "calculation_plan_context": deepcopy(request.get("calculation_plan_context")),
     }
 
