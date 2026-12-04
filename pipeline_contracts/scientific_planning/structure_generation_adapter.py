@@ -750,6 +750,7 @@ def _preflight(
                 else raw_step.get("builder_id") or operation
             ),
             "arguments": dict(args), "inputs": list(raw_step.get("inputs") or []),
+            "parameter_sources": _jsonable(raw_step.get("parameter_sources") or []),
             "expected_artifacts": list(raw_step.get("expected_artifacts") or []),
             "route": {
                 "provider": route.get("provider"), "entrypoint": route.get("entrypoint"),
