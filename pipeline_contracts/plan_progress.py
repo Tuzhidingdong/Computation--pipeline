@@ -577,11 +577,15 @@ def _find_raw_lineage_witness(
             continue
         if raw_artifact_id not in _parent_artifact_ids(child_record):
             continue
-        if not isinstance(child_record.get("provenance"), Mapping):
+        child_provenance = child_record.get("provenance")
+        if not isinstance(child_provenance, Mapping) or not child_provenance:
             continue
-        child_sources = _artifact_sources(child_record)
+        # The witness must prove identity from the provenance payload itself;
+        # a conflicting top-level project_id must not mask altered provenance.
+        child_sources = _nested_sources(child_provenance)
         child_identity = _identity_from_sources(child_sources)
         child_project_id = child_identity.get("project_id")
+        record_project_id = _first([child_record], ("project_id",))
         child_input_sha = child_identity.get("input_structure_sha256")
         child_method = child_identity.get("method_parameters")
         if (
@@ -603,9 +607,11 @@ def _find_raw_lineage_witness(
             continue
         if raw_project_id and child_project_id != raw_project_id:
             continue
+        if record_project_id and record_project_id != child_project_id:
+            continue
         if workflow_run_id:
             child_run_id = _first(child_sources, ("workflow_run_id", "run_id", "project_run_id"))
-            if child_run_id is not None and str(child_run_id) != str(workflow_run_id):
+            if child_run_id is None or str(child_run_id) != str(workflow_run_id):
                 continue
         if target is not None:
             if not _identity_matches(target, child_identity):
@@ -972,7 +978,17 @@ def _verify_registered_artifacts(
                         "same-result derived provenance witness for project/structure/method identity"
                     )
             elif isinstance(record.get("provenance"), Mapping):
-                if not _matches_target_sources(sources, target_spec, project_id):
+                provenance = record.get("provenance")
+                provenance_sources = _nested_sources(provenance) if isinstance(provenance, Mapping) else []
+                provenance_project_id = _first(provenance_sources, ("project_id",))
+                record_project_id = _first([record], ("project_id",))
+                if (
+                    not isinstance(provenance_project_id, str)
+                    or not provenance_project_id.strip()
+                    or (project_id and provenance_project_id != project_id)
+                    or (record_project_id and record_project_id != provenance_project_id)
+                    or not _matches_target_sources(provenance_sources, target_spec, project_id)
+                ):
                     return False, verified, (
                         f"Artifact {artifact_id} does not prove the requested project/structure/method identity"
                     )
