@@ -853,6 +853,7 @@ def extract_standardized_cp2k_summary(
 __all__ = [
     "CP2KSummaryError",
     "OutputCollectionError",
+    "extract_standardized_cp2k_artifact_summary",
     "extract_standardized_cp2k_summary",
     "plan_output_collection",
 ]
