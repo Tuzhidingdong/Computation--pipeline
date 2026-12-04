@@ -520,9 +520,22 @@ def _confirmed_manifest_research_questions(
                 evidence_id: dict(source_evidence[evidence_id].get("locator") or {})
                 for evidence_id in evidence_ids
             }
-            if malformed or actual_locators != expected_locators or any(
-                not locator.get("kind") or not locator.get("value")
-                for locator in expected_locators.values()
+            evidence_is_sha_bound = all(
+                isinstance(source_evidence[evidence_id].get("source_type"), str)
+                and bool(source_evidence[evidence_id].get("source_type"))
+                and re.fullmatch(
+                    r"[0-9a-f]{64}",
+                    str(source_evidence[evidence_id].get("source_sha256") or "").lower(),
+                )
+                for evidence_id in evidence_ids
+            )
+            if (
+                malformed or actual_locators != expected_locators
+                or not evidence_is_sha_bound
+                or any(
+                    not locator.get("kind") or not locator.get("value")
+                    for locator in expected_locators.values()
+                )
             ):
                 continue
 
