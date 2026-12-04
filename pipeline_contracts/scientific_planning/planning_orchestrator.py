@@ -699,6 +699,10 @@ def plan_project_run(pipeline, run_id: str, *, profile_path: str | Path | None =
         if not field_path or not issue_id or not isinstance(resolution.get("source_evidence_refs"), list):
             raise ValueError("source resolution lacks issue_id, field_path or evidence references")
         source_resolved_fields.add(field_path)
+        if field_path == "task_type":
+            config["task_type"] = resolution.get("value")
+            source_resolution_objects.append(dict(resolution))
+            continue
         try:
             section, tokens = _route_scientific_field_path(field_path)
         except ValueError:
