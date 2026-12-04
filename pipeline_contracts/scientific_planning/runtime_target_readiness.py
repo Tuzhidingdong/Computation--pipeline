@@ -219,28 +219,42 @@ def evaluate_target_runtime_readiness(
                     parameter=str(name),
                 )
         if rows and len(valid_rows) != len(rows):
-            decision_ids = {
-                str(row.get("decision_id") or "")
-                for row in rows if row.get("source_kind") == "APPROVED_DECISION"
-            }
-            matching_decisions = [
-                {
-                    "decision_id": item.get("decision_id"),
-                    "status": item.get("status"),
-                    "subject": item.get("subject"),
-                    "selected_value": item.get("selected_value"),
-                    "target_id": item.get("target_id"),
-                    "approval_ref": item.get("approval_ref"),
-                }
-                for item in model_recipe.get("decision_records", [])
-                if isinstance(item, Mapping) and str(item.get("decision_id") or "") in decision_ids
-            ]
+            user_answer_checks = []
+            for row in rows:
+                if row.get("source_kind") != "USER_ANSWER":
+                    continue
+                dependencies = row.get("dependencies")
+                refs = row.get("source_refs")
+                refs_are_questions = (
+                    isinstance(refs, list)
+                    and all(
+                        isinstance(item, Mapping)
+                        and item.get("kind") == "clarification_question"
+                        and isinstance(item.get("ref"), str) and item.get("ref").strip()
+                        for item in refs
+                    )
+                )
+                dependencies = dependencies if isinstance(dependencies, Mapping) else {}
+                user_answer_checks.append({
+                    "record_id_present": bool(str(row.get("user_answer_record_id") or "").strip()),
+                    "record_sha256_valid": _sha(row.get("user_answer_record_sha256")),
+                    "original_answer_present": isinstance(row.get("original_answer"), str) and bool(row.get("original_answer", "").strip()),
+                    "normalized_value_matches": _same(row.get("normalized_value"), value),
+                    "trust_is_unverified": row.get("responder_trust_level") == "UNVERIFIED",
+                    "answer_is_unconfirmed": row.get("confirmation_status") == "UNCONFIRMED",
+                    "responder_is_unattributed": row.get("responder_id") is None,
+                    "unit_is_none": row.get("unit") is None,
+                    "refs_are_clarification_questions": refs_are_questions,
+                    "target_dependency_matches": dependencies.get("target_id") == model_recipe.get("target_id"),
+                    "manifest_dependency_matches": dependencies.get("parent_manifest_sha256") == (model_recipe.get("upstream_sha256s") or {}).get("manifest"),
+                    "planning_input_dependency_matches": dependencies.get("parent_planning_input_sha256") == (model_recipe.get("provenance") or {}).get("transform_sha256"),
+                })
             return blocked(
                 "TARGET_READINESS_PARAMETER_SOURCE_INVALID",
                 "A ModelRecipe source row failed value, scope or provenance validation.",
                 parameter=str(name),
-                source_rows=deepcopy([dict(row) for row in rows]),
-                matching_decision_records=matching_decisions,
+                source_kinds=[row.get("source_kind") for row in rows],
+                user_answer_validation_checks=user_answer_checks,
             )
         if not valid_rows and old_value is None:
             return blocked(
