@@ -25,6 +25,48 @@ def test_missing_resource_profile_does_not_invent_quantitative_estimates():
     assert len(result["missing_profile_fields"]) == 7
 
 
+def test_missing_resource_profile_renders_compute_choice_without_fake_numbers():
+    result = plan_resources(_request())
+
+    assert result["status"] == "BLOCKED_MISSING_RESOURCE_PROFILE"
+    questions = result["owner_facing_questions"]
+    assert len(questions) == 1
+    question = questions[0]
+    assert question["field_path"] == "resource_profile"
+    display = question["owner_facing"]
+    assert display["decision_class"] == "COMPUTE_RESOURCES"
+    assert [option["option_id"] for option in display["options"]] == ["A", "B", "C"]
+    assert display["recommended_option_id"] == "C"
+    assert "48" in display["resource_context_zh"]
+    assert "核时" in display["options"][0]["core_hour_impact"]
+    assert "不可" in display["options"][0]["core_hour_impact"]
+
+
+def test_resource_owner_choice_only_maps_verified_engine_task_profile():
+    profile = {
+        "profile_id": "verified-cluster",
+        "verified": True,
+        "source_ref": "cluster-doc:rev-3",
+        "engine": "cp2k",
+        "task_type": "cp2k.geo_opt",
+        "allocation": {
+            "nodes": 2, "mpi_ranks": 64, "openmp_threads": 1, "gpu_count": 0,
+            "memory_gb": 256, "walltime_seconds": 14400, "scratch_gb": 500,
+        },
+    }
+    result = plan_resources({
+        **_request(),
+        "resource_profile_candidates": [profile],
+    })
+
+    display = result["owner_facing_questions"][0]["owner_facing"]
+    assert display["recommended_option_id"] == "C"
+    assert len(display["options"]) == 2
+    assert display["options"][0]["value"]["profile_id"] == "verified-cluster"
+    assert display["options"][0]["resolvable"] is True
+    assert display["options"][1]["resolvable"] is False
+
+
 def test_verified_resource_profile_is_preserved_without_reestimation():
     profile = {
         "profile_id": "cluster-cpu-2026",
