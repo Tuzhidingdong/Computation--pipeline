@@ -207,9 +207,18 @@ def validate_molecule_candidate(
         raise ValueError("builder_request_id/request_identity is missing or malformed")
     if canonical_sha256(dict(request_identity)) != builder_request_id:
         raise ValueError("builder_request_id does not match the canonical Builder request identity")
+    # The pinned Builder adapter content-addresses its request identity with the
+    # canonical JSON digest of the whole ModelRecipe, while the pipeline records
+    # the planning object SHA (planning_metadata.object_sha256) on candidate_result.
+    # Both identify the same immutable recipe; accept either so a genuine receipt
+    # is not rejected solely because of which digest the two components chose.
+    recipe_identity_digests = {
+        str(candidate_result.get("model_recipe_sha256") or "").lower(),
+        _canonical_sha256(model_recipe).lower(),
+    }
     if (
         str(request_identity.get("model_recipe_sha256") or "").lower()
-        != str(candidate_result.get("model_recipe_sha256") or "").lower()
+        not in recipe_identity_digests
         or str(request_identity.get("step_id") or "") != str(step.get("step_id") or "")
         or str(request_identity.get("operation_id") or "") != "build_molecule_conformer_from_smiles"
     ):
