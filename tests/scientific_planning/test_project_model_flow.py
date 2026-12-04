@@ -2441,10 +2441,17 @@ class ProjectPlanMultiTargetDispatchTests(unittest.TestCase):
             inventory_sha = inventory["inventory_sha256"]
             selection_sha = selection["selection"]["selection_sha256"]
             invoked = []
+            source_resolutions = [{
+                "issue_id": "SYNTHETIC_TEST-resolve-research-question",
+                "field_path": "scientific_goals.research_question",
+                "value": "SYNTHETIC_TEST evidence-backed research question",
+                "source_evidence_refs": [],
+            }]
 
             def fake_prepare(pipeline_value, run_id_value, *, target_id, **kwargs):
                 self.assertIs(pipeline_value, pipeline)
                 self.assertEqual(run_id_value, run_id)
+                self.assertEqual(kwargs.get("source_resolutions"), source_resolutions)
                 invoked.append(target_id)
                 scope_root = pipeline._run_root(run_id) / "target_scopes" / canonical_sha256({"target_id": target_id})[:20]
                 scope_root.mkdir(parents=True, exist_ok=True)
@@ -2481,7 +2488,9 @@ class ProjectPlanMultiTargetDispatchTests(unittest.TestCase):
                 with patch.object(
                     planning_orchestrator, "prepare_manifest_model_planning", side_effect=fake_prepare,
                 ):
-                    result = pipeline.plan_scientific(run_id)
+                    result = pipeline.plan_scientific(
+                        run_id, source_resolutions=source_resolutions,
+                    )
                 self.assertEqual(result["status"], "READY")
                 self.assertEqual(result["planning_mode"], "manifest_target_scoped")
                 self.assertEqual(result["target_ids"], selected_ids)
