@@ -470,10 +470,13 @@ class WorkflowController:
                         # cp2k_output reference needed for later byte-verified
                         # recovery briefs and provenance packaging.
                         analysis_payload["output_artifacts"] = [
-                            dict(item) for item in payload["output_artifacts"]
+                            dict(item) for item in analysis.output_artifacts
                         ]
                         analysis_payload["analysis_derived_artifacts"] = [
                             dict(item) for item in analysis.output_artifacts
+                        ]
+                        analysis_payload["execution_output_artifacts"] = [
+                            dict(item) for item in payload["output_artifacts"]
                         ]
                         analysis_payload["execution_qc"] = dict(payload.get("qc") or {})
                         analysis_payload["scheduler_state"] = payload.get("scheduler_state")
