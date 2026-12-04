@@ -7,6 +7,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
 from copy import deepcopy
+import re
 from typing import Any
 
 from .bundle import canonical_sha256, seal_object
@@ -310,25 +311,44 @@ def _normalise_molecule_composition(
             "message": "The source formula has no linked EvidenceRef for atom-inventory normalization.",
             "action": "Link the exact source statement that names the formula and total atom count.",
         }
-    from .finite_cluster_candidates import parse_source_formula_claim
-    parsed = parse_source_formula_claim({
-        "formula": formula,
-        "scope": "complete_model",
-        "evidence_ref": deepcopy(dict(evidence_refs[0])),
-        "source_field": "model_recipe.composition",
-    })
-    if parsed.get("status") != "PARSED":
+    literal = formula.strip()
+    # Molecular formulas such as H2CCO may repeat an element group; unlike the
+    # finite-cluster source parser, element counts here never choose an isomer.
+    # Require a strict Element/count literal, validate every symbol against the
+    # periodic table, and require every count to be a positive integer.
+    if not re.fullmatch(r"(?:[A-Z][a-z]?\d*)+", literal):
         return None, {
             "code": "MOLECULE_COMPOSITION_NOT_NORMALIZED",
-            "message": (
-                f"The source formula {formula!r} could not be normalized: "
-                f"{parsed.get('reason') or parsed.get('code')}."
-            ),
+            "message": f"The source formula {formula!r} is not a strict element/count literal.",
             "action": "Correct the source formula literal or provide an explicit element -> atom-count inventory.",
         }
-    normalized = parsed.get("normalized_composition")
-    total = parsed.get("total_atom_count")
-    if not isinstance(normalized, Mapping) or not normalized or total != atom_count:
+    try:
+        from pymatgen.core import Composition, Element
+        parsed = Composition(literal, strict=True)
+        normalized: dict[str, int] = {}
+        for species, amount in parsed.items():
+            symbol = species.symbol if hasattr(species, "symbol") else str(species)
+            Element(symbol)
+            numeric = float(amount)
+            if not numeric.is_integer() or numeric <= 0:
+                raise ValueError(f"{symbol} count must be a positive integer")
+            normalized[symbol] = int(numeric)
+        if not normalized:
+            raise ValueError("formula has no elements")
+    except ImportError:
+        return None, {
+            "code": "MOLECULE_COMPOSITION_NOT_NORMALIZED",
+            "message": "pymatgen is required for strict molecular formula normalization.",
+            "action": "Restore the existing validated pymatgen dependency; do not guess element counts.",
+        }
+    except Exception as exc:
+        return None, {
+            "code": "MOLECULE_COMPOSITION_NOT_NORMALIZED",
+            "message": f"The source formula {formula!r} could not be normalized: {type(exc).__name__}: {exc}.",
+            "action": "Correct the source formula literal or provide an explicit element -> atom-count inventory.",
+        }
+    total = sum(normalized.values())
+    if total != atom_count:
         return None, {
             "code": "MOLECULE_COMPOSITION_ATOM_COUNT_MISMATCH",
             "message": (
@@ -337,7 +357,7 @@ def _normalise_molecule_composition(
             ),
             "action": "Resolve the conflicting formula/atom-count statements; do not silently prefer one.",
         }
-    return {str(symbol): int(count) for symbol, count in normalized.items()}, None
+    return dict(sorted(normalized.items())), None
 
 
 def _unique_confirmed(

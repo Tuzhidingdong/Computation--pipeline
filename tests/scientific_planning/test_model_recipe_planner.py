@@ -1436,3 +1436,29 @@ def test_molecule_formula_conflicting_with_the_declared_atom_count_blocks_normal
         item["code"] == "MOLECULE_COMPOSITION_ATOM_COUNT_MISMATCH"
         for item in result["evidence_gaps"]
     )
+
+
+def test_molecule_h2cco_formula_is_normalized_without_choosing_an_isomer():
+    pytest.importorskip("pymatgen")
+    planning_input = _planning_input()
+    planning_input["model_requirements"] = [
+        _claim("model_requirements.smiles", "CCO"),
+        _claim("model_requirements.composition.formula", "H2CCO"),
+        _claim("model_requirements.composition.atom_count", 5),
+        _claim("model_requirements.random_seed", 314159),
+    ]
+
+    result = plan_model_recipe_from_context(
+        planning_input,
+        capability_routes=_supported_molecule_route(),
+        target_id="target-1",
+    )
+
+    assert result["status"] == "READY"
+    recipe = result["model_recipe"]
+    # Element counts only: the formula does not pick ketene vs. another H2C2O
+    # connectivity, and the Planner never converts it into a topology.
+    assert recipe["composition"] == {"C": 2, "H": 2, "O": 1}
+    assert recipe["topology"] is None
+    assert "isomer" not in str(recipe["construction_steps"]).casefold()
+    validate_object(recipe, "ModelRecipe")
