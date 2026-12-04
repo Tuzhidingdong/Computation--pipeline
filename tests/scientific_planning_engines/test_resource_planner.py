@@ -39,7 +39,7 @@ def test_missing_resource_profile_renders_compute_choice_without_fake_numbers():
     assert display["recommended_option_id"] == "C"
     assert "48" in display["resource_context_zh"]
     assert "核时" in display["options"][0]["core_hour_impact"]
-    assert "不可" in display["options"][0]["core_hour_impact"]
+    assert "不产生" in display["options"][0]["core_hour_impact"]
 
 
 def test_resource_owner_choice_only_maps_verified_engine_task_profile():
