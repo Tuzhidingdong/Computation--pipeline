@@ -1308,6 +1308,34 @@ def execute_model_recipe(
             step_records = []
             version = _builder_version(operation, plugin_result)
             actual_builder = str(plugin_result.get("plugin") or step["builder_id"])
+            # Content-address the exact invocation identity before attaching it to
+            # candidate records. This is not Builder-reported data: it is derived
+            # from the immutable Recipe, target scope, registered operation,
+            # parameters, and source Artifact identities used for this call.
+            builder_request_identity = {
+                "schema_version": "BuilderRequestIdentity/1.0.0",
+                "project_id": model_recipe.get("project_id"),
+                "project_run_id": model_recipe.get("project_run_id"),
+                "target_id": model_recipe.get("target_id"),
+                "model_recipe_id": model_recipe.get("recipe_id"),
+                "model_recipe_sha256": recipe_sha256,
+                "step_id": step.get("step_id"),
+                "operation_id": operation,
+                "builder_id": actual_builder,
+                "builder_version": version,
+                "parameters": _jsonable(step["arguments"]),
+                "source_artifacts": _jsonable(source_records),
+                "source_evidence_refs": _jsonable(model_recipe.get("source_evidence_refs") or []),
+                "parameter_sources": _jsonable(step.get("parameter_sources") or []),
+            }
+            builder_request_id = hashlib.sha256(
+                json.dumps(builder_request_identity, ensure_ascii=False, sort_keys=True,
+                           separators=(",", ":"), allow_nan=False).encode("utf-8")
+            ).hexdigest()
+            builder_request = {
+                "request_id": builder_request_id,
+                "request_identity": builder_request_identity,
+            }
             for index, (returned_id, source_path, mapping, validation) in enumerate(outputs, start=1):
                 candidate_id = returned_id or f"{step['step_id']}-candidate-{index:03d}"
                 if not _safe_id(candidate_id):
@@ -1329,6 +1357,7 @@ def execute_model_recipe(
                     actual_builder, version, step["arguments"], source_records,
                     validation or plugin_result.get("validation") or plugin_result.get("geometry_validation"),
                 )
+                record["builder_request"] = _jsonable(builder_request)
                 if valid and structure_artifact_registrar is not None and not record.get("data_analysis_artifact_ref"):
                     from .structure_builder_handoff import (
                         StructureBuilderHandoffError,
