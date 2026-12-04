@@ -497,10 +497,10 @@ def _confirmed_manifest_research_questions(
         ):
             continue
 
-        # The normal Manifest field_claim/owner_decision_record contract carries
-        # the adapter-generated locator projection. Verify it has not been
-        # detached from or substituted for the exact source EvidenceRefs.
         if record_kind in {"field_claim", "owner_decision_record"}:
+            # The adapter emits raw_claim for ordinary DOCX Claims, while
+            # OwnerDecisionRecords use the record-level fields. Both shapes
+            # must carry the same exact EvidenceRef locator and SHA custody.
             locator_rows = record.get("docx_locators")
             if not isinstance(locator_rows, list):
                 continue
