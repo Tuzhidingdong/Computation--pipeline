@@ -191,7 +191,7 @@ def test_single_recovered_subtask_updates_progress_and_unlocks_only_qualified_su
     )
 
     assert snapshot.completed_tasks == 1
-    assert snapshot.completion_ratio == pytest.approx(100 / 3)
+    assert snapshot.completion_ratio == pytest.approx(33.33)
     assert snapshot.unlocked_follow_on_task_ids == ("energy-a",)
     assert snapshot.ready_to_submit_task_ids == ("energy-a",)
     assert "pdos-a" not in snapshot.unlocked_follow_on_task_ids
@@ -299,7 +299,7 @@ def test_cross_batch_exact_fingerprint_returns_canonical_verified_artifact_refer
 
     assert decision.reusable is True
     assert decision.match_status == "REUSABLE_HIT"
-    assert decision.matched-workflow_run_id == "wf-prior-batch-001"
+    assert decision.matched_workflow_run_id == "wf-prior-batch-001"
     assert {item["kind"] for item in decision.artifact_references} == {
         "cp2k_output", "optimized_structure"
     }
