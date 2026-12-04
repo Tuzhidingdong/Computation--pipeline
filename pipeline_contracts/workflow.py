@@ -463,7 +463,32 @@ class WorkflowController:
                             self.store.update_task(rid,tid,"FAILED_PERMANENT",result=analysis.__dict__,error="Data_analysis Analysis Run/Evidence incomplete.")
                             self.store.attempt_finish(rid,tid,aid,"FAILED_PERMANENT",result.job_id,analysis.diagnostics)
                             self.store.set_run_status(rid,"FAILED"); return "FAILED"
-                        self.store.update_task(rid,tid,"COMPLETED",result=analysis.__dict__)
+                        analysis_payload = dict(analysis.__dict__)
+                        # Preserve the original CP2K execution Artifacts together
+                        # with Data_analysis-derived outputs. Replacing the
+                        # execution result with analysis.__dict__ alone loses the
+                        # cp2k_output reference needed for later byte-verified
+                        # recovery briefs and provenance packaging.
+                        analysis_payload["output_artifacts"] = [
+                            dict(item) for item in analysis.output_artifacts
+                        ]
+                        analysis_payload["analysis_derived_artifacts"] = [
+                            dict(item) for item in analysis.output_artifacts
+                        ]
+                        analysis_payload["execution_output_artifacts"] = [
+                            dict(item) for item in payload["output_artifacts"]
+                        ]
+                        analysis_payload["execution_qc"] = dict(payload.get("qc") or {})
+                        analysis_payload["scheduler_state"] = payload.get("scheduler_state")
+                        analysis_payload["application_exit_code"] = payload.get("application_exit_code")
+                        analysis_payload["job_id"] = payload.get("job_id")
+                        if isinstance(analysis_payload.get("qc"), Mapping):
+                            combined_qc = dict(analysis_payload["qc"])
+                            execution_qc = dict(payload.get("qc") or {})
+                            if isinstance(execution_qc.get("cst"), Mapping):
+                                combined_qc["cst"] = dict(execution_qc["cst"])
+                            analysis_payload["qc"] = combined_qc
+                        self.store.update_task(rid,tid,"COMPLETED",result=analysis_payload)
                     else:
                         self.store.update_task(rid,tid,"FAILED_PERMANENT",error="No registered workflow executor.")
                         self.store.set_run_status(rid,"FAILED"); return "FAILED"

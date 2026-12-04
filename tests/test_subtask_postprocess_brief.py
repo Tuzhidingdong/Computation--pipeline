@@ -133,6 +133,30 @@ def test_sha_mismatch_is_integrity_blocked(provider, tmp_path):
     assert brief.metrics == {}
 
 
+def test_real_data_analysis_facade_keyword_signature_extracts_metrics(provider, tmp_path):
+    class KeywordSignatureDataAnalysis(FakeDataAnalysis):
+        def run_dft_operation(self, operation_id: str, **parameters):
+            assert operation_id == "dft.artifact.read"
+            assert parameters == {
+                "project_root": str(tmp_path),
+                "artifact_id": "ART-OUTPUT",
+            }
+            return self.output
+
+    api = KeywordSignatureDataAnalysis(tmp_path)
+    api.add("ART-OUTPUT", "job.out", b"CP2K| PROGRAM ENDED AT 2026-12-04")
+    api.add("ART-STRUCT", "optimized.xyz", b"2\noptimized\nH 0 0 0\nH 0 0 0.74\n")
+    brief = evaluate_recovered_subtask(
+        {"task_id": "geo-keyword", "run_type": "GEO_OPT"},
+        {"cp2k_output": "ART-OUTPUT", "optimized_structure": "ART-STRUCT"},
+        data_analysis_api=api, project_root=tmp_path,
+        cst_qc={"program_normal_termination": True, "scf_converged": True,
+                "geometry_optimization_completed": True},
+    )
+    assert brief.qc_verdict == QCVerdict.PASSED_CONVERGED.value
+    assert brief.metrics["total_energy"] == -123.456
+
+
 def test_missing_dft_fields_remain_none(provider, tmp_path):
     provider.output = {"parsed": {"total_energy": -5.0}}
     brief = evaluate_recovered_subtask(

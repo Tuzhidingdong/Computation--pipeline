@@ -8719,6 +8719,30 @@ class ProjectPipeline:
         if len(stages) != 1:
             raise ValueError("prepared real execution currently requires exactly one initial cp2k.geo_opt stage")
         task = compile_initial_tasks(plan)[0]
+        # Read-only same-project deduplication runs before backend preflight,
+        # WorkflowRun creation, and any scheduler submission.
+        from .project_task_integration import build_dedup_target
+        from .plan_progress import find_reusable_subtask_result
+        project_info = self.lifecycle.run_info(run_id)
+        dedup_target = build_dedup_target(
+            plan, str(project_info.get("project_id") or ""), task,
+        )
+        dedup = find_reusable_subtask_result(
+            dedup_target, data_analysis_api, artifact_root, self.store,
+        )
+        if dedup.reusable:
+            payload = {
+                "status": "REUSABLE_HIT",
+                "project_run_id": run_id,
+                "task_id": str(task["task_id"]),
+                "matched_artifact_ids": list(dedup.matched_artifact_ids),
+                "matched_workflow_run_id": dedup.matched_workflow_run_id,
+                "reason": dedup.reason,
+                "workflow_run_created": False,
+                "submission_authorized": False,
+            }
+            self.store.event(run_id, None, "SUBTASK_DEDUP_REUSABLE_HIT", payload)
+            return payload
         handoff = {
             "schema_version": "1.0.0",
             "project_run_id": run_id,
@@ -9315,6 +9339,179 @@ class ProjectPipeline:
 
 
 
+
+    def check_dedup(
+        self,
+        project_run_id: str,
+        *,
+        data_analysis_api: Any,
+        data_analysis_project_root: str | Path,
+        task_id: str | None = None,
+    ) -> dict:
+        """Read-only preflight for exact same-project reusable subtask results."""
+        from .calculation_plan import CalculationPlan
+        from .project_task_integration import check_dedup_targets
+
+        stage = self.lifecycle.stage(project_run_id, "CALCULATION_PLAN")
+        if stage["status"] != "COMPLETED":
+            raise RuntimeError("check-dedup requires a frozen CalculationPlan")
+        outputs = stage.get("outputs") or {}
+        plan_path = Path(outputs.get("plan_path") or "").expanduser().resolve(strict=True)
+        if _sha256(plan_path).lower() != str(outputs.get("plan_file_sha256") or "").lower():
+            raise ValueError("CalculationPlan file SHA-256 differs from its frozen lifecycle record")
+        plan = CalculationPlan.from_mapping(_load_json(plan_path))
+        plan.require_valid()
+        if plan.plan_id != outputs.get("plan_id") or plan.sha256 != outputs.get("plan_sha256"):
+            raise ValueError("CalculationPlan differs from the frozen lifecycle identity")
+        approval = self.lifecycle.stage(project_run_id, "MODEL_APPROVAL")
+        recorded_root = Path(
+            approval["outputs"].get("data_analysis_project_root") or data_analysis_project_root
+        ).expanduser().resolve(strict=True)
+        selected_root = Path(data_analysis_project_root).expanduser().resolve(strict=True)
+        if selected_root != recorded_root or Path(plan.project_root).expanduser().resolve(strict=True) != selected_root:
+            raise ValueError("check-dedup must use the exact Data_analysis project root bound to this frozen Plan")
+        project = self.lifecycle.run_info(project_run_id)["project_id"]
+        result = check_dedup_targets(
+            plan, str(project), data_analysis_api, selected_root, self.store,
+            task_id=task_id,
+        )
+        self.store.event(project_run_id, None, "SUBTASK_DEDUP_PREFLIGHT", {
+            "status": result.get("status"),
+            "reusable_task_count": result.get("reusable_task_count", 0),
+            "task_id": task_id,
+        })
+        return result
+
+    def recovery_brief(
+        self,
+        project_run_id: str,
+        *,
+        data_analysis_api: Any,
+        data_analysis_project_root: str | Path,
+    ) -> dict:
+        """Return read-back QC briefs and plan DAG progress for a recovered Run."""
+        workflow_run_id = self.status(project_run_id).get("workflow_run_id")
+        if not workflow_run_id:
+            return {
+                "status": "BLOCKED_NO_WORKFLOW_RUN",
+                "project_run_id": project_run_id,
+                "subtask_briefs": [],
+                "plan_progress": {
+                    "total_tasks": 0, "completed_tasks": 0,
+                    "completion_ratio": 0.0, "ready_to_submit_task_ids": [],
+                },
+            }
+        workflow_info = self.store.run_info(str(workflow_run_id))
+        persisted = json.loads(workflow_info["plan_json"])
+        if persisted.get("source_kind") == "USER_SUPPLIED":
+            from .user_supplied import UserSuppliedWorkflowPlan
+            plan = UserSuppliedWorkflowPlan.from_mapping(persisted)
+        else:
+            plan, _ = self._load_frozen_workflow_plan(str(workflow_run_id))
+        project_id = str(self.lifecycle.run_info(project_run_id).get("project_id") or "")
+        from .project_task_integration import evaluate_workflow_recovery
+        return evaluate_workflow_recovery(
+            self.store, str(workflow_run_id), plan, data_analysis_api,
+            data_analysis_project_root, project_id=project_id,
+        )
+
+    def deliver_final_report(
+        self,
+        project_run_id: str,
+        *,
+        data_analysis_api: Any,
+        data_analysis_project_root: str | Path,
+        force_partial_report: bool = False,
+    ) -> dict:
+        """Gate and register the four provenance-first final Project deliverables."""
+        from .calculation_plan import CalculationPlan
+        from .final_project_report import (
+            BLOCKED_WAITING_FOR_SUBTASKS, evaluate_final_report_gate,
+        )
+        from .project_task_integration import generate_project_final_report
+
+        calculation_stage = self.lifecycle.stage(project_run_id, "CALCULATION_PLAN")
+        if calculation_stage["status"] != "COMPLETED":
+            missing = [{
+                "task_id": "[CALCULATION_PLAN]",
+                "status": calculation_stage["status"],
+                "quality_status": "MISSING",
+                "reason": "CalculationPlan is not frozen",
+            }]
+            return {
+                "status": BLOCKED_WAITING_FOR_SUBTASKS,
+                "project_run_id": project_run_id,
+                "gate": {
+                    "status": BLOCKED_WAITING_FOR_SUBTASKS,
+                    "allowed": False, "report_mode": None,
+                    "missing_subtasks": missing,
+                },
+                "missing_subtasks": missing,
+            }
+        outputs = calculation_stage.get("outputs") or {}
+        plan_path = Path(outputs.get("plan_path") or "").expanduser().resolve(strict=True)
+        if _sha256(plan_path).lower() != str(outputs.get("plan_file_sha256") or "").lower():
+            raise ValueError("CalculationPlan file SHA-256 differs from its frozen lifecycle record")
+        plan = CalculationPlan.from_mapping(_load_json(plan_path))
+        plan.require_valid()
+        if plan.plan_id != outputs.get("plan_id") or plan.sha256 != outputs.get("plan_sha256"):
+            raise ValueError("CalculationPlan differs from the frozen lifecycle identity")
+        approval = self.lifecycle.stage(project_run_id, "MODEL_APPROVAL")
+        recorded_root = Path(
+            approval["outputs"].get("data_analysis_project_root") or data_analysis_project_root
+        ).expanduser().resolve(strict=True)
+        selected_root = Path(data_analysis_project_root).expanduser().resolve(strict=True)
+        if selected_root != recorded_root or Path(plan.project_root).expanduser().resolve(strict=True) != selected_root:
+            raise ValueError("final report must use the Data_analysis project root bound to the frozen Plan")
+        workflow_run_id = self.lifecycle.stage(
+            project_run_id, "WORKFLOW_EXECUTION"
+        )["outputs"].get("workflow_run_id")
+        if not workflow_run_id:
+            pending_tasks = [{
+                "task_id": str(item.get("task_id") or item.get("id") or f"subtask-{index + 1}"),
+                "status": "PENDING",
+                "qc": {"status": "NOT_ASSESSED"},
+                "reason": "no Workflow Run has been created for this calculation task",
+            } for index, item in enumerate(plan.calculations)]
+            gate = evaluate_final_report_gate(
+                all_tasks_completed=False,
+                explicit_user_request=force_partial_report,
+                subtasks=pending_tasks,
+            )
+            missing = [dict(item) for item in gate.missing_subtasks]
+            payload = {
+                "status": (
+                    BLOCKED_WAITING_FOR_SUBTASKS
+                    if not force_partial_report else "BLOCKED_NO_QC_PASSED_RESULTS"
+                ),
+                "project_run_id": project_run_id,
+                "gate": gate.to_dict(),
+                "missing_subtasks": missing,
+                "reason": (
+                    "no Workflow Run exists; there are no registered calculation outputs "
+                    "from which to build even an interim report"
+                    if force_partial_report else None
+                ),
+            }
+        else:
+            project_info = self.lifecycle.run_info(project_run_id)
+            payload = generate_project_final_report(
+                self.store, str(workflow_run_id),
+                project_id=str(project_info["project_id"]),
+                project_run_id=project_run_id,
+                calculation_plan=plan, calculation_plan_frozen=True,
+                data_analysis_api=data_analysis_api,
+                project_root=selected_root,
+                force_partial_report=force_partial_report,
+            )
+        self.store.event(project_run_id, None, "FINAL_PROJECT_REPORT_GATE_AND_DELIVERY", {
+            "status": payload.get("status"),
+            "workflow_run_id": workflow_run_id,
+            "force_partial_report": bool(force_partial_report),
+            "deliverables": sorted((payload.get("deliverables") or {}).keys()),
+        })
+        return payload
+
 def validate_user_supplied_package(
     package, *, runtime_config: Mapping[str, Any], cp2k_version: str,
     structure_target_id: str, report_path: str | Path,
@@ -9445,12 +9642,24 @@ def execute_user_supplied_workflow(
         )
         controller = WorkflowController(store, adapter)
         workflow_run_id = controller.create_user_supplied(plan, tasks)
+        from .project_task_integration import (
+            apply_user_supplied_dedup_hits, evaluate_workflow_recovery,
+        )
+        reusable_subtasks = apply_user_supplied_dedup_hits(
+            store, workflow_run_id, plan, tasks, data_analysis_api, workspace,
+        )
         status = controller.run(workflow_run_id, plan)
+        recovery = evaluate_workflow_recovery(
+            store, workflow_run_id, plan, data_analysis_api, workspace,
+            project_id=str(package.manifest.get("project_id") or ""),
+        )
     finally:
         store.close()
     return {
         "workflow_run_id": workflow_run_id,
         "status": status,
+        "reusable_subtasks": reusable_subtasks,
+        "recovery": recovery,
         "state_db": str(state_path),
         "execution_mode": "real",
         "source_kind": "USER_SUPPLIED",
@@ -9489,11 +9698,16 @@ def resume_user_supplied_workflow(
         )
         controller = WorkflowController(store, adapter)
         status = controller.resume(workflow_run_id, plan)
+        from .project_task_integration import evaluate_workflow_recovery
+        recovery = evaluate_workflow_recovery(
+            store, workflow_run_id, plan, data_analysis_api, workspace,
+        )
     finally:
         store.close()
     return {
         "workflow_run_id": workflow_run_id,
         "status": status,
+        "recovery": recovery,
         "state_db": str(state_path),
         "execution_mode": "real",
         "source_kind": "USER_SUPPLIED",

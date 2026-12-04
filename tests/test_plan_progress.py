@@ -122,6 +122,7 @@ def _target(**overrides):
 def _make_matching_artifacts(api: FakeArtifactAPI, **kwargs):
     api.add_artifact("ART-OUTPUT-00000001", kind="cp2k_output", **kwargs)
     api.add_artifact("ART-STRUCT-00000001", kind="optimized_structure", **kwargs)
+    api.add_artifact("ART-ANALYSIS-00000001", kind="analysis_derived", **kwargs)
 
 
 def _make_workflow_store(tmp_path: Path):
@@ -156,7 +157,13 @@ def _make_workflow_store(tmp_path: Path):
     result = {
         "qc_passed": True,
         "converged": True,
+        # The energy workflow's compatibility field contains the
+        # Data_analysis-derived output. Original CP2K bytes are persisted
+        # separately and must still be visible to deduplication.
         "output_artifacts": [
+            {"artifact_id": "ART-ANALYSIS-00000001", "kind": "analysis_derived"},
+        ],
+        "execution_output_artifacts": [
             {"artifact_id": "ART-OUTPUT-00000001", "kind": "cp2k_output"},
             {"artifact_id": "ART-STRUCT-00000001", "kind": "optimized_structure"},
         ],

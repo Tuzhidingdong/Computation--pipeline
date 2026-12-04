@@ -78,7 +78,8 @@ def _nested_sources(value: Mapping[str, Any]) -> list[Mapping[str, Any]]:
     for key in (
         "provenance", "metadata", "calculation", "calculation_spec",
         "subtask", "task", "task_spec", "input", "parameters", "method",
-        "quality_control", "qc",
+        "quality_control", "qc", "cst", "structure", "user_supplied_input_handoff",
+        "prepared_input_handoff", "handoff",
     ):
         nested = value.get(key)
         if isinstance(nested, Mapping):
@@ -258,16 +259,33 @@ def _workflow_candidate_groups(workflow_store: Any) -> dict[str, dict[str, Any]]
         if not run_id or not task_id:
             continue
         key = f"{run_id}:{task_id}"
-        output_refs = result.get("output_artifacts") or result.get("artifacts") or []
-        if not isinstance(output_refs, (list, tuple)):
-            output_refs = []
+        output_refs: list[Any] = []
+        # Energy post-processing keeps Data_analysis-derived outputs in the
+        # legacy output_artifacts field and the original CP2K bytes in the
+        # explicit execution_output_artifacts field. Both are valid registered
+        # references, but dedup must select the source cp2k_output role.
+        for output_key in (
+            "execution_output_artifacts", "output_artifacts",
+            "analysis_derived_artifacts", "artifacts",
+        ):
+            raw_refs = result.get(output_key) or []
+            if isinstance(raw_refs, Mapping):
+                raw_refs = [raw_refs]
+            if isinstance(raw_refs, (list, tuple)):
+                output_refs.extend(item for item in raw_refs if isinstance(item, Mapping))
         group = groups.setdefault(key, {
             "key": key, "workflow_run_id": str(run_id), "task_id": str(task_id),
             "task_status": str(row.get("task_status") or "").upper(),
             "run_status": str(row.get("run_status") or "").upper(),
             "task": task, "result": result, "plan": plan,
-            "project_id": task.get("project_id") or plan.get("project_id") or plan_metadata.get("project_id"),
-            "artifact_hints": {}, "sources": [task, result, plan, plan_metadata],
+            "project_id": (
+                task.get("project_id") or plan.get("project_id") or plan_metadata.get("project_id")
+                or _first(_nested_sources(task), ("project_id",))
+            ),
+            "artifact_hints": {},
+            "sources": [
+                *_nested_sources(task), *_nested_sources(result), *_nested_sources(plan), plan_metadata
+            ],
         })
         for item in output_refs:
             if not isinstance(item, Mapping):
@@ -362,7 +380,14 @@ def _qc_passed(sources: Sequence[Mapping[str, Any]]) -> bool:
         if qc.get("qc_passed") is True or qc.get("passed") is True:
             return True
         status = str(qc.get("qc_status") or qc.get("status") or "").upper()
-        return status in {"PASS", "PASSED", "QC_PASSED"}
+        if status in {"PASS", "PASSED", "QC_PASSED"}:
+            return True
+    cst = _first(sources, ("cst",))
+    if isinstance(cst, Mapping):
+        return (
+            cst.get("program_normal_termination") is True
+            and cst.get("scf_converged") is True
+        )
     status = str(_first(sources, ("qc_status",)) or "").upper()
     return status in {"PASS", "PASSED", "QC_PASSED"}
 

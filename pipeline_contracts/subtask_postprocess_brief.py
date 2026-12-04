@@ -4,6 +4,7 @@ from __future__ import annotations
 from dataclasses import asdict, dataclass, field
 from enum import Enum
 import hashlib
+import inspect
 from pathlib import Path
 from typing import Any, Mapping, Sequence
 
@@ -128,7 +129,38 @@ def _parse_metrics(api: Any, root: str | Path, aid: str, warnings: list[str]) ->
         warnings.append("Data_analysis 未声明 supports_dft_analysis；未调用 DFT 解析操作。")
         return result
     try:
-        parsed = api.run_dft_operation(str(root), "dft.artifact.read", {"artifact_id": aid})
+        operation = api.run_dft_operation
+        # The pinned DataAnalysisArtifactAPI exposes
+        # run_dft_operation(operation_id, **parameters). Keep compatibility
+        # with older host adapters whose positional contract was
+        # (project_root, operation_id, request).
+        try:
+            signature = inspect.signature(operation)
+            parameters = signature.parameters
+        except (TypeError, ValueError):
+            parameters = {}
+        names = set(parameters)
+        accepts_kwargs = any(
+            item.kind is inspect.Parameter.VAR_KEYWORD
+            for item in parameters.values()
+        ) if parameters else False
+        if "request" in names or (
+            "project_root" in names and "operation_id" in names and len(parameters) >= 3
+        ):
+            parsed = operation(
+                str(root), "dft.artifact.read", {"artifact_id": aid}
+            )
+        elif "operation_id" in names or accepts_kwargs:
+            parsed = operation(
+                "dft.artifact.read", project_root=str(root), artifact_id=aid
+            )
+        else:
+            # Positional-only/opaque wrappers: prefer the canonical positional
+            # operation id with named API parameters rather than reviving the
+            # incorrect (root, operation, request) call.
+            parsed = operation(
+                "dft.artifact.read", project_root=str(root), artifact_id=aid
+            )
         def flatten(value: Any) -> dict[str, Any]:
             out: dict[str, Any] = {}
             if isinstance(value, Mapping):
