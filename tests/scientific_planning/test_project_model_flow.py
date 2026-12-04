@@ -1,7 +1,8 @@
 """Synthetic contract/integration tests for the ProjectPipeline Manifest model flow.
 
-All structures, Manifest inputs and Artifact API records in this module are
-SYNTHETIC_TEST fixtures. They test orchestration/provenance only, not chemistry.
+All structures, Manifest inputs and Artifact API records are SYNTHETIC_TEST fixtures.
+Real registered builders are exercised only to verify target isolation and byte custody;
+their idealized outputs do not establish scientific validity.
 """
 from __future__ import annotations
 
@@ -1872,6 +1873,8 @@ class MultiTargetScopedExecutionTests(unittest.TestCase):
                         "model_requirements": [
                             claim("model_requirements.smiles", smiles_by_target[target_id]),
                             claim("model_requirements.random_seed", 314159 + ordinal),
+                            claim("model_requirements.charge", 0),
+                            claim("model_requirements.multiplicity", 1),
                         ],
                         "scientific_constraints": [],
                         "method_requirements": [],
@@ -1892,6 +1895,12 @@ class MultiTargetScopedExecutionTests(unittest.TestCase):
                     self.assertEqual(recipe["target_id"], target_id)
                     self.assertEqual(recipe["model_type"], "MOLECULE")
                     self.assertEqual(recipe["construction_steps"][0]["parameters"]["smiles"], smiles_by_target[target_id])
+                    self.assertEqual(recipe["electronic_state"]["charge"], 0)
+                    self.assertEqual(recipe["electronic_state"]["multiplicity"], 1)
+                    self.assertEqual(planning_input["project"]["target_id"], target_id)
+                    self.assertEqual(planning_input["provenance"]["manifest_sha256"], manifest_sha)
+                    self.assertEqual(planning_input["provenance"]["structure_inventory_sha256"], inventory_sha)
+                    self.assertEqual(planning_input["provenance"]["structure_selection_sha256"], selection_sha)
 
                     scope_root = (
                         pipeline._run_root(run_id) / "target_scopes"
@@ -1908,8 +1917,8 @@ class MultiTargetScopedExecutionTests(unittest.TestCase):
                         evidence_resolver=lambda ref, expected=smiles_by_target[target_id]: {
                             "status": "VERIFIED",
                             "evidence_id": ref["evidence_id"],
-                            "source_sha256": ref["source_sha256"],
-                            "source_readback_sha256": source_sha,
+                            "source_sha256": _sha(Path(ref["source_uri"])),
+                            "source_readback_sha256": _sha(Path(ref["source_uri"])),
                             "locator": dict(ref["locator"]),
                             "identity_type": "SMILES",
                             "identity_status": "UNAMBIGUOUS",
