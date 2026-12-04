@@ -108,7 +108,7 @@ def test_rejects_invalid_or_contradictory_parameter_overrides(overrides, message
     tiers = build_input_generation_tiers(context)
     with pytest.raises(ValueError, match=message):
         validate_input_generation_overrides(
-            tiers["Balanced"], overrides, system_context=context,
+            tiers["tiers"]["Balanced"], overrides, system_context=context,
         )
 
 
@@ -117,7 +117,7 @@ def test_periodic_box_rejects_vacuum_margin_override():
     tiers = build_input_generation_tiers(context)
     with pytest.raises(ValueError, match="non-periodic direction"):
         validate_input_generation_overrides(
-            tiers["Balanced"], {"vacuum_margin_angstrom": 12.0},
+            tiers["tiers"]["Balanced"], {"vacuum_margin_angstrom": 12.0},
             system_context=context,
         )
 
@@ -160,7 +160,7 @@ def test_non_orthogonal_cell_does_not_claim_or_allow_axis_vacuum_override():
     assert tiers["baseline_parameters"]["vacuum_margin_angstrom"] is None
     with pytest.raises(ValueError, match="orthogonal cell"):
         validate_input_generation_overrides(
-            tiers["Balanced"], {"vacuum_margin_angstrom": 10.0},
+            tiers["tiers"]["Balanced"], {"vacuum_margin_angstrom": 10.0},
             system_context=context,
         )
 
@@ -189,7 +189,7 @@ def test_vacuum_margin_is_not_inferred_when_coordinates_are_not_centered():
     assert tiers["baseline_parameters"]["vacuum_margin_angstrom"] is None
     with pytest.raises(ValueError, match="center_coordinates=true"):
         validate_input_generation_overrides(
-            tiers["Balanced"], {"vacuum_margin_angstrom": 10.0},
+            tiers["tiers"]["Balanced"], {"vacuum_margin_angstrom": 10.0},
             system_context=context,
         )
 
