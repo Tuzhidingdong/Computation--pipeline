@@ -31,6 +31,7 @@ _RESOURCE_LABELS = {
 }
 _GUIDANCE = {
     "model_type": ("模型类型", "决定用哪一种物理/化学对象表示来回答研究问题", "模型假设会改变结果所代表的物理对象；应优先满足研究问题与原文定义", "模型复杂度和自由度增加通常会增加计算量，实际耗时取决于体系规模与算法"),
+    "scientific_role": ("模型的科学角色", "说明结构代表初始构型、吸附中间体、催化位点还是其他研究对象", "角色决定结构与后续能量/反应路径的解释方式；选错会破坏与研究问题的对应关系", "更复杂模型可能增加成本；不应为节省时间改变模型科学含义"),
     "model_family": ("模型类别", "决定采用分子、周期材料、有限团簇等哪类物理模型", "不同类别代表不同边界条件与物理假设，不能只按数值精度高低互换", "模型类别和边界条件不同，资源需求也不同，必须按实际模型评估"),
     "scientific_role": ("模型的科学角色", "说明结构代表初始构型、吸附中间体、催化位点还是其他研究对象", "角色决定结构与后续能量/反应路径的解释方式；选错会破坏与研究问题的对应关系", "更复杂模型可能增加成本；不应为节省时间改变模型科学含义"),
     "xc_functional": ("交换-相关泛函", "决定电子相互作用的近似描述，影响能量、键合与反应趋势", "不同泛函可能改变吸附能、反应能垒和几何结构；更复杂不等于必然更准确", "较昂贵泛函可能增加单步耗时；核时变化依赖软件实现和体系规模"),
@@ -124,6 +125,9 @@ def _source_clues(source: Mapping[str, Any], options: Sequence[Any]) -> list[str
             clues.append(raw.strip()[:200])
         elif isinstance(raw, Sequence) and not isinstance(raw, (str, bytes)):
             clues.extend(str(item).strip()[:200] for item in raw if isinstance(item, str) and item.strip())
+    single_ref = _text(source.get("source_ref"))
+    if single_ref:
+        clues.append(single_ref[:200])
     refs = source.get("source_refs")
     refs = list(refs) if isinstance(refs, Sequence) and not isinstance(refs, (str, bytes)) else []
     for option in options:
@@ -151,6 +155,8 @@ def build_owner_facing_question(
         }
     label, meaning, accuracy, runtime = _guidance(field_path)
     raw_options = [item for item in options if isinstance(item, Mapping)]
+    additional_candidates = max(0, len(raw_options) - 2)
+    raw_options = raw_options[:2]
     rendered: list[dict[str, Any]] = []
     for index, item in enumerate(raw_options):
         value = item.get("value")
@@ -211,13 +217,15 @@ def build_owner_facing_question(
     word_clue = "；".join(clue_list) if clue_list else (
         "当前已登记材料中尚未定位到可核实的明确原值；执行端应继续查阅 Word 与项目证据，不得猜测。"
     )
-    zh = f"需要确认“{label}”。它的科学/算力意义是：{meaning}。Word 原文线索：{word_clue}。请在下方选择 A/B/C；可直接回复“1A, 2B”。"
+    extra = f"另有 {additional_candidates} 个候选，执行端会继续整理，不会静默丢弃。" if additional_candidates else ""
+    zh = f"需要确认“{label}”。它的科学/算力意义是：{meaning}。Word 原文线索：{word_clue}。{extra}请在下方选择 A/B/C；可直接回复“1A, 2B”。"
     en = f"Please confirm {label}. Its scientific/resource meaning is: {meaning}. Word-source clues: {word_clue}. Choose A/B/C; a compact reply such as “1A, 2B” is accepted."
     return {
         "audience": "OWNER", "decision_class": "COMPUTE_RESOURCES" if _leaf(field_path) in _RESOURCE_LABELS or _leaf(field_path) == "resource_profile" else "SCIENCE",
         "decision_required": True, "question_zh": zh, "question_en": en,
         "physical_meaning_zh": meaning, "physical_meaning_en": meaning,
         "word_source_clue_zh": word_clue, "options": rendered,
+        "additional_candidate_count": additional_candidates,
         "recommended_option_id": recommended,
         "recommendation_reason_zh": (
             "沿用来源明确标记的推荐项；仍须保留审批与 Freeze 门禁。"
@@ -283,6 +291,71 @@ def build_resource_owner_questions(
     )
     return [{"field_path": "resource_profile", "status": "MISSING", "owner_facing": display}]
 
+def build_input_generation_tier_question(tier_result: Mapping[str, Any]) -> dict[str, Any]:
+    """Render Fast/Balanced/High-Accuracy proposals as a natural-language A/B/C choice."""
+    tiers = tier_result.get("tiers")
+    if not isinstance(tiers, Mapping) or not all(name in tiers for name in ("Fast", "Balanced", "High-Accuracy")):
+        raise ValueError("all three source-derived input-generation tiers are required")
+    system = tier_result.get("system") if isinstance(tier_result.get("system"), Mapping) else {}
+    size = system.get("atom_count", "未知")
+    elements = system.get("elements") or []
+    boundary = system.get("boundary_conditions", "未明确")
+    clues = tier_result.get("word_source_clues") or tier_result.get("source_refs") or []
+    clue_text = "；".join(str(item) for item in clues) if isinstance(clues, Sequence) and not isinstance(clues, (str, bytes)) else _text(clues)
+    clue_text = clue_text or "参数基线来自当前冻结 CalculationPlan；请沿 Planning Bundle 的证据引用核对 Word 原文。"
+    labels = {
+        "Fast": ("快速探索档", "较低数值精度与较宽松 SCF/几何优化收敛"),
+        "Balanced": ("平衡档", "保持冻结 Plan 基准；适合常规正式计算"),
+        "High-Accuracy": ("高精度档", "提高网格精度并收紧收敛；最终仍需收敛验证"),
+    }
+    options = []
+    for option_id, name in zip(("A", "B", "C"), ("Fast", "Balanced", "High-Accuracy")):
+        item = tiers[name]
+        runtime = item.get("estimated_runtime") if isinstance(item.get("estimated_runtime"), Mapping) else {}
+        tradeoff = _text(item.get("tradeoff")) or labels[name][1]
+        relative = _text(runtime.get("relative_to_balanced")) or "相对耗时未知"
+        absolute = _text(runtime.get("absolute_estimate")) or "无可靠绝对耗时估算"
+        basis = _text(runtime.get("basis")) or "需由同类计算实测验证"
+        options.append({
+            "option_id": option_id,
+            "label_zh": f"{name}（{labels[name][0]}）",
+            "label_en": name,
+            "value": {"tier": name, **deepcopy(dict(item))},
+            "resolvable": True,
+            "source_refs": deepcopy(tier_result.get("source_refs") or []),
+            "scientific_basis": tradeoff,
+            "accuracy_impact": labels[name][1],
+            "runtime_impact": f"{relative}；{absolute}；{basis}",
+            "core_hour_impact": "核时 = 实际占用核数 × 运行时间。当前没有同类历史基准及已确认资源配置，不提供伪精确核时数值。",
+            "recommended": item.get("recommended") is True,
+            "unresolved_fields": deepcopy(item.get("unresolved_fields") or []),
+        })
+    recommendation = next((item["option_id"] for item in options if item["recommended"]), "B")
+    return {
+        "audience": "OWNER",
+        "decision_class": "COMPUTE_RESOURCES",
+        "decision_required": True,
+        "question_zh": (
+            f"当前冻结方案的输入参数可按三档生成：体系约 {size} 个原子，元素 {', '.join(map(str, elements)) or '未提供'}，"
+            f"边界条件 {boundary}。Word/方案来源线索：{clue_text}。请按精度与耗时权衡选择 A/B/C，可直接回复“1A”。"
+        ),
+        "question_en": (
+            f"Select an input-generation tier for the frozen baseline ({size} atoms; boundary {boundary}). "
+            f"Source clue: {clue_text}. Choose A/B/C; a compact reply such as “1B” is accepted."
+        ),
+        "physical_meaning_zh": "三档只调整输入数值精度与 SCF/几何优化收敛严格度，不改变冻结 CalculationPlan 的科学模型定义；修改后的输入仍需按正式流程重新科学复核。",
+        "word_source_clue_zh": clue_text,
+        "options": options,
+        "recommended_option_id": recommendation,
+        "recommendation_reason_zh": "沿用 tier proposal 明确标记的推荐档位；当前契约中的 Balanced 为默认推荐，但不会自动选择或执行。",
+        "accuracy_context_zh": "Fast 适合先行探索；Balanced 保留冻结基准；High-Accuracy 使用更严格参数，仍需实际收敛验证。",
+        "runtime_context_zh": "仅展示 tier proposal 提供的相对成本趋势；无同类运行基准时不声称具体墙钟时间。",
+        "answer_format": "可只回复选项编号，例如 1A；系统按 question_id 将选择映射为该档完整参数对象，不要求 Owner 粘贴 JSON。",
+        "formal_authorization_required": False,
+        "calculation_plan_sha256_unchanged": True,
+        "freeze_or_submission_authorized": False,
+    }
+
 def parse_compact_owner_choices(questions: Sequence[Mapping[str, Any]], response: str) -> dict[str, Any]:
     """Map compact choices such as 1A, 2B to source values; never grant approval."""
     if not isinstance(response, str) or not response.strip():
@@ -330,6 +403,7 @@ def parse_compact_owner_choices(questions: Sequence[Mapping[str, Any]], response
 
 __all__ = [
     "build_owner_facing_question", "build_method_owner_questions",
-    "build_resource_owner_questions", "is_internal_engineering_requirement",
+    "build_resource_owner_questions", "build_input_generation_tier_question",
+    "is_internal_engineering_requirement",
     "parse_compact_owner_choices",
 ]
