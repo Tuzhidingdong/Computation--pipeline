@@ -515,7 +515,8 @@ def test_existing_wp1_owner_approvals_are_reused_not_asked_again():
     assert any(
         item["field_path"] == "model_type"
         and item["category"] == "SCIENTIFIC_DECISION_REQUIRED"
-        and item["blocks_evidence_review"]
+        and item["blocks_evidence_review"] is False
+        and item["blocks_downstream_execution"] is True
         for item in package["review_items"]
     )
     spin_diagnostic = [
