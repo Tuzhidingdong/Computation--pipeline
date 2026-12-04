@@ -1819,16 +1819,24 @@ class MultiTargetScopedExecutionTests(unittest.TestCase):
             try:
                 for ordinal, target_id in enumerate(selected_ids, start=1):
                     planned_targets.append(target_id)
-                    evidence_id = f"SYNTHETIC_TEST-real-molecule-evidence-{ordinal}"
-                    evidence_ref = {
-                        "evidence_id": evidence_id,
-                        "source_type": "document",
-                        "source_uri": str(source_docx),
-                        "source_sha256": source_sha,
-                        "locator": {"kind": "paragraph", "value": f"synthetic-paragraph-{ordinal}"},
-                        "scope": f"Exact selected target {target_id}",
-                        "notes": "SYNTHETIC_TEST-only source-bound SMILES identity fixture.",
+                    target = inventory_targets[target_id]
+                    target_source_refs = [
+                        dict(item) for item in (target.get("source_evidence_refs") or [])
+                        if isinstance(item, Mapping) and item.get("evidence_id")
+                    ]
+                    target_evidence_ids = list(target.get("source_evidence_ids") or [])
+                    evidence_by_id = {
+                        str(item["evidence_id"]): item for item in target_source_refs
                     }
+                    if not target_evidence_ids or set(target_evidence_ids) != set(evidence_by_id):
+                        raise AssertionError(
+                            f"selected target {target_id!r} lacks exact Inventory-bound EvidenceRefs"
+                        )
+                    evidence_id = str(target_evidence_ids[0])
+                    evidence_ref = evidence_by_id[evidence_id]
+                    self.assertEqual(evidence_ref["source_type"], "document")
+                    self.assertEqual(str(evidence_ref["source_sha256"]).lower(), source_sha)
+                    self.assertTrue(evidence_ref.get("locator"))
 
                     def claim(field_path, value):
                         return {
@@ -1839,7 +1847,6 @@ class MultiTargetScopedExecutionTests(unittest.TestCase):
                             "evidence_ids": [evidence_id],
                         }
 
-                    target = inventory_targets[target_id]
                     planning_input = {
                         "schema_version": "manifest-planning-input/v1",
                         "project": {
@@ -1860,8 +1867,15 @@ class MultiTargetScopedExecutionTests(unittest.TestCase):
                                 str(row.get("source_path")) for row in target.get("source_records", [])
                                 if row.get("source_path")
                             }),
-                            "source_evidence_ids": [evidence_id],
-                            "evidence_owners": {evidence_id: [target_id]},
+                            "source_evidence_ids": target_evidence_ids,
+                            "evidence_owners": {
+                                evidence_id: sorted({
+                                    str(owner.get("target_id"))
+                                    for owner in inventory_targets.values()
+                                    if evidence_id in (owner.get("source_evidence_ids") or [])
+                                })
+                                for evidence_id in evidence_by_id
+                            },
                             "target_identity_sha256": str(target.get("identity_sha256") or ""),
                             "model_family": "MOLECULE",
                             "role": "model_target",
