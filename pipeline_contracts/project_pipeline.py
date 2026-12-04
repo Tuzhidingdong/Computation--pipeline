@@ -5715,6 +5715,7 @@ class ProjectPipeline:
     def _single_target_structure_selection_gate(
         self, run_id: str, *, expected_model_family: str | None = None,
         target_id: str | None = None,
+        model_recipe: Mapping[str, Any] | None = None,
     ) -> dict:
         """Permit a READY one-target selection only when it matches the planned Builder family."""
         try:
@@ -5807,28 +5808,73 @@ class ProjectPipeline:
                 "workflow_created": False,
                 "calculation_plan_created": False,
             }
+        runtime_readiness = None
         if target.get("status") != "READY":
-            return {
-                "status": "BLOCKED",
-                "stage": "STRUCTURE_SELECTION",
-                "structure_inventory_sha256": scope["inventory"].get("inventory_sha256"),
-                "structure_selection_sha256": scope["selection"].get("selection_sha256"),
-                "diagnostics": [{
-                    "code": "SELECTED_TARGET_NOT_READY",
-                    "target_id": target.get("target_id"),
-                    "status": target.get("status"),
-                    "blocking_reasons": target.get("blocking_reasons", []),
-                    "missing_parameters": (target.get("parameter_completeness") or {}).get("missing", []),
-                }],
-                "no_builder_invoked": True,
-                "no_artifact_registered": True,
-                "workflow_created": False,
-                "calculation_plan_created": False,
-            }
+            if isinstance(model_recipe, Mapping):
+                try:
+                    from .scientific_planning.runtime_target_readiness import (
+                        evaluate_target_runtime_readiness,
+                    )
+                    readiness = evaluate_target_runtime_readiness(
+                        target,
+                        model_recipe,
+                        inventory_sha256=str(scope["inventory"].get("inventory_sha256") or ""),
+                    )
+                except Exception as exc:
+                    readiness = {
+                        "status": "BLOCKED",
+                        "diagnostics": [{
+                            "code": "TARGET_RUNTIME_READINESS_FAILED",
+                            "error_type": type(exc).__name__,
+                            "message": str(exc),
+                        }],
+                    }
+                if readiness.get("status") == "READY":
+                    target = readiness["target"]
+                    runtime_readiness = readiness.get("runtime_readiness")
+                else:
+                    diagnostics = readiness.get("diagnostics") or [{
+                        "code": "SELECTED_TARGET_NOT_READY",
+                        "target_id": target.get("target_id"),
+                        "status": target.get("status"),
+                        "blocking_reasons": target.get("blocking_reasons", []),
+                        "missing_parameters": (target.get("parameter_completeness") or {}).get("missing", []),
+                    }]
+                    return {
+                        "status": "BLOCKED",
+                        "stage": "STRUCTURE_SELECTION",
+                        "structure_inventory_sha256": scope["inventory"].get("inventory_sha256"),
+                        "structure_selection_sha256": scope["selection"].get("selection_sha256"),
+                        "diagnostics": diagnostics,
+                        "runtime_readiness": readiness,
+                        "no_builder_invoked": True,
+                        "no_artifact_registered": True,
+                        "workflow_created": False,
+                        "calculation_plan_created": False,
+                    }
+            else:
+                return {
+                    "status": "BLOCKED",
+                    "stage": "STRUCTURE_SELECTION",
+                    "structure_inventory_sha256": scope["inventory"].get("inventory_sha256"),
+                    "structure_selection_sha256": scope["selection"].get("selection_sha256"),
+                    "diagnostics": [{
+                        "code": "SELECTED_TARGET_NOT_READY",
+                        "target_id": target.get("target_id"),
+                        "status": target.get("status"),
+                        "blocking_reasons": target.get("blocking_reasons", []),
+                        "missing_parameters": (target.get("parameter_completeness") or {}).get("missing", []),
+                    }],
+                    "no_builder_invoked": True,
+                    "no_artifact_registered": True,
+                    "workflow_created": False,
+                    "calculation_plan_created": False,
+                }
         return {
             "status": "READY",
             "scope": scope,
             "target": target,
+            "runtime_readiness": runtime_readiness,
             "structure_inventory_sha256": scope["inventory"]["inventory_sha256"],
             "structure_selection_sha256": scope["selection"]["selection_sha256"],
         }
@@ -6855,6 +6901,7 @@ class ProjectPipeline:
         )
         scope_gate = self._single_target_structure_selection_gate(
             run_id, expected_model_family=expected_model_family, target_id=_target_id,
+            model_recipe=planned_recipe,
         )
         if scope_gate.get("status") != "READY":
             return persist_status(
@@ -7260,6 +7307,14 @@ class ProjectPipeline:
                     "builder_id": builder_id,
                     "builder_version": builder_version,
                     "parameters": dict(parameters),
+                    "parameter_sources": [
+                        deepcopy(dict(source_row))
+                        for construction_step in (recipe.get("construction_steps") or [])
+                        if isinstance(construction_step, Mapping)
+                        for source_row in (construction_step.get("parameter_sources") or [])
+                        if isinstance(source_row, Mapping)
+                    ],
+                    "target_readiness": deepcopy(scope_gate.get("runtime_readiness")),
                     "random_seed": candidate.get("random_seed"),
                     "source_artifacts": list(source_artifacts),
                     "builder_provenance": dict(builder_result.get("provenance") or {}),
