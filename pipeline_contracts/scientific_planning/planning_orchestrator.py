@@ -2800,7 +2800,9 @@ def prepare_manifest_model_planning(
     # approved decision revision. Preserve the first immutable object and give
     # each distinct Task-1 payload its own deterministic custody path.
     if planning_input_path.is_file():
-        existing_input = _load_json(planning_input_path)
+        existing_input = json.loads(planning_input_path.read_text(encoding="utf-8"))
+        if not isinstance(existing_input, Mapping):
+            raise ValueError("existing immutable Manifest Planning Input is not a JSON object")
         if canonical_sha256(existing_input) != canonical_sha256(planning_input):
             planning_input_path = scope_root / (
                 "manifest_planning_input-" + canonical_sha256(planning_input)[:20] + ".json"
