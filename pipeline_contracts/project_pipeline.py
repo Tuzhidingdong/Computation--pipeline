@@ -8957,8 +8957,23 @@ class ProjectPipeline:
             or (target_recipe.get("model_recipe_sha256") if isinstance(target_recipe, Mapping) else None)
             or pipeline_result.get("model_recipe_sha256") or ""
         ).lower()
-        if (not model_recipe_path_value or not Path(model_recipe_path_value).is_file()
-                or _sha256(model_recipe_path_value).lower() != model_recipe_sha):
+        # Planning Core seals ModelRecipe.object_sha256 as the canonical digest of
+        # the body without planning_metadata, not the digest of the pretty-printed
+        # file bytes. Accept either stable representation of the same immutable
+        # recipe so prior approval is not falsely reported as stale.
+        recipe_bytes_ok = bool(model_recipe_path_value and Path(model_recipe_path_value).is_file())
+        if recipe_bytes_ok:
+            from .scientific_planning.bundle import canonical_sha256 as _bundle_canonical_sha256
+            recipe_file = Path(model_recipe_path_value)
+            recipe_body = dict(_load_json(recipe_file))
+            recipe_body.pop("planning_metadata", None)
+            recipe_digests = {
+                _sha256(recipe_file).lower(),
+                _bundle_canonical_sha256(recipe_body).lower(),
+            }
+        else:
+            recipe_digests = set()
+        if not recipe_bytes_ok or model_recipe_sha not in recipe_digests:
             raise ValueError("ModelRecipe bytes changed or are unavailable; approval is stale")
         if str(receipt_seed.get("model_recipe_sha256") or "").lower() != model_recipe_sha:
             raise ValueError("independent validation receipt is not bound to the current ModelRecipe")
