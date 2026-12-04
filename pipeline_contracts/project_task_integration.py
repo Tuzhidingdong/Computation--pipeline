@@ -216,6 +216,21 @@ def apply_user_supplied_dedup_hits(
             required.add("optimized_structure")
         if not required.issubset({item["kind"] for item in outputs}):
             continue
+        previous_cst: dict[str, Any] = {}
+        if match.matched_workflow_run_id:
+            try:
+                for previous_row in workflow_store.tasks(match.matched_workflow_run_id):
+                    previous_result = _mapping(previous_row.get("result_json"))
+                    previous_ids = {
+                        str(item.get("artifact_id"))
+                        for item in _task_outputs(previous_result)
+                        if item.get("artifact_id")
+                    }
+                    if previous_ids.intersection(match.matched_artifact_ids):
+                        previous_cst = _cst_qc(previous_result)
+                        break
+            except (AttributeError, KeyError):
+                previous_cst = {}
         result = {
             "status": "COMPLETED",
             "scheduler_state": "REUSED_VERIFIED_RESULT",
@@ -223,6 +238,7 @@ def apply_user_supplied_dedup_hits(
             "output_artifacts": outputs,
             "converged": "optimized_structure" in {item["kind"] for item in outputs},
             "qc": {
+                **({"cst": previous_cst} if previous_cst else {}),
                 "qc_status": "PASSED",
                 "passed": True,
                 "source": "same-project historical WorkflowStore QC plus Data_analysis Artifact byte verification",
@@ -330,8 +346,7 @@ def evaluate_workflow_recovery(
         run_type = _run_type(task)
         downstream = []
         for other_row, other_task, _ in decoded:
-            dependencies = _mapping(other_task.get("dependencies"))
-            raw_deps = other_task.get("dependencies") or []
+            raw_deps = other_task.get("dependencies") or other_row.get("dependencies_json") or []
             if isinstance(raw_deps, str):
                 try:
                     raw_deps = json.loads(raw_deps)
@@ -404,7 +419,7 @@ def evaluate_workflow_recovery(
     for row, task, result in decoded:
         task_id = str(row.get("task_id") or task.get("task_id") or "")
         stage_id = str(task.get("stage_id") or task.get("id") or task_id)
-        raw_dependencies = task.get("dependencies") or []
+        raw_dependencies = task.get("dependencies") or row.get("dependencies_json") or []
         if isinstance(raw_dependencies, str):
             try:
                 raw_dependencies = json.loads(raw_dependencies)
