@@ -3023,6 +3023,36 @@ class MoleculeGenerateModelsIndependentValidationTests(unittest.TestCase):
                         candidate["independent_validation_receipt"]["builder_request_id"],
                         candidate["builder_request_id"],
                     )
+                    artifact_provenance = candidate["artifact_provenance"]
+                    self.assertEqual(artifact_provenance["status"], "PASS")
+                    self.assertEqual(
+                        artifact_provenance["artifact"]["artifact_id"], candidate["artifact_id"],
+                    )
+                    self.assertEqual(
+                        artifact_provenance["artifact"]["structure_sha256"], candidate["structure_sha256"],
+                    )
+                    self.assertEqual(
+                        artifact_provenance["candidate_definition_sha256"],
+                        candidate["candidate_definition_sha256"],
+                    )
+                    self.assertEqual(
+                        artifact_provenance["builder_request_id"], candidate["builder_request_id"],
+                    )
+                    provenance_path = Path(candidate["artifact_provenance_path"])
+                    self.assertTrue(provenance_path.is_file())
+                    self.assertEqual(_sha(provenance_path), candidate["artifact_provenance_file_sha256"])
+                    persisted_artifact_provenance = json.loads(
+                        provenance_path.read_text(encoding="utf-8")
+                    )
+                    self.assertEqual(
+                        persisted_artifact_provenance["provenance_sha256"],
+                        artifact_provenance["provenance_sha256"],
+                    )
+                    validate_outputs = pipeline.lifecycle.stage(run_id, "MODEL_VALIDATE")["outputs"]
+                    self.assertEqual(
+                        validate_outputs["artifact_provenance_records"],
+                        [candidate["artifact_provenance_path"]],
+                    )
                     self.assertEqual(len(api.registrations), 1)
                     self.assertEqual(
                         api.registrations[0]["sha256"], candidate["structure_sha256"],
