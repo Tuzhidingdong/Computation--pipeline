@@ -30,6 +30,7 @@ _AVAILABLE_CAPABILITY_STATUSES = {
     "vendor_verified",
 }
 _VISUALIZATION_SUFFIXES = {".plot"}
+_VISUALIZATION_OUTPUT_TOKENS = ("figure", "plot", "visual", "chart", "nyquist", "bode")
 _EIS_PLOT_ARGUMENTS = {
     "export_mode",
     "style_path",
@@ -38,6 +39,22 @@ _EIS_PLOT_ARGUMENTS = {
     "analysis_run_id",
     "legend_mode",
 }
+
+
+def _is_visualization_operation(operation: Mapping[str, Any]) -> bool:
+    operation_id = str(operation.get("operation_id") or "")
+    if operation_id.endswith(tuple(_VISUALIZATION_SUFFIXES)):
+        return True
+    # Figure preflight validates existing assets; it does not render them.
+    if operation_id == "figure.preflight":
+        return False
+    outputs = operation.get("outputs") or ()
+    if not isinstance(outputs, (list, tuple)):
+        return False
+    return operation_id.startswith(("visualization.", "plot.")) and any(
+        any(token in str(output).casefold() for token in _VISUALIZATION_OUTPUT_TOKENS)
+        for output in outputs
+    )
 
 
 class DefaultDataAnalysisVisualizationExecutor:
@@ -176,7 +193,7 @@ class DefaultDataAnalysisVisualizationExecutor:
             if not isinstance(raw, Mapping):
                 continue
             operation_id = str(raw.get("operation_id") or "")
-            if not operation_id.endswith(tuple(_VISUALIZATION_SUFFIXES)):
+            if not _is_visualization_operation(raw):
                 continue
             descriptor = dict(raw)
             descriptor["delivery_kind"] = "visualization"
@@ -491,7 +508,21 @@ def _objective_comparison_block(request: FinalProjectReportRequest) -> str:
         software_version = row.get("cp2k_version")
         # A comparison is emitted only for records with explicit matching identity
         # and method metadata. Missing values are never treated as equal defaults.
-        signature_values = (system, structure_id, charge, spin, calculation_type, software_version)
+        method = request.calculation_plan.get("method")
+        method = method if isinstance(method, Mapping) else {}
+        method_sources: list[Mapping[str, Any]] = [request.input_deck_parameters, method]
+        method_signature = (
+            _first_declared(method_sources, ("functional", "xc_functional", "exchange_correlation", "xc")),
+            _first_declared(method_sources, ("basis_set", "basis_sets", "orbital_basis", "basis")),
+            _first_declared(method_sources, ("pseudopotential", "pseudo_potential", "potential_file", "potential")),
+            _first_declared(method_sources, ("cutoff", "cutoff_ry", "cutoff_ev", "plane_wave_cutoff")),
+            _first_declared(method_sources, ("eps_scf", "scf_tolerance", "scf_convergence", "convergence_criteria")),
+            _first_declared(method_sources, ("dispersion_correction", "dispersion", "vdw_method", "vdw")),
+        )
+        signature_values = (
+            system, structure_id, charge, spin, calculation_type, software_version,
+            *method_signature,
+        )
         if any(value is None or value == "" for value in signature_values):
             continue
         eligible_records += 1
