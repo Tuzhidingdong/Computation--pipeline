@@ -83,6 +83,7 @@ def load_data_analysis_api() -> SimpleNamespace:
     """
     try:
         readers = importlib.import_module("data_analysis.dft_readers")
+        from .integrations.data_analysis import wrap_cp2k_output_reader
         operations = importlib.import_module("data_analysis.dft_operations")
         provenance = importlib.import_module("data_analysis.dft_provenance")
         evidence = importlib.import_module("data_analysis.evidence")
@@ -101,7 +102,7 @@ def load_data_analysis_api() -> SimpleNamespace:
 
     required = {
         "list_dft_readers": getattr(readers, "list_dft_readers", None),
-        "read_dft_file": getattr(readers, "read_dft_file", None),
+        "read_dft_file": wrap_cp2k_output_reader(getattr(readers, "read_dft_file", None)),
         "list_dft_operations": getattr(operations, "list_dft_operations", None),
         "get_dft_operation": getattr(operations, "get_dft_operation", None),
         "run_dft_operation": getattr(operations, "run_dft_operation", None),
@@ -598,6 +599,26 @@ class RealDataAnalysisAdapter:
                     })
                     parser_id = ", ".join(reader_ids)
                     parser_version = ", ".join(reader_versions)
+                    provenance_context: dict[str, Any] = {}
+                    context_sources = (
+                        request.structure_metadata, request.metadata, request.parameters,
+                    )
+                    for key in (
+                        "project_id", "project_run_id", "input_structure_sha256",
+                        "method_parameters", "operation", "calculation_type",
+                        "charge", "multiplicity", "qc_passed", "quality_control_passed",
+                        "converged", "geometry_converged", "workflow_run_id",
+                        "subtask_result_id", "output_kind",
+                    ):
+                        for source in context_sources:
+                            value = source.get(key) if isinstance(source, Mapping) else None
+                            if value is not None:
+                                provenance_context[key] = (
+                                    dict(value) if key == "method_parameters" and isinstance(value, Mapping)
+                                    else value
+                                )
+                                break
+                    provenance_context.setdefault("task_id", request.task_id)
                     derived_response = api.register_derived_artifact(
                         str(self.project_root),
                         str(derived_path),
@@ -621,6 +642,7 @@ class RealDataAnalysisAdapter:
                             "pipeline_task_id": request.task_id,
                             "reader_ids": reader_ids,
                             "reader_versions": reader_versions,
+                            **provenance_context,
                         },
                     )
                     if not isinstance(derived_response, Mapping):

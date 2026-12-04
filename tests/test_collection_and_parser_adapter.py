@@ -5,9 +5,11 @@ from pathlib import Path
 
 import pytest
 
+from pipeline_contracts.integrations.data_analysis import wrap_cp2k_output_reader
 from pipeline_contracts.collection_and_parser_adapter import (
     CP2KSummaryError,
     OutputCollectionError,
+    extract_standardized_cp2k_artifact_summary,
     extract_standardized_cp2k_summary,
     plan_output_collection,
 )
@@ -295,3 +297,90 @@ def test_cp2k_pipe_version_banner_extracts_numeric_version() -> None:
     )
     assert summary["cp2k_version"] == "2026.1"
 
+
+@pytest.mark.parametrize(
+    "unit_marker",
+    ["[hartree]", "(a.u.)"],
+)
+def test_cp2k_explicit_energy_dialects_are_read_from_verified_output_bytes(tmp_path: Path, unit_marker: str) -> None:
+    raw = (
+        "CP2K version 2025.2\n"
+        f"ENERGY| Total FORCE_EVAL ( QS ) energy {unit_marker}: -7.250000D+00\n"
+        "PROGRAM ENDED AT 2026-12-04 12:00:00\n"
+    ).encode("utf-8")
+    output = _write(tmp_path, "cp2k-2025-output.out", raw)
+    record = {
+        "artifact_id": "ART-CP2K-OUTPUT-01",
+        "schema_version": "1.0.0",
+        "sha256": hashlib.sha256(raw).hexdigest(),
+        "size_bytes": len(raw),
+        "format_id": "cp2k_output",
+        "source_class": "computational_output",
+        "parent_artifact_ids": [],
+        "storage_mode": "local_copy",
+        "stored_relative_path": output.name,
+    }
+
+    class VerifiedArtifactAPI:
+        supports_dft_analysis = False
+
+        def read_artifact_record(self, project_root, artifact_id):
+            assert artifact_id == record["artifact_id"]
+            return dict(record)
+
+        def load_artifact_record(self, project_root, artifact_id):
+            return self.read_artifact_record(project_root, artifact_id)
+
+        def resolve_artifact_path(self, project_root, artifact_id):
+            return output
+
+        def open_artifact(self, project_root, artifact_id):
+            return output.open("rb")
+
+    summary = extract_standardized_cp2k_artifact_summary(
+        record["artifact_id"],
+        data_analysis_api=VerifiedArtifactAPI(),
+        project_root=tmp_path,
+    )
+    assert summary["cp2k_version"] == "2025.2"
+    assert summary["total_energy_ha"] == pytest.approx(-7.25)
+    assert summary["total_energy_ev"] == pytest.approx(-7.25 * 27.211386245988)
+    assert summary["sources"]["total_energy_ha"] == "output_text:force_eval_energy_au"
+
+
+@pytest.mark.parametrize("signature_kind", ["end", "endpos", "text_only"])
+def test_cp2k_output_reader_bridges_match_program_info_signature(monkeypatch, signature_kind: str) -> None:
+    import sys
+    import types
+
+    observed = {}
+    blocks = types.ModuleType("cp2k_output_tools.blocks")
+    if signature_kind == "end":
+        def matcher(text, end=None):
+            observed["bound"] = end
+            return text[:end]
+    elif signature_kind == "endpos":
+        def matcher(text, endpos=None):
+            observed["bound"] = endpos
+            return text[:endpos]
+    else:
+        def matcher(text):
+            observed["bound"] = None
+            return text
+    blocks.match_program_info = matcher
+    blocks.builtin_matchers = [matcher]
+    package = types.ModuleType("cp2k_output_tools")
+    package.__path__ = []
+    monkeypatch.setitem(sys.modules, "cp2k_output_tools", package)
+    monkeypatch.setitem(sys.modules, "cp2k_output_tools.blocks", blocks)
+
+    def upstream_reader(path, *, format_id):
+        import importlib
+        api = importlib.import_module("cp2k_output_tools.blocks")
+        return api.match_program_info("sample", end=6)
+
+    wrapped = wrap_cp2k_output_reader(upstream_reader)
+    assert wrapped("unused.out", format_id="cp2k_output") == "sample"
+    assert observed["bound"] == (None if signature_kind == "text_only" else 6)
+    assert blocks.match_program_info is matcher
+    assert blocks.builtin_matchers == [matcher]

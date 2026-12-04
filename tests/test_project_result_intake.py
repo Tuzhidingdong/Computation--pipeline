@@ -114,6 +114,12 @@ class SyntheticDataAnalysisPublicAPI:
         self.resolve_calls.append(artifact_id)
         return self.root / self.records[artifact_id]["stored_relative_path"]
 
+    def open_artifact(self, project_root: str, artifact_id: str):
+        return self.resolve_artifact_path(project_root, artifact_id).open("rb")
+
+    def list_artifact_records(self, project_root: str):
+        return [dict(record) for record in self.records.values()]
+
     def list_dft_operations(self) -> list[dict[str, Any]]:
         return [
             {"operation_id": "dft.artifact.read", "operation_version": "1.0.0", "status": "implemented"},
@@ -702,3 +708,84 @@ def test_analysis_environment_and_capability_blockers_remain_distinct():
     assert environment_status == "BLOCKED_ENVIRONMENT"
     assert dependency_status == "BLOCKED_ENVIRONMENT"
     assert capability_status == "BLOCKED_CAPABILITY"
+
+def test_result_intake_provenance_drives_plan_progress_and_exact_reuse(tmp_path):
+    from pipeline_contracts.plan_dedup_coordinator import coordinate_subtask_reuse
+    from pipeline_contracts.plan_progress import evaluate_plan_progress
+
+    root = tmp_path / "data-analysis-project"
+    root.mkdir()
+    source = _source(tmp_path)
+    api = SyntheticDataAnalysisPublicAPI(root)
+    structure_sha = hashlib.sha256(b"verified source structure bytes").hexdigest()
+    method = {
+        "functional": "PBE",
+        "basis": "DZVP-MOLOPT-SR-GTH",
+        "pseudopotential": "GTH-PBE",
+        "cutoff_ry": 500,
+    }
+    request = _request(
+        root,
+        input_path=source,
+        task_id="energy-task-01",
+        parameters={
+            "operation": "cp2k.energy",
+            "input_structure_sha256": structure_sha,
+            "method_parameters": method,
+            "charge": 0,
+            "multiplicity": 1,
+            "qc_passed": True,
+        },
+    )
+
+    receipt = _service(root, api).intake(request)
+    assert receipt.status == "ANALYSIS_COMPLETED", receipt.to_dict()
+    derived = next(
+        record for record in api.records.values()
+        if isinstance(record.get("provenance"), Mapping)
+        and record["provenance"].get("task_id") == "energy-task-01"
+    )
+    provenance = derived["provenance"]
+    assert provenance["project_id"] == "project-synthetic-001"
+    assert provenance["project_run_id"] == "project-run-synthetic-001"
+    assert provenance["input_structure_sha256"] == structure_sha
+    assert provenance["method_parameters"] == method
+
+    progress = evaluate_plan_progress(
+        {
+            "plan_id": "plan-from-intake",
+            "project_id": "project-synthetic-001",
+            "calculations": [{"id": "energy-task-01", "operation": "cp2k.energy"}],
+        },
+        task_states={
+            "energy-task-01": {
+                "status": "COMPLETED",
+                "qc_passed": True,
+                "registered_artifacts": [{
+                    "artifact_id": derived["artifact_id"],
+                    "kind": "cp2k_output",
+                }],
+            }
+        },
+        data_analysis_api=api,
+        project_root=root,
+    )
+    assert progress.completed_tasks == 1
+    assert progress.all_tasks_completed is True
+
+    decision = coordinate_subtask_reuse(
+        {
+            "task_id": "energy-task-next",
+            "project_id": "project-synthetic-001",
+            "operation": "cp2k.energy",
+            "input_structure_sha256": structure_sha,
+            "charge": 0,
+            "multiplicity": 1,
+            "method_parameters": method,
+        },
+        api,
+        root,
+    )
+    assert decision.reusable is True, decision.reason
+    assert decision.match_status == "REUSABLE_HIT"
+    assert derived["artifact_id"] in decision.matched_artifact_ids

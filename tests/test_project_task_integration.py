@@ -9,6 +9,7 @@ from pathlib import Path
 from pipeline_contracts.project_task_integration import (
     build_dedup_target,
     evaluate_workflow_recovery,
+    generate_project_final_report,
 )
 
 
@@ -19,6 +20,7 @@ class FakeDataAnalysis:
         self.supports_dft_analysis = True
         self.records = {}
         self.paths = {}
+        self.operation_calls = []
 
     def add(self, artifact_id: str, name: str, payload: bytes, format_id: str):
         path = self.root / name
@@ -51,6 +53,20 @@ class FakeDataAnalysis:
             yield stream
 
     def run_dft_operation(self, operation_id: str, **parameters):
+        self.operation_calls.append((operation_id, dict(parameters)))
+        if operation_id == "dft.provenance.package":
+            return {
+                "status": "completed",
+                "analysis_run": {
+                    "analysis_run_id": "analysis-package-synthetic",
+                    "operation_id": operation_id,
+                    "operation_version": "1.0.0",
+                    "parameters": dict(parameters.get("parameters") or {}),
+                    "status": "completed",
+                    "dft_provenance": {"qc_status": "passed"},
+                    "warnings": [],
+                },
+            }
         assert operation_id == "dft.artifact.read"
         assert parameters["project_root"] == str(self.root)
         assert parameters["artifact_id"] == "ART-OUT"
@@ -172,3 +188,65 @@ def test_recovery_emits_verified_metrics_and_plan_completion(tmp_path):
     assert recovery["scientific_review"] == "NOT_ASSESSED"
     assert recovery["scientific_approval"] == "NOT_CLAIMED"
     assert any(item["event"] == "PLAN_PROGRESS_SNAPSHOT_UPDATED" for item in store.events)
+
+def test_final_report_packages_subrecord_operation_id_inside_parameters(tmp_path, monkeypatch):
+    import pipeline_contracts.manuscript_and_viz_delivery as delivery
+
+    api = FakeDataAnalysis(tmp_path, "project-1")
+    api.add("ART-IN", "input.xyz", b"input structure", "xyz")
+    api.add("ART-OUT", "energy.out", b"verified CP2K output", "cp2k_output")
+    store = FakeWorkflowStore([{
+        "task_id": "energy-1",
+        "stage_id": "energy-1",
+        "status": "COMPLETED",
+        "task_json": json.dumps({
+            "task_id": "energy-1",
+            "operation": "cp2k.energy",
+            "input": {"artifact_id": "ART-IN"},
+        }),
+        "result_json": json.dumps({
+            "execution_mode": "real",
+            "output_artifacts": [{
+                "artifact_id": "ART-OUT",
+                "sha256": api.records["ART-OUT"]["sha256"],
+                "kind": "cp2k_output",
+            }],
+            "qc": {
+                "status": "PASSED",
+                "cst": {
+                    "program_normal_termination": True,
+                    "scf_converged": True,
+                },
+            },
+        }),
+        "dependencies_json": "[]",
+    }])
+    monkeypatch.setattr(
+        delivery,
+        "build_manuscript_grade_deliverables",
+        lambda request, **kwargs: {"status": "COMPLETED"},
+    )
+
+    result = generate_project_final_report(
+        store,
+        "workflow-1",
+        project_id="project-1",
+        project_run_id="project-run-1",
+        calculation_plan={
+            "plan_id": "plan-final-1",
+            "structure": {"artifact_id": "ART-IN"},
+            "calculations": [{"id": "energy-1", "operation": "cp2k.energy"}],
+        },
+        calculation_plan_frozen=True,
+        data_analysis_api=api,
+        project_root=tmp_path,
+        visualization_executor=object(),
+    )
+
+    assert result["status"] == "COMPLETED"
+    assert len(api.operation_calls) == 1
+    operation_id, dispatched = api.operation_calls[0]
+    assert operation_id == "dft.provenance.package"
+    assert "operation_id" not in dispatched
+    assert dispatched["parameters"]["operation_id"] == "pipeline.project.final-report-source"
+    assert dispatched["parameters"]["project_id"] == "project-1"

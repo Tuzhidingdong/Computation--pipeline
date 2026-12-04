@@ -638,7 +638,9 @@ def _text_fields(text: str) -> tuple[dict[str, Any], dict[str, str], list[Any]]:
         sources["geometry_optimization_completed"] = "output_text:geometry_optimization_failure_marker"
 
     energy_matches = list(re.finditer(
-        r"(?:ENERGY\|\s*)?Total\s+FORCE_EVAL\s*\([^\n]*?\)\s*energy\s*\[\s*(?:a\.u\.|au|hartree)\s*\]\s*:\s*([-+]?\d+(?:\.\d*)?(?:[EeDd][-+]?\d+)?)",
+        r"(?:ENERGY\|\s*)?Total\s+FORCE_EVAL\s*\([^\n]*?\)\s*energy\s*"
+        r"(?:\[\s*(?:a\.u\.|au|hartree)\s*\]|\(\s*(?:a\.u\.|au|hartree)\s*\))"
+        r"\s*:\s*([-+]?\d+(?:\.\d*)?(?:[EeDd][-+]?\d+)?)",
         text, re.IGNORECASE,
     ))
     if energy_matches:

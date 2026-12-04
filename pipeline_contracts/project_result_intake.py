@@ -90,6 +90,91 @@ class ProjectResultIntakeRequest:
             raise ContractError("job_context must be an object")
 
 
+def _result_provenance_context(
+    request: ProjectResultIntakeRequest,
+    *additional_sources: Any,
+) -> dict[str, Any]:
+    """Carry only explicit project/scientific identity into derived Artifact provenance."""
+    sources: list[Mapping[str, Any]] = []
+    roots: list[Any] = [request.parameters, request.job_context, *additional_sources]
+    for value in roots:
+        if isinstance(value, Mapping):
+            sources.append(value)
+            provenance = value.get("provenance")
+            if isinstance(provenance, Mapping):
+                sources.append(provenance)
+            for key in (
+                "input", "structure", "prepared_input_handoff",
+                "user_supplied_input_handoff", "calculation_plan",
+            ):
+                nested = value.get(key)
+                if isinstance(nested, Mapping):
+                    sources.append(nested)
+
+    context: dict[str, Any] = {}
+    if request.project_id:
+        context["project_id"] = request.project_id
+    if request.project_run_id:
+        context["project_run_id"] = request.project_run_id
+    if request.task_id:
+        context["task_id"] = request.task_id
+
+    input_sha: Any = None
+    for source in sources:
+        for key in ("input_structure_sha256", "structure_sha256", "geometry_sha256"):
+            candidate = source.get(key)
+            if isinstance(candidate, str) and _SHA256.fullmatch(candidate.lower()):
+                input_sha = candidate.lower()
+                break
+        if input_sha is not None:
+            break
+    if input_sha is None:
+        # A generic sha256 is meaningful only inside an explicitly named input
+        # or structure object. Never use the result/deck Artifact's own digest.
+        for root in roots:
+            if not isinstance(root, Mapping):
+                continue
+            for key in ("input", "structure"):
+                nested = root.get(key)
+                if isinstance(nested, Mapping):
+                    candidate = nested.get("input_structure_sha256") or nested.get("sha256")
+                    if isinstance(candidate, str) and _SHA256.fullmatch(candidate.lower()):
+                        input_sha = candidate.lower()
+                        break
+            if input_sha is not None:
+                break
+    if input_sha is not None:
+        context["input_structure_sha256"] = input_sha
+
+    for source in sources:
+        method = (
+            source.get("method_parameters")
+            or source.get("method_summary")
+            or source.get("method_fingerprint")
+        )
+        if not isinstance(method, Mapping):
+            method = source.get("method")
+        if isinstance(method, Mapping) and method:
+            context["method_parameters"] = dict(method)
+            break
+
+    for key in (
+        "task_id", "operation", "calculation_type", "charge", "multiplicity",
+        "qc_passed", "quality_control_passed", "converged",
+        "geometry_converged", "workflow_run_id", "subtask_result_id",
+        "output_kind",
+    ):
+        if key == "task_id" and context.get("task_id"):
+            continue
+        for source in sources:
+            if source.get(key) is not None:
+                context[key] = source[key]
+                break
+    if "operation" not in context and context.get("calculation_type") is not None:
+        context["operation"] = context["calculation_type"]
+    return context
+
+
 @dataclass(frozen=True)
 class ProjectResultIntakeReceipt:
     schema_version: str
@@ -660,7 +745,16 @@ class ProjectResultIntakeService:
                 raise _IntakeError("input", "ARTIFACT_INTAKE_SCOPE_MISMATCH", "registered Artifact does not retain this exact source/Project/Run idempotency scope")
             return artifact, record, read_back, original_sha, original_size
 
-    def _run_standalone_analysis(self, api: Any, root: Path, request: ProjectResultIntakeRequest, artifact: ArtifactRef, analysis_task_id: str):
+    def _run_standalone_analysis(
+        self,
+        api: Any,
+        root: Path,
+        request: ProjectResultIntakeRequest,
+        artifact: ArtifactRef,
+        analysis_task_id: str,
+        *,
+        artifact_record: Mapping[str, Any] | None = None,
+    ):
         candidates, operations = _ensure_capabilities(api, str(artifact.format_id), request.reader_id)
         parameters = dict(request.parameters)
         parameters["format_id"] = artifact.format_id
@@ -673,12 +767,15 @@ class ProjectResultIntakeService:
             "project_run_id": request.project_run_id,
             "source_type": request.source_type,
         }
+        structure_metadata = _result_provenance_context(request, artifact_record)
+        structure_metadata.setdefault("output_kind", str(artifact.format_id or ""))
         metadata = {
             "question": request.question,
             "project_id": request.project_id,
             "project_run_id": request.project_run_id,
             "source_type": request.source_type,
             "analysis_job_context": "absent",
+            **structure_metadata,
         }
         manifest = PipelineTaskManifest(
             task_id=analysis_task_id,
@@ -688,6 +785,7 @@ class ProjectResultIntakeService:
             parameters=parameters,
             input_artifact_hashes={artifact.artifact_id: str(artifact.sha256)},
             input_artifact_formats={artifact.artifact_id: str(artifact.format_id)},
+            structure_metadata=structure_metadata,
             metadata=metadata,
         )
         adapter = RealDataAnalysisAdapter(root, api=api)
@@ -701,6 +799,8 @@ class ProjectResultIntakeService:
         request: ProjectResultIntakeRequest,
         artifact: ArtifactRef,
         analysis_task_id: str,
+        *,
+        artifact_record: Mapping[str, Any] | None = None,
     ):
         context = dict(request.job_context or {})
         job_record_id = context.get("job_record_id")
@@ -775,9 +875,10 @@ class ProjectResultIntakeService:
         if stored_digest != digest or str(manifest_record.get("job_artifact_manifest_sha256") or digest).lower() != digest:
             raise _IntakeError("input", "JOB_ANALYSIS_MANIFEST_SHA_MISMATCH", "persisted JobRecord Manifest digest is not canonical")
         refs_by_id: dict[str, ArtifactRef] = {}
+        member_records: list[Mapping[str, Any]] = []
         member_by_id = {item["artifact_id"]: item for item in manifest["artifacts"]}
         for member in manifest["artifacts"]:
-            ref, _, _ = _verify_artifact(
+            ref, member_record, _ = _verify_artifact(
                 api, root, member["artifact_id"],
                 expected_source_type=(request.source_type if member["artifact_id"] == artifact.artifact_id else None),
                 expected_project_id=request.project_id,
@@ -785,6 +886,7 @@ class ProjectResultIntakeService:
                 manifest_member=member,
             )
             refs_by_id[ref.artifact_id] = ref
+            member_records.append(member_record)
         if artifact.artifact_id not in member_by_id:
             raise _IntakeError("input", "JOB_ANALYSIS_SELECTION_INVALID", "result Artifact is not a member of the complete same-Job manifest")
         selected_refs = tuple(refs_by_id[item] for item in selected_ids)
@@ -811,14 +913,21 @@ class ProjectResultIntakeService:
             "project_run_id": request.project_run_id,
             "source_type": request.source_type,
         }
+        structure_metadata = _result_provenance_context(
+            request, artifact_record, provenance, manifest_record, reference, *member_records,
+        )
+        structure_metadata.setdefault("output_kind", str(artifact.format_id or ""))
         analysis_request = AnalysisRequest(
             task_id=str(reference["task_id"]),
             operation=READ_OPERATION_ID,
             input_artifacts=selected_refs,
             analysis_task={"operation_id": READ_OPERATION_ID, "question": request.question, "workflow": "dft.postprocess.v1"},
             parameters=parameters,
-            structure_metadata={"project_id": request.project_id, "project_run_id": request.project_run_id},
-            metadata={"result_intake_contract": RESULT_INTAKE_CONTRACT_ID},
+            structure_metadata=structure_metadata,
+            metadata={
+                "result_intake_contract": RESULT_INTAKE_CONTRACT_ID,
+                **structure_metadata,
+            },
             job_record_id=str(reference["job_record_id"]),
             job_artifacts=tuple(manifest["artifacts"]),
             job_artifact_manifest_sha256=digest,
@@ -894,7 +1003,9 @@ class ProjectResultIntakeService:
                 "result-intake-" + hashlib.sha256(_canonical_json(scope_key).encode("utf-8")).hexdigest()[:20]
             )
             if request.job_context is not None:
-                analysis_result, _, _ = self._run_job_analysis(api, root, request, artifact, analysis_task_id)
+                analysis_result, _, _ = self._run_job_analysis(
+                    api, root, request, artifact, analysis_task_id, artifact_record=record,
+                )
                 status_text = getattr(analysis_result.status, "value", str(analysis_result.status))
                 analysis_summary = _analysis_summary(
                     type("JobOutcomeEnvelope", (), {
@@ -904,7 +1015,9 @@ class ProjectResultIntakeService:
                     })()
                 )
             else:
-                analysis_result, _, _ = self._run_standalone_analysis(api, root, request, artifact, analysis_task_id)
+                analysis_result, _, _ = self._run_standalone_analysis(
+                    api, root, request, artifact, analysis_task_id, artifact_record=record,
+                )
                 analysis_summary = _analysis_summary(analysis_result)
                 status_text = getattr(analysis_result.status, "value", str(analysis_result.status))
             status, blockers = _classify_analysis(analysis_result)

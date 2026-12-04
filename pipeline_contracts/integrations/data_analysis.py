@@ -18,10 +18,93 @@ import re
 import stat
 import subprocess
 import sys
+import threading
+from functools import wraps
 from typing import Any, Iterator, Mapping
 
 EXPECTED_DATA_ANALYSIS_COMMIT = "2a167cd0a432e1925b657e34d9be0e27ad15d0f3"
 EXPECTED_DATA_ANALYSIS_REPOSITORY = "Tuzhidingdong/Data_analysis"
+_CP2K_OUTPUT_COMPAT_LOCK = threading.RLock()
+
+
+def _call_match_program_info_compatibly(matcher: Any, text: str, *args: Any, **kwargs: Any) -> Any:
+    """Forward the upstream end bound to whichever public spelling is supported."""
+    end_value = kwargs.pop("end", kwargs.pop("endpos", kwargs.pop("end_pos", None)))
+    if end_value is None:
+        return matcher(text, *args, **kwargs)
+    try:
+        signature = inspect.signature(matcher)
+        parameters = signature.parameters
+    except (TypeError, ValueError):
+        return matcher(text, *args, end=end_value, **kwargs)
+    if "end" in parameters:
+        return matcher(text, *args, end=end_value, **kwargs)
+    if "endpos" in parameters:
+        return matcher(text, *args, endpos=end_value, **kwargs)
+    if "end_pos" in parameters:
+        return matcher(text, *args, end_pos=end_value, **kwargs)
+    if any(item.kind == inspect.Parameter.VAR_KEYWORD for item in parameters.values()):
+        return matcher(text, *args, end=end_value, **kwargs)
+    positional = [
+        item for item in parameters.values()
+        if item.kind in (
+            inspect.Parameter.POSITIONAL_ONLY,
+            inspect.Parameter.POSITIONAL_OR_KEYWORD,
+        )
+    ]
+    if len(positional) >= 2 or any(
+        item.kind == inspect.Parameter.VAR_POSITIONAL for item in parameters.values()
+    ):
+        return matcher(text, end_value, *args, **kwargs)
+    return matcher(text, *args, **kwargs)
+
+
+def wrap_cp2k_output_reader(read_dft_file: Any) -> Any:
+    """Adapt cp2k_output_tools.match_program_info without caller-side process shims.
+
+    Data_analysis CP2K output reader passes the end keyword to its matcher.
+    Some cp2k-output-tools releases expose endpos or only a text argument.
+    The wrapper applies the signature bridge under a process-local lock and
+    restores the original module registry before returning to the caller.
+    """
+    if not callable(read_dft_file):
+        return read_dft_file
+
+    @wraps(read_dft_file)
+    def compatible_reader(path: Any, *args: Any, **kwargs: Any) -> Any:
+        if kwargs.get("format_id") != "cp2k_output":
+            return read_dft_file(path, *args, **kwargs)
+        try:
+            blocks_api = importlib.import_module("cp2k_output_tools.blocks")
+            getattr(blocks_api, "match_program_info")
+            getattr(blocks_api, "builtin_matchers")
+        except (ImportError, AttributeError):
+            return read_dft_file(path, *args, **kwargs)
+
+        with _CP2K_OUTPUT_COMPAT_LOCK:
+            original_matcher = getattr(blocks_api, "match_program_info")
+            original_registry = getattr(blocks_api, "builtin_matchers")
+
+            def compatible_matcher(text: str, *matcher_args: Any, **matcher_kwargs: Any) -> Any:
+                return _call_match_program_info_compatibly(
+                    original_matcher, text, *matcher_args, **matcher_kwargs,
+                )
+
+            registry_items = list(original_registry)
+            adapted_items = [
+                compatible_matcher if item is original_matcher else item
+                for item in registry_items
+            ]
+            adapted_registry: Any = tuple(adapted_items) if isinstance(original_registry, tuple) else adapted_items
+            blocks_api.match_program_info = compatible_matcher
+            blocks_api.builtin_matchers = adapted_registry
+            try:
+                return read_dft_file(path, *args, **kwargs)
+            finally:
+                blocks_api.match_program_info = original_matcher
+                blocks_api.builtin_matchers = original_registry
+
+    return compatible_reader
 
 
 class DataAnalysisIntegrationUnavailable(RuntimeError):
@@ -106,6 +189,7 @@ class DataAnalysisArtifactAPI:
     dft_capabilities_function: Any | None = None
     load_artifact_record_function: Any | None = None
     open_artifact_function: Any | None = None
+    read_dft_file_function: Any | None = None
 
     def register_inputs(self, project_root: str | Path, input_path: str | Path, **kwargs) -> dict:
         return self.register_inputs_function(project_root, input_path, **kwargs)
@@ -115,6 +199,12 @@ class DataAnalysisArtifactAPI:
 
     def resolve_artifact_path(self, project_root: str | Path, artifact_id: str) -> Path:
         return Path(self.resolve_artifact_path_function(project_root, artifact_id))
+
+    def read_dft_file(self, path: str | Path, **kwargs: Any) -> dict[str, Any]:
+        function = self._require_function(
+            self.read_dft_file_function, "data_analysis.dft_readers.read_dft_file"
+        )
+        return function(path, **kwargs)
 
     @property
     def supports_dft_analysis(self) -> bool:
@@ -353,6 +443,7 @@ def build_data_analysis_integration(
         dft_reader_module = importlib.import_module("data_analysis.dft_readers")
         dft_operation_module = importlib.import_module("data_analysis.dft_operations")
         list_dft_readers = getattr(dft_reader_module, "list_dft_readers")
+        read_dft_file = wrap_cp2k_output_reader(getattr(dft_reader_module, "read_dft_file", None))
         list_dft_operations = getattr(dft_operation_module, "list_dft_operations")
         get_dft_operation = getattr(dft_operation_module, "get_dft_operation")
         run_dft_operation = getattr(dft_operation_module, "run_dft_operation")
@@ -428,6 +519,7 @@ def build_data_analysis_integration(
         dft_capabilities_function=dft_capabilities,
         load_artifact_record_function=load_artifact_record,
         open_artifact_function=open_artifact,
+        read_dft_file_function=read_dft_file,
     )
     return {
         "data_analysis_api": api,
@@ -439,4 +531,5 @@ def build_data_analysis_integration(
 __all__ = [
     "EXPECTED_DATA_ANALYSIS_COMMIT", "DataAnalysisArtifactAPI",
     "DataAnalysisIntegrationUnavailable", "build_data_analysis_integration",
+    "wrap_cp2k_output_reader",
 ]

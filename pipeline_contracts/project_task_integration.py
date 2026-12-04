@@ -842,6 +842,7 @@ def generate_project_final_report(
         for item in output_refs
     ]
     operation_parameters = {
+        "operation_id": "pipeline.project.final-report-source",
         "project_id": project_id,
         "project_run_id": project_run_id,
         "workflow_run_id": workflow_run_id,
@@ -854,7 +855,6 @@ def generate_project_final_report(
         project_root=str(project_root),
         input_artifact_ids=[item["object_id"] for item in input_refs],
         output_artifacts=api_outputs,
-        operation_id="pipeline.project.final-report-source",
         operation_version="1.0.0",
         parameters=operation_parameters,
         software={"pipeline": "Computation--pipeline", "component": "project_task_integration"},
