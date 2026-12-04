@@ -1029,6 +1029,7 @@ class RealCP2KWorkflowAdapter:
                         status="FAILED_PERMANENT", job_id=job.job_id,
                         scheduler_state="COMPLETED", application_exit_code=0,
                         output_artifacts=tuple(outputs), converged=False,
+                        qc={"cst": dict(validation), "scientific_qc": "not_assessed"},
                         diagnostics=("CP2K output did not report GEOMETRY OPTIMIZATION COMPLETED",),
                         execution_mode="real", runtime=runtime_receipt,
                     )
