@@ -165,6 +165,7 @@ def test_missing_dft_fields_remain_none(provider, tmp_path):
         data_analysis_api=provider, project_root=tmp_path,
         cst_qc={"program_normal_termination": True, "scf_converged": True},
     )
-    assert brief.metrics["total_energy"] == -5.0
+    assert brief.metrics["total_energy"] is None
+    assert any("total_energy_ha" in warning for warning in brief.warnings)
     assert brief.metrics["scf_steps"] is None
     assert any("不进行估算" in warning for warning in brief.warnings)

@@ -561,7 +561,8 @@ def evaluate_workflow_recovery(
                 {"task_id": task_id, "case_id": task.get("stage_id"),
                  "run_type": run_type,
                  "system_label": task.get("system_label"),
-                 "spin_label": _mapping(task.get("parameters")).get("spin_label")},
+                 "spin_label": _mapping(task.get("parameters")).get("spin_label"),
+                 "method_parameters": _mapping(plan_data.get("method"))},
                 {
                     "cp2k_output": by_kind["cp2k_output"],
                     **({"optimized_structure": by_kind["optimized_structure"]}
