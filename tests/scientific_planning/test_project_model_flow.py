@@ -865,6 +865,15 @@ class ManifestPlanningAdapterTests(unittest.TestCase):
                     "structure_writer": None,
                 }
 
+            source_resolutions = [{
+                "field_path": "scientific_goals.research_question",
+                "value": "SYNTHETIC_TEST research question",
+                "source_evidence_refs": [{"evidence_id": "SYNTHETIC_TEST-evidence"}],
+            }]
+            source_resolutions_path = root / "source-resolutions.json"
+            source_resolutions_path.write_text(
+                json.dumps(source_resolutions), encoding="utf-8",
+            )
             args = [
                 "project", "generate-models", "synthetic-run",
                 "--state-db", str(root / "state.sqlite"),
@@ -872,6 +881,7 @@ class ManifestPlanningAdapterTests(unittest.TestCase):
                 "--integration-factory", "SYNTHETIC_TEST:factory",
                 "--data-analysis-source-root", str(root / "data-analysis-source"),
                 "--data-analysis-project-root", str(da_root),
+                "--source-resolutions-file", str(source_resolutions_path),
             ]
             with patch("pipeline_contracts.project_pipeline.ProjectPipeline", FakePipeline), patch(
                 "pipeline_contracts.project_pipeline.load_integration_factory", side_effect=fake_factory
@@ -882,6 +892,7 @@ class ManifestPlanningAdapterTests(unittest.TestCase):
             self.assertIsNone(calls["generate"]["model_config"])
             self.assertEqual(calls["generate"]["run_id"], "synthetic-run")
             self.assertIs(calls["generate"]["kwargs"]["data_analysis_api"], api)
+            self.assertEqual(calls["generate"]["kwargs"]["source_resolutions"], source_resolutions)
             self.assertTrue(calls["closed"])
 
 
@@ -1684,6 +1695,50 @@ def _confirm_synthetic_multi_target_selection(pipeline: ProjectPipeline, run_id:
     return inventory_result, selection_result
 
 
+
+
+def test_single_selected_target_is_bound_into_manifest_planner_call():
+    with tempfile.TemporaryDirectory() as temp:
+        root = Path(temp)
+        pipeline, run_id, _ = ProjectPipelineManifestModelFlowTests()._make_run(root)
+        try:
+            inventory, selection = _confirm_synthetic_scope_selection(pipeline, run_id)
+            frozen_selection_sha = pipeline.validate_structure_selection(run_id)["selection"]["selection_sha256"]
+            target_id = selection["selection"]["selected_target_ids"][0]
+            assert len(selection["selection"]["selected_target_ids"]) == 1
+            data_root = root / "Data_analysis_project"
+            api = _FakeDataAnalysis(data_root)
+            observed = {}
+
+            def stop_after_planner_binding(_pipeline, _run_id, **kwargs):
+                observed.update(kwargs)
+                return {
+                    "status": "SYNTHETIC_TEST_STOP",
+                    "stage": "SYNTHETIC_TEST",
+                    "diagnostics": [],
+                }
+
+            with patch(
+                "pipeline_contracts.scientific_planning.planning_orchestrator.prepare_manifest_model_planning",
+                side_effect=stop_after_planner_binding,
+            ):
+                result = pipeline.generate_models(
+                    run_id, model_config=None,
+                    data_analysis_api=api, preview_renderer=None,
+                    data_analysis_project_root=data_root,
+                )
+
+            assert result["status"] == "SYNTHETIC_TEST_STOP"
+            assert observed.get("target_id") == target_id
+            assert observed.get("source_resolutions") is None
+            # The original Selection and frozen Inventory are untouched.
+            current = pipeline.validate_structure_selection(run_id)
+            assert current["inventory"]["inventory_sha256"] == inventory["inventory_sha256"]
+            assert current["selection"]["selection_sha256"] == frozen_selection_sha
+        finally:
+            pipeline.close()
+
+
 class MultiTargetScopedExecutionTests(unittest.TestCase):
     def _setup_multi_run(self, root: Path):
         pipeline, run_id, _ = ProjectPipelineManifestModelFlowTests()._make_run(root)
@@ -2083,11 +2138,16 @@ class MultiTargetScopedExecutionTests(unittest.TestCase):
                     return path
 
             invoked = []
+            source_resolutions = [{
+                "field_path": "scientific_goals.research_question",
+                "value": "SYNTHETIC_TEST per-target source resolution",
+            }]
 
             def fake_child(run_id_value, *, _target_id, _target_scope_batch, _defer_lifecycle, **kwargs):
                 self.assertEqual(run_id_value, run_id)
                 self.assertTrue(_target_scope_batch)
                 self.assertTrue(_defer_lifecycle)
+                self.assertEqual(kwargs.get("source_resolutions"), source_resolutions)
                 invoked.append(_target_id)
                 scope_key = canonical_sha256({"target_id": _target_id})[:20]
                 scope_root = pipeline._run_root(run_id) / "target_scopes" / scope_key
@@ -2190,6 +2250,7 @@ class MultiTargetScopedExecutionTests(unittest.TestCase):
                         calculator_bindings=None, project_profile=None, project_profile_path=None,
                         data_analysis_project_root=data_root, request_mode=None, workflow_plan_adapter=None,
                         information_gap_loop=None, context_store=None, semantic_transport=None,
+                        source_resolutions=source_resolutions,
                     )
                 self.assertEqual(result["status"], "AWAITING_APPROVAL")
                 self.assertEqual(invoked, selected_ids)
@@ -2720,3 +2781,41 @@ class ProjectPlanMultiTargetDispatchTests(unittest.TestCase):
                 )
             finally:
                 pipeline.close()
+
+
+def test_start_resolved_research_question_requires_exact_frozen_source_evidenceref():
+    from pipeline_contracts.scientific_planning.planning_orchestrator import (
+        _confirmed_source_resolution_research_questions,
+    )
+
+    evidence = {
+        "evidence_id": "SYNTHETIC_TEST-source-resolution-evidence",
+        "source_type": "docx",
+        "source_sha256": "c" * 64,
+        "locator": {"kind": "section", "value": "Research Plan / 1"},
+    }
+    accepted = {
+        "field_path": "scientific_goals.research_question",
+        "value": "SYNTHETIC_TEST exact question",
+        "source_evidence_refs": [dict(evidence)],
+    }
+    assert _confirmed_source_resolution_research_questions([accepted], [evidence]) == [
+        "SYNTHETIC_TEST exact question"
+    ]
+
+    stale_locator = {
+        **accepted,
+        "source_evidence_refs": [{
+            **evidence, "locator": {"kind": "section", "value": "different locator"},
+        }],
+    }
+    stale_sha = {
+        **accepted,
+        "source_evidence_refs": [{**evidence, "source_sha256": "d" * 64}],
+    }
+    unpinned_source = [{**evidence, "source_sha256": "not-a-sha256"}]
+    wrong_field = {**accepted, "field_path": "scientific_goals.objective"}
+    assert _confirmed_source_resolution_research_questions([stale_locator], [evidence]) == []
+    assert _confirmed_source_resolution_research_questions([stale_sha], [evidence]) == []
+    assert _confirmed_source_resolution_research_questions([accepted], unpinned_source) == []
+    assert _confirmed_source_resolution_research_questions([wrong_field], [evidence]) == []

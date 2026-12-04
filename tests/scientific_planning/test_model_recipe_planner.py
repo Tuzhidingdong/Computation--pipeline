@@ -300,7 +300,7 @@ def test_unconfirmed_claim_is_not_promoted_to_a_model_fact():
     assert result["evidence_gaps"][0]["code"] == "MODEL_FAMILY_UNRESOLVED"
 
 
-def test_missing_builder_parameters_block_execution_without_inventing_values():
+def test_missing_random_seed_uses_versioned_operation_default_without_inventing_smiles():
     planning_input = _planning_input()
     planning_input["model_requirements"] = [_claim("model_requirements.smiles", "CCO")]
 
@@ -309,10 +309,15 @@ def test_missing_builder_parameters_block_execution_without_inventing_values():
         capability_routes=_supported_molecule_route(),
     )
 
-    assert result["status"] == "BLOCKED"
-    assert result["model_recipe"]["status"] == "BLOCKED"
-    assert any(item["field_path"].endswith("random_seed") for item in result["evidence_gaps"])
-    assert "random_seed" not in result["model_recipe"]["construction_steps"][0]["parameters"]
+    assert result["status"] == "READY"
+    recipe = result["model_recipe"]
+    assert recipe["status"] == "READY_FOR_REVIEW"
+    step = recipe["construction_steps"][0]
+    assert step["parameters"]["smiles"] == "CCO"
+    assert step["parameters"]["random_seed"] == 0
+    seed_source = next(row for row in step["parameter_sources"] if row["parameter_path"] == "random_seed")
+    assert seed_source["source_kind"] == "OPERATION_DEFAULT"
+    assert seed_source["default_id"] == "rdkit_conformer.random_seed.v1"
 
 
 def test_blocked_builder_step_never_promotes_unconfirmed_parameter_values():
@@ -1484,3 +1489,389 @@ def test_formula_and_its_own_normalized_inventory_are_not_a_scientific_choice():
     assert result["status"] == "READY", result.get("decision_proposals")
     assert result["decision_proposals"] == []
     assert result["model_recipe"]["composition"] == {"C": 2, "H": 2, "O": 1}
+
+
+def test_rdkit_random_seed_uses_versioned_operation_default_without_owner_question():
+    planning_input = _planning_input()
+    planning_input["model_requirements"] = [
+        _claim("model_requirements.smiles", "CCO"),
+    ]
+    route = _supported_molecule_route()
+    route["MOLECULE"]["required_parameters"] = ["smiles", "random_seed"]
+
+    result = plan_model_recipe_from_context(
+        planning_input, capability_routes=route, target_id="target-1",
+    )
+
+    assert result["status"] == "READY", result
+    step = result["model_recipe"]["construction_steps"][0]
+    assert step["parameters"]["random_seed"] == 0
+    seed_source = next(row for row in step["parameter_sources"] if row["parameter_path"] == "random_seed")
+    assert seed_source["source_kind"] == "OPERATION_DEFAULT"
+    assert seed_source["default_id"] == "rdkit_conformer.random_seed.v1"
+
+
+def test_h2_and_h2cco_runtime_readiness_flows_to_input_generation_options_without_inventory_mutation(tmp_path, monkeypatch):
+    from pipeline_contracts.project_pipeline import ProjectPipeline
+    from pipeline_contracts.scientific_planning.bundle import canonical_sha256
+    from pipeline_contracts.scientific_planning.user_answer_context import build_user_answer_context
+    from pipeline_contracts.input_generation_tiers import build_input_generation_tiers, resolve_input_generation_selection
+
+    target_id = "target-readiness-e2e"
+    route = _supported_molecule_route()
+    route["MOLECULE"]["required_parameters"] = ["smiles", "random_seed"]
+
+    # H2: an exact, target-bound, formally approved DecisionRecord supplies SMILES.
+    h2_input = _planning_input()
+    h2_input["project"]["target_id"] = target_id
+    h2_input["model_requirements"] = [_claim("model_requirements.smiles", "[H][H]")]
+    h2_evidence = _evidence()
+    h2_decision = {
+        "decision_id": "approved-h2-smiles",
+        "subject": "model_recipe.construction_steps.parameters.smiles",
+        "selection_mode": "C_MISSING_DECISIVE_INFORMATION",
+        "status": "APPROVED_BY_USER",
+        "selected_value": "[H][H]",
+        "source_evidence_refs": [h2_evidence],
+        "policy_ref": None,
+        "applicable_scope": "Project synthetic-project / Run synthetic-run-001 / target-readiness-e2e",
+        "target_id": target_id,
+        "project_id": h2_input["project"]["project_id"],
+        "project_run_id": h2_input["project"]["project_run_id"],
+        "owner_identity": "SYNTHETIC_TEST owner",
+        "owner_authority": "PROJECT_OWNER",
+        "candidates": [
+            {"candidate_id": "h2", "value": "[H][H]", "evidence_refs": [h2_evidence], "compatibility_status": "EVIDENCE_BACKED"},
+            {"candidate_id": "other", "value": "O", "evidence_refs": [h2_evidence], "compatibility_status": "EVIDENCE_BACKED"},
+        ],
+        "excluded_candidates": [],
+        "assumptions": [],
+        "uncertainties": [],
+        "requires_user_approval": True,
+        "approval_ref": {
+            "object_type": "LifecycleOwnerDecisionRecord",
+            "object_id": "owner-decision-h2-smiles",
+            "schema_version": "1.0.0",
+            "sha256": "4" * 64,
+        },
+        "missing_information": [],
+        "minimum_questions": [],
+    }
+    h2_plan = plan_model_recipe_from_context(
+        h2_input, capability_routes=route, target_id=target_id,
+        approved_decisions=[h2_decision],
+    )
+    assert h2_plan["status"] == "READY", h2_plan
+    h2_recipe = h2_plan["model_recipe"]
+    assert h2_recipe["construction_steps"][0]["parameters"]["smiles"] == "[H][H]"
+    assert any(
+        row["source_kind"] == "APPROVED_DECISION"
+        for row in h2_recipe["construction_steps"][0]["parameter_sources"]
+    )
+
+    # H2CCO: a validated ordinary answer supplies only the exact missing SMILES;
+    # it remains UNVERIFIED/UNCONFIRMED and is not converted into EvidenceRef.
+    h2cco_input = _planning_input()
+    h2cco_input["project"]["target_id"] = target_id
+    h2cco_input["model_requirements"] = []
+    h2cco_answer = _user_answer_record(
+        h2cco_input,
+        value="C=C=O",
+        record_id="scr-answer-h2cco",
+        field_path="model_recipe.construction_steps.parameters.smiles",
+        target_id=target_id,
+    )
+    h2cco_context = build_user_answer_context(
+        h2cco_input, target_id=target_id, records=[h2cco_answer],
+    )
+    h2cco_plan = plan_model_recipe_from_context(
+        h2cco_input, capability_routes=route, target_id=target_id,
+        user_answer_context=h2cco_context,
+    )
+    assert h2cco_plan["status"] == "READY", h2cco_plan
+    h2cco_recipe = h2cco_plan["model_recipe"]
+    h2cco_step = h2cco_recipe["construction_steps"][0]
+    assert h2cco_step["parameters"]["smiles"] == "C=C=O"
+    assert h2cco_step["parameters"]["random_seed"] == 0
+    answer_source = next(row for row in h2cco_step["parameter_sources"] if row["source_kind"] == "USER_ANSWER")
+    assert answer_source["user_answer_record_id"] == "scr-answer-h2cco"
+    assert answer_source["responder_trust_level"] == "UNVERIFIED"
+    assert answer_source["confirmation_status"] == "UNCONFIRMED"
+    assert h2cco_plan["user_answer_context"]["user_answers_are_not_evidence"] is True
+    assert h2cco_plan["user_answer_context"]["user_answers_are_not_owner_approval"] is True
+    assert not any(ref.get("source_type") == "USER_ANSWER" for ref in h2cco_recipe["source_evidence_refs"])
+
+    cases = [
+        (h2_recipe, {"H": 2}, 2, ["H", "H"], "[H][H]"),
+        (h2cco_recipe, {"C": 2, "H": 2, "O": 1}, 5, ["C", "C", "H", "H", "O"], "C=C=O"),
+    ]
+    for recipe, composition, atom_count, elements, smiles in cases:
+        inventory_target = {
+            "target_id": target_id,
+            "model_family": "MOLECULE",
+            "status": "MISSING_SOURCE_EVIDENCE",
+            "blocking_reasons": ["SOURCE_EVIDENCE_NOT_VERIFIABLE", "REQUIRED_BUILDER_PARAMETERS_MISSING"],
+            "parameter_completeness": {"missing": ["random_seed", "smiles"]},
+            "parameters": {},
+            "composition": composition,
+            "atom_count": atom_count,
+            "source_evidence_ids": [],
+            "source_evidence_refs": [],
+        }
+        original_inventory_target = deepcopy(inventory_target)
+        inventory_sha = "a" * 64
+
+        class SelectionStub:
+            def validate_structure_selection(self, run_id):
+                return {
+                    "inventory": {
+                        "inventory_sha256": inventory_sha,
+                        "targets": [inventory_target],
+                    },
+                    "selection": {
+                        "selected_target_ids": [target_id],
+                        "selection_sha256": "b" * 64,
+                    },
+                }
+
+        gate = ProjectPipeline._single_target_structure_selection_gate(
+            SelectionStub(), "synthetic-run-001",
+            expected_model_family="MOLECULE",
+            target_id=target_id,
+            model_recipe=recipe,
+        )
+        assert gate["status"] == "READY", gate.get("diagnostics")
+        assert gate["target"]["parameters"]["smiles"] == smiles
+        assert gate["target"]["parameters"]["random_seed"] == 0
+        assert gate["runtime_readiness"]["inventory_sha256"] == inventory_sha
+        assert gate["runtime_readiness"]["inventory_mutated"] is False
+        assert canonical_sha256(inventory_target) == canonical_sha256(original_inventory_target)
+
+        # Exercise the public generate_models() entrypoint as well as the isolated
+        # readiness gate. The fake Builder returns a deliberate downstream stop;
+        # reaching it proves that target readiness no longer blocks generation.
+        from pathlib import Path
+        from types import SimpleNamespace
+        from pipeline_contracts.project_pipeline import ProjectPipeline
+        from pipeline_contracts.scientific_planning import planning_orchestrator
+        import pipeline_contracts.project_pipeline as project_pipeline_module
+        import pipeline_contracts.model_plugins.structure as structure_module
+
+        run_root_parent = tmp_path / ("generate-models-" + target_id + "-" + canonical_sha256(smiles)[:8])
+        output_root = run_root_parent / "runs"
+        run_root = output_root / "synthetic-run-001"
+        run_root.mkdir(parents=True)
+        (run_root / "manifest.json").write_text("{}\n", encoding="utf-8")
+        data_root = run_root_parent / "Data_analysis_project"
+        data_root.mkdir(parents=True)
+        run_manifest = {
+            "project": {"project_id": h2_input["project"]["project_id"]},
+            "diagnostics": [],
+        }
+        frozen_scope = {
+            "inventory": {
+                "inventory_sha256": inventory_sha,
+                "targets": [original_inventory_target],
+            },
+            "selection": {
+                "selected_target_ids": [target_id],
+                "selection_sha256": "b" * 64,
+            },
+        }
+
+        class LifecycleStub:
+            def manifest(self, run_id):
+                assert run_id == "synthetic-run-001"
+                return deepcopy(run_manifest)
+
+            def stage(self, run_id, stage_name):
+                if stage_name == "MODEL_APPROVAL":
+                    return {"status": "PENDING", "outputs": {}}
+                if stage_name in {"DOCX_INGEST", "EVIDENCE_REVIEW"}:
+                    return {"status": "COMPLETED", "outputs": {}}
+                return {"status": "PENDING", "outputs": {}}
+
+        class StoreStub:
+            def event(self, *args, **kwargs):
+                return None
+
+        class PipelineHarness(ProjectPipeline):
+            def __init__(self):
+                self.lifecycle = LifecycleStub()
+                self.store = StoreStub()
+                self.output_root = output_root
+
+            def validate_structure_selection(self, run_id):
+                assert run_id == "synthetic-run-001"
+                return deepcopy(frozen_scope)
+
+        api = SimpleNamespace(
+            register_inputs=lambda *args, **kwargs: None,
+            read_artifact_record=lambda *args, **kwargs: {},
+            resolve_artifact_path=lambda *args, **kwargs: None,
+        )
+        planning_flow = {
+            "status": "READY",
+            "planning": {},
+            "planning_input": h2cco_input if smiles == "C=C=O" else h2_input,
+            "model_recipe": recipe,
+            "model_recipe_sha256": (recipe.get("planning_metadata") or {}).get("object_sha256"),
+            "model_recipe_planner_result": {"status": "READY", "model_recipe": recipe},
+        }
+        builder_calls = []
+
+        def fake_builder(builder_recipe, **kwargs):
+            builder_calls.append({
+                "recipe": builder_recipe,
+                "parameters": deepcopy(builder_recipe["construction_steps"][0]["parameters"]),
+                "output_dir": str(kwargs["output_dir"]),
+            })
+            return {
+                "status": "IMPLEMENTATION_GAP",
+                "diagnostics": [{"code": "SYNTHETIC_TEST_STOP_AFTER_READINESS"}],
+            }
+
+        monkeypatch.setattr(
+            project_pipeline_module, "_legacy_docx_review_is_complete",
+            lambda *args, **kwargs: True,
+        )
+        monkeypatch.setattr(
+            planning_orchestrator, "prepare_manifest_model_planning",
+            lambda *args, **kwargs: planning_flow,
+        )
+        monkeypatch.setattr(
+            planning_orchestrator, "_load_required_model_flow_function",
+            lambda *args, **kwargs: fake_builder,
+        )
+        monkeypatch.setattr(
+            structure_module, "make_structure_artifact_registrar",
+            lambda **kwargs: SimpleNamespace(),
+        )
+        generated = PipelineHarness().generate_models(
+            "synthetic-run-001",
+            model_config={"capability_routes": route},
+            data_analysis_api=api,
+            preview_renderer=None,
+            data_analysis_project_root=data_root,
+        )
+        assert generated["status"] == "IMPLEMENTATION_GAP", generated
+        assert generated["stage"] == "STRUCTURE_BUILDER"
+        assert len(builder_calls) == 1
+        assert builder_calls[0]["parameters"]["smiles"] == smiles
+        assert builder_calls[0]["parameters"]["random_seed"] == 0
+        assert not any(
+            item.get("code") == "SELECTED_TARGET_NOT_READY"
+            for item in generated.get("diagnostics", [])
+        )
+        assert canonical_sha256(original_inventory_target) == canonical_sha256(inventory_target)
+
+        options_context = {
+            "atom_count": atom_count,
+            "elements": elements,
+            "target_id": target_id,
+            "boundary_conditions": "NONE",
+            "center_coordinates": True,
+            "system_type": "finite_cluster",
+            "cell": {"a": 20.0, "b": 20.0, "c": 20.0, "alpha": 90.0, "beta": 90.0, "gamma": 90.0},
+            "positions": [[float(i), 0.0, 0.0] for i in range(atom_count)],
+            "base_parameters": {
+                "cutoff_ry": 400,
+                "rel_cutoff_ry": 60,
+                "scf": {"method": "OT", "eps_scf": 1e-6, "max_scf": 100},
+                "max_opt_steps": 200,
+                "max_force_hartree_per_bohr": 4.5e-4,
+            },
+        }
+        catalog = build_input_generation_tiers(options_context)
+        selected_options = resolve_input_generation_selection(
+            catalog, "Balanced", {}, system_context=options_context,
+        )
+        assert catalog["system"]["target_id"] == target_id
+        assert selected_options["system"]["target_id"] == target_id
+
+        # Exercise the actual ProjectPipeline input-generation-options method,
+        # including its frozen CalculationPlan SHA and pre-execution stage gates.
+        import hashlib
+        import json
+        from pipeline_contracts.project_pipeline import CalculationPlan
+
+        plan_file = tmp_path / f"{target_id}.calculation-plan.json"
+        plan_file.write_text("{}\n", encoding="utf-8")
+        plan_file_sha = hashlib.sha256(plan_file.read_bytes()).hexdigest()
+
+        class PlanStub:
+            plan_id = "synthetic-frozen-plan"
+            sha256 = "d" * 64
+            calculations = [{
+                "operation": "cp2k.geo_opt",
+                "optimization": {
+                    "max_opt_steps": 200,
+                    "max_force_hartree_per_bohr": 4.5e-4,
+                },
+            }]
+            method = {
+                "scf": {"method": "OT", "eps_scf": 1e-6, "max_scf": 100},
+                "cell_periodicity": "NONE",
+                "center_coordinates": True,
+                "cutoff_ry": 400,
+                "rel_cutoff_ry": 60,
+                "optimization": {
+                    "max_opt_steps": 200,
+                    "max_force_hartree_per_bohr": 4.5e-4,
+                },
+            }
+            structure = {
+                "cell": {
+                    "a": 20.0, "b": 20.0, "c": 20.0,
+                    "alpha": 90.0, "beta": 90.0, "gamma": 90.0,
+                },
+            }
+
+            def require_valid(self):
+                return None
+
+        monkeypatch.setattr(CalculationPlan, "from_mapping", staticmethod(lambda _raw: PlanStub()))
+
+        xyz_path = tmp_path / f"{target_id}.xyz"
+        xyz_rows = [f"{atom_count}", "SYNTHETIC_TEST target structure"]
+        xyz_rows.extend(
+            f"{symbol} {float(i):.4f} 0.0000 0.0000"
+            for i, symbol in enumerate(elements)
+        )
+        xyz_path.write_text("\n".join(xyz_rows) + "\n", encoding="utf-8")
+
+        class LifecycleStub:
+            def stage(self, run_id, stage_name):
+                if stage_name == "WORKFLOW_EXECUTION":
+                    return {"status": "PENDING", "outputs": {}}
+                if stage_name == "CALCULATION_PLAN":
+                    return {
+                        "status": "COMPLETED",
+                        "outputs": {
+                            "plan_path": str(plan_file),
+                            "plan_file_sha256": plan_file_sha,
+                            "plan_id": PlanStub.plan_id,
+                            "plan_sha256": PlanStub.sha256,
+                        },
+                    }
+                return {"status": "COMPLETED", "outputs": {}}
+
+        class PipelineStub:
+            lifecycle = LifecycleStub()
+
+            def _approved_model_inputs(self, run_id, data_analysis_api, data_analysis_project_root):
+                return (
+                    {"status": "APPROVED"},
+                    {"target_id": target_id},
+                    xyz_path,
+                    tmp_path,
+                )
+
+        command_result = ProjectPipeline.input_generation_tier_options(
+            PipelineStub(),
+            "synthetic-run-001",
+            data_analysis_api=object(),
+            data_analysis_project_root=tmp_path,
+        )
+        assert command_result["system"]["target_id"] == target_id
+        assert list(command_result["tiers"]) == ["Fast", "Balanced", "High-Accuracy"]

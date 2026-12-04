@@ -773,3 +773,26 @@ def test_run_level_execution_only_when_the_recipe_declares_no_target(tmp_path):
     )
     assert blocked["status"] == "BLOCKED_RECIPE"
     assert blocked["diagnostics"][0]["code"] == "MODEL_RECIPE_SCOPE_MISMATCH"
+
+
+def test_user_answer_with_clarification_question_ref_remains_non_evidence(tmp_path):
+    registry = CountingRegistry()
+    recipe = _recipe(
+        smiles="C=C=O",
+        parameter_sources=_user_answer_sources(
+            "C=C=O",
+            source_refs=[{"kind": "clarification_question", "ref": "question-h2cco"}],
+        ),
+    )
+    result = _execute(tmp_path, recipe, registry)
+
+    assert result["status"] == "STRUCTURE_BUILT_FOR_REVIEW", result
+    receipt = json.loads(Path(_lp(result["generation_receipt_path"])).read_text(encoding="utf-8"))
+    provenance = receipt["user_answer_provenance"]
+    assert provenance[0]["source_kind"] == "USER_ANSWER"
+    assert provenance[0]["clarification_refs"] == [
+        {"kind": "clarification_question", "ref": "question-h2cco"}
+    ]
+    assert provenance[0]["is_evidence"] is False
+    assert provenance[0]["is_owner_approval"] is False
+    assert receipt["resolved_identity_evidence"] == []
