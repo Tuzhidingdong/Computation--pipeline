@@ -97,7 +97,7 @@ def _normalise_spec(spec: Mapping[str, Any]) -> dict[str, Any]:
     task_id = _first(sources, ("task_id", "id"))
     operation = _operation(_first(sources, ("operation", "calculation_type")))
     input_sha = _first(
-        sources, ("input_structure_sha256", "structure_sha256", "input_sha256", "geometry_sha256", "sha256")
+        sources, ("input_structure_sha256", "structure_sha256", "input_sha256", "geometry_sha256")
     )
     project_id = _first(sources, ("project_id",))
     charge = _first(sources, ("charge", "total_charge"))
@@ -342,7 +342,7 @@ def _identity_from_sources(sources: Sequence[Mapping[str, Any]]) -> dict[str, An
         "project_id": _first(sources, ("project_id",)),
         "operation": _operation(_first(sources, ("operation", "calculation_type"))),
         "input_structure_sha256": _first(
-            sources, ("input_structure_sha256", "structure_sha256", "input_sha256", "geometry_sha256", "sha256")
+            sources, ("input_structure_sha256", "structure_sha256", "input_sha256", "geometry_sha256")
         ),
         "charge": _first(sources, ("charge", "total_charge")),
         "multiplicity": _first(sources, ("multiplicity", "spin_multiplicity", "spin")),
