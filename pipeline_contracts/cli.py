@@ -777,10 +777,16 @@ def _user_supplied_cli(args) -> int:
             authorization = json.loads(authorization_path.read_text(encoding="utf-8"))
             # These two locations are excluded from authorization_digest by the
             # verifier, but are required by the backend-owned USER_SUPPLIED
-            # receipt. Attach the exact user-supplied paths so the receipt is
-            # complete without changing the persisted authorization digest.
-            authorization["authorization_path"] = str(authorization_path)
-            authorization["validation_report_path"] = str(report_path)
+            # receipt. Point at the immutable evidence copies inside the package,
+            # not at the external CLI input/output paths.
+            authorization["authorization_path"] = str(
+                package.package_path / "authorizations"
+                / (str(authorization.get("authorization_id") or "") + ".json")
+            )
+            authorization["validation_report_path"] = str(
+                package.package_path / "validation_reports"
+                / (str(report.get("report_digest") or "") + ".json")
+            )
             result = execute_user_supplied_workflow(
                 package, report, authorization,
                 runtime_config=runtime,
