@@ -78,7 +78,8 @@ def _nested_sources(value: Mapping[str, Any]) -> list[Mapping[str, Any]]:
     for key in (
         "provenance", "metadata", "calculation", "calculation_spec",
         "subtask", "task", "task_spec", "input", "parameters", "method",
-        "quality_control", "qc",
+        "quality_control", "qc", "structure", "user_supplied_input_handoff",
+        "prepared_input_handoff", "handoff",
     ):
         nested = value.get(key)
         if isinstance(nested, Mapping):
@@ -96,7 +97,7 @@ def _normalise_spec(spec: Mapping[str, Any]) -> dict[str, Any]:
     task_id = _first(sources, ("task_id", "id"))
     operation = _operation(_first(sources, ("operation", "calculation_type")))
     input_sha = _first(
-        sources, ("input_structure_sha256", "structure_sha256", "input_sha256", "geometry_sha256")
+        sources, ("input_structure_sha256", "structure_sha256", "input_sha256", "geometry_sha256", "sha256")
     )
     project_id = _first(sources, ("project_id",))
     charge = _first(sources, ("charge", "total_charge"))
@@ -266,8 +267,14 @@ def _workflow_candidate_groups(workflow_store: Any) -> dict[str, dict[str, Any]]
             "task_status": str(row.get("task_status") or "").upper(),
             "run_status": str(row.get("run_status") or "").upper(),
             "task": task, "result": result, "plan": plan,
-            "project_id": task.get("project_id") or plan.get("project_id") or plan_metadata.get("project_id"),
-            "artifact_hints": {}, "sources": [task, result, plan, plan_metadata],
+            "project_id": (
+                task.get("project_id") or plan.get("project_id") or plan_metadata.get("project_id")
+                or _first(_nested_sources(task), ("project_id",))
+            ),
+            "artifact_hints": {},
+            "sources": [
+                *_nested_sources(task), *_nested_sources(result), *_nested_sources(plan), plan_metadata
+            ],
         })
         for item in output_refs:
             if not isinstance(item, Mapping):
@@ -324,7 +331,7 @@ def _identity_from_sources(sources: Sequence[Mapping[str, Any]]) -> dict[str, An
         "project_id": _first(sources, ("project_id",)),
         "operation": _operation(_first(sources, ("operation", "calculation_type"))),
         "input_structure_sha256": _first(
-            sources, ("input_structure_sha256", "structure_sha256", "input_sha256", "geometry_sha256")
+            sources, ("input_structure_sha256", "structure_sha256", "input_sha256", "geometry_sha256", "sha256")
         ),
         "charge": _first(sources, ("charge", "total_charge")),
         "multiplicity": _first(sources, ("multiplicity", "spin_multiplicity", "spin")),
