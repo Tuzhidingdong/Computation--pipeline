@@ -8720,13 +8720,6 @@ class ProjectPipeline:
             raise ValueError("Manifest Planning Input belongs to a different Project Run")
         if candidate_target_id and str((planning_input.get("project") or {}).get("target_id") or "") != candidate_target_id:
             raise ValueError("Manifest Planning Input target_id differs from the explicitly selected candidate target_id")
-        planning_provenance = planning_input.get("provenance") or {}
-        if (
-            str(planning_provenance.get("manifest_sha256") or "").lower() != manifest_sha
-            or str(planning_provenance.get("structure_inventory_sha256") or "").lower() != inventory_sha
-            or str(planning_provenance.get("structure_selection_sha256") or "").lower() != selection_sha
-        ):
-            raise ValueError("Manifest Planning Input parent SHA lineage differs from the approved candidate")
         raw_refs = planning_input.get("evidence_refs")
         if not isinstance(raw_refs, list):
             raise ValueError("same-Run Manifest Planning Input has no EvidenceRef array")
@@ -8742,6 +8735,13 @@ class ProjectPipeline:
                 + ", ".join(missing_ids)
             )
         selected_refs = [refs_by_id[evidence_id] for evidence_id in selected_evidence_ids]
+        planning_provenance = planning_input.get("provenance") or {}
+        if (
+            str(planning_provenance.get("manifest_sha256") or "").lower() != manifest_sha
+            or str(planning_provenance.get("structure_inventory_sha256") or "").lower() != inventory_sha
+            or str(planning_provenance.get("structure_selection_sha256") or "").lower() != selection_sha
+        ):
+            raise ValueError("Manifest Planning Input parent SHA lineage differs from the approved candidate")
         evidence_stage = self.lifecycle.stage(run_id, "EVIDENCE_REVIEW")
         expected_source_type = str(evidence_stage.get("outputs", {}).get("evidence_review_source_type") or (
             "owner_intake" if isinstance(self.lifecycle.manifest(run_id).get("intake_source"), Mapping) else "document"
