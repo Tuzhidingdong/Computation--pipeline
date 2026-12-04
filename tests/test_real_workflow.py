@@ -8,7 +8,7 @@ import types
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from pipeline_contracts.calculation_plan import CalculationPlan, compile_initial_tasks
 from pipeline_contracts.hpc_callable import file_uri_to_path
@@ -517,6 +517,9 @@ class RealWorkflowArtifactLifecycleTests(unittest.TestCase):
                 with _install_fake_ase():
                     self.assertEqual(ctl.run(rid,plan),"FAILED")
                 self.assertEqual([x["operation"] for x in store.tasks(rid)],["cp2k.geo_opt"])
+                failed_result=json.loads(store.tasks(rid)[0]["result_json"])
+                self.assertIs(failed_result["converged"],False)
+                self.assertIs(failed_result["qc"]["cst"]["geometry_optimization_completed"],False)
                 self.assertEqual(len(hpc.submissions),1)
             finally:
                 store.close()
@@ -611,7 +614,7 @@ class RealWorkflowArtifactLifecycleTests(unittest.TestCase):
 class UserSuppliedResumeRecoveryTests(unittest.TestCase):
     def _adapter_stub(self):
         adapter = object.__new__(UserSuppliedRealCP2KWorkflowAdapter)
-        adapter._verify_user_supplied_handoff = unittest.mock.Mock(return_value={"verified": True})
+        adapter._verify_user_supplied_handoff = Mock(return_value={"verified": True})
         adapter._assert_confirmed_cp2k_executable = unittest.mock.Mock()
         adapter.execute = unittest.mock.Mock(return_value=SimpleNamespace(status="RUNNING"))
         return adapter
