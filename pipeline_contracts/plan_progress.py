@@ -470,9 +470,10 @@ def _artifact_kind(record: Mapping[str, Any], hint: Mapping[str, Any] | None = N
 
 
 def _is_original_without_provenance(record: Mapping[str, Any]) -> bool:
+    provenance = record.get("provenance")
     return (
         str(record.get("custody_class") or "").strip().casefold() == "original_as_received"
-        and not isinstance(record.get("provenance"), Mapping)
+        and (not isinstance(provenance, Mapping) or not provenance)
     )
 
 
