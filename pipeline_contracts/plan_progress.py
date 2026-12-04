@@ -1071,7 +1071,8 @@ def evaluate_plan_progress(
         convergence_required = _operation(spec.get("operation")) == "GEO_OPT"
         is_converged = _converged([state])
         artifact_ids = _artifact_ids(state)
-        verification_spec = dict(state)
+        verification_spec = dict(plan_data)
+        verification_spec.update(dict(state))
         verification_spec.update(dict(spec))
         if project_id is not None:
             verification_spec.setdefault("project_id", str(project_id))
