@@ -567,7 +567,19 @@ def test_planner_blocks_when_manifest_inventory_or_selection_context_changed(tmp
                 "selected_target_ids": [TARGET],
                 "selection_sha256": "e" * 64,
             },
-            "inventory": {"inventory_sha256": "c" * 64},
+            "inventory": {
+                "inventory_sha256": "c" * 64,
+                "targets": [{
+                    "target_id": TARGET,
+                    "status": "READY",
+                    "model_family": "FINITE_CLUSTER",
+                    "role": "model_target",
+                    "identity_sha256": "d" * 64,
+                    "source_evidence_ids": ["SYNTHETIC_TEST_EVIDENCE"],
+                    "source_evidence_refs": [_evidence()],
+                    "source_records": [],
+                }],
+            },
         })
         adapter_evidence = _evidence()
 
@@ -595,7 +607,11 @@ def test_planner_blocks_when_manifest_inventory_or_selection_context_changed(tmp
         monkeypatch.setattr(
             planning_orchestrator, "_load_required_model_flow_function", load_api,
         )
-        result = planning_orchestrator.prepare_manifest_model_planning(pipeline, run_id)
+        # Multi-target planning requires the exact selected Inventory target;
+        # then the stale Selection SHA must fail the persisted Owner context check.
+        result = planning_orchestrator.prepare_manifest_model_planning(
+            pipeline, run_id, target_id=TARGET,
+        )
         assert result["status"] == "BLOCKED"
         assert result["stage"] == "OWNER_DECISION_VALIDATION"
         assert any(
