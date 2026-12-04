@@ -112,7 +112,10 @@ def _recipe(smiles="CCO", constraint=None, parameter_sources=None, target_id="sy
         "constraints": [constraint] if constraint else [],
         "validation_contract": {"execution_status": "NOT_EXECUTED"},
         "source_evidence_refs": [evidence],
-        "decision_records": [decision],
+        # Run-level USER_ANSWER fixtures have no target-scoped Owner DecisionRecord.
+        # Omit the synthetic approval rather than serializing target_id=None, which
+        # is outside the DecisionRecord schema and would imply a malformed approval.
+        "decision_records": [decision] if isinstance(target_id, str) and target_id else [],
         "evidence_gaps": [],
         "status": "READY_FOR_REVIEW",
         "provenance": {
