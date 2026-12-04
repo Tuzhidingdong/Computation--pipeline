@@ -47,22 +47,22 @@ jobs:
           chcp 936
           python -X utf8=0 -c "import sys; assert sys.flags.utf8_mode == 0, sys.flags; print('utf8_mode=0')"
       - name: Run H2/H2CCO Builder, independent validator and Project MODEL_VALIDATE E2E
-        run: |
-          python -m pytest -q \
-            tests/scientific_planning/test_molecule_candidate_validation.py \
-            tests/scientific_planning/test_project_model_flow.py \
-            tests/scientific_planning/test_structure_generation_adapter.py \
-            tests/scientific_planning/test_molecule_conformer_execution.py
+        run: >-
+          python -m pytest -q
+          tests/scientific_planning/test_molecule_candidate_validation.py
+          tests/scientific_planning/test_project_model_flow.py
+          tests/scientific_planning/test_structure_generation_adapter.py
+          tests/scientific_planning/test_molecule_conformer_execution.py
       - name: Compile Builder, validator, ProjectPipeline and regression tests
         if: always()
-        run: |
-          python -m compileall -q \
-            pipeline_contracts/project_pipeline.py \
-            pipeline_contracts/scientific_planning/structure_generation_adapter.py \
-            pipeline_contracts/scientific_planning/molecule_conformer_execution.py \
-            pipeline_contracts/scientific_planning/molecule_candidate_validation.py \
-            pipeline_contracts/scientific_planning/structure_validators.py \
-            tests/scientific_planning/test_project_model_flow.py \
-            tests/scientific_planning/test_structure_generation_adapter.py \
-            tests/scientific_planning/test_molecule_conformer_execution.py \
-            tests/scientific_planning/test_molecule_candidate_validation.py
+        run: >-
+          python -m compileall -q
+          pipeline_contracts/project_pipeline.py
+          pipeline_contracts/scientific_planning/structure_generation_adapter.py
+          pipeline_contracts/scientific_planning/molecule_conformer_execution.py
+          pipeline_contracts/scientific_planning/molecule_candidate_validation.py
+          pipeline_contracts/scientific_planning/structure_validators.py
+          tests/scientific_planning/test_project_model_flow.py
+          tests/scientific_planning/test_structure_generation_adapter.py
+          tests/scientific_planning/test_molecule_conformer_execution.py
+          tests/scientific_planning/test_molecule_candidate_validation.py
