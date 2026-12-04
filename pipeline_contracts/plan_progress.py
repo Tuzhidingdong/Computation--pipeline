@@ -642,12 +642,12 @@ def _collect_dedup_groups(api: Any, project_root: str | Path, workflow_store: An
         run_id = _first(sources, ("workflow_run_id", "run_id", "project_run_id"))
         task_id = _first(sources, ("task_id", "subtask_id", "calculation_task_id"))
         group_identity = _first(sources, ("subtask_result_id", "calculation_id", "execution_id"))
-        if group_identity:
-            key = f"artifact-list:{group_identity}"
-        elif run_id and task_id:
-            # Match the key shape used by WorkflowStore groups so artifacts
-            # from one exact Run/task naturally share one result group.
+        if run_id and task_id:
+            # Prefer the owning Run/task identity so registry-only Artifacts
+            # join the same group as WorkflowStore history when both exist.
             key = f"{run_id}:{task_id}"
+        elif group_identity:
+            key = f"artifact-list:{group_identity}"
         else:
             key = f"artifact:{artifact_id}"
         group = groups.setdefault(key, {
@@ -676,8 +676,6 @@ def _collect_dedup_groups(api: Any, project_root: str | Path, workflow_store: An
             continue
         child_key, _ = child_assignment
         child_sources = _artifact_sources(child_hint)
-        child_run_id = _first(child_sources, ("workflow_run_id", "run_id", "project_run_id"))
-        child_task_id = _first(child_sources, ("task_id", "subtask_id", "calculation_task_id"))
         for parent_id in _parent_artifact_ids(child_hint):
             group = groups.get(child_key)
             if group is None or parent_id in group["artifact_hints"]:
