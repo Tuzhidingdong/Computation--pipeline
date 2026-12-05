@@ -24,7 +24,8 @@
     "type": "object",
     "required": [
       "shape",
-      "composition"
+      "composition",
+      "vacuum_padding_per_side_angstrom"
     ],
     "properties": {
       "shape": {
@@ -138,7 +139,157 @@
         "minimum": 0
       }
     },
-    "additionalProperties": false
+    "additionalProperties": false,
+    "allOf": [
+      {
+        "anyOf": [
+          {
+            "required": [
+              "lattice_constant_angstrom"
+            ]
+          },
+          {
+            "required": [
+              "nearest_neighbor_distance_angstrom",
+              "lattice_structure"
+            ]
+          }
+        ]
+      },
+      {
+        "if": {
+          "properties": {
+            "shape": {
+              "const": "icosahedron"
+            }
+          },
+          "required": [
+            "shape"
+          ]
+        },
+        "then": {
+          "anyOf": [
+            {
+              "required": [
+                "number_of_shells"
+              ]
+            },
+            {
+              "required": [
+                "noshells"
+              ]
+            },
+            {
+              "required": [
+                "layers"
+              ]
+            }
+          ]
+        }
+      },
+      {
+        "if": {
+          "properties": {
+            "shape": {
+              "const": "decahedron"
+            }
+          },
+          "required": [
+            "shape"
+          ]
+        },
+        "then": {
+          "required": [
+            "p",
+            "q",
+            "r"
+          ]
+        }
+      },
+      {
+        "if": {
+          "properties": {
+            "shape": {
+              "const": "octahedron"
+            }
+          },
+          "required": [
+            "shape"
+          ]
+        },
+        "then": {
+          "required": [
+            "length",
+            "cutoff"
+          ]
+        }
+      },
+      {
+        "if": {
+          "properties": {
+            "shape": {
+              "const": "wulff"
+            }
+          },
+          "required": [
+            "shape"
+          ]
+        },
+        "then": {
+          "required": [
+            "surfaces",
+            "surface_energies_ev_angstrom2",
+            "target_atom_count",
+            "lattice_structure",
+            "rounding"
+          ]
+        }
+      },
+      {
+        "if": {
+          "properties": {
+            "composition": {
+              "minProperties": 2
+            }
+          },
+          "required": [
+            "composition"
+          ]
+        },
+        "then": {
+          "anyOf": [
+            {
+              "required": [
+                "alloy_site_ordering"
+              ]
+            },
+            {
+              "required": [
+                "alloy_ordering_method",
+                "random_seed"
+              ]
+            }
+          ]
+        }
+      },
+      {
+        "if": {
+          "properties": {
+            "alloy_ordering_method": {
+              "const": "RANDOM_SEEDED"
+            }
+          },
+          "required": [
+            "alloy_ordering_method"
+          ]
+        },
+        "then": {
+          "required": [
+            "random_seed"
+          ]
+        }
+      }
+    ]
   },
   "platforms": [
     "linux",
