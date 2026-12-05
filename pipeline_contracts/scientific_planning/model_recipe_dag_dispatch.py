@@ -364,9 +364,10 @@ def _registry_operation_runner(
         if (
             callable(supports_registered_capability)
             and callable(invoke_registered_capability)
-            and supports_registered_capability(
-                operation_id, capability_ref=step.get("capability_ref")
-            )
+            # Resolve by operation name first. Once a Structure capability
+            # owns this operation, invoke_operation must validate the exact
+            # ModelRecipe capability pin; a bad pin must never fall back.
+            and supports_registered_capability(operation_id)
         ):
             result = invoke_registered_capability(
                 operation_id,
