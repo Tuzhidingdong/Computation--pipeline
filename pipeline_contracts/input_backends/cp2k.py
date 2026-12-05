@@ -369,6 +369,27 @@ def add_cp2k_vibrational_analysis_section(
             f"  TC_TEMPERATURE {settings['temperature_k']:.12g} [K]",
             f"  TC_PRESSURE {settings['pressure_pa']:.12g} [Pa]",
         ])
+    output_files = stage.get("output_files")
+    output_files = output_files if isinstance(output_files, Mapping) else {}
+    output_name = str(output_files.get("vibrational_analysis") or "vibrational_analysis.vibLog")
+    if not output_name.endswith(".vibLog"):
+        raise CalculationInputError(
+            "vibrational_analysis output file must use the CP2K .vibLog extension",
+            code="CP2K_VIBRATIONAL_OUTPUT_INVALID",
+        )
+    output_stem = output_name[:-len(".vibLog")]
+    if not re.fullmatch(r"[A-Za-z0-9_.=-]+", output_stem) or output_stem in {"", ".", ".."}:
+        raise CalculationInputError(
+            "vibrational_analysis output file must have a safe .vibLog basename",
+            code="CP2K_VIBRATIONAL_OUTPUT_INVALID",
+        )
+    directives.extend([
+        "  &PRINT",
+        "    &PROGRAM_RUN_INFO ON",
+        f"      FILENAME ={output_stem}",
+        "    &END PROGRAM_RUN_INFO",
+        "  &END PRINT",
+    ])
     block = "&VIBRATIONAL_ANALYSIS\n" + (
         "\n".join(directives) + "\n" if directives else ""
     ) + "&END VIBRATIONAL_ANALYSIS\n"
@@ -522,6 +543,12 @@ class CP2KCalculationInputBackend:
                     ):
                         issues.append(
                             f"{stage.get('id')}: output_files.{output_key} must be a safe basename"
+                        )
+                if operation == "cp2k.vibrational_analysis":
+                    vibration_output = str(output_files.get("vibrational_analysis") or "")
+                    if not vibration_output.endswith(".vibLog"):
+                        issues.append(
+                            f"{stage.get('id')}: output_files.vibrational_analysis must end with '.vibLog'"
                         )
         return issues
 
