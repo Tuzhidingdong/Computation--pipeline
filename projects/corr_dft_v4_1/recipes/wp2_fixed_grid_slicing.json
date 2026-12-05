@@ -1,0 +1,75 @@
+{
+  "schema_version": "corr_dft_v4_1.wp2/1.0.0",
+  "project_id": "corr_dft_v4_1",
+  "slicing": {
+    "group_by": "fragment_id",
+    "required_fragment_ids": [
+      "support",
+      "cu13_cluster",
+      "adsorbate"
+    ],
+    "fragment_count": 3,
+    "non_periodic": true,
+    "center_coordinates": false,
+    "coordinate_origin_policy": "PRESERVE_SOURCE_CARTESIAN_ORIGIN",
+    "cell_choices_angstrom": [
+      30,
+      34
+    ],
+    "cell_shape": "cubic",
+    "pbc": [
+      false,
+      false,
+      false
+    ],
+    "mgrid_parameters": {
+      "cutoff_ry": 500,
+      "relative_cutoff_ry": 60
+    },
+    "same_grid_required_for_all_fragments": true,
+    "same_cell_required_for_all_fragments": true,
+    "operations": [
+      {
+        "operation_id": "slice_fragments_fixed_grid",
+        "parameters": {
+          "group_by": "fragment_id",
+          "include_groups": [
+            "support",
+            "cu13_cluster",
+            "adsorbate"
+          ],
+          "center_coordinates": false,
+          "cell_angstrom": [
+            30,
+            30,
+            30
+          ]
+        }
+      },
+      {
+        "operation_id": "export_sub_hessian_mask",
+        "parameters": {
+          "adsorbate_role": "adsorbate",
+          "index_base": 0,
+          "mask_true_means": "frozen"
+        }
+      }
+    ],
+    "default_cell_angstrom": 30,
+    "cell_selection_policy": "select one declared cell before slicing; all three fragment outputs must inherit that exact same matrix"
+  },
+  "cp2k_handoff": {
+    "preserve_atom_coordinates": true,
+    "preserve_original_cell": true,
+    "preserve_atom_ids": true,
+    "mgrid_parameters": {
+      "cutoff_ry": 500,
+      "relative_cutoff_ry": 60
+    },
+    "poisson": {
+      "periodic": "NONE",
+      "solver": "MT"
+    },
+    "cell_center_coordinates": false
+  }
+}

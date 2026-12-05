@@ -262,11 +262,28 @@
           "type": "string",
           "minLength": 1
         },
-        "target_id": {"type":"string","minLength":1},
-        "project_id": {"type":"string","minLength":1},
-        "project_run_id": {"type":"string","minLength":1},
-        "owner_identity": {"type":"string","minLength":1},
-        "owner_authority": {"enum":["PROJECT_OWNER","AUTHORIZED_DELEGATE"]},
+        "target_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "project_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "project_run_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "owner_identity": {
+          "type": "string",
+          "minLength": 1
+        },
+        "owner_authority": {
+          "enum": [
+            "PROJECT_OWNER",
+            "AUTHORIZED_DELEGATE"
+          ]
+        },
         "candidates": {
           "type": "array",
           "items": {
@@ -1112,6 +1129,9 @@
                         "null"
                       ],
                       "pattern": "^([a-fA-F0-9]{64})?$"
+                    },
+                    "value_path": {
+                      "type": "string"
                     }
                   },
                   "additionalProperties": false
@@ -1172,6 +1192,10 @@
                         "type": "string",
                         "minLength": 1
                       }
+                    },
+                    "output_adapter_id": {
+                      "type": "string",
+                      "minLength": 1
                     }
                   },
                   "additionalProperties": false
@@ -1217,7 +1241,10 @@
                     },
                     "normalized_value": {},
                     "unit": {
-                      "type": ["string", "null"]
+                      "type": [
+                        "string",
+                        "null"
+                      ]
                     },
                     "responder_trust_level": {
                       "type": "string",
@@ -1228,7 +1255,10 @@
                       "const": "UNCONFIRMED"
                     },
                     "responder_id": {
-                      "type": ["string", "null"]
+                      "type": [
+                        "string",
+                        "null"
+                      ]
                     },
                     "source_refs": {
                       "type": "array",
@@ -1473,10 +1503,6 @@
             "$ref": "#/$defs/ObjectRef"
           },
           "minItems": 0
-        },
-        "project_run_id": {
-          "type": "string",
-          "minLength": 1
         }
       },
       "additionalProperties": false,

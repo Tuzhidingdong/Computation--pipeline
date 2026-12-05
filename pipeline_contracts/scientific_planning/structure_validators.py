@@ -1819,10 +1819,1454 @@ def validate_finite_cluster_build_readback(
     return _persist(report, output_dir)
 
 
+def validate_valence_electron_spin_parity(
+    request: Mapping[str, Any],
+    *,
+    output_dir: str | Path | None = None,
+) -> dict[str, Any]:
+    """Validate externally supplied electron counts, spin parity and pseudo labels."""
+    if not isinstance(request, Mapping):
+        raise TypeError("request must be a Mapping")
+    checks: list[dict[str, Any]] = []
+    violations: list[dict[str, Any]] = []
+    blockers: list[dict[str, Any]] = []
+    warnings: list[str] = []
+    electron_count = None
+    valence_electrons = None
+
+    composition = request.get("composition")
+    valence_map = request.get("valence_electron_map")
+    pseudo_labels = request.get("pseudopotential_labels")
+    required_labels = request.get("required_pseudopotential_labels", {})
+    charge = request.get("charge")
+    multiplicity = request.get("multiplicity")
+
+    valid_composition = (
+        isinstance(composition, Mapping) and bool(composition)
+        and all(isinstance(element, str) and bool(element.strip())
+                and isinstance(count, int) and not isinstance(count, bool) and count > 0
+                for element, count in composition.items())
+    )
+    _check(checks, violations, "composition_valid", valid_composition,
+           "composition must map element labels to positive integer counts")
+
+    valid_valence_map = (
+        isinstance(valence_map, Mapping) and bool(valence_map)
+        and all(isinstance(element, str) and bool(element.strip())
+                and isinstance(value, int) and not isinstance(value, bool) and value >= 0
+                for element, value in valence_map.items())
+    )
+    _check(checks, violations, "valence_electron_map_valid", valid_valence_map,
+           "valence_electron_map must map element labels to non-negative integer counts")
+
+    if valid_composition and valid_valence_map:
+        wanted = set(composition)
+        available = set(valence_map)
+        _check(checks, violations, "valence_map_complete", wanted.issubset(available),
+               "every composition element requires an externally supplied valence count",
+               observed=sorted(available), expected=sorted(wanted))
+        if wanted.issubset(available):
+            valence_electrons = sum(int(n) * int(valence_map[element])
+                                    for element, n in composition.items())
+            valid_charge = isinstance(charge, int) and not isinstance(charge, bool)
+            _check(checks, violations, "charge_integer", valid_charge,
+                   "charge must be an integer")
+            valid_multiplicity = (
+                isinstance(multiplicity, int) and not isinstance(multiplicity, bool)
+                and multiplicity >= 1
+            )
+            _check(checks, violations, "multiplicity_valid", valid_multiplicity,
+                   "multiplicity must be a positive integer")
+            if valid_charge:
+                electron_count = valence_electrons - int(charge)
+                _check(checks, violations, "electron_count_positive", electron_count > 0,
+                       "electron count after charge adjustment must be positive",
+                       observed=electron_count)
+                if valid_multiplicity and electron_count > 0:
+                    parity_matches = (electron_count % 2) == ((multiplicity - 1) % 2)
+                    _check(
+                        checks, violations, "electron_spin_parity", parity_matches,
+                        "electron-count parity must equal the parity of multiplicity minus one",
+                        observed={"valence_electrons": valence_electrons, "charge": charge,
+                                  "electron_count": electron_count, "multiplicity": multiplicity},
+                        expected={"electron_count_parity": electron_count % 2,
+                                  "multiplicity_minus_one_parity": (multiplicity - 1) % 2},
+                    )
+
+    valid_pseudo_labels = (
+        isinstance(pseudo_labels, Mapping)
+        and all(isinstance(element, str) and bool(element.strip())
+                and isinstance(label, str) and bool(label.strip())
+                for element, label in pseudo_labels.items())
+    )
+    _check(checks, violations, "pseudopotential_labels_valid", valid_pseudo_labels,
+           "pseudopotential_labels must map elements to non-empty exact labels")
+    if valid_composition and valid_pseudo_labels:
+        wanted, actual = set(composition), set(pseudo_labels)
+        _check(checks, violations, "pseudopotential_label_coverage", actual == wanted,
+               "pseudopotential labels must match the composition element set exactly",
+               observed=sorted(actual), expected=sorted(wanted))
+
+    valid_required = (
+        isinstance(required_labels, Mapping)
+        and all(isinstance(element, str) and bool(element.strip())
+                and isinstance(label, str) and bool(label.strip())
+                for element, label in required_labels.items())
+    )
+    _check(checks, violations, "required_pseudopotential_labels_valid", valid_required,
+           "required_pseudopotential_labels must be an element-to-exact-label mapping")
+    if valid_required and valid_pseudo_labels:
+        missing = set(required_labels) - set(pseudo_labels)
+        _check(checks, violations, "required_pseudopotential_elements_present", not missing,
+               "every required potential element must be present in pseudopotential_labels",
+               observed=sorted(missing), expected=[])
+        for element, expected_label in required_labels.items():
+            _check(checks, violations, f"pseudopotential_label_exact_{element}",
+                   pseudo_labels.get(element) == expected_label,
+                   f"pseudopotential label for {element} must match exactly",
+                   observed=pseudo_labels.get(element), expected=expected_label)
+
+    report = _report(
+        "validate_valence_electron_spin_parity", request, checks, violations,
+        blockers, warnings,
+        policy={
+            "composition": dict(composition) if isinstance(composition, Mapping) else {},
+            "valence_electron_map": dict(valence_map) if isinstance(valence_map, Mapping) else {},
+            "charge": charge, "multiplicity": multiplicity,
+            "pseudopotential_labels": dict(pseudo_labels) if isinstance(pseudo_labels, Mapping) else {},
+            "required_pseudopotential_labels": dict(required_labels) if isinstance(required_labels, Mapping) else {},
+        },
+    )
+    report["electronic_accounting"] = {
+        "valence_electrons_before_charge": valence_electrons,
+        "charge": charge,
+        "electrons_after_charge": electron_count,
+        "multiplicity": multiplicity,
+        "parity_rule": "electrons % 2 == (multiplicity - 1) % 2",
+    }
+    report["report_id"] = f"validation-report-{canonical_sha256({key: value for key, value in report.items() if key not in {'report_id', 'output_report_sha256'}})[:24]}"
+    report["output_report_sha256"] = canonical_sha256({
+        key: value for key, value in report.items() if key != "output_report_sha256"
+    })
+    return _persist(report, output_dir)
+
+
+def validate_structure_operation_output(
+    request: Mapping[str, Any],
+    *,
+    output_dir: str | Path | None = None,
+) -> dict[str, Any]:
+    """Independently reopen and verify one generic JSON operation-result envelope.
+
+    This is a byte/contract validator only. It does not certify chemical
+    validity, geometry, topology or scientific approval. Those remain separate
+    validator operations declared by the provider descriptor.
+    """
+    if not isinstance(request, Mapping):
+        raise TypeError("request must be a Mapping")
+    output_record = request.get("output_record")
+    output_record = output_record if isinstance(output_record, Mapping) else {}
+    path_value = request.get("structure_path") or output_record.get("path")
+    path = Path(str(path_value or "")).expanduser()
+    expected_sha = _sha(
+        request.get("expected_structure_sha256") or output_record.get("sha256")
+    )
+    provenance = output_record.get("provenance")
+    provenance = provenance if isinstance(provenance, Mapping) else {}
+    expected_operation_id = (
+        request.get("expected_operation_id")
+        or provenance.get("operation_id")
+    )
+
+    checks: list[dict[str, Any]] = []
+    violations: list[dict[str, Any]] = []
+    blockers: list[dict[str, Any]] = []
+    warnings: list[str] = []
+    payload: Mapping[str, Any] = {}
+    actual_sha = None
+
+    valid_path = bool(path_value) and not path.is_symlink() and path.is_file()
+    _check(
+        checks, violations, "operation_output_file_exists", valid_path,
+        "operation output must be an existing regular file and must not be a symlink",
+        observed=str(path) if path_value else None,
+    )
+    if valid_path:
+        try:
+            raw_bytes = path.read_bytes()
+            actual_sha = hashlib.sha256(raw_bytes).hexdigest()
+            _check(
+                checks, violations, "operation_output_sha256",
+                expected_sha is not None and actual_sha == expected_sha,
+                "operation output bytes must match the exact output-record SHA-256",
+                observed=actual_sha, expected=expected_sha,
+            )
+            decoded = json.loads(raw_bytes.decode("utf-8"))
+            valid_payload = isinstance(decoded, Mapping)
+            _check(
+                checks, violations, "operation_output_json_mapping",
+                valid_payload,
+                "operation output must be a UTF-8 JSON object",
+            )
+            if valid_payload:
+                payload = decoded
+        except (OSError, UnicodeError, json.JSONDecodeError) as exc:
+            _check(
+                checks, violations, "operation_output_readable",
+                False,
+                f"operation output could not be reopened as UTF-8 JSON: {type(exc).__name__}",
+            )
+    else:
+        _check(
+            checks, violations, "operation_output_readable",
+            False, "operation output cannot be reopened because its path is invalid",
+        )
+
+    _check(
+        checks, violations, "operation_output_schema_version",
+        payload.get("schema_version") == "1.0.0",
+        "operation output envelope schema_version must be 1.0.0",
+        observed=payload.get("schema_version"),
+        expected="1.0.0",
+    )
+    _check(
+        checks, violations, "operation_output_adapter_id",
+        provenance.get("output_adapter_id") == "json_operation_result.v1",
+        "output record must declare the generic json_operation_result.v1 adapter",
+        observed=provenance.get("output_adapter_id"),
+        expected="json_operation_result.v1",
+    )
+    payload_operation = payload.get("operation_id")
+    _check(
+        checks, violations, "operation_output_operation_id",
+        isinstance(expected_operation_id, str)
+        and bool(expected_operation_id)
+        and payload_operation == expected_operation_id,
+        "envelope operation_id must match the runtime-owned output provenance",
+        observed=payload_operation,
+        expected=expected_operation_id,
+    )
+    operation_status = str(payload.get("operation_status") or "").upper()
+    _check(
+        checks, violations, "operation_output_provider_status",
+        bool(operation_status)
+        and operation_status not in {"FAILED", "BLOCKED", "ERROR", "NEEDS_DECISION"},
+        "provider result must not report FAILED/BLOCKED/ERROR/NEEDS_DECISION",
+        observed=operation_status,
+    )
+    nested = payload.get("payload")
+    _check(
+        checks, violations, "operation_output_payload_mapping",
+        isinstance(nested, Mapping),
+        "operation output envelope payload must be a JSON object",
+    )
+    nested_approval = nested.get("approval") if isinstance(nested, Mapping) else None
+    approval_claim = (
+        nested_approval.get("scientific_approval")
+        if isinstance(nested_approval, Mapping) else
+        nested.get("scientific_approval") if isinstance(nested, Mapping) else None
+    )
+    _check(
+        checks, violations, "operation_output_not_auto_approved",
+        approval_claim is not True and payload.get("scientific_approval") is not True,
+        "operation output must not claim scientific approval",
+        observed=approval_claim,
+        expected=False,
+    )
+
+    report = _report(
+        "validate_structure_operation_output",
+        request,
+        checks,
+        violations,
+        blockers,
+        warnings,
+        input_sha256s={"operation_output": expected_sha} if expected_sha else {},
+        output_sha256s={"reopened_operation_output": actual_sha} if actual_sha else {},
+        policy={
+            "output_adapter_id": "json_operation_result.v1",
+            "expected_operation_id": expected_operation_id,
+            "schema_version": "1.0.0",
+            "scope": "technical JSON/SHA/lineage verification only",
+        },
+    )
+    report["verified_operation_id"] = expected_operation_id
+    report["verified_output_sha256"] = actual_sha
+    return _persist(report, output_dir)
+
+
+def _docking_input_json_record(record: Mapping[str, Any], label: str) -> tuple[dict[str, Any], str]:
+    path_value = record.get("path")
+    expected_sha = _sha(record.get("sha256"))
+    path = Path(str(path_value or "")).expanduser()
+    if not path_value or path.is_symlink() or not path.is_file():
+        raise ValueError(f"{label} input must resolve to an existing regular non-symlink file")
+    raw = path.read_bytes()
+    observed_sha = hashlib.sha256(raw).hexdigest()
+    if expected_sha is None or observed_sha != expected_sha:
+        raise ValueError(f"{label} input bytes do not match their SHA-256 receipt")
+    if record.get("format_id") not in {"json", "application/json", "application/vnd.pipeline.structure+json", "application/vnd.pipeline.structure-candidate-set+json", "application/vnd.pipeline.explicit-topology-graph+json"}:
+        raise ValueError(f"{label} input format must be a registered JSON structure mapping")
+    value = json.loads(raw.decode("utf-8"))
+    pointer = record.get("value_path", "")
+    if not isinstance(pointer, str):
+        raise ValueError(f"{label} input value_path must be an RFC 6901 JSON Pointer")
+    if pointer:
+        if not pointer.startswith("/"):
+            raise ValueError(f"{label} input value_path must begin with '/'")
+        for raw_part in pointer[1:].split("/"):
+            part = raw_part.replace("~1", "/").replace("~0", "~")
+            if isinstance(value, Mapping) and part in value:
+                value = value[part]
+            elif isinstance(value, list) and part.isdigit() and int(part) < len(value):
+                value = value[int(part)]
+            else:
+                raise ValueError(f"{label} input JSON Pointer segment {part!r} is absent")
+    if not isinstance(value, Mapping):
+        raise ValueError(f"{label} JSON Pointer must resolve to a StructureMapping object")
+    return dict(value), observed_sha
+
+
+def _docking_normalize_source(value: Mapping[str, Any], label: str) -> dict[str, Any]:
+    import numpy as np
+
+    species = value.get("species")
+    if not isinstance(species, list) or not species or any(not isinstance(item, str) or not item.strip() for item in species):
+        raise ValueError(f"{label}.species must be a non-empty string list")
+    positions = np.asarray(value.get("positions_angstrom"), dtype=float)
+    if positions.shape != (len(species), 3) or not np.isfinite(positions).all():
+        raise ValueError(f"{label}.positions_angstrom must be a finite N x 3 array")
+    arrays = value.get("arrays") or {}
+    if not isinstance(arrays, Mapping):
+        raise ValueError(f"{label}.arrays must be an object")
+    normalized_arrays: dict[str, list[Any]] = {}
+    for name, items in arrays.items():
+        if not isinstance(items, list) or len(items) != len(species):
+            raise ValueError(f"{label}.arrays.{name} must be atom-aligned")
+        normalized_arrays[str(name)] = list(items)
+    fragment_ids = normalized_arrays.get("fragment_id")
+    if fragment_ids is None or any(not isinstance(item, str) or not item.strip() for item in fragment_ids):
+        raise ValueError(f"{label} requires explicit non-empty fragment_id values")
+    atom_ids = normalized_arrays.get("atom_id")
+    if atom_ids is None:
+        atom_ids = [f"{label}:atom-{index:06d}" for index in range(len(species))]
+    if (
+        not isinstance(atom_ids, list)
+        or len(atom_ids) != len(species)
+        or any(not isinstance(item, str) or not item.strip() for item in atom_ids)
+        or len(set(atom_ids)) != len(atom_ids)
+    ):
+        raise ValueError(f"{label}.arrays.atom_id must contain unique non-empty strings")
+    normalized_arrays["atom_id"] = list(atom_ids)
+    return {
+        "species": list(species),
+        "positions": positions,
+        "arrays": normalized_arrays,
+        "cell_angstrom": value.get("cell_angstrom"),
+        "periodic_boundary_conditions": value.get("periodic_boundary_conditions"),
+    }
+
+
+def _docking_expected_arrays(
+    support: Mapping[str, Any], cluster: Mapping[str, Any]
+) -> dict[str, list[Any]]:
+    left_count = len(support["species"])
+    right_count = len(cluster["species"])
+    left_arrays = support["arrays"]
+    right_arrays = cluster["arrays"]
+    combined: dict[str, list[Any]] = {}
+    for name in sorted(set(left_arrays) | set(right_arrays)):
+        left = left_arrays.get(name, [None] * left_count)
+        right = right_arrays.get(name, [None] * right_count)
+        combined[name] = list(left) + list(right)
+    original_roles = combined.get("role")
+    if original_roles is not None and any(item is not None for item in original_roles):
+        combined["source_role"] = list(original_roles)
+    combined["role"] = ["support"] * left_count + ["cluster"] * right_count
+    atom_ids = combined["atom_id"]
+    if any(item is None or not str(item).strip() for item in atom_ids) or len(set(map(str, atom_ids))) != len(atom_ids):
+        raise ValueError("source atom_id values are missing or not globally unique")
+    combined["atom_id"] = [str(item) for item in atom_ids]
+    return combined
+
+
+def _docking_selector_matches(
+    selector: str, source: Mapping[str, Any], index: int, role: str
+) -> bool:
+    species = source["species"][index]
+    arrays = source["arrays"]
+    raw = selector.strip()
+    if ":" in raw:
+        field, expected = raw.split(":", 1)
+    elif "=" in raw:
+        field, expected = raw.split("=", 1)
+    else:
+        field, expected = "any", raw
+    if field == "role":
+        return role == expected
+    if field in {"element", "species"}:
+        return species == expected
+    if field == "fragment_id":
+        values = arrays.get("fragment_id", [])
+        return index < len(values) and str(values[index]) == expected
+    if field == "any":
+        fragment = arrays.get("fragment_id", [])
+        return expected in {species, role, str(fragment[index]) if index < len(fragment) else ""}
+    values = arrays.get(field)
+    if isinstance(values, list) and len(values) > index:
+        return str(values[index]) == expected
+    raise ValueError(f"unsupported atom-pair selector {selector!r}")
+
+
+def validate_docked_candidate_set(
+    request: Mapping[str, Any],
+    *,
+    output_dir: str | Path | None = None,
+) -> dict[str, Any]:
+    """Recompute rigid-docking output geometry against SHA-pinned source structures.
+
+    This verifies rigid-body and explicit distance constraints only. It does not
+    infer chemical bonds, assess adsorption chemistry, optimize structures or
+    approve candidates.
+    """
+    import numpy as np
+
+    if not isinstance(request, Mapping):
+        raise TypeError("request must be a Mapping")
+    output_record = request.get("output_record")
+    output_record = output_record if isinstance(output_record, Mapping) else {}
+    input_records = request.get("input_records")
+    input_records = input_records if isinstance(input_records, Mapping) else {}
+    checks: list[dict[str, Any]] = []
+    violations: list[dict[str, Any]] = []
+    blockers: list[dict[str, Any]] = []
+    warnings: list[str] = []
+    input_sha256s: dict[str, str] = {}
+    output_sha256s: dict[str, str] = {}
+
+    output_path_value = request.get("structure_path") or output_record.get("path")
+    output_path = Path(str(output_path_value or "")).expanduser()
+    expected_output_sha = _sha(
+        request.get("expected_structure_sha256") or output_record.get("sha256")
+    )
+    output_payload: Mapping[str, Any] = {}
+    actual_output_sha = None
+    output_valid = bool(output_path_value) and not output_path.is_symlink() and output_path.is_file()
+    _check(
+        checks, violations, "docked_candidate_output_file",
+        output_valid,
+        "docked candidate set must be an existing regular non-symlink file",
+    )
+    if output_valid:
+        raw = output_path.read_bytes()
+        actual_output_sha = hashlib.sha256(raw).hexdigest()
+        output_sha_ok = expected_output_sha is not None and actual_output_sha == expected_output_sha
+        _check(
+            checks, violations, "docked_candidate_output_sha256",
+            output_sha_ok,
+            "docked candidate output bytes must match the typed-output SHA receipt",
+            observed=actual_output_sha,
+            expected=expected_output_sha,
+        )
+        output_sha256s["docked_candidate_set"] = actual_output_sha
+        try:
+            decoded = json.loads(raw.decode("utf-8"))
+            if isinstance(decoded, Mapping):
+                output_payload = decoded
+            else:
+                raise ValueError("output envelope must be a JSON object")
+        except (UnicodeError, json.JSONDecodeError, ValueError) as exc:
+            _check(
+                checks, violations, "docked_candidate_output_json",
+                False,
+                f"docked candidate output is not a valid JSON object: {type(exc).__name__}",
+            )
+    else:
+        _check(checks, violations, "docked_candidate_output_json", False, "docked candidate output cannot be reopened")
+
+    provenance = output_record.get("provenance")
+    provenance = provenance if isinstance(provenance, Mapping) else {}
+    expected_adapter = provenance.get("output_adapter_id")
+    _check(
+        checks, violations, "docked_candidate_output_adapter",
+        expected_adapter == "json_operation_result.v1"
+        and output_payload.get("schema_version") == "1.0.0",
+        "docked candidate output must use the versioned generic JSON output adapter",
+    )
+    _check(
+        checks, violations, "docked_candidate_operation_identity",
+        output_payload.get("operation_id") == "dock_finite_cluster_on_support"
+        and provenance.get("operation_id") == "dock_finite_cluster_on_support",
+        "output and runtime receipt must identify dock_finite_cluster_on_support",
+        observed=output_payload.get("operation_id"),
+        expected="dock_finite_cluster_on_support",
+    )
+    _check(
+        checks, violations, "docked_candidate_operation_status",
+        output_payload.get("operation_status") in {
+            "CANDIDATES_READY_FOR_REVIEW", "PARTIAL_CANDIDATES",
+        },
+        "docking provider status must indicate a non-failed candidate set",
+        observed=output_payload.get("operation_status"),
+    )
+    _check(
+        checks, violations, "docked_candidate_not_approved",
+        output_payload.get("scientific_approval") is False,
+        "rigid docking output must remain explicitly unapproved",
+    )
+    nested_approval = (
+        output_payload.get("payload", {}).get("approval")
+        if isinstance(output_payload.get("payload"), Mapping) else None
+    )
+    _check(
+        checks, violations, "docked_candidate_payload_not_approved",
+        isinstance(nested_approval, Mapping)
+        and nested_approval.get("scientific_approval") is False
+        and nested_approval.get("production_ready") is False,
+        "provider payload must retain the explicit review-only and no-approval state",
+    )
+    payload = output_payload.get("payload")
+    if not isinstance(payload, Mapping):
+        payload = {}
+    _check(
+        checks, violations, "docked_candidate_payload_mapping",
+        isinstance(output_payload.get("payload"), Mapping),
+        "docked candidate payload must be an object",
+    )
+
+    source_values: dict[str, dict[str, Any]] = {}
+    for input_name in ("support_structure", "cluster_structure"):
+        record = input_records.get(input_name)
+        if not isinstance(record, Mapping):
+            _check(
+                checks, violations, f"docked_candidate_{input_name}_receipt",
+                False,
+                f"{input_name} must be supplied as a SHA-bound DAG input record",
+            )
+            continue
+        try:
+            mapping, digest = _docking_input_json_record(record, input_name)
+            source_values[input_name] = _docking_normalize_source(mapping, input_name)
+            input_sha256s[input_name] = digest
+            _check(
+                checks, violations, f"docked_candidate_{input_name}_sha256",
+                True,
+                f"{input_name} was reopened and matched its exact DAG input SHA",
+                observed=digest,
+            )
+        except (OSError, UnicodeError, json.JSONDecodeError, ValueError, TypeError) as exc:
+            _check(
+                checks, violations, f"docked_candidate_{input_name}_readback",
+                False,
+                f"{input_name} could not be independently reopened: {type(exc).__name__}: {exc}",
+            )
+
+    source_input_sha_receipt = provenance.get("source_input_sha256s")
+    source_input_sha_receipt = source_input_sha_receipt if isinstance(source_input_sha_receipt, Mapping) else {}
+    for source_name in ("support_structure", "cluster_structure"):
+        _check(
+            checks, violations, f"docked_candidate_{source_name}_runtime_sha256",
+            source_input_sha_receipt.get(source_name) == input_sha256s.get(source_name),
+            f"runtime output receipt must bind the exact {source_name} input SHA",
+            observed=source_input_sha_receipt.get(source_name),
+            expected=input_sha256s.get(source_name),
+        )
+
+    expected_parameters = output_payload.get("expected_parameters")
+    expected_parameters = expected_parameters if isinstance(expected_parameters, Mapping) else {}
+    parameter_sha = _sha(provenance.get("verification_parameters_sha256"))
+    expected_parameter_sha = hashlib.sha256(
+        canonical_json(dict(expected_parameters)).encode("utf-8")
+    ).hexdigest()
+    _check(
+        checks, violations, "docked_candidate_verification_parameters_sha256",
+        parameter_sha is not None and parameter_sha == expected_parameter_sha,
+        "operation verification parameters must match their runtime-owned SHA-256 receipt",
+        observed=parameter_sha,
+        expected=expected_parameter_sha,
+    )
+    expected_range = expected_parameters.get("distance_range_angstrom")
+    rules = expected_parameters.get("forbidden_pair_min_distance") or []
+    global_minimum = expected_parameters.get("minimum_interfragment_distance_angstrom", 0.8)
+    requested_count = expected_parameters.get("n_candidates")
+    payload_parameters = payload.get("parameters")
+    payload_parameters = payload_parameters if isinstance(payload_parameters, Mapping) else {}
+
+    for name in ("distance_range_angstrom", "forbidden_pair_min_distance", "minimum_interfragment_distance_angstrom", "random_seed"):
+        if name in expected_parameters:
+            _check(
+                checks, violations, f"docked_candidate_parameter_{name}",
+                payload_parameters.get(name) == expected_parameters[name],
+                f"provider-reported {name} must equal the operation parameters dispatched by the DAG",
+                observed=payload_parameters.get(name),
+                expected=expected_parameters[name],
+            )
+    if "distance_range_angstrom" not in expected_parameters:
+        expected_range = payload_parameters.get("distance_range_angstrom")
+    if "forbidden_pair_min_distance" not in expected_parameters:
+        rules = payload_parameters.get("forbidden_pair_min_distance") or []
+    if "minimum_interfragment_distance_angstrom" not in expected_parameters:
+        global_minimum = payload_parameters.get("minimum_interfragment_distance_angstrom", 0.8)
+    if requested_count is None:
+        requested_count = payload.get("requested_candidate_count")
+
+    candidates = payload.get("candidates")
+    if not isinstance(candidates, list):
+        candidates = []
+    candidate_ids = [
+        item.get("candidate_id") for item in candidates if isinstance(item, Mapping)
+    ]
+    count_ok = (
+        isinstance(payload.get("candidate_count"), int)
+        and not isinstance(payload.get("candidate_count"), bool)
+        and payload.get("candidate_count") == len(candidates)
+        and len(candidate_ids) == len(candidates)
+        and all(isinstance(item, str) and bool(item) for item in candidate_ids)
+        and len(set(candidate_ids)) == len(candidate_ids)
+    )
+    _check(
+        checks, violations, "docked_candidate_count_and_ids",
+        count_ok,
+        "candidate_count and unique candidate identifiers must match the candidates array",
+    )
+    if requested_count is not None:
+        _check(
+            checks, violations, "docked_candidate_requested_count",
+            isinstance(requested_count, int)
+            and not isinstance(requested_count, bool)
+            and requested_count >= len(candidates)
+            and len(candidates) > 0
+            and payload.get("requested_candidate_count") == requested_count,
+            "provider requested/accepted candidate counts must match the DAG parameters",
+            observed={
+                "requested": payload.get("requested_candidate_count"),
+                "accepted": len(candidates),
+            },
+            expected={"requested": requested_count, "accepted_max": requested_count},
+        )
+
+    if set(source_values) == {"support_structure", "cluster_structure"}:
+        support = source_values["support_structure"]
+        cluster = source_values["cluster_structure"]
+        expected_arrays = _docking_expected_arrays(support, cluster)
+        support_count = len(support["species"])
+        cluster_count = len(cluster["species"])
+        expected_species = support["species"] + cluster["species"]
+        support_positions = support["positions"]
+        cluster_positions = cluster["positions"]
+        source_internal = np.linalg.norm(
+            cluster_positions[:, None, :] - cluster_positions[None, :, :], axis=2
+        )
+        candidate_checks = []
+        for index, candidate in enumerate(candidates):
+            valid_candidate = isinstance(candidate, Mapping) and isinstance(candidate.get("structure"), Mapping)
+            if not valid_candidate:
+                candidate_checks.append(False)
+                continue
+            structure = candidate["structure"]
+            species = structure.get("species")
+            arrays = structure.get("arrays")
+            positions = np.asarray(structure.get("positions_angstrom"), dtype=float)
+            expected_cell = support.get("cell_angstrom")
+            if expected_cell is None:
+                expected_cell = [[0.0, 0.0, 0.0] for _ in range(3)]
+            observed_cell = structure.get("cell_angstrom")
+            cell_ok = (
+                observed_cell is not None
+                and np.asarray(expected_cell, dtype=float).shape == (3, 3)
+                and np.asarray(observed_cell, dtype=float).shape == (3, 3)
+                and bool(np.allclose(
+                    np.asarray(observed_cell, dtype=float),
+                    np.asarray(expected_cell, dtype=float),
+                    rtol=0.0, atol=1.0e-10,
+                ))
+            )
+            pbc_ok = structure.get("periodic_boundary_conditions", [False, False, False]) == (
+                support.get("periodic_boundary_conditions") or [False, False, False]
+            )
+            shape_ok = (
+                isinstance(species, list)
+                and species == expected_species
+                and isinstance(arrays, Mapping)
+                and structure.get("atom_count") == support_count + cluster_count
+                and positions.shape == (support_count + cluster_count, 3)
+                and bool(np.isfinite(positions).all())
+                and cell_ok and pbc_ok
+            )
+            if not shape_ok:
+                candidate_checks.append(False)
+                continue
+            arrays_ok = dict(arrays) == expected_arrays
+            support_ok = bool(np.allclose(
+                positions[:support_count], support_positions, rtol=0.0, atol=1.0e-8
+            ))
+            candidate_cluster = positions[support_count:]
+            candidate_internal = np.linalg.norm(
+                candidate_cluster[:, None, :] - candidate_cluster[None, :, :], axis=2
+            )
+            rigid_ok = bool(np.allclose(
+                candidate_internal, source_internal, rtol=0.0, atol=1.0e-6
+            ))
+            separation = float(np.linalg.norm(
+                positions[:support_count].mean(axis=0)
+                - candidate_cluster.mean(axis=0)
+            ))
+            reported_separation = candidate.get("center_separation_angstrom")
+            range_ok = (
+                isinstance(expected_range, (list, tuple))
+                and len(expected_range) == 2
+                and all(isinstance(item, (int, float)) and not isinstance(item, bool) for item in expected_range)
+                and float(expected_range[0]) < separation < float(expected_range[1]) + 1.0e-10
+            )
+            reported_ok = (
+                isinstance(reported_separation, (int, float))
+                and not isinstance(reported_separation, bool)
+                and math.isfinite(float(reported_separation))
+                and math.isclose(float(reported_separation), separation, rel_tol=0.0, abs_tol=1.0e-8)
+            )
+            pair_rules_ok = True
+            try:
+                global_threshold = float(global_minimum) if global_minimum is not None else None
+                if global_threshold is not None and (
+                    not math.isfinite(global_threshold) or global_threshold <= 0
+                ):
+                    raise ValueError("minimum interfragment distance must be finite and positive")
+                support_roles = ["support"] * support_count
+                cluster_roles = ["cluster"] * cluster_count
+                for i in range(support_count):
+                    for j in range(cluster_count):
+                        distance = float(np.linalg.norm(support_positions[i] - candidate_cluster[j]))
+                        if global_threshold is not None and distance < global_threshold - 1.0e-10:
+                            pair_rules_ok = False
+                        for rule in rules:
+                            if not isinstance(rule, Mapping):
+                                raise ValueError("forbidden pair rules must be objects")
+                            group_a, group_b = rule.get("group_a"), rule.get("group_b")
+                            minimum = rule.get("min_angstrom")
+                            if (
+                                not isinstance(group_a, str) or not isinstance(group_b, str)
+                                or isinstance(minimum, bool) or not isinstance(minimum, (int, float))
+                                or not math.isfinite(float(minimum)) or float(minimum) <= 0
+                            ):
+                                raise ValueError("forbidden pair rule is missing selectors or a positive minimum")
+                            direct = (
+                                _docking_selector_matches(group_a, support, i, "support")
+                                and _docking_selector_matches(group_b, cluster, j, "cluster")
+                            )
+                            reverse = (
+                                _docking_selector_matches(group_b, support, i, "support")
+                                and _docking_selector_matches(group_a, cluster, j, "cluster")
+                            )
+                            if (direct or reverse) and distance < float(minimum) - 1.0e-10:
+                                pair_rules_ok = False
+            except (TypeError, ValueError):
+                pair_rules_ok = False
+            candidate_passes = (
+                arrays_ok and support_ok and rigid_ok and range_ok
+                and reported_ok and pair_rules_ok
+                and candidate.get("forbidden_pair_constraints_passed") is True
+                and candidate.get("energy_ev") is None
+                and candidate.get("topology_preserved") is None
+                and candidate.get("status") == "UNAPPROVED_REVIEW_ONLY"
+            )
+            candidate_checks.append(candidate_passes)
+        _check(
+            checks, violations, "docked_candidate_independent_geometry",
+            len(candidate_checks) == len(candidates) and all(candidate_checks) and bool(candidates),
+            "every candidate must preserve exact support bytes, source atom identity, rigid cluster geometry, requested separation and all forbidden-pair distances",
+            observed=candidate_checks,
+            expected=True,
+        )
+    else:
+        _check(
+            checks, violations, "docked_candidate_sources_available",
+            False,
+            "both source StructureMappings must be independently resolved before candidate geometry can be assessed",
+        )
+
+    report = _report(
+        "validate_docked_candidate_set",
+        request,
+        checks,
+        violations,
+        blockers,
+        warnings,
+        input_sha256s=input_sha256s,
+        output_sha256s=output_sha256s,
+        policy={
+            "validator_scope": "rigid-body placement, source identity, center separation and explicit interfragment distance constraints only",
+            "bond_inference": "NOT_PERFORMED",
+            "chemical_adsorption_validation": "NOT_PERFORMED",
+            "scientific_approval": False,
+        },
+    )
+    report["verified_candidate_count"] = len(candidates)
+    report["scientific_approval"] = False
+    return _persist(report, output_dir)
+
+
+def _pre_relax_scope_mask(structure: Mapping[str, Any], scope: Any) -> list[bool]:
+    count = len(structure["species"])
+    if scope is None:
+        return [True] * count
+    if not isinstance(scope, Mapping):
+        raise ValueError("topology.scope must be an object")
+    mask = [True] * count
+    for field in ("role", "fragment_id"):
+        accepted = scope.get(field)
+        if accepted is None:
+            continue
+        if not isinstance(accepted, list) or not accepted:
+            raise ValueError(f"topology.scope.{field} must be a non-empty list")
+        values = structure["arrays"].get(field)
+        if not isinstance(values, list) or len(values) != count:
+            raise ValueError(f"topology.scope requires atom-aligned arrays.{field}")
+        allowed = {str(item) for item in accepted}
+        mask = [keep and str(values[index]) in allowed for index, keep in enumerate(mask)]
+    return mask
+
+
+def _pre_relax_pair_cutoff(cutoffs: Mapping[str, Any], left: str, right: str) -> float | None:
+    key = "-".join(sorted((left, right)))
+    raw = cutoffs.get(key, cutoffs.get("default"))
+    if raw is None:
+        return None
+    if isinstance(raw, bool) or not isinstance(raw, (int, float)) or not math.isfinite(float(raw)) or float(raw) <= 0:
+        raise ValueError(f"new_bond_cutoffs_angstrom.{key} must be finite and positive")
+    return float(raw)
+
+
+def _pre_relax_topology_report(
+    before: Mapping[str, Any],
+    after: Mapping[str, Any],
+    topology: Mapping[str, Any],
+    *,
+    bond_stretch_factor: float,
+    bond_tolerance_angstrom: float,
+) -> dict[str, Any]:
+    bonds = topology.get("bonds")
+    cutoffs = topology.get("new_bond_cutoffs_angstrom")
+    if not isinstance(bonds, list) or not isinstance(cutoffs, Mapping) or not cutoffs:
+        raise ValueError("topology requires explicit bonds and non-empty new_bond_cutoffs_angstrom")
+    before_ids = before["arrays"].get("atom_id")
+    after_ids = after["arrays"].get("atom_id")
+    if before_ids != after_ids:
+        return {
+            "topology_preserved": False,
+            "reason": "atom_id order changed during relaxation",
+            "broken_bonds": [],
+            "unexpected_bonds": [],
+        }
+    import numpy as np
+    before_positions = before["positions"]
+    after_positions = after["positions"]
+    ids = {str(atom_id): index for index, atom_id in enumerate(before_ids)}
+    scope_mask = _pre_relax_scope_mask(before, topology.get("scope"))
+    expected_pairs: set[tuple[int, int]] = set()
+    broken: list[dict[str, Any]] = []
+    for bond_index, bond in enumerate(bonds):
+        if not isinstance(bond, Mapping):
+            raise ValueError(f"topology.bonds[{bond_index}] must be an object")
+        atom_a = bond.get("atom1_id")
+        atom_b = bond.get("atom2_id")
+        if atom_a not in ids or atom_b not in ids or atom_a == atom_b:
+            raise ValueError(f"topology.bonds[{bond_index}] references unknown or identical atom IDs")
+        left, right = ids[str(atom_a)], ids[str(atom_b)]
+        if not (scope_mask[left] and scope_mask[right]):
+            continue
+        pair = tuple(sorted((left, right)))
+        if pair in expected_pairs:
+            raise ValueError(f"topology contains duplicate bond {atom_a!r}--{atom_b!r}")
+        expected_pairs.add(pair)
+        before_distance = float(np.linalg.norm(before_positions[left] - before_positions[right]))
+        after_distance = float(np.linalg.norm(after_positions[left] - after_positions[right]))
+        distance_range = bond.get("distance_range_angstrom")
+        if distance_range is not None:
+            if not isinstance(distance_range, list) or len(distance_range) != 2:
+                raise ValueError(f"topology.bonds[{bond_index}].distance_range_angstrom must be [min, max]")
+            lower, upper = distance_range
+            if any(isinstance(item, bool) or not isinstance(item, (int, float)) or not math.isfinite(float(item)) or float(item) <= 0 for item in (lower, upper)) or float(lower) > float(upper):
+                raise ValueError(f"topology.bonds[{bond_index}].distance_range_angstrom is invalid")
+            lower, upper = float(lower), float(upper)
+        else:
+            lower = max(0.1, before_distance / bond_stretch_factor - bond_tolerance_angstrom)
+            upper = before_distance * bond_stretch_factor + bond_tolerance_angstrom
+        if after_distance < lower or after_distance > upper:
+            broken.append({
+                "atom1_id": str(atom_a),
+                "atom2_id": str(atom_b),
+                "before_distance_angstrom": before_distance,
+                "after_distance_angstrom": after_distance,
+                "allowed_range_angstrom": [lower, upper],
+            })
+    unexpected: list[dict[str, Any]] = []
+    species = before["species"]
+    mobile_ids = {str(item) for item in topology.get("mobile_proton_atom_ids", [])}
+    for left in range(len(species)):
+        if not scope_mask[left]:
+            continue
+        for right in range(left + 1, len(species)):
+            if not scope_mask[right] or (left, right) in expected_pairs:
+                continue
+            cutoff = _pre_relax_pair_cutoff(cutoffs, str(species[left]), str(species[right]))
+            if cutoff is None:
+                continue
+            distance = float(np.linalg.norm(after_positions[left] - after_positions[right]))
+            if distance < cutoff:
+                unexpected.append({
+                    "atom1_id": str(before_ids[left]),
+                    "atom2_id": str(before_ids[right]),
+                    "distance_angstrom": distance,
+                    "new_bond_cutoff_angstrom": cutoff,
+                    "proton_transfer_suspected": bool({str(before_ids[left]), str(before_ids[right])} & mobile_ids),
+                })
+    return {
+        "topology_preserved": not broken and not unexpected,
+        "expected_bond_count": len(expected_pairs),
+        "broken_bonds": broken,
+        "unexpected_bonds": unexpected,
+        "proton_transfer_suspected": any(item["proton_transfer_suspected"] for item in unexpected),
+        "new_bond_detection": "ELEMENT_PAIR_CUTOFFS",
+    }
+
+
+def _pre_relax_aligned_rmsd(left: Any, right: Any) -> float:
+    import numpy as np
+    a = np.asarray(left, dtype=float)
+    b = np.asarray(right, dtype=float)
+    if a.shape != b.shape or a.ndim != 2 or a.shape[1] != 3:
+        return math.inf
+    a0, b0 = a - a.mean(axis=0), b - b.mean(axis=0)
+    u, _singular, vt = np.linalg.svd(a0.T @ b0)
+    correction = np.eye(3)
+    correction[2, 2] = 1.0 if np.linalg.det(u @ vt) >= 0 else -1.0
+    delta = a0 @ (u @ correction @ vt) - b0
+    return float(np.sqrt(np.mean(np.sum(delta * delta, axis=1))))
+
+
+def _pre_relax_coordination_fingerprint(structure: Mapping[str, Any], cutoff: float) -> str:
+    import numpy as np
+    positions = structure["positions"]
+    roles = structure["arrays"].get("role", [""] * len(positions))
+    fragments = structure["arrays"].get("fragment_id", [""] * len(positions))
+    grouped: dict[tuple[str, str, str, str], int] = {}
+    for left in range(len(positions)):
+        for right in range(left + 1, len(positions)):
+            if str(roles[left]) == str(roles[right]):
+                continue
+            if float(np.linalg.norm(positions[left] - positions[right])) > cutoff:
+                continue
+            a, b = sorted(((str(roles[left]), str(fragments[left])), (str(roles[right]), str(fragments[right]))))
+            key = (a[0], a[1], b[0], b[1])
+            grouped[key] = grouped.get(key, 0) + 1
+    return canonical_sha256([[*key, value] for key, value in sorted(grouped.items())])
+
+
+def validate_topology_preservation_report(
+    request: Mapping[str, Any],
+    *,
+    output_dir: str | Path | None = None,
+) -> dict[str, Any]:
+    """Independently recompute topology and force gates for pre-relaxed candidates.
+
+    The validator reopens the source candidate set and explicit topology graph,
+    then re-evaluates every output candidate. It does not trust the provider's
+    topology_preserved flags or report summaries, does not validate MLIP model
+    weights/physics, and does not approve or register the structures.
+    """
+    import numpy as np
+    if not isinstance(request, Mapping):
+        raise TypeError("request must be a Mapping")
+    output_record = request.get("output_record")
+    output_record = output_record if isinstance(output_record, Mapping) else {}
+    input_records = request.get("input_records")
+    input_records = input_records if isinstance(input_records, Mapping) else {}
+    checks: list[dict[str, Any]] = []
+    violations: list[dict[str, Any]] = []
+    blockers: list[dict[str, Any]] = []
+    warnings: list[str] = []
+    input_sha256s: dict[str, str] = {}
+    output_sha256s: dict[str, str] = {}
+
+    output_path_value = request.get("structure_path") or output_record.get("path")
+    output_path = Path(str(output_path_value or "")).expanduser()
+    expected_output_sha = _sha(request.get("expected_structure_sha256") or output_record.get("sha256"))
+    output_absolute = Path(output_path.anchor) if output_path.anchor else Path()
+    output_parts = output_path.parts[1:] if output_path.anchor else output_path.parts
+    output_has_symlink = False
+    for part in output_parts:
+        output_absolute = output_absolute / part
+        output_has_symlink = output_has_symlink or output_absolute.is_symlink()
+    output_valid = bool(output_path_value) and not output_has_symlink and output_path.is_file()
+    _check(checks, violations, "pre_relax_output_file", output_valid, "pre-relax result must be a regular non-symlink file")
+    output_payload: Mapping[str, Any] = {}
+    actual_output_sha = None
+    if output_valid:
+        raw = output_path.read_bytes()
+        actual_output_sha = hashlib.sha256(raw).hexdigest()
+        _check(
+            checks, violations, "pre_relax_output_sha256",
+            expected_output_sha is not None and actual_output_sha == expected_output_sha,
+            "pre-relax result bytes must match the immutable typed-output SHA",
+            observed=actual_output_sha, expected=expected_output_sha,
+        )
+        output_sha256s["filtered_candidate_set"] = actual_output_sha
+        try:
+            decoded = json.loads(raw.decode("utf-8"))
+            if not isinstance(decoded, Mapping):
+                raise ValueError("output envelope must be a JSON object")
+            output_payload = decoded
+        except (UnicodeError, json.JSONDecodeError, ValueError) as exc:
+            _check(checks, violations, "pre_relax_output_json", False, f"pre-relax output cannot be reopened: {type(exc).__name__}")
+    else:
+        _check(checks, violations, "pre_relax_output_json", False, "pre-relax result file cannot be reopened")
+
+    provenance = output_record.get("provenance")
+    provenance = provenance if isinstance(provenance, Mapping) else {}
+    _check(
+        checks, violations, "pre_relax_output_adapter",
+        provenance.get("output_adapter_id") == "json_operation_result.v1"
+        and output_payload.get("schema_version") == "1.0.0",
+        "pre-relax result must use the versioned JSON result adapter",
+    )
+    _check(
+        checks, violations, "pre_relax_operation_identity",
+        output_payload.get("operation_id") == "pre_relax_and_filter_candidates"
+        and provenance.get("operation_id") == "pre_relax_and_filter_candidates",
+        "output and runtime receipt must identify pre_relax_and_filter_candidates",
+    )
+    operation_status = output_payload.get("operation_status")
+    _check(
+        checks, violations, "pre_relax_operation_status",
+        operation_status in {"CANDIDATES_FILTERED_REVIEW_ONLY", "ALL_CANDIDATES_REJECTED", "NO_CANDIDATES"},
+        "pre-relax provider status must be a recognized non-failed review status",
+        observed=operation_status,
+    )
+    _check(
+        checks, violations, "pre_relax_not_approved",
+        output_payload.get("scientific_approval") is False,
+        "pre-relax adapter must never claim scientific approval",
+    )
+    payload = output_payload.get("payload")
+    if not isinstance(payload, Mapping):
+        payload = {}
+    _check(checks, violations, "pre_relax_payload_mapping", isinstance(output_payload.get("payload"), Mapping), "pre-relax payload must be an object")
+    approval = payload.get("approval")
+    _check(
+        checks, violations, "pre_relax_payload_not_approved",
+        isinstance(approval, Mapping)
+        and approval.get("scientific_approval") is False
+        and approval.get("production_ready") is False,
+        "provider payload must remain explicitly review-only",
+    )
+
+    source_payloads: dict[str, Any] = {}
+    for input_name in ("candidate_set", "topology"):
+        record = input_records.get(input_name)
+        if not isinstance(record, Mapping):
+            _check(checks, violations, f"pre_relax_{input_name}_receipt", False, f"{input_name} requires a SHA-bound DAG source record")
+            continue
+        try:
+            value, digest = _docking_input_json_record(record, input_name)
+            source_payloads[input_name] = value
+            input_sha256s[input_name] = digest
+            _check(checks, violations, f"pre_relax_{input_name}_readback", True, f"{input_name} was reopened and matched its exact SHA")
+        except (OSError, UnicodeError, json.JSONDecodeError, ValueError, TypeError) as exc:
+            _check(checks, violations, f"pre_relax_{input_name}_readback", False, f"{input_name} could not be reopened: {type(exc).__name__}: {exc}")
+
+    input_sha_receipt = provenance.get("source_input_sha256s")
+    input_sha_receipt = input_sha_receipt if isinstance(input_sha_receipt, Mapping) else {}
+    _check(
+        checks, violations, "pre_relax_source_sha_inventory",
+        set(input_sha_receipt) == {"candidate_set", "topology"},
+        "runtime source SHA receipt must bind exactly the candidate-set and topology inputs",
+        observed=sorted(input_sha_receipt),
+        expected=["candidate_set", "topology"],
+    )
+    for name in ("candidate_set", "topology"):
+        _check(
+            checks, violations, f"pre_relax_{name}_runtime_sha256",
+            input_sha_receipt.get(name) == input_sha256s.get(name),
+            f"runtime receipt must bind the exact {name} source SHA",
+            observed=input_sha_receipt.get(name), expected=input_sha256s.get(name),
+        )
+
+    expected_parameters = output_payload.get("expected_parameters")
+    expected_parameters = expected_parameters if isinstance(expected_parameters, Mapping) else {}
+    parameter_sha = _sha(provenance.get("verification_parameters_sha256"))
+    expected_parameter_sha = hashlib.sha256(canonical_json(dict(expected_parameters)).encode("utf-8")).hexdigest()
+    _check(
+        checks, violations, "pre_relax_parameters_sha256",
+        parameter_sha is not None and parameter_sha == expected_parameter_sha,
+        "pre-relax verification parameters must match their runtime SHA receipt",
+    )
+    payload_parameters = payload.get("parameters")
+    payload_parameters = payload_parameters if isinstance(payload_parameters, Mapping) else {}
+    parameter_fields = {
+        "fmax": "fmax_ev_per_angstrom",
+        "max_steps": "max_steps",
+        "n_keep": "n_keep",
+        "minimum_selected_candidates": "minimum_selected_candidates",
+        "selection_policy": "selection_policy",
+        "rmsd_threshold_angstrom": "rmsd_threshold_angstrom",
+        "coordination_fingerprint_cutoff_angstrom": "coordination_fingerprint_cutoff_angstrom",
+        "topology_failure_policy": "topology_failure_policy",
+        "bond_stretch_factor": "bond_stretch_factor",
+        "bond_tolerance_angstrom": "bond_tolerance_angstrom",
+    }
+    for expected_name, output_name in parameter_fields.items():
+        if expected_name in expected_parameters:
+            _check(
+                checks, violations, f"pre_relax_parameter_{expected_name}",
+                payload_parameters.get(output_name) == expected_parameters[expected_name],
+                f"provider-reported {output_name} must match the exact DAG parameter",
+                observed=payload_parameters.get(output_name), expected=expected_parameters[expected_name],
+            )
+
+    candidate_source: dict[str, dict[str, Any]] = {}
+    candidate_set = source_payloads.get("candidate_set")
+    if not isinstance(candidate_set, Mapping) or not isinstance(candidate_set.get("candidates"), list):
+        _check(checks, violations, "pre_relax_source_candidate_set", False, "candidate_set input must contain a candidates array")
+    else:
+        for index, raw_candidate in enumerate(candidate_set["candidates"]):
+            if not isinstance(raw_candidate, Mapping) or not isinstance(raw_candidate.get("structure"), Mapping):
+                _check(checks, violations, "pre_relax_source_candidate_shape", False, f"source candidate {index} is malformed")
+                continue
+            candidate_id = str(raw_candidate.get("candidate_id") or f"candidate-{index:03d}")
+            if candidate_id in candidate_source:
+                _check(checks, violations, "pre_relax_source_candidate_ids", False, "source candidate identifiers must be unique")
+                continue
+            try:
+                candidate_source[candidate_id] = {
+                    "raw": dict(raw_candidate),
+                    "structure": _docking_normalize_source(raw_candidate["structure"], f"candidate-{candidate_id}"),
+                }
+            except (ValueError, TypeError) as exc:
+                _check(checks, violations, "pre_relax_source_candidate_structure", False, f"source candidate {candidate_id!r} is malformed: {type(exc).__name__}")
+
+    topology = source_payloads.get("topology")
+    if not isinstance(topology, Mapping):
+        _check(checks, violations, "pre_relax_topology_mapping", False, "explicit topology graph must be available")
+        topology = {}
+    bonds = topology.get("bonds")
+    cutoffs = topology.get("new_bond_cutoffs_angstrom")
+    _check(
+        checks, violations, "pre_relax_topology_explicit",
+        isinstance(bonds, list) and isinstance(cutoffs, Mapping) and bool(cutoffs),
+        "topology must declare an explicit bond list and element-pair cutoff mapping",
+    )
+
+    relaxation_performed = payload.get("relaxation_performed") is True
+    calculator_payload = payload.get("calculator")
+    calculator_payload = calculator_payload if isinstance(calculator_payload, Mapping) else {}
+    _check(
+        checks, violations, "pre_relax_calculator_identity",
+        isinstance(calculator_payload.get("name"), str)
+        and bool(calculator_payload.get("name"))
+        and provenance.get("calculator_identity") == calculator_payload.get("name")
+        and (not relaxation_performed or calculator_payload.get("name") != "not-configured"),
+        "runtime provenance must preserve the provider calculator identity and a performed relaxation must name a calculator",
+        observed=provenance.get("calculator_identity"),
+        expected=calculator_payload.get("name"),
+    )
+    fmax = expected_parameters.get("fmax", payload_parameters.get("fmax_ev_per_angstrom"))
+    if isinstance(fmax, bool) or not isinstance(fmax, (int, float)) or not math.isfinite(float(fmax)) or float(fmax) <= 0:
+        _check(checks, violations, "pre_relax_force_threshold", False, "fmax must be a finite positive value")
+        fmax = math.inf
+    else:
+        fmax = float(fmax)
+    stretch = expected_parameters.get("bond_stretch_factor", payload_parameters.get("bond_stretch_factor", 1.6))
+    tolerance = expected_parameters.get("bond_tolerance_angstrom", payload_parameters.get("bond_tolerance_angstrom", 0.35))
+    try:
+        stretch = float(stretch)
+        tolerance = float(tolerance)
+        if not math.isfinite(stretch) or stretch <= 1.0 or not math.isfinite(tolerance) or tolerance <= 0:
+            raise ValueError("topology distance tolerances are invalid")
+    except (TypeError, ValueError):
+        _check(checks, violations, "pre_relax_topology_tolerances", False, "bond stretch and tolerance must be finite positive values (stretch > 1)")
+        stretch, tolerance = 1.6, 0.35
+
+    selected = payload.get("selected_candidates")
+    nonselected = payload.get("nonselected_candidates")
+    rejected = payload.get("topology_rejected_candidates")
+    selected = selected if isinstance(selected, list) else []
+    nonselected = nonselected if isinstance(nonselected, list) else []
+    rejected = rejected if isinstance(rejected, list) else []
+    minimum_selected = expected_parameters.get(
+        "minimum_selected_candidates",
+        payload_parameters.get("minimum_selected_candidates", 1),
+    )
+    valid_minimum_selected = (
+        isinstance(minimum_selected, int)
+        and not isinstance(minimum_selected, bool)
+        and minimum_selected >= 1
+    )
+    _check(
+        checks, violations, "pre_relax_minimum_selected_candidates_valid",
+        valid_minimum_selected,
+        "minimum_selected_candidates must be a positive integer",
+        observed=minimum_selected,
+    )
+    if valid_minimum_selected:
+        _check(
+            checks, violations, "pre_relax_minimum_selected_candidates",
+            len(selected) >= minimum_selected,
+            "the independently reopened output must retain at least the requested number of candidates",
+            observed=len(selected), expected=minimum_selected,
+        )
+    maximum_selected = expected_parameters.get("n_keep", payload_parameters.get("n_keep"))
+    valid_maximum_selected = (
+        isinstance(maximum_selected, int)
+        and not isinstance(maximum_selected, bool)
+        and maximum_selected >= 1
+    )
+    _check(
+        checks, violations, "pre_relax_maximum_selected_candidates_valid",
+        valid_maximum_selected,
+        "n_keep must be a positive integer",
+        observed=maximum_selected,
+    )
+    if valid_maximum_selected:
+        _check(
+            checks, violations, "pre_relax_maximum_selected_candidates",
+            len(selected) <= maximum_selected,
+            "the independently reopened output must not exceed n_keep",
+            observed=len(selected), expected=maximum_selected,
+        )
+    all_records = selected + nonselected + rejected
+    output_ids = [str(item.get("candidate_id")) for item in all_records if isinstance(item, Mapping)]
+    _check(
+        checks, violations, "pre_relax_selected_candidate_count",
+        payload.get("selected_candidate_count") == len(selected),
+        "selected_candidate_count must match the selected_candidates array",
+        observed=payload.get("selected_candidate_count"),
+        expected=len(selected),
+    )
+    _check(
+        checks, violations, "pre_relax_candidate_inventory",
+        len(output_ids) == len(all_records)
+        and len(output_ids) == len(set(output_ids))
+        and set(output_ids) == set(candidate_source),
+        "selected/nonselected/rejected output rows must partition the exact source candidate inventory",
+        observed=sorted(output_ids), expected=sorted(candidate_source),
+    )
+
+    processed: list[dict[str, Any]] = []
+    topology_rejected_ids: list[str] = []
+    per_candidate_checks: dict[str, bool] = {}
+    output_record_index = {
+        str(record.get("candidate_id")): record
+        for record in all_records
+        if isinstance(record, Mapping)
+    }
+    for candidate_id, source in candidate_source.items():
+        record = output_record_index.get(candidate_id)
+        if not isinstance(record, Mapping) or not isinstance(record.get("structure"), Mapping):
+            per_candidate_checks[candidate_id] = False
+            topology_rejected_ids.append(candidate_id)
+            continue
+        try:
+            before = source["structure"]
+            after = _docking_normalize_source(record["structure"], f"output-{candidate_id}")
+            metadata_ok = (
+                before["species"] == after["species"]
+                and before["arrays"].get("atom_id") == after["arrays"].get("atom_id")
+                and before["arrays"].get("fragment_id") == after["arrays"].get("fragment_id")
+                and before["arrays"].get("role") == after["arrays"].get("role")
+                and before.get("cell_angstrom") == after.get("cell_angstrom")
+                and before.get("periodic_boundary_conditions", [False, False, False])
+                    == after.get("periodic_boundary_conditions", [False, False, False])
+            )
+            topology_report = _pre_relax_topology_report(
+                before, after, topology,
+                bond_stretch_factor=stretch,
+                bond_tolerance_angstrom=tolerance,
+            ) if isinstance(bonds, list) and isinstance(cutoffs, Mapping) and bool(cutoffs) else {
+                "topology_preserved": False,
+                "broken_bonds": [], "unexpected_bonds": [],
+            }
+            relaxation = record.get("relaxation")
+            relaxation = relaxation if isinstance(relaxation, Mapping) else {}
+            if relaxation_performed:
+                max_force = record.get("max_force_ev_per_angstrom")
+                force_ok = (
+                    relaxation.get("requested") is True
+                    and relaxation.get("performed") is True
+                    and isinstance(max_force, (int, float))
+                    and not isinstance(max_force, bool)
+                    and math.isfinite(float(max_force))
+                    and float(max_force) <= fmax
+                    and relaxation.get("converged") is not False
+                )
+            else:
+                force_ok = (
+                    relaxation.get("requested") is False
+                    and relaxation.get("performed") is False
+                    and record.get("max_force_ev_per_angstrom") is None
+                )
+            actual_topology_ok = metadata_ok and topology_report.get("topology_preserved") is True
+            pass_candidate = actual_topology_ok and force_ok
+            claimed_topology_ok = record.get("topology_preserved") is pass_candidate
+            reported_topology = record.get("topology_report")
+            reported_topology_ok = (
+                isinstance(reported_topology, Mapping)
+                and reported_topology.get("topology_preserved") is pass_candidate
+                and reported_topology.get("broken_bonds") == topology_report.get("broken_bonds")
+                and reported_topology.get("unexpected_bonds") == topology_report.get("unexpected_bonds")
+            )
+            if pass_candidate:
+                expected_record_status = "UNAPPROVED_REVIEW_ONLY"
+            elif payload_parameters.get("topology_failure_policy") == "retain_diagnostic":
+                expected_record_status = "DOWNGRADED_TOPOLOGY_NOT_PRESERVED"
+            else:
+                expected_record_status = "REJECTED_FORCE_GATE" if actual_topology_ok and not force_ok else "REJECTED_TOPOLOGY_CHANGE"
+            per_candidate_checks[candidate_id] = (
+                claimed_topology_ok and reported_topology_ok
+                and reported_topology.get("force_gate_passed") is force_ok
+                and record.get("status") == expected_record_status
+            )
+            if pass_candidate:
+                processed.append({
+                    "candidate_id": candidate_id,
+                    "structure": after,
+                    "energy_ev": record.get("energy_ev"),
+                })
+            else:
+                topology_rejected_ids.append(candidate_id)
+        except (OSError, ValueError, TypeError) as exc:
+            per_candidate_checks[candidate_id] = False
+            topology_rejected_ids.append(candidate_id)
+
+    _check(
+        checks, violations, "pre_relax_independent_topology_force_gates",
+        all(per_candidate_checks.values()) and len(per_candidate_checks) == len(candidate_source),
+        "each candidate topology, atom identity, force gate and provider report must match independently recomputed results",
+        observed=per_candidate_checks, expected=True,
+    )
+    output_rejected_ids = [str(item.get("candidate_id")) for item in rejected if isinstance(item, Mapping)]
+    _check(
+        checks, violations, "pre_relax_rejected_inventory",
+        output_rejected_ids == topology_rejected_ids,
+        "topology/force-rejected candidates must exactly match the independently recomputed rejected set",
+        observed=output_rejected_ids, expected=topology_rejected_ids,
+    )
+
+    invariants = payload.get("selection_invariants")
+    invariants = invariants if isinstance(invariants, Mapping) else {}
+    _check(
+        checks, violations, "pre_relax_no_energy_ranking",
+        invariants.get("energy_used_for_selection") is False
+        and invariants.get("energy_sorting") == "PROHIBITED"
+        and invariants.get("topology_preserved_required_for_selection") is True,
+        "candidate selection must explicitly prohibit energy sorting and require topology preservation",
+    )
+    n_keep = expected_parameters.get("n_keep", payload_parameters.get("n_keep", len(selected)))
+    rmsd_threshold = expected_parameters.get("rmsd_threshold_angstrom", payload_parameters.get("rmsd_threshold_angstrom", 0.15))
+    fingerprint_cutoff = expected_parameters.get(
+        "coordination_fingerprint_cutoff_angstrom",
+        payload_parameters.get("coordination_fingerprint_cutoff_angstrom", 3.0),
+    )
+    try:
+        n_keep = int(n_keep)
+        rmsd_threshold = float(rmsd_threshold)
+        fingerprint_cutoff = float(fingerprint_cutoff)
+        if n_keep < 1 or not math.isfinite(rmsd_threshold) or rmsd_threshold <= 0 or not math.isfinite(fingerprint_cutoff) or fingerprint_cutoff <= 0:
+            raise ValueError
+    except (TypeError, ValueError):
+        n_keep, rmsd_threshold, fingerprint_cutoff = max(1, len(selected)), 0.15, 3.0
+        _check(checks, violations, "pre_relax_selection_parameters", False, "selection parameters are invalid")
+
+    fingerprints = {
+        item["candidate_id"]: _pre_relax_coordination_fingerprint(item["structure"], fingerprint_cutoff)
+        for item in processed
+    }
+    expected_selected: list[dict[str, Any]] = []
+    remaining = list(processed)
+    if remaining:
+        expected_selected.append(remaining.pop(0))
+    while remaining and len(expected_selected) < min(n_keep, len(processed)):
+        selected_fingerprints = {fingerprints[item["candidate_id"]] for item in expected_selected}
+        scored = []
+        for index, item in enumerate(remaining):
+            new_fingerprint = fingerprints[item["candidate_id"]] not in selected_fingerprints
+            nearest_rmsd = min(
+                _pre_relax_aligned_rmsd(
+                    item["structure"]["positions"],
+                    chosen["structure"]["positions"],
+                )
+                for chosen in expected_selected
+            )
+            distinct_geometry = nearest_rmsd >= rmsd_threshold
+            scored.append(((int(new_fingerprint), int(distinct_geometry), nearest_rmsd, -index), item))
+        _score, chosen = max(scored, key=lambda pair: pair[0])
+        expected_selected.append(chosen)
+        remaining.remove(chosen)
+    expected_selected_ids = [item["candidate_id"] for item in expected_selected]
+    observed_selected_ids = [str(item.get("candidate_id")) for item in selected if isinstance(item, Mapping)]
+    _check(
+        checks, violations, "pre_relax_independent_diversity_selection",
+        observed_selected_ids == expected_selected_ids,
+        "selected candidates must match a replay of the deterministic diversity policy without using energies",
+        observed=observed_selected_ids, expected=expected_selected_ids,
+    )
+    expected_nonselected_ids = [item["candidate_id"] for item in processed if item["candidate_id"] not in set(expected_selected_ids)]
+    observed_nonselected_ids = [str(item.get("candidate_id")) for item in nonselected if isinstance(item, Mapping)]
+    _check(
+        checks, violations, "pre_relax_nonselected_inventory",
+        observed_nonselected_ids == expected_nonselected_ids,
+        "nonselected candidates must be the remaining topology-preserved records in stable source order",
+        observed=observed_nonselected_ids, expected=expected_nonselected_ids,
+    )
+    downgraded = payload.get("downgraded_candidates")
+    downgraded = downgraded if isinstance(downgraded, list) else []
+    downgraded_ids = [str(item.get("candidate_id")) for item in downgraded if isinstance(item, Mapping)]
+    if payload_parameters.get("topology_failure_policy") == "retain_diagnostic":
+        expected_downgraded_ids = topology_rejected_ids
+    else:
+        expected_downgraded_ids = []
+    _check(
+        checks, violations, "pre_relax_downgraded_inventory",
+        downgraded_ids == expected_downgraded_ids,
+        "diagnostic-retained candidates must exactly match the rejected inventory and never enter selection",
+        observed=downgraded_ids, expected=expected_downgraded_ids,
+    )
+    if output_payload.get("operation_status") == "CANDIDATES_FILTERED_REVIEW_ONLY":
+        status_ok = bool(selected)
+    elif output_payload.get("operation_status") == "ALL_CANDIDATES_REJECTED":
+        status_ok = not selected and bool(rejected)
+    else:
+        status_ok = not candidate_source and not selected and not rejected
+    _check(checks, violations, "pre_relax_status_consistency", status_ok, "provider review status must match independently checked candidate outcomes")
+
+    report = _report(
+        "validate_topology_preservation_report",
+        request,
+        checks,
+        violations,
+        blockers,
+        warnings,
+        input_sha256s=input_sha256s,
+        output_sha256s=output_sha256s,
+        policy={
+            "validator_scope": "explicit topology preservation, atom metadata, fmax gate and deterministic geometry-diversity selection",
+            "energy_sorting": "PROHIBITED",
+            "chemical_topology_inference": "NOT_PERFORMED",
+            "calculator_physics_validation": "NOT_PERFORMED",
+            "scientific_approval": False,
+        },
+    )
+    report["verified_candidate_count"] = len(candidate_source)
+    report["scientific_approval"] = False
+    return _persist(report, output_dir)
+
+
+
 __all__ = [
     "VALIDATION_SCHEMA_VERSION", "VALIDATOR_VERSION", "canonical_json", "canonical_sha256",
     "validate_source_structure_provenance", "validate_fragment_atom_provenance",
     "validate_coordination_topology", "validate_candidate_geometry", "validate_candidate_topology",
     "validate_geometry_report_lineage", "validate_topology_report_lineage",
-    "validate_finite_cluster_build_readback",
+    "validate_finite_cluster_build_readback", "validate_valence_electron_spin_parity",
+    "validate_structure_operation_output", "validate_docked_candidate_set",
+    "validate_topology_preservation_report",
 ]

@@ -4,6 +4,10 @@ on:
   pull_request:
     paths:
       - "pipeline_contracts/model_plugins/structure/data_analysis_artifact_bridge.py"
+      - "pipeline_contracts/calculation_input.py"
+      - "pipeline_contracts/calculation_input_artifact_bridge.py"
+      - "tests/projects/test_calculation_input_artifact_bridge.py"
+      - "docs/architecture/CALCULATION_INPUT_ARTIFACT_BRIDGE_1_0.md"
       - "pipeline_contracts/model_plugins/structure/__init__.py"
       - "tests/model_plugins/structure/test_data_analysis_artifact_bridge.py"
       - "docs/architecture/STRUCTURE_TO_DATA_ANALYSIS_ARTIFACT_BRIDGE_1_0.md"
@@ -22,12 +26,22 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
+      - name: Require read-only access to private Data_analysis
+        env:
+          DATA_ANALYSIS_READ_TOKEN: ${{ secrets.DATA_ANALYSIS_READ_TOKEN }}
+        run: |
+          if [ -z "$DATA_ANALYSIS_READ_TOKEN" ]; then
+            echo "::error::Configure repository secret DATA_ANALYSIS_READ_TOKEN with read-only access to Tuzhidingdong/Data_analysis."
+            exit 1
+          fi
       - name: Checkout pinned Data_analysis API
         uses: actions/checkout@v4
         with:
           repository: Tuzhidingdong/Data_analysis
-          ref: 1edf2d28ee7d16df02ebceeeaae53d3c43c8cc11
+          ref: e9391eb773ad412f54732dc0a12ef746113cddde
           path: external/Data_analysis
+          token: ${{ secrets.DATA_ANALYSIS_READ_TOKEN }}
+          persist-credentials: false
       - uses: actions/setup-python@v5
         with:
           python-version: "3.11"
@@ -40,11 +54,11 @@ jobs:
           PIPELINE_DATA_ANALYSIS_SOURCE_ROOT: ${{ github.workspace }}/external/Data_analysis
         run: |
           mkdir -p artifacts
-          python -m pytest -q tests/model_plugins/structure/test_data_analysis_artifact_bridge.py --junitxml=artifacts/issue256-linux.xml
+          python -m pytest -q tests/model_plugins/structure/test_data_analysis_artifact_bridge.py tests/projects/test_calculation_input_artifact_bridge.py --junitxml=artifacts/issue256-linux.xml
       - name: Compile affected modules
         if: always()
         run: |
-          python -m compileall -q pipeline_contracts/model_plugins/structure tests/model_plugins/structure/test_data_analysis_artifact_bridge.py
+          python -m compileall -q pipeline_contracts/model_plugins/structure pipeline_contracts/calculation_input.py pipeline_contracts/calculation_input_artifact_bridge.py tests/model_plugins/structure/test_data_analysis_artifact_bridge.py tests/projects/test_calculation_input_artifact_bridge.py
       - name: Upload diagnostics
         if: always()
         uses: actions/upload-artifact@v4
@@ -60,12 +74,23 @@ jobs:
       PYTHONUTF8: "0"
     steps:
       - uses: actions/checkout@v4
+      - name: Require read-only access to private Data_analysis
+        shell: pwsh
+        env:
+          DATA_ANALYSIS_READ_TOKEN: ${{ secrets.DATA_ANALYSIS_READ_TOKEN }}
+        run: |
+          if ([string]::IsNullOrWhiteSpace($env:DATA_ANALYSIS_READ_TOKEN)) {
+            Write-Error "Configure repository secret DATA_ANALYSIS_READ_TOKEN with read-only access to Tuzhidingdong/Data_analysis."
+            exit 1
+          }
       - name: Checkout pinned Data_analysis API
         uses: actions/checkout@v4
         with:
           repository: Tuzhidingdong/Data_analysis
-          ref: 1edf2d28ee7d16df02ebceeeaae53d3c43c8cc11
+          ref: e9391eb773ad412f54732dc0a12ef746113cddde
           path: external/Data_analysis
+          token: ${{ secrets.DATA_ANALYSIS_READ_TOKEN }}
+          persist-credentials: false
       - uses: actions/setup-python@v5
         with:
           python-version: "3.11"
@@ -80,12 +105,12 @@ jobs:
           PIPELINE_DATA_ANALYSIS_SOURCE_ROOT: ${{ github.workspace }}/external/Data_analysis
         run: |
           New-Item -ItemType Directory -Force -Path artifacts | Out-Null
-          python -X utf8=0 -m pytest -q tests/model_plugins/structure/test_data_analysis_artifact_bridge.py --junitxml=artifacts/issue256-windows.xml
+          python -X utf8=0 -m pytest -q tests/model_plugins/structure/test_data_analysis_artifact_bridge.py tests/projects/test_calculation_input_artifact_bridge.py --junitxml=artifacts/issue256-windows.xml
       - name: Compile affected modules
         if: always()
         shell: pwsh
         run: |
-          python -X utf8=0 -m compileall -q pipeline_contracts/model_plugins/structure tests/model_plugins/structure/test_data_analysis_artifact_bridge.py
+          python -X utf8=0 -m compileall -q pipeline_contracts/model_plugins/structure pipeline_contracts/calculation_input.py pipeline_contracts/calculation_input_artifact_bridge.py tests/model_plugins/structure/test_data_analysis_artifact_bridge.py tests/projects/test_calculation_input_artifact_bridge.py
       - name: Upload diagnostics
         if: always()
         uses: actions/upload-artifact@v4

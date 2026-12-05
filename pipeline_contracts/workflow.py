@@ -50,7 +50,24 @@ class WorkflowStore:
         CREATE TABLE IF NOT EXISTS workflow_events(event_id INTEGER PRIMARY KEY AUTOINCREMENT,run_id TEXT NOT NULL,task_id TEXT,event TEXT NOT NULL,payload_json TEXT NOT NULL,created_at REAL NOT NULL);
         CREATE TABLE IF NOT EXISTS workflow_locks(run_id TEXT PRIMARY KEY,owner_token TEXT NOT NULL,owner_pid INTEGER NOT NULL,acquired_at REAL NOT NULL,FOREIGN KEY(run_id) REFERENCES workflow_runs(run_id));
         """)
-    def close(self): self._db.close()
+    def close(self):
+        """Release SQLite/WAL handles deterministically, including on Windows."""
+        db = getattr(self, "_db", None)
+        if db is None:
+            return
+        self._db = None
+        try:
+            db.rollback()
+        except sqlite3.Error:
+            pass
+        try:
+            checkpoint = db.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+            checkpoint.fetchall()
+            checkpoint.close()
+        except sqlite3.Error:
+            pass
+        finally:
+            db.close()
     def create_run(self,plan,mode):
         rid="wf-"+uuid.uuid4().hex[:16]; now=time.time()
         self._db.execute("INSERT INTO workflow_runs VALUES(?,?,?,?,?,?,?,?)",(rid,plan.plan_id,plan.sha256,json.dumps(plan.as_dict(),sort_keys=True,ensure_ascii=False),"PENDING",mode,now,now))

@@ -1096,8 +1096,41 @@ class _RegisteredMockAdapter:
         )
 
 
-def _verify_cp2k_basis_potential_assets(profile_metadata: Mapping[str, Any]) -> dict[str, dict[str, str]]:
-    """Verify exact local BASIS/POTENTIAL bytes against explicit source-linked Plan metadata."""
+def _normalise_cp2k_asset_values(value: Any, label: str) -> list[str]:
+    """Normalize one source asset or an ordered collection of source assets."""
+    if isinstance(value, str):
+        values = [value]
+    elif isinstance(value, (list, tuple)):
+        values = list(value)
+    else:
+        values = []
+    if not values or any(not isinstance(item, str) or not item.strip() for item in values):
+        raise RuntimeError(
+            f"CP2K input preparation is blocked: {label} must be a non-empty string or string list"
+        )
+    return values
+
+
+def _normalise_cp2k_lookup_names(value: Any, label: str) -> list[str]:
+    values = _normalise_cp2k_asset_values(value, label)
+    if (
+        any(item != item.strip() or any(char.isspace() or char == "\x00" for char in item) for item in values)
+        or len(set(values)) != len(values)
+    ):
+        raise ValueError(f"{label} entries must be unique, individual CP2K filename tokens")
+    return values
+
+
+def _cp2k_sha_values_valid(value: Any) -> bool:
+    values = [value] if isinstance(value, str) else list(value) if isinstance(value, (list, tuple)) else []
+    return bool(values) and all(
+        isinstance(item, str) and re.fullmatch(r"[0-9a-fA-F]{64}", item)
+        for item in values
+    )
+
+
+def _verify_cp2k_basis_potential_assets(profile_metadata: Mapping[str, Any]) -> dict[str, Any]:
+    """Verify every declared BASIS/POTENTIAL file against its own SHA and source EvidenceRef."""
     if not isinstance(profile_metadata, Mapping):
         raise RuntimeError("CP2K input preparation is blocked: source-backed DFT profile metadata is missing")
     paths = profile_metadata.get("basis_potential_file_paths")
@@ -1113,38 +1146,62 @@ def _verify_cp2k_basis_potential_assets(profile_metadata: Mapping[str, Any]) -> 
             "CP2K input preparation is blocked: explicit BASIS/POTENTIAL file paths, SHA-256 values "
             "and per-file Evidence IDs are required"
         )
-    verified: dict[str, dict[str, str]] = {}
+    verified: dict[str, Any] = {}
     for role in ("basis", "potential"):
-        raw_path = paths.get(role)
-        expected_sha = str(hashes.get(role) or "").lower()
-        evidence_id = str(evidence_ids.get(role) or "").strip()
-        if not isinstance(raw_path, str) or not raw_path.strip():
-            raise RuntimeError(f"CP2K input preparation is blocked: {role} asset path is missing")
-        if not digest_pattern.fullmatch(expected_sha):
-            raise RuntimeError(f"CP2K input preparation is blocked: {role} asset SHA-256 is missing or invalid")
-        if not evidence_id or evidence_id not in source_evidence_ids:
+        raw_role_paths = paths.get(role)
+        if raw_role_paths in (None, "", [], ()):
             raise RuntimeError(
-                f"CP2K input preparation is blocked: {role} asset Evidence ID is not in the frozen source evidence set"
+                f"CP2K input preparation is blocked: {role} asset path is missing"
             )
-        source_path = Path(raw_path).expanduser()
-        if source_path.is_symlink():
-            raise RuntimeError(f"CP2K input preparation is blocked: {role} asset path must not be a symlink")
-        try:
-            resolved = source_path.resolve(strict=True)
-        except OSError as exc:
-            raise RuntimeError(f"CP2K input preparation is blocked: {role} asset file is unavailable") from exc
-        if not resolved.is_file():
-            raise RuntimeError(f"CP2K input preparation is blocked: {role} asset path is not a regular file")
-        actual_sha = hashlib.sha256(resolved.read_bytes()).hexdigest()
-        if actual_sha.lower() != expected_sha:
+        role_paths = _normalise_cp2k_asset_values(raw_role_paths, f"{role} asset paths")
+        role_hashes = _normalise_cp2k_asset_values(hashes.get(role), f"{role} asset SHA-256 values")
+        role_evidence_ids = _normalise_cp2k_asset_values(
+            evidence_ids.get(role), f"{role} asset Evidence IDs"
+        )
+        if not (len(role_paths) == len(role_hashes) == len(role_evidence_ids)):
             raise RuntimeError(
-                f"CP2K input preparation is blocked: {role} asset bytes do not match the frozen SHA-256"
+                f"CP2K input preparation is blocked: {role} path/SHA/Evidence ID list lengths differ"
             )
-        verified[role] = {
-            "path": str(resolved),
-            "sha256": actual_sha,
-            "evidence_id": evidence_id,
-        }
+        verified_rows = []
+        for index, (raw_path, raw_sha, raw_evidence_id) in enumerate(
+            zip(role_paths, role_hashes, role_evidence_ids), start=1
+        ):
+            expected_sha = raw_sha.lower()
+            evidence_id = raw_evidence_id.strip()
+            if not digest_pattern.fullmatch(expected_sha):
+                raise RuntimeError(
+                    f"CP2K input preparation is blocked: {role} asset #{index} SHA-256 is missing or invalid"
+                )
+            if not evidence_id or evidence_id not in source_evidence_ids:
+                raise RuntimeError(
+                    f"CP2K input preparation is blocked: {role} asset #{index} Evidence ID is not in the frozen source evidence set"
+                )
+            source_path = Path(raw_path).expanduser()
+            if source_path.is_symlink():
+                raise RuntimeError(
+                    f"CP2K input preparation is blocked: {role} asset #{index} must not be a symlink"
+                )
+            try:
+                resolved = source_path.resolve(strict=True)
+            except OSError as exc:
+                raise RuntimeError(
+                    f"CP2K input preparation is blocked: {role} asset #{index} is unavailable"
+                ) from exc
+            if not resolved.is_file():
+                raise RuntimeError(
+                    f"CP2K input preparation is blocked: {role} asset #{index} is not a regular file"
+                )
+            actual_sha = hashlib.sha256(resolved.read_bytes()).hexdigest()
+            if actual_sha.lower() != expected_sha:
+                raise RuntimeError(
+                    f"CP2K input preparation is blocked: {role} asset #{index} bytes do not match the frozen SHA-256"
+                )
+            verified_rows.append({
+                "path": str(resolved),
+                "sha256": actual_sha,
+                "evidence_id": evidence_id,
+            })
+        verified[role] = verified_rows[0] if len(verified_rows) == 1 else verified_rows
     return verified
 
 
@@ -9661,8 +9718,10 @@ class ProjectPipeline:
                     dft_profile_metadata.get("supported_cp2k_versions") or []
                 )
                 or not isinstance(data_file_hashes, Mapping)
-                or any(not hash_pattern.fullmatch(str(data_file_hashes.get(role) or ""))
-                       for role in ("basis", "potential"))
+                or any(
+                    not _cp2k_sha_values_valid(data_file_hashes.get(role))
+                    for role in ("basis", "potential")
+                )
                 or not isinstance(dft_profile_metadata.get("convergence_status"), Mapping)
                 or not dft_profile_metadata["convergence_status"].get("evidence_id")
                 or not hash_pattern.fullmatch(
@@ -9703,12 +9762,14 @@ class ProjectPipeline:
         kind_definitions = method.get("kind_definitions")
         if not isinstance(kind_definitions, Mapping) or not kind_definitions:
             raise ValueError("CalculationPlan must explicitly define KIND-specific basis and potential references")
-        basis_file_name = method.get("basis_file_name")
-        potential_file_name = method.get("potential_file_name")
-        if not isinstance(basis_file_name, str) or not basis_file_name.strip():
-            raise ValueError("CalculationPlan method.basis_file_name is missing")
-        if not isinstance(potential_file_name, str) or not potential_file_name.strip():
-            raise ValueError("CalculationPlan method.potential_file_name is missing")
+        basis_file_name = " ".join(_normalise_cp2k_lookup_names(
+            method.get("basis_set_file_name", method.get("basis_file_name")),
+            "CalculationPlan method.basis_set_file_name",
+        ))
+        potential_file_name = " ".join(_normalise_cp2k_lookup_names(
+            method.get("potential_file_name"),
+            "CalculationPlan method.potential_file_name",
+        ))
         for label, definition in kind_definitions.items():
             if not isinstance(definition, Mapping) or not all(
                 isinstance(definition.get(key), str) and definition.get(key).strip()
@@ -10233,6 +10294,8 @@ class ProjectPipeline:
             raise ValueError("on-disk CalculationPlan file SHA-256 differs from its frozen lifecycle record")
         plan = CalculationPlan.from_mapping(_load_json(plan_path))
         plan.require_valid()
+        dft_profile_metadata = plan.metadata.get("dft_configuration_profile")
+        basis_potential_assets = _verify_cp2k_basis_potential_assets(dft_profile_metadata)
         if plan.plan_id != calculation_outputs.get("plan_id") or plan.sha256 != calculation_outputs.get("plan_sha256"):
             raise ValueError("on-disk CalculationPlan differs from the frozen lifecycle Plan")
         run_root = self._run_root(run_id)
@@ -10364,20 +10427,63 @@ class ProjectPipeline:
                 resource_overrides["memory"] = memory_value.strip()
         dependencies = []
         runtime_files = dict(runtime.get("input_files") or {})
-        for role, name_key in (("basis", "basis_file_name"), ("potential", "potential_file_name")):
+        for role, declared_names in (
+            ("basis", _normalise_cp2k_lookup_names(
+                plan.method.get("basis_set_file_name", plan.method.get("basis_file_name")),
+                "CalculationPlan method.basis_set_file_name",
+            )),
+            ("potential", _normalise_cp2k_lookup_names(
+                plan.method.get("potential_file_name"),
+                "CalculationPlan method.potential_file_name",
+            )),
+        ):
             supplied = runtime_files.get(role)
-            if not supplied:
-                raise ValueError(f"runtime input_files.{role} is required")
-            supplied_path = Path(str(supplied)).expanduser()
-            if supplied_path.is_symlink():
-                raise ValueError(f"{role} dependency must not be a symlink")
-            dependency_path = supplied_path.resolve(strict=True)
-            if not dependency_path.is_file() or dependency_path.name != str(plan.method[name_key]):
-                raise ValueError(f"{role} dependency is not a regular file with the exact CalculationPlan basename")
-            dependencies.append({
-                "role": role, "path": str(dependency_path), "basename": dependency_path.name,
-                "size_bytes": dependency_path.stat().st_size, "sha256": _sha256(dependency_path),
-            })
+            supplied_paths = list(supplied) if isinstance(supplied, (list, tuple)) else [supplied]
+            if any(not isinstance(item, str) or not item.strip() for item in supplied_paths):
+                raise ValueError(f"runtime input_files.{role} must supply each declared file path")
+            if len(supplied_paths) != len(declared_names):
+                raise ValueError(
+                    f"runtime input_files.{role} file count does not match the declared CP2K lookup file list"
+                )
+            verified_role_assets = basis_potential_assets.get(role)
+            verified_role_assets = (
+                verified_role_assets if isinstance(verified_role_assets, list)
+                else [verified_role_assets]
+            )
+            if len(verified_role_assets) != len(declared_names):
+                raise ValueError(
+                    f"{role} runtime dependency count differs from the individually verified source asset count"
+                )
+            for index, (supplied_item, expected_name, verified_asset) in enumerate(
+                zip(supplied_paths, declared_names, verified_role_assets), start=1
+            ):
+                if not isinstance(verified_asset, Mapping):
+                    raise ValueError(f"{role} dependency #{index} has no per-file source verification record")
+                supplied_path = Path(supplied_item).expanduser()
+                if supplied_path.is_symlink():
+                    raise ValueError(f"{role} dependency #{index} must not be a symlink")
+                dependency_path = supplied_path.resolve(strict=True)
+                if (
+                    not dependency_path.is_file()
+                    or dependency_path.name != Path(expected_name).name
+                ):
+                    raise ValueError(
+                        f"{role} dependency #{index} is not a regular file with the declared CP2K lookup filename"
+                    )
+                dependency_sha = _sha256(dependency_path)
+                evidence_id = str(verified_asset.get("evidence_id") or "").strip()
+                if (
+                    dependency_sha.lower() != str(verified_asset.get("sha256") or "").lower()
+                    or not evidence_id
+                ):
+                    raise ValueError(
+                        f"{role} dependency #{index} bytes or EvidenceRef differ from the frozen source asset verification"
+                    )
+                dependencies.append({
+                    "role": role, "path": str(dependency_path), "basename": dependency_path.name,
+                    "size_bytes": dependency_path.stat().st_size, "sha256": dependency_sha,
+                    "source_evidence_id": evidence_id,
+                })
 
         stages = [
             item for item in plan.calculations

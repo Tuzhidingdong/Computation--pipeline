@@ -82,7 +82,9 @@ class FakeDataAnalysisAPI:
             "reader_id": reader_id or "python-csv",
             "reader_version": "Python standard library",
             "source_path": str(Path(path).resolve()),
-            "source_sha256": hashlib.sha256(payload.encode("utf-8")).hexdigest(),
+            # Artifact SHA-256 is defined over the original file bytes. Text-mode
+            # newline translation is platform-dependent (notably on Windows).
+            "source_sha256": hashlib.sha256(Path(path).read_bytes()).hexdigest(),
             "data": data,
             "warnings": [],
             "error": "synthetic unavailable reader" if self.reader_status != "parsed" else None,

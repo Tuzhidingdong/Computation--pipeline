@@ -1,0 +1,138 @@
+{
+  "schema_version": "structure_plugin_capability/1.0.0",
+  "plugin_id": "ase_finite_metal_cluster_builder",
+  "plugin_type": "BUILDER",
+  "capability_id": "structure.finite_cluster.ase_builder",
+  "capability_version": "1.0.0",
+  "model_type_scope": "MODEL_SCOPED",
+  "model_types": [
+    "FINITE_CLUSTER"
+  ],
+  "supported_elements": [
+    "*"
+  ],
+  "supported_compositions": [],
+  "composition_scope_policy": "UNARY_RUNTIME_COMPOSITION",
+  "geometry_types": [
+    "icosahedron",
+    "decahedron",
+    "octahedron",
+    "wulff"
+  ],
+  "supported_formats": [],
+  "output_format": "extxyz",
+  "parameter_schema": {
+    "type": "object",
+    "required": [
+      "shape",
+      "element",
+      "lattice_constant_angstrom",
+      "vacuum_padding_per_side_angstrom"
+    ],
+    "properties": {
+      "shape": {
+        "type": "string",
+        "enum": [
+          "icosahedron",
+          "decahedron",
+          "octahedron",
+          "wulff"
+        ]
+      },
+      "element": {
+        "type": "string",
+        "pattern": "^[A-Z][a-z]?$"
+      },
+      "lattice_constant_angstrom": {
+        "type": "number",
+        "exclusiveMinimum": 0
+      },
+      "vacuum_padding_per_side_angstrom": {
+        "type": "number",
+        "minimum": 0
+      },
+      "expected_composition": {
+        "type": "object",
+        "minProperties": 1,
+        "additionalProperties": {
+          "type": "integer",
+          "minimum": 1
+        }
+      },
+      "number_of_shells": {
+        "type": "integer",
+        "minimum": 1
+      },
+      "p": {
+        "type": "integer",
+        "minimum": 1
+      },
+      "q": {
+        "type": "integer",
+        "minimum": 1
+      },
+      "r": {
+        "type": "integer",
+        "minimum": 0
+      },
+      "length": {
+        "type": "integer",
+        "minimum": 1
+      },
+      "cutoff": {
+        "type": "integer",
+        "minimum": 0
+      },
+      "surfaces": {
+        "type": "array",
+        "minItems": 1,
+        "items": {
+          "type": "array",
+          "minItems": 3,
+          "maxItems": 3,
+          "items": {
+            "type": "integer"
+          }
+        }
+      },
+      "surface_energies_ev_angstrom2": {
+        "type": "array",
+        "minItems": 1,
+        "items": {
+          "type": "number",
+          "exclusiveMinimum": 0
+        }
+      },
+      "target_atom_count": {
+        "type": "integer",
+        "minimum": 1
+      },
+      "lattice_structure": {
+        "type": "string",
+        "enum": [
+          "fcc",
+          "bcc",
+          "sc"
+        ]
+      },
+      "rounding": {
+        "type": "string",
+        "enum": [
+          "closest",
+          "above",
+          "below"
+        ]
+      }
+    },
+    "additionalProperties": false
+  },
+  "platforms": [
+    "linux",
+    "win32",
+    "darwin"
+  ],
+  "applicability_status": "VERIFIED_FOR_SCOPE",
+  "execution_status": "AVAILABLE",
+  "entrypoint": "pipeline_contracts.model_plugins.structure.adapters:build_finite_metal_cluster_registered",
+  "description": "Generic unary finite-cluster construction for an explicit model family, geometry, element, and constructor parameter set. Runtime composition checks and independent serialized-structure read-back enforce the exact requested composition."
+}

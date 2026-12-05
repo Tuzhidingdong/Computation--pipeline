@@ -117,10 +117,19 @@ def test_existing_structure_never_calls_builder_and_importer_is_model_neutral(tm
     assert importer["supported_compositions"] == []
 
 
-def test_cu13_builder_scope_is_explicit_and_does_not_claim_generic_cluster_support():
+def test_cu13_seed_builder_stays_narrow_and_generic_cluster_builder_is_separate():
     rows = STRUCTURE_PLUGIN_REGISTRY.descriptors("BUILDER")
-    assert [row["plugin_id"] for row in rows] == ["cu13_icosahedron_cartesian_seed"]
-    cu13 = rows[0]
+    by_plugin = {row["plugin_id"]: row for row in rows}
+    assert set(by_plugin) == {
+        "ase_finite_metal_cluster_builder",
+        "cu13_icosahedron_cartesian_seed",
+    }
+    generic = by_plugin["ase_finite_metal_cluster_builder"]
+    assert generic["composition_scope_policy"] == "UNARY_RUNTIME_COMPOSITION"
+    assert generic["supported_elements"] == ["*"]
+    assert generic["supported_compositions"] == []
+
+    cu13 = by_plugin["cu13_icosahedron_cartesian_seed"]
     assert cu13["model_types"] == ["FINITE_CLUSTER"]
     assert cu13["supported_elements"] == ["Cu"]
     assert cu13["supported_compositions"] == [{"Cu": 13}]

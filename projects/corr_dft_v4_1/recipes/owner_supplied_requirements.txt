@@ -1,0 +1,4 @@
+Owner-supplied project requirements for corr_dft_v4_1 recipes.
+Scope: explicit coordination inputs for Cu-20 and SnCu-20; Cu13 cluster/support docking; fixed-grid fragment slicing; HCCO adsorbate variants and gas-phase H2/H2CCO; externally specified valence-electron and pseudopotential constraints.
+The declared geometry anchors in this project data are initial model hypotheses for builder consumption, not literature-derived optimized structures.
+This source records the Owner's requested model identity and composition only; it is not scientific evidence for optimized coordinates, adsorption energetics, or a CP2K Sn-q14 potential.
