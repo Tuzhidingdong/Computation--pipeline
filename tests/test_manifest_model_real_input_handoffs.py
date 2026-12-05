@@ -731,7 +731,12 @@ def test_freeze_approved_structure_and_prepare_resolver_verified_cp2k_input_with
         data_analysis_project_root=artifact_root,
         input_generation_tier="Balanced",
     )
-    assert prepared["status"] == "PREPARED_AND_REGISTERED"
+    assert prepared["status"] == "PREPARED_AND_REGISTERED", {
+        "diagnostics": prepared.get("diagnostics"),
+        "input_generation": prepared.get("input_generation"),
+        "advisor_receipt": prepared.get("cp2k_advisor_receipt"),
+        "owner_options": prepared.get("owner_options"),
+    }
     input_path = Path(prepared["input_path"])
     assert input_path.is_file() and input_path.suffix == ".inp"
     assert hashlib.sha256(input_path.read_bytes()).hexdigest() == prepared["input_sha256"]
