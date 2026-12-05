@@ -602,6 +602,10 @@ def _preflight(
                     "builder_id": str(descriptor["plugin_id"]),
                     "arguments": dict(raw_parameters),
                     "parameter_sources": _jsonable(raw_step.get("parameter_sources") or []),
+                    **(
+                        {"operation_descriptor_ref": _jsonable(raw_step.get("operation_descriptor_ref"))}
+                        if isinstance(raw_step.get("operation_descriptor_ref"), Mapping) else {}
+                    ),
                     "builder_capability_ref": verified_ref,
                     "descriptor": descriptor,
                     "inputs": list(raw_step.get("inputs") or []),
@@ -1217,6 +1221,7 @@ def execute_model_recipe(
                         "step_id": step["step_id"],
                         "parameters": step["arguments"],
                         "parameter_sources": step.get("parameter_sources") or [],
+                        "operation_descriptor_ref": step.get("operation_descriptor_ref"),
                         "builder_capability_ref": step["builder_capability_ref"],
                     },
                     output_dir=step_dir,
