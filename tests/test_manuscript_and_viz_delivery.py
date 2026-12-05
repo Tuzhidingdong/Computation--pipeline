@@ -168,8 +168,8 @@ class SyntheticDataAnalysisAPI:
                 operation_id, "scf-convergence.png", format_id="png_image", parents=[source_id],
             )
             source_data = self._register_synthetic_source_data(operation_id, parents=[source_id])
-            source_id_value = source_data["object_ref"]["object_id"]
-            source_sha = source_data["object_ref"]["sha256"]
+            source_id_value = source_data["artifact_id"]
+            source_sha = source_data["sha256"]
             return {
                 "status": "completed",
                 "derived_artifacts": [image],
