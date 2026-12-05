@@ -209,13 +209,18 @@ def build_finite_cluster_steps(
     enum_output, build_output = enum_outputs[0], build_outputs[0]
     enum_input_contract = enum_descriptor.get("input_contract") or []
     build_input_contract = build_descriptor.get("input_contract") or []
+    candidate_set_inputs = [
+        item for item in build_input_contract
+        if isinstance(item, Mapping)
+        and item.get("input_name") == "geometry_candidate_set"
+        and "finite_cluster_candidate_set" in (item.get("accepted_data_types") or [])
+    ]
     if (
         len(enum_input_contract) != 1
         or enum_input_contract[0].get("input_name") != "cluster_formula_evidence"
-        or len(build_input_contract) != 1
-        or build_input_contract[0].get("input_name") != "geometry_candidate_set"
+        or len(candidate_set_inputs) != 1
     ):
-        return {"status": "INVALID_OPERATION_DESCRIPTORS", "construction_steps": [], "blockers": ["FINITE_CLUSTER operation descriptor input names do not match the typed DAG handoff."]}
+        return {"status": "INVALID_OPERATION_DESCRIPTORS", "construction_steps": [], "blockers": ["FINITE_CLUSTER operation descriptors must declare one cluster_formula_evidence input and exactly one typed geometry_candidate_set handoff; additional explicit Builder parameter contracts are allowed."]}
 
     def capability_ref(descriptor: Mapping[str, Any]) -> dict[str, str]:
         return {
