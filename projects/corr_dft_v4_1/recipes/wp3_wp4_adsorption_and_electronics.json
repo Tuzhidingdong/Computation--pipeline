@@ -59,9 +59,9 @@
     ],
     "anchor_index": 1,
     "orientation_vector": [
+      1,
       0,
-      0,
-      1
+      0
     ],
     "geometry_status": "reference_initial_template_not_project_optimized"
   },

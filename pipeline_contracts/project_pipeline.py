@@ -10294,6 +10294,8 @@ class ProjectPipeline:
             raise ValueError("on-disk CalculationPlan file SHA-256 differs from its frozen lifecycle record")
         plan = CalculationPlan.from_mapping(_load_json(plan_path))
         plan.require_valid()
+        dft_profile_metadata = plan.metadata.get("dft_configuration_profile")
+        basis_potential_assets = _verify_cp2k_basis_potential_assets(dft_profile_metadata)
         if plan.plan_id != calculation_outputs.get("plan_id") or plan.sha256 != calculation_outputs.get("plan_sha256"):
             raise ValueError("on-disk CalculationPlan differs from the frozen lifecycle Plan")
         run_root = self._run_root(run_id)

@@ -154,19 +154,28 @@ def test_new_bond_formation_blocks_candidate_and_marks_topology_false():
         _support(), _cluster(), 1,
         distance_range_angstrom=[4.0, 4.2], random_seed=11,
     )
+    first = deepcopy(docked["candidates"][0])
+    second = deepcopy(docked["candidates"][0])
+    first["candidate_id"] = "bond-forming"
+    second["candidate_id"] = "topology-preserved"
+    candidate_set = {**docked, "candidates": [first, second]}
+    relaxer_calls = 0
 
     def bond_forming_relaxer(structure, *, calculator, fmax, max_steps):
+        nonlocal relaxer_calls
+        relaxer_calls += 1
         updated = deepcopy(structure)
-        positions = np.asarray(updated["positions_angstrom"], dtype=float)
-        # Move the entire cluster rigidly next to one support atom, retaining the cluster's internal geometry.
-        cluster_center = positions[3:].mean(axis=0)
-        target = positions[0] + np.asarray([0.2, 0.0, 0.0])
-        positions[3:] += target - cluster_center
-        updated["positions_angstrom"] = positions.tolist()
+        if relaxer_calls == 1:
+            positions = np.asarray(updated["positions_angstrom"], dtype=float)
+            # Move the entire cluster rigidly next to one support atom, retaining the cluster's internal geometry.
+            cluster_center = positions[3:].mean(axis=0)
+            target = positions[0] + np.asarray([0.2, 0.0, 0.0])
+            positions[3:] += target - cluster_center
+            updated["positions_angstrom"] = positions.tolist()
         return updated, {"energy_ev": -10.0, "max_force_ev_per_angstrom": 0.01, "converged": True}
 
     result = pre_relax_and_filter_candidates(
-        docked,
+        candidate_set,
         topology=_topology(),
         calculator=MockCalculator(),
         fmax=0.05,
@@ -174,9 +183,9 @@ def test_new_bond_formation_blocks_candidate_and_marks_topology_false():
         relaxer=bond_forming_relaxer,
     )
 
-    assert result["selected_candidate_count"] == 0
-    assert result["status"] == "ALL_CANDIDATES_REJECTED"
-    rejected = result["topology_rejected_candidates"][0]
+    assert result["selected_candidate_count"] == 1
+    assert result["status"] == "CANDIDATES_FILTERED_REVIEW_ONLY"
+    rejected = next(item for item in result["topology_rejected_candidates"] if item["candidate_id"] == "bond-forming")
     assert rejected["topology_preserved"] is False
     assert rejected["topology_report"]["unexpected_bonds"]
 
@@ -186,16 +195,27 @@ def test_fmax_is_a_real_gate_not_only_a_report_field():
         _support(), _cluster(), 1,
         distance_range_angstrom=[4.0, 5.0], random_seed=9,
     )
+    first = deepcopy(docked["candidates"][0])
+    second = deepcopy(docked["candidates"][0])
+    first["candidate_id"] = "force-gate-failed"
+    second["candidate_id"] = "force-gate-passed"
+    candidate_set = {**docked, "candidates": [first, second]}
+    relaxer_calls = 0
 
     def unconverged_relaxer(structure, *, calculator, fmax, max_steps):
-        return structure, {"energy_ev": -99.0, "max_force_ev_per_angstrom": 0.2, "converged": False}
+        nonlocal relaxer_calls
+        relaxer_calls += 1
+        if relaxer_calls == 1:
+            return structure, {"energy_ev": -99.0, "max_force_ev_per_angstrom": 0.2, "converged": False}
+        return structure, {"energy_ev": -1.0, "max_force_ev_per_angstrom": 0.01, "converged": True}
 
     result = pre_relax_and_filter_candidates(
-        docked, topology=_topology(), calculator=MockCalculator(),
+        candidate_set, topology=_topology(), calculator=MockCalculator(),
         fmax=0.05, max_steps=10, relaxer=unconverged_relaxer,
     )
-    assert result["selected_candidate_count"] == 0
-    assert result["topology_rejected_candidates"][0]["status"] == "REJECTED_FORCE_GATE"
+    assert result["selected_candidate_count"] == 1
+    rejected = next(item for item in result["topology_rejected_candidates"] if item["candidate_id"] == "force-gate-failed")
+    assert rejected["status"] == "REJECTED_FORCE_GATE"
 
 
 def test_structural_diversity_does_not_use_energy_to_drop_distinct_geometry():

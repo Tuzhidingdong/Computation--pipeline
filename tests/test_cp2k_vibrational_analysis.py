@@ -228,10 +228,10 @@ def test_cp2k_lookup_filename_tokens_reject_whitespace_duplicates_and_nul():
     with pytest.raises(ValueError):
         _cp2k_file_name_tokens("BASIS MOLOPT", "basis")
     with pytest.raises(ValueError):
-        _cp2k_file_name_tokens("BASIS\\x00MOLOPT", "basis")
+        _cp2k_file_name_tokens("BASIS\x00MOLOPT", "basis")
 
     assert _normalise_cp2k_lookup_names(
         ["BASIS_MOLOPT", "BASIS_MOLOPT_UCL"], "basis",
     ) == ["BASIS_MOLOPT", "BASIS_MOLOPT_UCL"]
     with pytest.raises(ValueError):
-        _normalise_cp2k_lookup_names("BASIS\\x00MOLOPT", "basis")
+        _normalise_cp2k_lookup_names("BASIS\x00MOLOPT", "basis")
