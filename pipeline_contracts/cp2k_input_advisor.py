@@ -583,10 +583,11 @@ def audit_cp2k_draft(
         geometry_map.get("strict_diagonalization") is True
         or (isinstance(group_policy, Mapping) and group_policy.get("strict_diagonalization") is True)
     )
+    explicit_large_gap = band_gap is not None and band_gap > 0.5
     molecular_ot_eligible = (
         _is_isolated(geometry_map, text)
         and _closed_shell_nonmetal(geometry_map, symbols)
-        and (atom_count is None or atom_count <= 20)
+        and ((atom_count is None or atom_count <= 20) or explicit_large_gap)
         and not strict_diagonalization
     )
     prefer_molecular_ot = molecular_ot_eligible
