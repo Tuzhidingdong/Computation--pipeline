@@ -168,6 +168,13 @@ def test_registry_invokes_site_adsorption_derivation_fixed_grid_and_hessian_mask
     final_structure = derived["structure"]
     final_arrays = final_structure["arrays"]
     final_arrays["fragment_id"][-1] = "adsorbate"
+    # The generic 30/34 Å cell selector requires an already-positioned
+    # source geometry; preserve relative geometry while moving this fixture
+    # into the non-periodic cell before invoking the slicer.
+    final_structure["positions_angstrom"] = [
+        [coordinate + 15.0 for coordinate in position]
+        for position in final_structure["positions_angstrom"]
+    ]
     fragments = MODEL_PLUGIN_REGISTRY.invoke(
         "slice_fragments_fixed_grid",
         {

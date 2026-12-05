@@ -670,7 +670,7 @@ def slice_fragments_fixed_grid(
     original_positions = np.asarray(atoms.positions, dtype=float).copy()
     if not np.isfinite(original_positions).all():
         raise ValueError("source Cartesian coordinates must be finite")
-    if not bool(np.asarray(atoms.pbc, dtype=bool).any()) and len(original_positions):
+    if cell_angstrom is not None and not bool(np.asarray(atoms.pbc, dtype=bool).any()) and len(original_positions):
         fractional = original_positions @ np.linalg.inv(cell)
         if np.any(fractional < -1.0e-8) or np.any(fractional > 1.0 + 1.0e-8):
             raise ValueError(

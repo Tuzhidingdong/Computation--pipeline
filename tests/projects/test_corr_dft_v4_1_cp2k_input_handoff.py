@@ -4,6 +4,7 @@ import hashlib
 import json
 from pathlib import Path
 
+import numpy as np
 import pytest
 from ase import Atoms
 from ase.io import write
@@ -150,7 +151,13 @@ def test_v41_cp2k_input_generation_and_immutable_handoff_package(tmp_path: Path)
     ][:70]
     atoms = Atoms("C70", positions=positions, cell=[30.0, 30.0, 30.0], pbc=False)
     structure_path = tmp_path / "v41-cp2k-mapped-structure.extxyz"
-    atoms.new_array("atom_id", [f"synthetic-test-carbon-{index:03d}" for index in range(len(atoms))])
+    atoms.new_array(
+        "atom_id",
+        np.asarray(
+            [f"synthetic-test-carbon-{index:03d}" for index in range(len(atoms))],
+            dtype="U32",
+        ),
+    )
     write(structure_path, atoms, format="extxyz")
 
     structure_sha = _sha(structure_path)
