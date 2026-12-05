@@ -1,0 +1,238 @@
+from __future__ import annotations
+
+import hashlib
+import json
+from pathlib import Path
+
+import pytest
+from ase import Atoms
+from ase.io import write
+
+from pipeline_contracts.calculation_input import (
+    prepare_calculation_input,
+    write_prepared_calculation_input_handoff,
+)
+from pipeline_contracts.calculation_plan import CalculationPlan
+
+
+class _MockCP2KBuilder:
+    """Test-only generator that exercises the real CP2K CalculationInput backend."""
+
+    def build_finite_system(self, **kwargs):
+        assert kwargs["run_type"] == "GEO_OPT"
+        assert kwargs["cell_periodicity"] == "NONE"
+        assert kwargs["center_coordinates"] is False
+        atom_lines = "\n".join(
+            f"      {kind} {x:.8f} {y:.8f} {z:.8f}"
+            for kind, x, y, z in kwargs["atoms"]
+        )
+        return (
+            "&GLOBAL\n"
+            "  PROJECT v41_handoff_test\n"
+            "  RUN_TYPE GEO_OPT\n"
+            "&END GLOBAL\n"
+            "&FORCE_EVAL\n"
+            "  METHOD QS\n"
+            "  &DFT\n"
+            "    BASIS_SET_FILE_NAME BASIS_MOLOPT\n"
+            "    POTENTIAL_FILE_NAME GTH_POTENTIALS\n"
+            "    CUTOFF 500\n"
+            "    REL_CUTOFF 60\n"
+            "    &SCF\n"
+            "      EPS_SCF 1.0E-6\n"
+            "      MAX_SCF 100\n"
+            "      &OT\n"
+            "        MINIMIZER DIIS\n"
+            "        PRECONDITIONER FULL_ALL\n"
+            "      &END OT\n"
+            "      &OUTER_SCF\n"
+            "        EPS_SCF 1.0E-6\n"
+            "        MAX_SCF 20\n"
+            "      &END OUTER_SCF\n"
+            "    &END SCF\n"
+            "    &POISSON\n"
+            "      PERIODIC NONE\n"
+            "      PSOLVER MT\n"
+            "    &END POISSON\n"
+            "  &END DFT\n"
+            "  &SUBSYS\n"
+            "    &TOPOLOGY\n"
+            "      &CENTER_COORDINATES\n"
+            "      &END CENTER_COORDINATES\n"
+            "    &END TOPOLOGY\n"
+            "    &CELL\n"
+            "      ABC 30 30 30\n"
+            "      PERIODIC NONE\n"
+            "      CENTER_COORDINATES F\n"
+            "    &END CELL\n"
+            "    &COORD\n"
+            f"{atom_lines}\n"
+            "    &END COORD\n"
+            "    &KIND C\n"
+            "      ELEMENT C\n"
+            "      BASIS_SET DZVP-MOLOPT-SR-GTH\n"
+            "      POTENTIAL GTH-PBE-q4\n"
+            "    &END KIND\n"
+            "  &END SUBSYS\n"
+            "&END FORCE_EVAL\n"
+        )
+
+
+def _plan(structure_path: Path) -> CalculationPlan:
+    return CalculationPlan.from_mapping({
+        "schema_version": "1.0",
+        "plan_id": "corr-dft-v4-1-cp2k-handoff-test",
+        "title": "v4.1 CP2K handoff integration test",
+        "scientific_question": "Verify generated finite-system CP2K input custody and handoff",
+        "project_root": str(structure_path.parent),
+        "structure": {
+            "path": str(structure_path),
+            "cell": {"a": 30.0, "b": 30.0, "c": 30.0,
+                     "alpha": 90.0, "beta": 90.0, "gamma": 90.0},
+            "system_type": "finite_cluster",
+        },
+        "method": {
+            "xc": "PBE",
+            "basis_set": "DZVP-MOLOPT-SR-GTH",
+            "pseudopotential": "GTH-PBE-q4",
+            "cutoff_ry": 500,
+            "rel_cutoff_ry": 60,
+            "scf": {"method": "OT", "eps_scf": 1.0e-6, "max_scf": 100},
+            "charge": 0,
+            "multiplicity": 1,
+            "kind_definitions": {
+                "C": {
+                    "element": "C",
+                    "basis_set": "DZVP-MOLOPT-SR-GTH",
+                    "potential": "GTH-PBE-q4",
+                }
+            },
+            "basis_file_name": "BASIS_MOLOPT",
+            "potential_file_name": "GTH_POTENTIALS",
+            "poisson_solver": "MT",
+            "cell_periodicity": "NONE",
+            "poisson_periodicity": "NONE",
+            "uks": False,
+            "center_coordinates": False,
+            "system_type": "finite_cluster",
+            "is_metal": False,
+        },
+        "calculations": [{
+            "id": "geo-opt",
+            "operation": "cp2k.geo_opt",
+            "tool_version": "2026.1",
+            "output_files": {
+                "cp2k_output": "cp2k.out",
+                "optimized_structure": "optimized_structure.xyz",
+            },
+        }],
+        "execution": {
+            "backend": "ucas",
+            "input_backend_id": "cp2k",
+            "resources": {"profile": "test-cpu"},
+        },
+        "analysis": {"operation": "geometry_optimization"},
+        "quality_gates": {"geo_opt_converged": {"required": True}},
+        "retry_policy": {"infrastructure_retries": 0},
+        "metadata": {"data_classification": "SYNTHETIC_TEST_ONLY"},
+    })
+
+
+def _sha(path: Path) -> str:
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def test_v41_cp2k_input_generation_and_immutable_handoff_package(tmp_path: Path):
+    pytest.importorskip("ase")
+    positions = [
+        [8.0 + 3.0 * ix, 9.0 + 3.0 * iy, 10.0 + 3.0 * iz]
+        for ix in range(5) for iy in range(5) for iz in range(3)
+    ][:70]
+    atoms = Atoms("C70", positions=positions, cell=[30.0, 30.0, 30.0], pbc=False)
+    structure_path = tmp_path / "v41-cp2k-mapped-structure.extxyz"
+    atoms.new_array("atom_id", [f"synthetic-test-carbon-{index:03d}" for index in range(len(atoms))])
+    write(structure_path, atoms, format="extxyz")
+
+    structure_sha = _sha(structure_path)
+    plan = _plan(structure_path)
+
+    def fake_linter(input_path):
+        deck = Path(input_path).read_text(encoding="utf-8")
+        assert "RUN_TYPE GEO_OPT" in deck
+        assert "PERIODIC NONE" in deck
+        return {"status": "PASS", "passed": True, "diagnostics": []}
+
+    prepared = prepare_calculation_input(
+        plan,
+        run_id="corr-dft-v4-1-test-run",
+        target_id="cu20",
+        structure_ref={
+            "artifact_id": "SYNTHETIC-STRUCTURE-ARTIFACT",
+            "sha256": structure_sha,
+            "format_id": "extxyz",
+        },
+        output_path=tmp_path / "generated" / "cu20_geo_opt.inp",
+        context={
+            "atoms": atoms,
+            "cp2k_builder": _MockCP2KBuilder(),
+            "cp2k_validator": fake_linter,
+            "resources": {"total_mem_gb": 16.0, "mpi_ranks": 4},
+            "project_name": "v41_cu20",
+        },
+    )
+
+    assert prepared["technical_validation_status"] == "PASS"
+    assert prepared["generator_called"] is True
+    assert prepared["execution_authorized"] is False
+    assert prepared["scientifically_approved"] is False
+    assert prepared["calculation_input"]["validation_status"] == "PASS"
+    assert prepared["input_sha256"] == _sha(Path(prepared["input_path"]))
+
+    basis = tmp_path / "BASIS_MOLOPT.synthetic-test"
+    potential = tmp_path / "GTH_POTENTIALS.synthetic-test"
+    basis.write_bytes(b"SYNTHETIC TEST BASIS BYTES - NOT FOR CP2K EXECUTION\n")
+    potential.write_bytes(b"SYNTHETIC TEST POTENTIAL BYTES - NOT FOR CP2K EXECUTION\n")
+
+    handoff = write_prepared_calculation_input_handoff(
+        prepared,
+        tmp_path / "prepared-cp2k-handoff",
+        plan_id=plan.plan_id,
+        plan_sha256=plan.sha256,
+        data_classification="SYNTHETIC_TEST_ONLY",
+        dependencies={
+            "basis": {
+                "path": str(basis),
+                "sha256": _sha(basis),
+                "evidence_id": "SYNTHETIC-TEST-BASIS-SOURCE",
+            },
+            "potential": {
+                "path": str(potential),
+                "sha256": _sha(potential),
+                "evidence_id": "SYNTHETIC-TEST-POTENTIAL-SOURCE",
+            },
+        },
+    )
+    manifest = handoff["manifest"]
+    package_root = Path(handoff["handoff_dir"])
+
+    assert handoff["status"] == "PREPARED_NOT_REGISTERED"
+    assert manifest["handoff_status"] == "PREPARED_NOT_REGISTERED"
+    assert manifest["plan_sha256"] == plan.sha256
+    assert manifest["input"]["sha256"] == prepared["input_sha256"]
+    assert _sha(package_root / manifest["input"]["path"]) == prepared["input_sha256"]
+    assert _sha(package_root / "calculation_input.json") == manifest["input"]["calculation_input_sha256"]
+    assert {item["role"] for item in manifest["dependencies"]} == {"basis", "potential"}
+    for item in manifest["dependencies"]:
+        assert _sha(package_root / item["path"]) == item["sha256"]
+        assert item["source_evidence_id"].startswith("SYNTHETIC-TEST-")
+    assert manifest["artifact_registration_status"] == "NOT_PERFORMED"
+    assert manifest["execution_authorized"] is False
+    assert manifest["scientifically_approved"] is False
+    assert handoff["artifact_registered"] is False
+
+    # Handoff bytes are immutable and tampering is detectable by the recorded digest.
+    input_path = package_root / manifest["input"]["path"]
+    input_path.write_bytes(input_path.read_bytes() + b"!tamper")
+    assert _sha(input_path) != manifest["input"]["sha256"]
+    stored_manifest = json.loads((package_root / "handoff_manifest.json").read_text(encoding="utf-8"))
+    assert stored_manifest["input"]["sha256"] == manifest["input"]["sha256"]
