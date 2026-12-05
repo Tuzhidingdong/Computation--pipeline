@@ -1117,3 +1117,15 @@ def test_vibrational_analysis_plan_tiers_preparation_and_prepared_execution_hand
     assert pipeline.lifecycle.stage(run_id, "WORKFLOW_EXECUTION")["status"] == "PENDING"
     assert pipeline.store._db.execute("SELECT COUNT(*) FROM workflow_runs").fetchone()[0] == 0
     pipeline.close()
+
+
+def test_undeclared_cp2k_operation_remains_fail_closed(tmp_path: Path):
+    payload = _plan(tmp_path / "unmaterialized-structure.extxyz")
+    payload["calculations"][0]["operation"] = "cp2k.vibrational"
+    parsed = CalculationPlan.from_mapping(payload)
+    issues = parsed.validate()
+    assert any(
+        "does not declare calculation operation" in issue
+        and "cp2k.vibrational" in issue
+        for issue in issues
+    )
