@@ -105,6 +105,7 @@ def test_wp2_wp3_wp4_recipes_preserve_requested_model_contracts():
     assert relax["calculator_name"] == "mace_mp_0"
     assert relax["fmax"] == pytest.approx(0.05)
     assert 3 <= relax["n_keep"] <= 4
+    assert relax["minimum_selected_candidates"] == 3
 
     slicing = wp2["slicing"]
     assert slicing["fragment_count"] == 3
