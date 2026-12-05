@@ -41,7 +41,7 @@ def _vibrational_plan(*, settings=None):
     ), stage
 
 
-def _base_deck(run_type="VIBRATIONAL_ANALYSIS"):
+def _base_deck(run_type="ENERGY"):
     return (
         "&GLOBAL\n"
         "  PROJECT vibrational-test\n"
