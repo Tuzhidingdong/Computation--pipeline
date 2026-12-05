@@ -61,7 +61,7 @@ _REQUIRED_ARGUMENTS = {
     "build_adsorbate_candidates": ("slab_source", "adsorbate_mapping", "recipe"),
     "build_explicit_solvent_box": ("recipe",),
     "build_neb_initial_path": ("initial_structure", "final_structure", "recipe"),
-    "build_finite_metal_cluster": ("shape", "composition", "vacuum_padding_per_side_angstrom"),
+    "build_finite_metal_cluster": (),
 }
 _VALID_PLUGIN_STATUSES = {
     "STRUCTURE_BUILT_FOR_REVIEW",
@@ -395,7 +395,9 @@ def _finite_cluster_preflight_error(arguments: Mapping[str, Any], recipe: Mappin
         return "shape must explicitly select a registered ASE finite-cluster constructor"
     shape = shape.strip().lower()
 
-    composition = arguments.get("composition")
+    composition = arguments.get("composition", arguments.get("expected_composition"))
+    if composition is None:
+        composition = recipe.get("composition")
     if not isinstance(composition, Mapping) or not composition:
         return "composition must be an explicit element-symbol to positive-integer count mapping"
     if any(
