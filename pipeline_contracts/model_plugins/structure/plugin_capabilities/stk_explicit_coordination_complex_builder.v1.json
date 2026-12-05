@@ -1,0 +1,59 @@
+{
+  "schema_version": "structure_plugin_capability/1.0.0",
+  "plugin_id": "stk_explicit_coordination_complex_builder",
+  "plugin_type": "BUILDER",
+  "capability_id": "structure.coordination_complex.stk_explicit_build",
+  "capability_version": "1.0.0",
+  "model_type_scope": "MODEL_NEUTRAL",
+  "model_types": [],
+  "supported_elements": [],
+  "supported_compositions": [],
+  "geometry_types": [
+    "explicit_coordination_complex_recipe"
+  ],
+  "supported_formats": [],
+  "parameter_schema": {
+    "type": "object",
+    "required": [
+      "coordination_recipe"
+    ],
+    "properties": {
+      "coordination_recipe": {
+        "type": "object",
+        "minProperties": 1
+      },
+      "source_evidence_refs": {
+        "type": "array",
+        "items": {
+          "type": "object"
+        }
+      },
+      "decision_records": {
+        "type": "array",
+        "items": {
+          "type": "object"
+        }
+      },
+      "model_electronic_state": {
+        "type": "object"
+      },
+      "model_composition": {
+        "type": "object",
+        "additionalProperties": {
+          "type": "integer",
+          "minimum": 1
+        }
+      }
+    },
+    "additionalProperties": false
+  },
+  "platforms": [
+    "linux",
+    "win32",
+    "darwin"
+  ],
+  "applicability_status": "VERIFIED_FOR_SCOPE",
+  "execution_status": "AVAILABLE",
+  "entrypoint": "pipeline_contracts.model_plugins.structure.coordination_complex:build_explicit_coordination_complex",
+  "description": "Model-neutral explicit STK coordination-complex construction from a caller-supplied, atom-mapped coordination recipe; no element or ligand catalogue is embedded."
+}
