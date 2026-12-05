@@ -9464,7 +9464,7 @@ class ProjectPipeline:
             item for item in plan.calculations
             if item.get("operation") in {
                 "cp2k.geo_opt", "cp2k.energy", "cp2k.vibrational_analysis",
-            }
+            } and not item.get("depends_on", item.get("dependencies", []))
         ]
         if len(stages) != 1:
             raise ValueError("CP2K tier comparison requires exactly one declared initial CP2K executable stage")
@@ -9689,7 +9689,7 @@ class ProjectPipeline:
             item for item in plan.calculations
             if item.get("operation") in {
                 "cp2k.geo_opt", "cp2k.energy", "cp2k.vibrational_analysis",
-            }
+            } and not item.get("depends_on", item.get("dependencies", []))
         ]
         if len(stages) != 1:
             raise ValueError("local input preparation requires exactly one declared initial CP2K executable stage")
@@ -10380,7 +10380,7 @@ class ProjectPipeline:
             item for item in plan.calculations
             if item.get("operation") in {
                 "cp2k.geo_opt", "cp2k.energy", "cp2k.vibrational_analysis",
-            }
+            } and not item.get("depends_on", item.get("dependencies", []))
         ]
         if len(stages) != 1:
             raise ValueError("prepared real execution requires exactly one initial CP2K executable stage")
