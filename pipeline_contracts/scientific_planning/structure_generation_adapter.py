@@ -425,7 +425,10 @@ def _finite_cluster_preflight_error(arguments: Mapping[str, Any], recipe: Mappin
     if isinstance(vacuum, bool) or not isinstance(vacuum, (int, float)) or not math.isfinite(float(vacuum)) or float(vacuum) < 0:
         return "vacuum_padding_per_side_angstrom must be explicit, finite and non-negative"
 
-    shell_values = [arguments[key] for key in ("number_of_shells", "noshells", "layers") if arguments.get(key) is not None]
+    shell_values = [
+        arguments[key] for key in ("number_of_shells", "noshells", "layers")
+        if arguments.get(key) is not None
+    ]
     if shell_values and any(value != shell_values[0] for value in shell_values):
         return "number_of_shells, noshells and layers aliases conflict"
     if shape == "icosahedron" and (
