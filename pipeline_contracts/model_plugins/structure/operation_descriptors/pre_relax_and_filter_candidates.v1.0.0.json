@@ -88,7 +88,7 @@
       "format_id": "application/vnd.pipeline.structure-candidate-set+json",
       "schema_version": "1.0.0",
       "validator_operation_id": "validate_topology_preservation_report",
-      "validator_status": "NOT_VERIFIED",
+      "validator_status": "VERIFIED",
       "provenance_requirements": [
         "output_adapter_id",
         "operation_id",
