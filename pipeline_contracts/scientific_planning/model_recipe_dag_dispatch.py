@@ -410,7 +410,7 @@ def _registry_operation_runner(
                     "minimum_interfragment_distance_angstrom",
                     "random_seed", "max_attempts_per_candidate",
                     "duplicate_rmsd_tolerance_angstrom",
-                    "fmax", "max_steps", "n_keep", "selection_policy",
+                    "fmax", "max_steps", "n_keep", "minimum_selected_candidates", "selection_policy",
                     "rmsd_threshold_angstrom",
                     "coordination_fingerprint_cutoff_angstrom",
                     "bond_stretch_factor", "bond_tolerance_angstrom",
