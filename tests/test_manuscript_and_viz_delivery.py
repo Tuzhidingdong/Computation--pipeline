@@ -800,9 +800,9 @@ def test_default_executor_auto_discovers_dft_plots_and_preserves_registered_line
     calls = [item["operation_id"] for item in api.dft_operation_calls]
     assert calls == [
         "dft.scf.convergence.plot",
-        "dft.pdos.plot",
         "dft.cube.read",
         "dft.cube.slice.plot",
+        "dft.pdos.plot",
     ]
     records = {
         item["operation_id"]: item
