@@ -769,9 +769,40 @@ class DefaultDataAnalysisVisualizationExecutor:
         status = str(result.get("status") or "unknown").upper()
         if status not in {"PASS", "COMPLETED"}:
             warnings.append(f"Data_analysis eis.plot reported preflight status {status}")
+        source_ids = list(parameters.get("source_artifact_ids") or ())
+        source_data_artifacts: list[dict[str, Any]] = []
+        evidence = result.get("evidence") if isinstance(result.get("evidence"), Mapping) else {}
+        source_links = (
+            evidence.get("source_data_artifact_links")
+            or result.get("source_data_artifact_links")
+            or ()
+        )
+        if isinstance(source_links, (list, tuple)):
+            from .data_analysis_artifact_readback import read_data_analysis_artifact
+            for link in source_links:
+                if not isinstance(link, Mapping):
+                    continue
+                source_id = str(link.get("source_data_artifact_id") or "")
+                source_sha = str(link.get("source_data_sha256") or "")
+                if not source_id or len(source_sha) != 64:
+                    continue
+                readback = read_data_analysis_artifact(
+                    source_id, project_root=Path(str(parameters.get("_project_root") or "")),
+                    api=self.data_analysis_api, expected_sha256=source_sha,
+                )
+                if not readback.verified or not set(source_ids).issubset(set(readback.parent_artifact_ids)):
+                    raise RuntimeError(f"EIS Source Data Artifact {source_id} failed independent read-back/lineage")
+                source_data_artifacts.append({
+                    "source_data_artifact_id": readback.artifact_id,
+                    "source_data_sha256": readback.sha256,
+                    "source_data_format": readback.format_id,
+                    "verified_readback": True,
+                    "readback": readback.to_receipt(),
+                })
         return {
-            "source_artifact_ids": list(parameters.get("source_artifact_ids") or ()),
+            "source_artifact_ids": source_ids,
             "outputs": outputs,
+            "source_data_artifacts": source_data_artifacts,
             "warnings": warnings,
         }
 
