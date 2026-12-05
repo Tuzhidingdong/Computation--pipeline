@@ -634,7 +634,11 @@ def test_default_executor_dispatches_registered_renderer_and_registers_derived_a
     parents = [call["parents"] for call in api.register_calls]
     assert ["RESULT-001"] in parents
     manifest = result.visualization_bundle
-    assert manifest["requests"][0]["status"] == "COMPLETED"
+    assert manifest["requests"][0]["status"] == "COMPLETED_WITH_WARNINGS"
+    assert any(
+        item.get("code") == "MISSING_PLOT_SOURCE_DATA"
+        for item in manifest["requests"][0]["warnings"]
+    )
     assert len(manifest["registered_visualization_artifacts"]) >= 2
     assert all(item["verified_readback"] is True for item in manifest["registered_visualization_artifacts"])
 
