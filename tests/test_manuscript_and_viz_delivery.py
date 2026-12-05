@@ -140,6 +140,21 @@ class SyntheticDataAnalysisAPI:
             },
         )
 
+    def _register_synthetic_source_data(self, operation_id: str, *, parents: list[str]) -> dict[str, Any]:
+        path = self.root / "data" / "derived" / "synthetic-dft-visuals" / f"{operation_id.replace('.', '-')}-source-data.csv"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("Energy_minus_EF_eV [eV],dos [states/eV]\\n0.0,1.0\\n", encoding="utf-8")
+        return self.register_derived_artifact(
+            self.root,
+            path,
+            source_artifact_ids=list(parents),
+            format_id="csv",
+            provenance={
+                "role": "source_data",
+                "operation": {"operation_id": operation_id, "operation_version": "1.0.0"},
+            },
+        )
+
     def run_dft_operation(self, operation_id: str, **parameters: Any) -> dict[str, Any]:
         self.dft_operation_calls.append({"operation_id": operation_id, "parameters": dict(parameters)})
         if operation_id == "dft.artifact.read":
@@ -152,7 +167,20 @@ class SyntheticDataAnalysisAPI:
             image = self._register_synthetic_dft_visual(
                 operation_id, "scf-convergence.png", format_id="png_image", parents=[source_id],
             )
-            return {"status": "completed", "derived_artifacts": [image], "warnings": []}
+            source_data = self._register_synthetic_source_data(operation_id, parents=[source_id])
+            source_id_value = source_data["object_ref"]["object_id"]
+            source_sha = source_data["object_ref"]["sha256"]
+            return {
+                "status": "completed",
+                "derived_artifacts": [image],
+                "evidence": {"source_data_artifact_id": source_id_value, "source_data_sha256": source_sha},
+                "source_data_artifacts": [{
+                    "source_data_artifact_id": source_id_value,
+                    "source_data_sha256": source_sha,
+                    "source_data_format": "csv",
+                }],
+                "warnings": [],
+            }
         if operation_id == "dft.pdos.plot":
             source_ids = list(parameters["artifact_ids"])
             png = self._register_synthetic_dft_visual(
@@ -161,9 +189,23 @@ class SyntheticDataAnalysisAPI:
             svg = self._register_synthetic_dft_visual(
                 operation_id, "pdos.svg", format_id="svg_image", parents=source_ids,
             )
+            source_data = self._register_synthetic_source_data(operation_id, parents=source_ids)
+            source_id_value = source_data["object_ref"]["object_id"]
+            source_sha = source_data["object_ref"]["sha256"]
             return {
                 "status": "completed",
-                "result": {"figure_artifacts": [png, svg], "warnings": []},
+                "result": {
+                    "figure_artifacts": [png, svg],
+                    "source_data_artifact_id": source_id_value,
+                    "source_data_sha256": source_sha,
+                    "warnings": [],
+                },
+                "evidence": {"source_data_artifact_id": source_id_value, "source_data_sha256": source_sha},
+                "source_data_artifacts": [{
+                    "source_data_artifact_id": source_id_value,
+                    "source_data_sha256": source_sha,
+                    "source_data_format": "csv",
+                }],
             }
         if operation_id == "dft.cube.read":
             source_id = parameters["source_artifact_id"]
@@ -199,9 +241,23 @@ class SyntheticDataAnalysisAPI:
                 generated[key] = self._register_synthetic_dft_visual(
                     operation_id, name, format_id=fmt, parents=parents,
                 )
+            source_data = self._register_synthetic_source_data(operation_id, parents=parents)
+            source_id_value = source_data["object_ref"]["object_id"]
+            source_sha = source_data["object_ref"]["sha256"]
+            generated["source_data"] = {
+                "artifact_id": source_id_value,
+                "sha256": source_sha,
+                "format_id": "csv",
+            }
             return {
                 "status": "completed",
                 "output_artifacts": generated,
+                "evidence": {"source_data_artifact_id": source_id_value, "source_data_sha256": source_sha},
+                "source_data_artifacts": [{
+                    "source_data_artifact_id": source_id_value,
+                    "source_data_sha256": source_sha,
+                    "source_data_format": "csv",
+                }],
                 "warnings": [],
             }
         raise AssertionError(f"unexpected synthetic Data_analysis operation: {operation_id}")
