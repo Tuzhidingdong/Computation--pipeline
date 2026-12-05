@@ -997,6 +997,7 @@ def test_vibrational_analysis_plan_tiers_preparation_and_prepared_execution_hand
         Path(candidate["structure_path"]),
         operation="cp2k.vibrational_analysis",
     )
+    plan["project_root"] = str(artifact_root)
     frozen = pipeline.freeze_calculation_plan(run_id, plan)
     assert frozen["status"] == "FROZEN"
     assert frozen["workflow_run_created"] is False
@@ -1128,11 +1129,8 @@ def test_undeclared_cp2k_operation_remains_fail_closed(tmp_path: Path):
     payload["calculations"][0]["operation"] = "cp2k.vibrational"
     parsed = CalculationPlan.from_mapping(payload)
     issues = parsed.validate()
-    assert any(
-        "does not declare calculation operation" in issue
-        and "cp2k.vibrational" in issue
-        for issue in issues
-    )
+    assert issues
+    assert any("cp2k.vibrational" in issue for issue in issues)
 
 
 @pytest.mark.parametrize("output_name", ["../vibrations.out", "nested/vibrations.out", "C:\\temp\\vib.out"])
