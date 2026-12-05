@@ -114,6 +114,11 @@ class FakeCP2KInputBuilder:
 
     def build_finite_system(self, **kwargs) -> str:
         self.build_parameters = dict(kwargs)
+        builder_run_type = str(
+            kwargs.get("run_type", self.constructor_parameters.get("run_type", "GEO_OPT"))
+        ).upper()
+        if builder_run_type not in {"ENERGY", "ENERGY_FORCE", "GEO_OPT"}:
+            raise ValueError(f"unsupported pinned Builder run_type: {builder_run_type}")
         scf_method = str(kwargs.get("scf_method", "OT")).upper()
         scf_solver = (
             [
@@ -1063,7 +1068,9 @@ def test_vibrational_analysis_plan_tiers_preparation_and_prepared_execution_hand
     assert "&MOTION" not in deck
     assert "&GEO_OPT" not in deck
     builder = FakeCP2KInputBuilder.instances[-1]
-    assert builder.build_parameters["run_type"] == "VIBRATIONAL_ANALYSIS"
+    assert builder.constructor_parameters["run_type"] == "ENERGY"
+    assert builder.build_parameters["run_type"] == "ENERGY"
+    assert "RUN_TYPE VIBRATIONAL_ANALYSIS" in deck
     assert builder.build_parameters["center_coordinates"] is True
     assert prepared["input_parent_artifact_ids"] == [approval["artifact_id"]]
 
