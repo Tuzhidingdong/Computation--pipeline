@@ -106,6 +106,43 @@ def _advisor_failure_summary(result):
     }
 
 
+def _assert_advisor_status(result, expected, label):
+    if result.get("status") == expected:
+        return
+    def compact(audit):
+        if not isinstance(audit, dict):
+            return {"missing": True}
+        return {
+            "status": audit.get("status"),
+            "passed": audit.get("passed"),
+            "diagnostics": [
+                {
+                    "code": item.get("code"),
+                    "severity": item.get("severity"),
+                    "metrics": item.get("metrics"),
+                }
+                for item in audit.get("diagnostics", [])
+            ],
+            "revision_fields": [
+                item.get("field") for item in audit.get("revision_advice", [])
+            ],
+        }
+    before = compact(result.get("audit_before"))
+    after = compact(result.get("audit_after"))
+    owner = [
+        {
+            "decision": item.get("decision"),
+            "issue": str(item.get("issue", ""))[:160],
+        }
+        for item in result.get("owner_options", [])
+    ]
+    raise AssertionError(
+        f"{label}: status={result.get('status')}; "
+        f"before={before}; after={after}; owner={owner}; "
+        f"rewrite={result.get('change_summary')}"
+    )
+
+
 def _run_case(symbols, positions, *, group_policy=None, include_smearing=False):
     return refine_cp2k_draft_once(
         _deck(include_smearing=include_smearing),
@@ -129,7 +166,7 @@ def test_h2_single_rewrite_compacts_box_reduces_ranks_and_switches_to_ot():
         [[-0.37, 0.0, 0.0], [0.37, 0.0, 0.0]],
     )
 
-    assert result["status"] == "PASS_AFTER_REWRITE", _advisor_failure_summary(result)
+    _assert_advisor_status(result, "PASS_AFTER_REWRITE", "H2 molecular OT rewrite")
     assert result["revision_count"] == 1
     assert result["audit_after"]["status"] == "PASS"
     cell = _cell_from_deck(result["draft"])
@@ -151,7 +188,7 @@ def test_h2cco_independent_small_molecule_single_rewrite_switches_to_ot():
     ]
     result = _run_case(["H", "C", "C", "O", "H"], positions)
 
-    assert result["status"] == "PASS_AFTER_REWRITE", _advisor_failure_summary(result)
+    _assert_advisor_status(result, "PASS_AFTER_REWRITE", "CP2K advisor rewrite"), _advisor_failure_summary(result)
     assert result["revision_count"] == 1
     assert result["audit_after"]["status"] == "PASS"
     assert all(12.0 <= value <= 15.0 for value in _cell_from_deck(result["draft"]))
@@ -303,7 +340,7 @@ def test_already_clean_input_passes_without_calling_rewriter():
         {"total_mem_gb": 128, "mpi_ranks": 8},
         rewriter=rewriter,
     )
-    assert result["status"] == "PASS", {"before": result.get("audit_before"), "after": result.get("audit_after"), "owner_options": result.get("owner_options")}
+    _assert_advisor_status(result, "PASS", "already clean CP2K input")
     assert result["revision_count"] == 0
     assert calls == []
 
@@ -331,7 +368,7 @@ def test_geometry_mapping_draft_is_preserved_and_revised_copy_is_returned():
         _geometry(["H", "H"], [[-0.37, 0, 0], [0.37, 0, 0]]),
         _resources(),
     )
-    assert result["status"] == "PASS_AFTER_REWRITE", {"summary": result.get("change_summary"), "after": result.get("audit_after"), "owner_options": result.get("owner_options")}
+    _assert_advisor_status(result, "PASS_AFTER_REWRITE", "geometry mapping rewrite")
     assert result["draft"]["metadata"] == {"source": "builder"}
     assert "ABC 30 30 30" in original["input_text"]
     assert original == original_copy
