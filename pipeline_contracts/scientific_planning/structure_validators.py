@@ -2955,6 +2955,7 @@ def validate_topology_preservation_report(
         "topology must declare an explicit bond list and element-pair cutoff mapping",
     )
 
+    relaxation_performed = payload.get("relaxation_performed") is True
     calculator_payload = payload.get("calculator")
     calculator_payload = calculator_payload if isinstance(calculator_payload, Mapping) else {}
     _check(
@@ -2967,7 +2968,6 @@ def validate_topology_preservation_report(
         observed=provenance.get("calculator_identity"),
         expected=calculator_payload.get("name"),
     )
-    relaxation_performed = payload.get("relaxation_performed") is True
     fmax = expected_parameters.get("fmax", payload_parameters.get("fmax_ev_per_angstrom"))
     if isinstance(fmax, bool) or not isinstance(fmax, (int, float)) or not math.isfinite(float(fmax)) or float(fmax) <= 0:
         _check(checks, violations, "pre_relax_force_threshold", False, "fmax must be a finite positive value")
