@@ -315,7 +315,7 @@ def _validate_construction_parameter_sources(
             approval_ref = record.get("approval_ref")
             decision_sha = str(approval_ref.get("sha256") or "").lower() if isinstance(approval_ref, Mapping) else ""
             if (
-                subject != expected_subject
+                subject not in ({expected_subject, "model_recipe.composition"} if name == "composition" else {expected_subject})
                 or record.get("status") != "APPROVED_BY_USER"
                 or record.get("selected_value") != parameters[name]
                 or record.get("project_id") != project_id
