@@ -445,10 +445,12 @@ def _plan(
             "poisson_periodicity": "NONE",
             "uks": True,
             "center_coordinates": True,
-            "optimization": {
-                "max_opt_steps": 200,
-                "max_force_hartree_per_bohr": 4.5e-4,
-            },
+            "optimization": (
+                {
+                    "max_opt_steps": 200,
+                    "max_force_hartree_per_bohr": 4.5e-4,
+                } if operation == "cp2k.geo_opt" else {}
+            ),
         },
         "calculations": [{
             "id": "vibrations" if operation == "cp2k.vibrational_analysis" else "relax",
