@@ -245,6 +245,7 @@ def test_v41_cp2k_input_generation_and_immutable_handoff_package(tmp_path: Path)
 
     assert handoff["status"] == "PREPARED_NOT_REGISTERED"
     assert manifest["handoff_status"] == "PREPARED_NOT_REGISTERED"
+    assert manifest["project_id"] == "corr-dft-v4-1"
     assert manifest["plan_sha256"] == plan.sha256
     assert manifest["input"]["sha256"] == prepared["input_sha256"]
     assert _sha(package_root / manifest["input"]["path"]) == prepared["input_sha256"]

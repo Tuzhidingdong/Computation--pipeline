@@ -265,6 +265,7 @@ def _read_package(root: Path, handoff: Mapping[str, Any]) -> tuple[dict[str, Any
         or calculation_input.get("run_id") != manifest.get("run_id")
         or calculation_input.get("target_id") != manifest.get("target_id")
         or calculation_input.get("backend_id") != manifest.get("backend_id")
+        or calculation_input.get("structure_ref") != manifest.get("structure_ref")
         or calculation_input.get("format_id") != manifest.get("format_id")
     ):
         raise CalculationInputArtifactBridgeError(
@@ -491,6 +492,11 @@ def register_prepared_calculation_input_handoff(
         }
         for item in manifest.get("dependencies", [])
     ]
+    if not isinstance(manifest.get("plan_sha256"), str) or not _SHA256.fullmatch(manifest["plan_sha256"]):
+        raise CalculationInputArtifactBridgeError(
+            "CALCULATION_INPUT_HANDOFF_PLAN_SHA_INVALID",
+            "manifest.plan_sha256 must be a lowercase SHA-256 digest",
+        )
     marker_payload = {
         "schema_version": "calculation_input_artifact_registration/1.0.0",
         "project_id": project,

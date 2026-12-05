@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import hashlib
+import os
 import json
 import shutil
 import uuid
@@ -13,6 +14,7 @@ from pipeline_contracts.calculation_input_artifact_bridge import (
     CalculationInputArtifactBridgeError,
     register_prepared_calculation_input_handoff,
 )
+from pipeline_contracts.integrations.data_analysis import build_data_analysis_integration
 
 
 def _sha(path: Path) -> str:
@@ -110,10 +112,10 @@ class FakeDataAnalysisAPI:
         return path
 
 
-def _make_prepared_package(tmp_path: Path):
-    data_analysis_root = tmp_path / "data-analysis-project"
-    data_analysis_root.mkdir()
-    api = FakeDataAnalysisAPI()
+def _make_prepared_package(tmp_path: Path, *, api=None, data_analysis_root=None):
+    data_analysis_root = data_analysis_root or (tmp_path / "data-analysis-project")
+    data_analysis_root.mkdir(parents=True, exist_ok=True)
+    api = api or FakeDataAnalysisAPI()
 
     structure_source = tmp_path / "source-structure.xyz"
     structure_source.write_bytes(b"2\nsynthetic registered source structure\nH 0 0 0\nH 0 0 0.74\n")
@@ -266,3 +268,45 @@ def test_prepared_cp2k_handoff_bridge_enforces_project_run_and_target_scope(tmp_
         )
     assert exc.value.code == "CALCULATION_INPUT_HANDOFF_SCOPE_MISMATCH"
     assert api.register_calls == 1
+
+
+
+def test_prepared_cp2k_handoff_registers_through_the_pinned_data_analysis_api(tmp_path):
+    source_root = os.environ.get("PIPELINE_DATA_ANALYSIS_SOURCE_ROOT")
+    if not source_root:
+        pytest.skip("requires the pinned Data_analysis checkout configured by CI")
+
+    project_root = tmp_path / "real-data-analysis-project"
+    project_root.mkdir()
+    run_root = tmp_path / "pipeline-run"
+    run_root.mkdir()
+    integration = build_data_analysis_integration(
+        run_root,
+        run_root,
+        source_root=source_root,
+        data_analysis_project_root=project_root,
+    )
+    api = integration["data_analysis_api"]
+    package, _, data_analysis_root, _structure_id, _structure_sha = _make_prepared_package(
+        tmp_path,
+        api=api,
+        data_analysis_root=project_root,
+    )
+    result = register_prepared_calculation_input_handoff(
+        package,
+        project_id="corr-dft-v4-1",
+        project_run_id="corr-dft-v4-1-run",
+        target_id="cu20",
+        data_analysis_api=api,
+        data_analysis_project_root=data_analysis_root,
+    )
+    assert result["status"] == "REGISTERED"
+    assert result["object_refs"]["input"]["object_type"] == "DataAnalysisArtifact"
+    for relative, artifact in result["artifacts"].items():
+        record = api.read_artifact_record(data_analysis_root, artifact["object_ref"]["object_id"])
+        resolved = api.resolve_artifact_path(data_analysis_root, artifact["object_ref"]["object_id"])
+        assert record["sha256"] == artifact["sha256"]
+        assert resolved.read_bytes() == (Path(package["handoff_dir"]) / relative).read_bytes()
+        assert _sha(resolved) == artifact["sha256"]
+    assert result["execution_authorized"] is False
+    assert result["scientifically_approved"] is False
