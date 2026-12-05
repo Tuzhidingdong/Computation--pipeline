@@ -280,7 +280,7 @@ def build_finite_cluster_steps(
         "status": str(enum_output.get("validator_status") or "NOT_REGISTERED"),
     }
     builder_validator = {
-        "validator_id": "validate_finite_cluster_build_readback",
+        "validator_id": str(build_output["validator_operation_id"]),
         "version": "1.0.0",
         "operation_id": str(build_output["validator_operation_id"]),
         "status": str(build_output.get("validator_status") or "NOT_REGISTERED"),

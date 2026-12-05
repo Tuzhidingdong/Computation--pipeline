@@ -40,6 +40,24 @@ def test_existing_registry_query_exposes_finite_cluster_capability_contract():
  assert not any(x.get("operation_id")=="build_finite_metal_cluster" for x in structure_operation_descriptors("SLAB"))
 
 
+def test_generic_builder_descriptor_matches_registered_extxyz_output_and_handoff_receipt():
+ from pipeline_contracts.model_plugins.structure import structure_operation_descriptors
+
+ descriptors=structure_operation_descriptors("FINITE_CLUSTER")
+ matches=[item for item in descriptors if item.get("operation_id")=="build_finite_metal_cluster"]
+ assert len(matches)==1
+ output=matches[0]["output_contract"][0]
+ assert output["format_id"]=="extxyz"
+ assert output["validator_operation_id"]=="validate_finite_metal_cluster_readback"
+ assert {
+  "builder_structure_sha256", "structure_artifact_id", "structure_binding_id",
+  "derived_structure_sha256", "structure_fingerprint_sha256",
+  "independent_readback_status", "builder_parameter_sources",
+ }.issubset(set(output["provenance_requirements"]))
+ assert "scientific_approval" not in output["provenance_requirements"]
+ assert "artifact_registration" not in output["provenance_requirements"]
+
+
 def test_missing_padding_uses_registered_default_and_distinct_source():
  r=materialize_operation_parameters("build_finite_metal_cluster",
   {"shape":"icosahedron","element":"Cu","lattice_constant_angstrom":3.615},
