@@ -2906,6 +2906,7 @@ def validate_topology_preservation_report(
         "fmax": "fmax_ev_per_angstrom",
         "max_steps": "max_steps",
         "n_keep": "n_keep",
+        "minimum_selected_candidates": "minimum_selected_candidates",
         "selection_policy": "selection_policy",
         "rmsd_threshold_angstrom": "rmsd_threshold_angstrom",
         "coordination_fingerprint_cutoff_angstrom": "coordination_fingerprint_cutoff_angstrom",
@@ -2991,6 +2992,28 @@ def validate_topology_preservation_report(
     selected = selected if isinstance(selected, list) else []
     nonselected = nonselected if isinstance(nonselected, list) else []
     rejected = rejected if isinstance(rejected, list) else []
+    minimum_selected = expected_parameters.get(
+        "minimum_selected_candidates",
+        payload_parameters.get("minimum_selected_candidates", 1),
+    )
+    valid_minimum_selected = (
+        isinstance(minimum_selected, int)
+        and not isinstance(minimum_selected, bool)
+        and minimum_selected >= 1
+    )
+    _check(
+        checks, violations, "pre_relax_minimum_selected_candidates_valid",
+        valid_minimum_selected,
+        "minimum_selected_candidates must be a positive integer",
+        observed=minimum_selected,
+    )
+    if valid_minimum_selected:
+        _check(
+            checks, violations, "pre_relax_minimum_selected_candidates",
+            len(selected) >= minimum_selected,
+            "the independently reopened output must retain at least the requested number of candidates",
+            observed=len(selected), expected=minimum_selected,
+        )
     all_records = selected + nonselected + rejected
     output_ids = [str(item.get("candidate_id")) for item in all_records if isinstance(item, Mapping)]
     _check(
