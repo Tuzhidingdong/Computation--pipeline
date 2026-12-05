@@ -389,69 +389,228 @@ def _finite_cluster_operation_descriptors() -> list[dict[str, Any]]:
             "execution_status": "PLANNABLE_ONLY",
             "reason": "The source-scoped candidate engine is integrated for planning. A geometry remains unselected; this operation never materializes coordinates or implies scientific approval.",
         },
-        {
-            "schema_version": "1.0.0",
-            "capability_id": "structure.finite_cluster.ase_builder",
-            "capability_version": "1.0.0",
-            "operation_id": "build_finite_metal_cluster",
-            "operation_version": "1.0.0",
-            "operation_type": "structure_construction",
-            "provider_id": "ase_finite_metal_cluster",
-            "provider": "ASE 3.30.0 Cartesian seed adapter (strict Cu13 icosahedron scope)",
-            "model_families": ["FINITE_CLUSTER"],
-            "supported_elements": {"status": "VERIFIED", "elements": ["Cu"]},
-            "supported_compositions": [{"Cu": 13}],
-            "composition_applicability_status": "VERIFIED_FOR_SCOPE",
-            "geometry_types": ["icosahedron"],
-            "geometry_applicability_status": "VERIFIED_FOR_SCOPE",
-            "platform_applicability_status": "NOT_ASSESSED",
-            "input_contract": [
-                {
-                    "input_name": "geometry_candidate_set",
-                    "data_type": "finite_cluster_candidate_set",
-                    "accepted_data_types": ["finite_cluster_candidate_set"],
-                    "required": True
-                }
-            ],
-            "output_contract": [
-                {
-                    "output_name": "candidate_structure",
-                    "data_type": "structure_candidate",
-                    "format_id": "application/vnd.pipeline.structure-candidate+json",
-                    "schema_version": "1.0.0",
-                    "validator_operation_id": "validate_finite_cluster_build_readback",
-                    "validator_status": "VERIFIED",
-                    "provenance_requirements": [
-                        "candidate_set_sha256", "selected_geometry_candidate_id", "project_run_id",
-                        "manifest_sha256", "inventory_sha256", "selection_sha256",
-                        "source_evidence_refs", "construction_parameters",
-                        "output_structure_sha256", "actual_atom_count", "composition_readback",
-                        "independent_validation_receipt"
-                    ]
-                }
-            ],
-            "validation_receipt_contract": {
-                "operation_id": "validate_finite_cluster_build_readback",
-                "data_type": "validation_report",
-                "format_id": "application/vnd.pipeline.structure-validation-report+json",
-                "schema_version": "StructureValidationReport/1.0.0"
+            {
+                "schema_version": "1.0.0",
+                "capability_id": "structure.finite_cluster.ase_builder",
+                "capability_version": "1.0.0",
+                "operation_id": "build_finite_metal_cluster",
+                "operation_version": "1.0.0",
+                "operation_type": "structure_construction",
+                "provider_id": "ase_finite_metal_cluster",
+                "provider": "ASE native unary finite-metal-cluster constructors",
+                "model_families": [
+                    "FINITE_CLUSTER"
+                ],
+                "supported_elements": {
+                    "status": "NOT_ASSESSED",
+                    "elements": []
+                },
+                "supported_compositions": [],
+                "composition_applicability_status": "NOT_ASSESSED",
+                "geometry_types": [
+                    "icosahedron",
+                    "decahedron",
+                    "octahedron",
+                    "wulff"
+                ],
+                "geometry_applicability_status": "VERIFIED_FOR_SCOPE",
+                "platform_applicability_status": "VERIFIED",
+                "input_contract": [
+                    {
+                        "input_name": "shape",
+                        "data_type": "string",
+                        "accepted_data_types": [
+                            "string"
+                        ],
+                        "required": True
+                    },
+                    {
+                        "input_name": "element",
+                        "data_type": "chemical_element",
+                        "accepted_data_types": [
+                            "chemical_element"
+                        ],
+                        "required": True
+                    },
+                    {
+                        "input_name": "lattice_constant_angstrom",
+                        "data_type": "positive_number",
+                        "accepted_data_types": [
+                            "positive_number"
+                        ],
+                        "required": True
+                    },
+                    {
+                        "input_name": "vacuum_padding_per_side_angstrom",
+                        "data_type": "non_negative_number",
+                        "accepted_data_types": [
+                            "non_negative_number"
+                        ],
+                        "required": True
+                    },
+                    {
+                        "input_name": "expected_composition",
+                        "data_type": "element_count_mapping",
+                        "accepted_data_types": [
+                            "element_count_mapping"
+                        ],
+                        "required": False
+                    },
+                    {
+                        "input_name": "number_of_shells",
+                        "data_type": "positive_integer",
+                        "accepted_data_types": [
+                            "positive_integer"
+                        ],
+                        "required": False
+                    },
+                    {
+                        "input_name": "p",
+                        "data_type": "positive_integer",
+                        "accepted_data_types": [
+                            "positive_integer"
+                        ],
+                        "required": False
+                    },
+                    {
+                        "input_name": "q",
+                        "data_type": "positive_integer",
+                        "accepted_data_types": [
+                            "positive_integer"
+                        ],
+                        "required": False
+                    },
+                    {
+                        "input_name": "r",
+                        "data_type": "non_negative_integer",
+                        "accepted_data_types": [
+                            "non_negative_integer"
+                        ],
+                        "required": False
+                    },
+                    {
+                        "input_name": "length",
+                        "data_type": "positive_integer",
+                        "accepted_data_types": [
+                            "positive_integer"
+                        ],
+                        "required": False
+                    },
+                    {
+                        "input_name": "cutoff",
+                        "data_type": "non_negative_integer",
+                        "accepted_data_types": [
+                            "non_negative_integer"
+                        ],
+                        "required": False
+                    },
+                    {
+                        "input_name": "surfaces",
+                        "data_type": "miller_surface_list",
+                        "accepted_data_types": [
+                            "miller_surface_list"
+                        ],
+                        "required": False
+                    },
+                    {
+                        "input_name": "surface_energies_ev_angstrom2",
+                        "data_type": "positive_number_list",
+                        "accepted_data_types": [
+                            "positive_number_list"
+                        ],
+                        "required": False
+                    },
+                    {
+                        "input_name": "target_atom_count",
+                        "data_type": "positive_integer",
+                        "accepted_data_types": [
+                            "positive_integer"
+                        ],
+                        "required": False
+                    },
+                    {
+                        "input_name": "lattice_structure",
+                        "data_type": "string",
+                        "accepted_data_types": [
+                            "string"
+                        ],
+                        "required": False
+                    },
+                    {
+                        "input_name": "rounding",
+                        "data_type": "string",
+                        "accepted_data_types": [
+                            "string"
+                        ],
+                        "required": False
+                    }
+                ],
+                "output_contract": [
+                    {
+                        "output_name": "candidate_structure",
+                        "data_type": "structure_candidate",
+                        "format_id": "application/vnd.pipeline.structure-candidate+json",
+                        "schema_version": "1.0.0",
+                        "validator_operation_id": "validate_finite_cluster_build_readback",
+                        "validator_status": "VERIFIED",
+                        "provenance_requirements": [
+                            "operation_id",
+                            "operation_result_sha256",
+                            "source_input_sha256s",
+                            "verification_parameters_sha256",
+                            "output_structure_sha256",
+                            "actual_atom_count",
+                            "composition_readback",
+                            "independent_readback_validation",
+                            "scientific_approval",
+                            "artifact_registration"
+                        ]
+                    }
+                ],
+                "validation_receipt_contract": {
+                    "operation_id": "validate_finite_cluster_build_readback",
+                    "data_type": "validation_report",
+                    "format_id": "application/vnd.pipeline.structure-validation-report+json",
+                    "schema_version": "StructureValidationReport/1.0.0"
+                },
+                "dependencies": [
+                    {
+                        "name": "ASE",
+                        "version": "3.30.0",
+                        "required": True,
+                        "status": "VERIFIED"
+                    }
+                ],
+                "source_evidence_refs": [],
+                "source_evidence_status": "CALLER_DECLARED_CONSTRUCTION_PARAMETERS",
+                "license_status": "VERIFIED",
+                "applicability_status": "VERIFIED_FOR_SCOPE",
+                "platforms": [
+                    "linux",
+                    "win32",
+                    "darwin"
+                ],
+                "invariants": [
+                    "EXPLICIT_GEOMETRY_FAMILY",
+                    "EXPLICIT_ELEMENT_AND_SCALE",
+                    "COMPOSITION_READBACK_REQUIRED",
+                    "EXTXYZ_READBACK_REQUIRED",
+                    "UNARY_COMPOSITION_ONLY",
+                    "NO_AUTOMATIC_ALLOY_ORDERING",
+                    "NO_RELAXATION",
+                    "NO_SCIENTIFIC_APPROVAL"
+                ],
+                "known_failure_modes": [
+                    "GEOMETRY_PARAMETERS_MISSING",
+                    "UNSUPPORTED_SHAPE_PARAMETERS",
+                    "COMPOSITION_MISMATCH",
+                    "ASE_UNAVAILABLE",
+                    "EXTXYZ_READBACK_MISMATCH"
+                ],
+                "integration_status": "VERIFIED_FOR_SCOPE",
+                "execution_status": "AVAILABLE",
+                "reason": "Generic unary finite-metal-cluster construction using explicit caller-supplied ASE constructor parameters. Generated composition and serialized structure are independently checked. This route does not infer an alloy ordering, support placement, topology, relaxation or scientific approval."
             },
-            "dependencies": [
-                {"name": "ASE", "version": "3.30.0", "required": True, "status": "VERIFIED"}
-            ],
-            "source_evidence_refs": [],
-            "source_evidence_status": "REQUIRED_AT_INVOCATION",
-            "license_status": "VERIFIED",
-            "applicability_status": "VERIFIED_FOR_SCOPE",
-            "platforms": ["NOT_ASSESSED"],
-            "invariants": ["EXACT_CU13", "EXACT_ICOSAHEDRON", "SOURCE_BACKED_DISTANCES", "NO_LATTICE_CONSTANT", "NO_RELAXATION", "NO_SCIENTIFIC_APPROVAL"],
-            "limits": {"max_atoms": 13, "geometry": "icosahedron", "element": "Cu", "ase_version": "3.30.0"},
-            "required_limit_fields": ["center_shell_distance_angstrom", "shell_nearest_neighbor_distance_angstrom", "distance_tolerance_angstrom", "vacuum_padding_per_side_angstrom"],
-            "known_failure_modes": ["SOURCE_EVIDENCE_MISSING", "RUN_BINDING_MISMATCH", "CANDIDATE_NOT_SELECTED", "GEOMETRY_PARAMETER_MISMATCH", "ASE_VERSION_UNSUPPORTED"],
-            "integration_status": "VERIFIED_FOR_SCOPE",
-            "execution_status": "AVAILABLE",
-            "reason": "Only a source-bound unary Cu13 icosahedral unrelaxed Cartesian seed is executable. Other elements, sizes, shapes, lattice-derived coordinates, relaxation and scientific approval remain unsupported."
-        },
         {
             "schema_version": "1.0.0",
             "capability_id": "structure.finite_cluster.cu13_build_readback_validator",

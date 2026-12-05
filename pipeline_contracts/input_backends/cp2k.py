@@ -52,7 +52,7 @@ def _cp2k_builder_file_name(value: Any, label: str) -> str:
 
 CP2K_REQUIRED_METHOD = {
     "xc", "basis_set", "pseudopotential", "cutoff_ry", "scf", "charge", "multiplicity",
-    "kind_definitions", "potential_file_name", "rel_cutoff_ry",
+    "kind_definitions", "basis_file_name", "potential_file_name", "rel_cutoff_ry",
     "poisson_solver", "cell_periodicity", "poisson_periodicity", "uks", "center_coordinates",
 }
 
@@ -274,6 +274,8 @@ class CP2KCalculationInputBackend:
                 issues.append("quality_gates.geo_opt_converged rule is required for CP2K GEO_OPT")
         method = dict(getattr(plan, "method", {}) or {})
         missing = sorted(CP2K_REQUIRED_METHOD - set(method))
+        if "basis_set_file_name" in method:
+            missing = [name for name in missing if name != "basis_file_name"]
         if missing:
             issues.append("missing scientific method fields: " + ", ".join(missing))
         try:

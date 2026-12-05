@@ -612,7 +612,7 @@ def pre_relax_and_filter_candidates(
     fmax: float = 0.05,
     max_steps: int = 200,
     n_keep: int = 10,
-    minimum_selected_candidates: int | None = None,
+    minimum_selected_candidates: int = 1,
     selection_policy: str = "structural_diversity",
     rmsd_threshold_angstrom: float = 0.15,
     coordination_fingerprint_cutoff_angstrom: float = 3.0,
@@ -638,16 +638,13 @@ def pre_relax_and_filter_candidates(
     if isinstance(n_keep, bool) or not isinstance(n_keep, int) or n_keep < 1:
         raise ControlledDockingError("n_keep must be a positive integer")
     if (
-        minimum_selected_candidates is not None
-        and (
-            isinstance(minimum_selected_candidates, bool)
-            or not isinstance(minimum_selected_candidates, int)
-            or minimum_selected_candidates < 1
-            or minimum_selected_candidates > n_keep
-        )
+        isinstance(minimum_selected_candidates, bool)
+        or not isinstance(minimum_selected_candidates, int)
+        or minimum_selected_candidates < 1
+        or minimum_selected_candidates > n_keep
     ):
         raise ControlledDockingError(
-            "minimum_selected_candidates must be a positive integer no greater than n_keep when supplied"
+            "minimum_selected_candidates must be a positive integer no greater than n_keep"
         )
     if selection_policy != "structural_diversity":
         raise ControlledDockingError("selection_policy must be 'structural_diversity'; energy ranking is not supported")
@@ -731,7 +728,7 @@ def pre_relax_and_filter_candidates(
         processed, min(n_keep, len(processed)), rmsd_threshold=rmsd_threshold,
         coordination_cutoff=coordination_cutoff,
     )
-    if minimum_selected_candidates is not None and len(selected) < minimum_selected_candidates:
+    if len(selected) < minimum_selected_candidates:
         raise ControlledDockingError(
             "structural-diversity/topology/force gates retained "
             f"{len(selected)} candidates, below minimum_selected_candidates="

@@ -21,7 +21,7 @@
       "unit": "angstrom",
       "semantics": "15.0 Å is added beyond both negative and positive coordinate extrema on each Cartesian axis; each resulting cell dimension is the atom-position extent plus 30.0 Å.",
       "default_source": "Checked-in, versioned Pipeline operation descriptor; generic operational fallback.",
-      "rationale": "Operational geometry default for isolated finite-cluster construction, not Manifest Evidence, scientific claim, CORR-specific setting, or user-approved DecisionRecord. The current CORR project profile has no finite-cluster padding value. It must not be reused as periodic-cell, slab-vacuum, CP2K CELL, or CP2K MT electrostatic-boundary setting.",
+      "rationale": "Operational geometry default for isolated finite-cluster construction, not Manifest Evidence, a scientific claim or a user-approved DecisionRecord. It must not be reused as periodic-cell, slab-vacuum, CP2K CELL or electrostatic-boundary settings.",
       "provenance_class": "OPERATION_DEFAULT"
     }
   },

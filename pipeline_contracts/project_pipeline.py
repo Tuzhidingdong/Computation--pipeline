@@ -1148,7 +1148,12 @@ def _verify_cp2k_basis_potential_assets(profile_metadata: Mapping[str, Any]) -> 
         )
     verified: dict[str, Any] = {}
     for role in ("basis", "potential"):
-        role_paths = _normalise_cp2k_asset_values(paths.get(role), f"{role} asset paths")
+        raw_role_paths = paths.get(role)
+        if raw_role_paths in (None, "", [], ()):
+            raise RuntimeError(
+                f"CP2K input preparation is blocked: {role} asset path is missing"
+            )
+        role_paths = _normalise_cp2k_asset_values(raw_role_paths, f"{role} asset paths")
         role_hashes = _normalise_cp2k_asset_values(hashes.get(role), f"{role} asset SHA-256 values")
         role_evidence_ids = _normalise_cp2k_asset_values(
             evidence_ids.get(role), f"{role} asset Evidence IDs"
@@ -10412,18 +10417,45 @@ class ProjectPipeline:
                 raise ValueError(
                     f"runtime input_files.{role} file count does not match the declared CP2K lookup file list"
                 )
-            for index, (supplied_item, expected_name) in enumerate(zip(supplied_paths, declared_names), start=1):
+            verified_role_assets = basis_potential_assets.get(role)
+            verified_role_assets = (
+                verified_role_assets if isinstance(verified_role_assets, list)
+                else [verified_role_assets]
+            )
+            if len(verified_role_assets) != len(declared_names):
+                raise ValueError(
+                    f"{role} runtime dependency count differs from the individually verified source asset count"
+                )
+            for index, (supplied_item, expected_name, verified_asset) in enumerate(
+                zip(supplied_paths, declared_names, verified_role_assets), start=1
+            ):
+                if not isinstance(verified_asset, Mapping):
+                    raise ValueError(f"{role} dependency #{index} has no per-file source verification record")
                 supplied_path = Path(supplied_item).expanduser()
                 if supplied_path.is_symlink():
                     raise ValueError(f"{role} dependency #{index} must not be a symlink")
                 dependency_path = supplied_path.resolve(strict=True)
-                if not dependency_path.is_file() or dependency_path.name != Path(expected_name).name:
+                if (
+                    not dependency_path.is_file()
+                    or dependency_path.name != Path(expected_name).name
+                    or dependency_path != Path(str(verified_asset.get("path") or "")).resolve(strict=True)
+                ):
                     raise ValueError(
-                        f"{role} dependency #{index} is not a regular file with the exact CalculationPlan basename"
+                        f"{role} dependency #{index} is not the exact source-verified CalculationPlan file"
+                    )
+                dependency_sha = _sha256(dependency_path)
+                evidence_id = str(verified_asset.get("evidence_id") or "").strip()
+                if (
+                    dependency_sha.lower() != str(verified_asset.get("sha256") or "").lower()
+                    or not evidence_id
+                ):
+                    raise ValueError(
+                        f"{role} dependency #{index} bytes or EvidenceRef differ from the frozen source asset verification"
                     )
                 dependencies.append({
                     "role": role, "path": str(dependency_path), "basename": dependency_path.name,
-                    "size_bytes": dependency_path.stat().st_size, "sha256": _sha256(dependency_path),
+                    "size_bytes": dependency_path.stat().st_size, "sha256": dependency_sha,
+                    "source_evidence_id": evidence_id,
                 })
 
         stages = [item for item in plan.calculations if item.get("operation") == "cp2k.geo_opt"]

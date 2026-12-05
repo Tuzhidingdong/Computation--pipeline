@@ -22,8 +22,10 @@ class _MockCP2KBuilder:
     def __init__(self, cell_size: float, mgrid: dict):
         self.cell_size = float(cell_size)
         self.mgrid = dict(mgrid)
+        self.last_arguments = None
 
     def build_finite_system(self, **kwargs):
+        self.last_arguments = dict(kwargs)
         assert kwargs["run_type"] == "GEO_OPT"
         assert kwargs["cell_periodicity"] == "NONE"
         assert kwargs["center_coordinates"] is False
@@ -39,8 +41,8 @@ class _MockCP2KBuilder:
             "&FORCE_EVAL\n"
             "  METHOD QS\n"
             "  &DFT\n"
-            "    BASIS_SET_FILE_NAME BASIS_MOLOPT\n"
-            "    POTENTIAL_FILE_NAME GTH_POTENTIALS\n"
+            f"    BASIS_SET_FILE_NAME {kwargs['basis_file_name']}\n"
+            f"    POTENTIAL_FILE_NAME {kwargs['potential_file_name']}\n"
             f"    CUTOFF {self.mgrid['cutoff_ry']:g}\n"
             f"    REL_CUTOFF {self.mgrid['relative_cutoff_ry']:g}\n"
             "    &SCF\n"
@@ -117,7 +119,7 @@ def _plan(structure_path: Path, cell_size: float, mgrid: dict) -> CalculationPla
                     "potential": "GTH-PBE-q4",
                 }
             },
-            "basis_file_name": "BASIS_MOLOPT",
+            "basis_set_file_name": ["BASIS_MOLOPT", "BASIS_MOLOPT_UCL"],
             "potential_file_name": "GTH_POTENTIALS",
             "poisson_solver": "MT",
             "cell_periodicity": "NONE",
@@ -179,6 +181,7 @@ def test_v41_cp2k_input_generation_and_immutable_handoff_package(tmp_path: Path)
 
     structure_sha = _sha(structure_path)
     plan = _plan(structure_path, cell_size, mgrid)
+    builder = _MockCP2KBuilder(cell_size, mgrid)
 
     def fake_linter(input_path):
         deck = Path(input_path).read_text(encoding="utf-8")
@@ -187,6 +190,8 @@ def test_v41_cp2k_input_generation_and_immutable_handoff_package(tmp_path: Path)
         assert f"CUTOFF {mgrid['cutoff_ry']:g}" in deck
         assert f"REL_CUTOFF {mgrid['relative_cutoff_ry']:g}" in deck
         assert f"ABC {cell_size:g} {cell_size:g} {cell_size:g}" in deck
+        assert "BASIS_SET_FILE_NAME BASIS_MOLOPT BASIS_MOLOPT_UCL" in deck
+        assert "POTENTIAL_FILE_NAME GTH_POTENTIALS" in deck
         return {"status": "PASS", "passed": True, "diagnostics": []}
 
     prepared = prepare_calculation_input(
@@ -201,7 +206,7 @@ def test_v41_cp2k_input_generation_and_immutable_handoff_package(tmp_path: Path)
         output_path=tmp_path / "generated" / "cu20_geo_opt.inp",
         context={
             "atoms": atoms,
-            "cp2k_builder": _MockCP2KBuilder(cell_size, mgrid),
+            "cp2k_builder": builder,
             "cp2k_validator": fake_linter,
             "resources": {"total_mem_gb": 16.0, "mpi_ranks": 4},
             "project_name": "v41_cu20",
@@ -214,10 +219,14 @@ def test_v41_cp2k_input_generation_and_immutable_handoff_package(tmp_path: Path)
     assert prepared["scientifically_approved"] is False
     assert prepared["calculation_input"]["validation_status"] == "PASS"
     assert prepared["input_sha256"] == _sha(Path(prepared["input_path"]))
+    assert builder.last_arguments["basis_file_name"] == "BASIS_MOLOPT BASIS_MOLOPT_UCL"
+    assert builder.last_arguments["potential_file_name"] == "GTH_POTENTIALS"
 
     basis = tmp_path / "BASIS_MOLOPT.synthetic-test"
+    basis_ucl = tmp_path / "BASIS_MOLOPT_UCL.synthetic-test"
     potential = tmp_path / "GTH_POTENTIALS.synthetic-test"
     basis.write_bytes(b"SYNTHETIC TEST BASIS BYTES - NOT FOR CP2K EXECUTION\n")
+    basis_ucl.write_bytes(b"SYNTHETIC TEST AUXILIARY BASIS BYTES - NOT FOR CP2K EXECUTION\n")
     potential.write_bytes(b"SYNTHETIC TEST POTENTIAL BYTES - NOT FOR CP2K EXECUTION\n")
 
     handoff = write_prepared_calculation_input_handoff(
@@ -228,11 +237,18 @@ def test_v41_cp2k_input_generation_and_immutable_handoff_package(tmp_path: Path)
         plan_sha256=plan.sha256,
         data_classification="SYNTHETIC_TEST_ONLY",
         dependencies={
-            "basis": {
-                "path": str(basis),
-                "sha256": _sha(basis),
-                "evidence_id": "SYNTHETIC-TEST-BASIS-SOURCE",
-            },
+            "basis": [
+                {
+                    "path": str(basis),
+                    "sha256": _sha(basis),
+                    "evidence_id": "SYNTHETIC-TEST-BASIS-SOURCE",
+                },
+                {
+                    "path": str(basis_ucl),
+                    "sha256": _sha(basis_ucl),
+                    "evidence_id": "SYNTHETIC-TEST-BASIS-UCL-SOURCE",
+                },
+            ],
             "potential": {
                 "path": str(potential),
                 "sha256": _sha(potential),
@@ -250,7 +266,8 @@ def test_v41_cp2k_input_generation_and_immutable_handoff_package(tmp_path: Path)
     assert manifest["input"]["sha256"] == prepared["input_sha256"]
     assert _sha(package_root / manifest["input"]["path"]) == prepared["input_sha256"]
     assert _sha(package_root / "calculation_input.json") == manifest["input"]["calculation_input_sha256"]
-    assert {item["role"] for item in manifest["dependencies"]} == {"basis", "potential"}
+    assert [item["role"] for item in manifest["dependencies"]].count("basis") == 2
+    assert [item["role"] for item in manifest["dependencies"]].count("potential") == 1
     for item in manifest["dependencies"]:
         assert _sha(package_root / item["path"]) == item["sha256"]
         assert item["source_evidence_id"].startswith("SYNTHETIC-TEST-")
@@ -265,3 +282,35 @@ def test_v41_cp2k_input_generation_and_immutable_handoff_package(tmp_path: Path)
     assert _sha(input_path) != manifest["input"]["sha256"]
     stored_manifest = json.loads((package_root / "handoff_manifest.json").read_text(encoding="utf-8"))
     assert stored_manifest["input"]["sha256"] == manifest["input"]["sha256"]
+
+
+def test_project_profile_asset_verifier_accepts_multiple_basis_files_with_individual_sha_and_evidence(tmp_path: Path):
+    from pipeline_contracts.project_pipeline import _verify_cp2k_basis_potential_assets
+
+    basis_a = tmp_path / "BASIS_MOLOPT"
+    basis_b = tmp_path / "BASIS_MOLOPT_UCL"
+    potential = tmp_path / "GTH_POTENTIALS"
+    basis_a.write_bytes(b"synthetic basis one")
+    basis_b.write_bytes(b"synthetic basis two")
+    potential.write_bytes(b"synthetic potential")
+
+    verified = _verify_cp2k_basis_potential_assets({
+        "source_evidence_ids": ["BASIS-EVIDENCE-A", "BASIS-EVIDENCE-B", "POTENTIAL-EVIDENCE"],
+        "basis_potential_file_paths": {
+            "basis": [str(basis_a), str(basis_b)],
+            "potential": str(potential),
+        },
+        "basis_potential_file_sha256": {
+            "basis": [_sha(basis_a), _sha(basis_b)],
+            "potential": _sha(potential),
+        },
+        "basis_potential_file_evidence_ids": {
+            "basis": ["BASIS-EVIDENCE-A", "BASIS-EVIDENCE-B"],
+            "potential": "POTENTIAL-EVIDENCE",
+        },
+    })
+    assert [item["sha256"] for item in verified["basis"]] == [_sha(basis_a), _sha(basis_b)]
+    assert [item["evidence_id"] for item in verified["basis"]] == [
+        "BASIS-EVIDENCE-A", "BASIS-EVIDENCE-B",
+    ]
+    assert verified["potential"]["sha256"] == _sha(potential)
