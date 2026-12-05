@@ -1662,7 +1662,7 @@ def validate_finite_cluster_build_readback(
                 decision_sha = _sha(decision_ref.get("sha256")) if isinstance(decision_ref, Mapping) else None
                 expected_subject = f"model_recipe.construction_steps.parameters.{parameter_path}"
                 if not (
-                    decision.get("subject") == expected_subject
+                    decision.get("subject") in ({expected_subject, "model_recipe.composition"} if parameter_path == "composition" else {expected_subject})
                     and decision.get("status") == "APPROVED_BY_USER"
                     and decision.get("selected_value") == construction_parameters[parameter_path]
                     and decision.get("project_id") == binding.get("project_id")
