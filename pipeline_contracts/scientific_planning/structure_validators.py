@@ -1684,6 +1684,39 @@ def validate_finite_cluster_build_readback(
                     "decision_record_sha256": decision_sha,
                     "status": "PASS",
                 })
+            elif source_kind == "OPERATION_DEFAULT":
+                if parameter_path != "vacuum_padding_per_side_angstrom":
+                    raise _Blocked(f"construction parameter {parameter_path!r} cannot use an operation default")
+                from pipeline_contracts.model_plugins.structure.operation_policy import (
+                    load_operation_descriptor, operation_descriptor_ref as make_descriptor_ref,
+                )
+                descriptor_version = str(source_row.get("operation_descriptor_version") or "")
+                descriptor = load_operation_descriptor("build_finite_metal_cluster", descriptor_version)
+                descriptor_ref = make_descriptor_ref(descriptor)
+                default = (descriptor.get("default_parameters") or {}).get(parameter_path)
+                declared_ref = request.get("operation_descriptor_ref")
+                if not isinstance(declared_ref, Mapping) or dict(declared_ref) != descriptor_ref:
+                    raise _Blocked("operation default is not bound to the exact ModelRecipe operation_descriptor_ref")
+                if (
+                    source_row.get("operation_descriptor_id") != descriptor_ref.get("descriptor_id")
+                    or source_row.get("operation_descriptor_version") != descriptor_ref.get("descriptor_version")
+                    or source_row.get("operation_descriptor_sha256") != descriptor_ref.get("descriptor_sha256")
+                    or not isinstance(default, Mapping)
+                    or default.get("default_id") != source_row.get("default_id")
+                    or default.get("provenance_class") != "OPERATION_DEFAULT"
+                    or default.get("value") != construction_parameters[parameter_path]
+                    or source_row.get("value_sha256") != canonical_sha256(construction_parameters[parameter_path])
+                    or not isinstance(embedded_metadata, Mapping)
+                    or embedded_metadata.get("operation_descriptor_ref") != descriptor_ref
+                ):
+                    raise _Blocked(f"construction parameter {parameter_path!r} operation default does not match the pinned descriptor and output provenance")
+                provenance_results.append({
+                    "parameter_path": parameter_path,
+                    "source_kind": source_kind,
+                    "operation_descriptor_ref": descriptor_ref,
+                    "default_id": source_row.get("default_id"),
+                    "status": "PASS",
+                })
             elif source_kind in {"MANIFEST_EVIDENCE", "PROJECT_PROFILE", "ARTIFACT_METADATA"}:
                 evidence_ids = source_row.get("evidence_ids")
                 evidence_rows = source_row.get("evidence_refs")
