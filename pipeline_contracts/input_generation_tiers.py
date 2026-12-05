@@ -277,6 +277,11 @@ def _advisor_geometry(system_context):
         "multiplicity": system_context.get("multiplicity", 1),
         "closed_shell": system_context.get("closed_shell"),
         "is_metallic": system_context.get("is_metal"),
+        "band_gap_ev": system_context.get("band_gap_ev", system_context.get("band_gap")),
+        "strict_diagonalization": (
+            system_context.get("strict_diagonalization") is True
+            or base.get("strict_diagonalization") is True
+        ),
         "psolver": str(base.get("poisson_solver") or "MT"),
     }
 
