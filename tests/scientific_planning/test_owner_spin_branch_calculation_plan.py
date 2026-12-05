@@ -454,6 +454,7 @@ def test_project_pipeline_fans_out_and_aggregates_owner_spin_prepared_inputs(
     """The ProjectPipeline fan-out must preserve all branch receipts and fail closed."""
     import hashlib
     import json
+    from pathlib import Path
 
     from pipeline_contracts.project_pipeline import ProjectPipeline
 
