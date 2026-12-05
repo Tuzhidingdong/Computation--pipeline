@@ -1513,6 +1513,13 @@ def build_finite_metal_cluster(
         owner_sha = str(owner_decision.get("decision_sha256") or "").lower()
         if (
             owner_decision.get("subject") != "model_recipe.construction_mode"
+            or owner_decision.get("selected_value") != "OWNER_APPROVED_BUILDER_GENERATION"
+            or owner_decision.get("project_id") != values.get("project_id")
+            or owner_decision.get("project_run_id") != values.get("project_run_id")
+            or owner_decision.get("target_id") != values.get("target_id")
+            or not str(owner_decision.get("owner_identity") or "").strip()
+            or owner_decision.get("owner_authority") not in {"PROJECT_OWNER", "AUTHORIZED_DELEGATE"}
+            or owner_decision.get("requires_user_approval") is not False
             or not isinstance(approval_ref, Mapping)
             or approval_ref.get("object_type") != "LifecycleOwnerDecisionRecord"
             or not isinstance(approval_ref.get("sha256"), str)
