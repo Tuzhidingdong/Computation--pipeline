@@ -58,14 +58,14 @@ def test_sn_q14_is_exact_and_missing_pseudopotential_coverage_fails_closed():
         "pseudopotential_labels": dict(PSEUDOPOTENTIALS),
         "required_pseudopotential_labels": {"Sn": "GTH-PBE-q14"},
     }
-    wrong_label = validate_valence_electron_spin_parity({
+    wrong_label = MODEL_PLUGIN_REGISTRY.invoke("validate_valence_electron_spin_parity", {
         **request,
         "pseudopotential_labels": {**request["pseudopotential_labels"], "Sn": "GTH-PBE-q4"},
     })
     assert wrong_label["status"] == "FAIL"
     assert any(item["code"] == "PSEUDOPOTENTIAL_LABEL_EXACT_SN" for item in wrong_label["violations"])
 
-    missing = validate_valence_electron_spin_parity({
+    missing = MODEL_PLUGIN_REGISTRY.invoke("validate_valence_electron_spin_parity", {
         "composition": {"X": 1, "Y": 2},
         "valence_electron_map": {"X": 1, "Y": 2},
         "charge": 0,
