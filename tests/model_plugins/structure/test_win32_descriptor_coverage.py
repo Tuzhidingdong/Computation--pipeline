@@ -85,13 +85,10 @@ def test_every_registered_python_structure_capability_declares_win32():
     assert not missing, f"Python structure capabilities missing win32 support: {missing}"
 
 
-def test_every_current_structure_operation_policy_declares_win32():
+def test_every_structure_operation_policy_declares_win32():
     """Current operation policies are Python adapters and must be Windows-resolvable."""
-    descriptors = [
-        row for row in list_operation_descriptors()
-        if row.get("schema_version") == "1.1.0"
-    ]
-    assert descriptors, "expected current versioned structure operation policies"
+    descriptors = list_operation_descriptors()
+    assert descriptors, "expected registered structure operation policies"
     missing = [
         f"{row.get('operation_id')}@{row.get('descriptor_version')}"
         for row in descriptors
