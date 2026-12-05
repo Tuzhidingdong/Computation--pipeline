@@ -534,3 +534,38 @@ def test_model_recipe_runner_never_falls_back_after_a_structure_pin_mismatch(tmp
     with pytest.raises(LookupError):
         runner(step, {}, tmp_path)
     assert fallback.called is False
+
+def test_mace_mp_0_recipe_configuration_reaches_optional_calculator_factory(monkeypatch):
+    """Verify the recipe maps to MACE-MP-0 factory arguments without loading weights."""
+    import sys
+    from types import ModuleType
+
+    from pipeline_contracts.model_plugins.structure.controlled_docking import (
+        _make_mace_calculator,
+    )
+
+    calls = {}
+    calculator = object()
+    mace_package = ModuleType("mace")
+    mace_package.__path__ = []
+    calculators_module = ModuleType("mace.calculators")
+
+    def fake_mace_mp(**kwargs):
+        calls.update(kwargs)
+        return calculator
+
+    calculators_module.mace_mp = fake_mace_mp
+    monkeypatch.setitem(sys.modules, "mace", mace_package)
+    monkeypatch.setitem(sys.modules, "mace.calculators", calculators_module)
+
+    observed = _make_mace_calculator(
+        "mace_mp_0",
+        {"model": "medium", "device": "cpu"},
+    )
+
+    assert observed is calculator
+    assert calls == {
+        "model": "medium",
+        "device": "cpu",
+        "default_dtype": "float32",
+    }
