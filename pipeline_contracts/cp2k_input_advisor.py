@@ -758,54 +758,56 @@ def _rewrite_cell(text: str, target: Sequence[float]) -> str:
 
 
 def _ensure_ot_configuration(text: str) -> str:
+    """Normalize the nested OT block and OUTER_SCF as distinct CP2K sections."""
     scf = re.search(
         r"(?ims)^(?P<indent>[ \t]*)&SCF\b(?P<header>[^\n]*)\n(?P<body>.*?)^(?P<endindent>[ \t]*)&END\s+SCF\b(?P<endtail>[^\n]*)(?:\n|$)",
         text,
     )
     if not scf:
         return text
+
     body = scf.group("body")
-    ot = re.search(
-        r"(?ims)^(?P<indent>[ \t]*)&OT\b(?P<header>[^\n]*)\n(?P<otbody>.*?)^(?P<endindent>[ \t]*)&END\s+OT\b(?P<endtail>[^\n]*)(?:\n|$)",
+    # A previous rewrite may have left adjacent section terminators on one line.
+    # Split them before parsing, so the OUTER_SCF keyword is never captured as
+    # trailing text belonging to the &END OT line.
+    body = re.sub(
+        r"(?im)(&END\s+OT)\s+(&OUTER_SCF\b)",
+        r"\1\n      \2",
         body,
     )
-    if ot:
-        otbody = ot.group("otbody")
-        if re.search(r"(?im)^[ \t]*MINIMIZER\s+\S+", otbody):
-            otbody = re.sub(r"(?im)^([ \t]*)MINIMIZER\s+\S+.*$", r"\1MINIMIZER DIIS", otbody, count=1)
-        else:
-            otbody += ot.group("indent") + "  MINIMIZER DIIS\n"
-        if re.search(r"(?im)^[ \t]*PRECONDITIONER\s+\S+", otbody):
-            otbody = re.sub(r"(?im)^([ \t]*)PRECONDITIONER\s+\S+.*$", r"\1PRECONDITIONER FULL_ALL", otbody, count=1)
-        else:
-            otbody += ot.group("indent") + "  PRECONDITIONER FULL_ALL\n"
-        revised_ot = (
-            ot.group("indent") + "&OT" + ot.group("header") + "\n"
-            + otbody + ot.group("endindent") + "&END OT" + ot.group("endtail") + "\n"
-        )
-        body = body[:ot.start()] + revised_ot + body[ot.end():]
+
+    ot_pattern = re.compile(
+        r"(?ims)^(?P<indent>[ \t]*)&OT\b[^\n]*\n.*?^[ \t]*&END\s+OT\b[^\n]*(?:\n|$)"
+    )
+    existing_ot = ot_pattern.search(body)
+    indent = existing_ot.group("indent") if existing_ot else scf.group("indent") + "  "
+    canonical_ot = (
+        indent + "&OT\n"
+        + indent + "  MINIMIZER DIIS\n"
+        + indent + "  PRECONDITIONER FULL_ALL\n"
+        + indent + "&END OT\n"
+    )
+    if existing_ot:
+        body = body[:existing_ot.start()] + canonical_ot + body[existing_ot.end():]
     else:
-        indent = scf.group("indent") + "  "
-        body += (
-            indent + "&OT\n"
-            + indent + "  MINIMIZER DIIS\n"
-            + indent + "  PRECONDITIONER FULL_ALL\n"
-            + indent + "&END OT\n"
-        )
+        body += canonical_ot
+
     if not re.search(r"(?im)^[ \t]*&OUTER_SCF\b", body):
-        indent = scf.group("indent") + "  "
         body += (
             indent + "&OUTER_SCF\n"
             + indent + "  EPS_SCF 1.0E-6\n"
             + indent + "  MAX_SCF 20\n"
             + indent + "&END OUTER_SCF\n"
         )
+
+    if body and not body.endswith("\n"):
+        body += "\n"
     updated_scf = (
         scf.group("indent") + "&SCF" + scf.group("header") + "\n"
-        + body + scf.group("endindent") + "&END SCF" + scf.group("endtail") + "\n" + "\n"
+        + body
+        + scf.group("endindent") + "&END SCF" + scf.group("endtail") + "\n"
     )
     return text[:scf.start()] + updated_scf + text[scf.end():]
-
 
 def _remove_smearing(text: str) -> str:
     text = re.sub(
