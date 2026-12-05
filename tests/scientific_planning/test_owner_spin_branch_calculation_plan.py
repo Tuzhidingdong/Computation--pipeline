@@ -571,3 +571,69 @@ def test_project_pipeline_fans_out_and_aggregates_owner_spin_prepared_inputs(
         assert Path(result["record_path"]).is_file()
     finally:
         pipeline.close()
+
+
+def test_arbitrary_owner_multiplicity_list_routes_closed_shell_large_gap_and_open_shell_independently():
+    recipe = _model_recipe()
+    recipe["composition"] = {"C": 2}
+    recipe["electronic_state"].update({
+        "charge": 0,
+        "multiplicity": 1,
+        "multiplicities": [1, 3],
+        "band_gap_ev": 2.0,
+        "is_metal": False,
+    })
+    mult_decision = next(
+        row for row in recipe["decision_records"]
+        if row["subject"] == "model_recipe.electronic_state.multiplicities"
+    )
+    mult_decision["selected_value"] = [1, 3]
+
+    raw = _raw_plan()
+    raw["method"].update({
+        "multiplicity": 1,
+        "uks": False,
+        "is_metal": False,
+        "band_gap_ev": 2.0,
+        "kind_definitions": {
+            "C": {
+                "element": "C",
+                "basis_set": "DZVP-MOLOPT-SR-GTH",
+                "potential": "GTH-PBE",
+            },
+        },
+        "scf": {
+            "method": "OT",
+            "eps_scf": 1.0e-6,
+            "max_scf": 120,
+        },
+    })
+    base = CalculationPlan.from_mapping(raw)
+    base.require_valid()
+    expanded = expand_owner_approved_spin_branches(
+        base,
+        recipe,
+        project_id=PROJECT,
+        project_run_id=RUN,
+        target_id=TARGET,
+        approved_artifact={
+            "artifact_id": STRUCTURE_ARTIFACT,
+            "structure_sha256": STRUCTURE_SHA,
+        },
+    )
+    expanded.require_valid()
+    branches = expanded.metadata["spin_branch_contract"]["branches"]
+    assert [row["multiplicity"] for row in branches] == [1, 3]
+    singlet, triplet = branches
+    assert singlet["scf_method"] == "OT"
+    assert singlet["smearing"] is False
+    assert singlet["strict_diagonalization"] is False
+    assert singlet["open_shell"] is False
+    assert triplet["scf_method"] == "DIAGONALIZATION"
+    assert triplet["smearing"] is True
+    assert triplet["strict_diagonalization"] is True
+    assert triplet["open_shell"] is True
+    assert all(
+        row["method_overrides"]["band_gap_ev"] == 2.0
+        for row in expanded.calculations
+    )
