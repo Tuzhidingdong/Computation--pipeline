@@ -394,6 +394,20 @@ def postprocess_project_run(
             }
             and not _task_outputs(result)
         ]
+        pending_status_sync = [
+            {
+                "task_id": str(row.get("task_id")),
+                "status": str(row.get("status") or "UNKNOWN").upper(),
+                "job_id": row.get("job_id"),
+            }
+            for row, task, result in load_rows()
+            if row.get("job_id")
+            and str(row.get("status") or "").upper() in {
+                "SUBMITTED", "QUEUED", "RUNNING", "INTERRUPTED_RECOVERY",
+                "SUBMISSION_UNKNOWN", "UNAVAILABLE",
+            }
+            and bool(_task_outputs(result))
+        ]
         missing_outputs = [
             str(row.get("task_id"))
             for row, task, result in load_rows()
@@ -414,14 +428,19 @@ def postprocess_project_run(
                 "missing_output_task_ids": missing_outputs,
                 "collected_jobs": collected_jobs,
             }
-        if pending_collection and adapter is None:
+        if (pending_collection or pending_status_sync) and adapter is None:
             return {
                 "status": "BLOCKED_COLLECTION_REQUIRES_RUNTIME_CONFIG",
                 "verified_artifact_count": len(verified),
                 "pending_collection": pending_collection,
+                "pending_status_sync": pending_status_sync,
                 "reason": "live backend polling/retrieval requires runtime_config and an existing persisted Job ID",
             }
-        warnings = []
+        warnings = [
+            f"backend status was not synchronized for task {item.get('task_id')}"
+            for item in collected_jobs
+            if item.get("status_synchronized") is False
+        ]
         return {
             "status": "COMPLETED_WITH_WARNINGS" if warnings or pending_collection or any(
                 item["status"] != "COMPLETED" for item in collected_jobs
