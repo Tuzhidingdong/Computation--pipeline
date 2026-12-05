@@ -29,12 +29,13 @@ def test_data_analysis_factory_rejects_another_checkout_revision(monkeypatch, tm
     (package / "__init__.py").write_text("", encoding="utf-8")
     project = tmp_path / "existing-data-analysis-project"
     project.mkdir()
-    monkeypatch.setattr(
-        integration.subprocess,
-        "run",
-        lambda *args, **kwargs: SimpleNamespace(stdout="deadbeef" + "\\n"),
-    )
-    with pytest.raises(DataAnalysisIntegrationUnavailable, match="revision mismatch"):
+    def fake_git(*args, **kwargs):
+        command = args[0]
+        output = ("1" * 40 + "\\n") if command[-1] == "HEAD" else ("2" * 40 + "\\n")
+        return SimpleNamespace(stdout=output)
+
+    monkeypatch.setattr(integration.subprocess, "run", fake_git)
+    with pytest.raises(DataAnalysisIntegrationUnavailable, match="revision/tree mismatch"):
         build_data_analysis_integration(
             tmp_path, tmp_path, source_root=checkout,
             data_analysis_project_root=project,
