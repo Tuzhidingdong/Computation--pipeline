@@ -2172,7 +2172,7 @@ def plan_model_recipe_from_context(
         implementation_gaps.extend(dag_plan_result.get("implementation_gaps") or [])
         route_status = "PLANNABLE_ONLY"
 
-    if model_type == "FINITE_CLUSTER" and not existing_structure_input:
+    if model_type == "FINITE_CLUSTER" and not existing_structure_input and not owner_approved_builder_generation:
         # FINITE_CLUSTER uses the same registry facade as the other structure
         # operations. Missing descriptors remain an explicit integration gap.
         try:
@@ -2394,7 +2394,7 @@ def plan_model_recipe_from_context(
                     "scientific_approval": False,
                     "artifact_registration": "NOT_PERFORMED",
                 }
-            elif model_type == "FINITE_CLUSTER" and not existing_structure_input:
+            elif model_type == "FINITE_CLUSTER" and not existing_structure_input and not owner_approved_builder_generation:
                 try:
                     from .finite_cluster_planning import (
                         apply_finite_cluster_component_plan_handoff,
@@ -2502,7 +2502,7 @@ def plan_model_recipe_from_context(
             }
 
 
-    if model_type == "FINITE_CLUSTER" and not existing_structure_input and isinstance(candidate_pipeline_result, Mapping):
+    if model_type == "FINITE_CLUSTER" and not existing_structure_input and not owner_approved_builder_generation and isinstance(candidate_pipeline_result, Mapping):
         composition_record = candidate_pipeline_result.get("composition_record")
         if isinstance(composition_record, Mapping) and composition_record.get("status") == "PARSED":
             parsed_composition = deepcopy(dict(composition_record.get("normalized_composition") or {}))
