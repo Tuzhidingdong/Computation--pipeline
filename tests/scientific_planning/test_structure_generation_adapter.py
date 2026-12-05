@@ -83,6 +83,30 @@ def _finite_cluster_recipe(parameters: dict, expected_composition: dict | None =
         "scientific_role": "synthetic isolated unary metal-cluster API fixture",
         "model_origin": "GENERATED",
     }
+    owner_record = {
+        "decision_id": "SYNTHETIC_TEST-owner-construction",
+        "subject": "model_recipe.construction_mode",
+        "status": "APPROVED_BY_USER",
+        "selected_value": "OWNER_APPROVED_BUILDER_GENERATION",
+        "project_id": "SYNTHETIC_TEST-project",
+        "project_run_id": "SYNTHETIC_TEST-run",
+        "target_id": "SYNTHETIC_TEST-target",
+        "owner_identity": "SYNTHETIC_TEST-owner",
+        "owner_authority": "PROJECT_OWNER",
+        "requires_user_approval": False,
+        "approval_ref": {
+            "object_type": "LifecycleOwnerDecisionRecord",
+            "object_id": "SYNTHETIC_TEST-owner-construction",
+            "schema_version": "1.0.0",
+            "sha256": hashlib.sha256(b"SYNTHETIC_TEST-owner-construction").hexdigest(),
+        },
+    }
+    parameters = dict(parameters)
+    if "composition" not in parameters:
+        if isinstance(expected_composition, dict):
+            parameters["composition"] = dict(expected_composition)
+        elif isinstance(parameters.get("element"), str) and isinstance(parameters.get("target_atom_count"), int):
+            parameters["composition"] = {parameters["element"]: parameters["target_atom_count"]}
     return {
         "schema_version": "1.0.0",
         "recipe_id": "synthetic-finite-cluster-recipe",
@@ -92,7 +116,10 @@ def _finite_cluster_recipe(parameters: dict, expected_composition: dict | None =
         "input_artifact_refs": [],
         "source_artifact_refs": [],
         "target_definition": target,
-        "composition": expected_composition,
+        "composition": expected_composition or parameters.get("composition"),
+        "project_id": "SYNTHETIC_TEST-project",
+        "project_run_id": "SYNTHETIC_TEST-run",
+        "target_id": "SYNTHETIC_TEST-target",
         "topology": None,
         "electronic_state": {
             "charge": None, "multiplicity": None, "spin_label": None,
@@ -117,7 +144,7 @@ def _finite_cluster_recipe(parameters: dict, expected_composition: dict | None =
             }],
         },
         "source_evidence_refs": [],
-        "decision_records": [],
+        "decision_records": [owner_record],
         "evidence_gaps": [],
         "status": "READY_FOR_REVIEW",
         "provenance": {
