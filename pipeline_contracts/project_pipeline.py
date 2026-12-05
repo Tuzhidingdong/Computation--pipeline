@@ -4445,6 +4445,11 @@ class ProjectPipeline:
         allowed_keys = {
             "model_recipe.model_type",
             "model_recipe.target_definition.scientific_role",
+            "model_recipe.construction_mode",
+            "model_recipe.composition",
+            "model_recipe.electronic_state.charge",
+            "model_recipe.electronic_state.multiplicity",
+            "model_recipe.electronic_state.multiplicities",
         }
         parameter_prefix = "model_recipe.construction_steps.parameters."
         parameter_name = (
@@ -4481,6 +4486,34 @@ class ProjectPipeline:
             if not isinstance(decision_value, str) or not decision_value.strip():
                 raise ValueError("model_recipe.target_definition.scientific_role must be explicit non-empty text")
             decision_value = decision_value.strip()
+        elif decision_key == "model_recipe.construction_mode":
+            if decision_value != "OWNER_APPROVED_BUILDER_GENERATION":
+                raise ValueError("model_recipe.construction_mode must explicitly be OWNER_APPROVED_BUILDER_GENERATION")
+        elif decision_key == "model_recipe.composition":
+            if (
+                not isinstance(decision_value, Mapping) or not decision_value
+                or any(
+                    not isinstance(symbol, str) or not symbol.strip()
+                    or isinstance(count, bool) or not isinstance(count, int) or count < 1
+                    for symbol, count in decision_value.items()
+                )
+            ):
+                raise ValueError("model_recipe.composition must be an explicit element -> positive-integer count mapping")
+            decision_value = dict(decision_value)
+        elif decision_key == "model_recipe.electronic_state.charge":
+            if isinstance(decision_value, bool) or not isinstance(decision_value, int):
+                raise ValueError("model_recipe.electronic_state.charge must be an explicit integer")
+        elif decision_key == "model_recipe.electronic_state.multiplicity":
+            if isinstance(decision_value, bool) or not isinstance(decision_value, int) or decision_value < 1:
+                raise ValueError("model_recipe.electronic_state.multiplicity must be an integer >= 1")
+        elif decision_key == "model_recipe.electronic_state.multiplicities":
+            if (
+                not isinstance(decision_value, (list, tuple)) or len(decision_value) < 2
+                or any(isinstance(value, bool) or not isinstance(value, int) or value < 1 for value in decision_value)
+                or len(set(decision_value)) != len(decision_value)
+            ):
+                raise ValueError("model_recipe.electronic_state.multiplicities must be a list of unique positive integers")
+            decision_value = list(decision_value)
         elif decision_value is None:
             raise ValueError("Owner model parameters must be explicit and non-null")
 
@@ -4521,72 +4554,135 @@ class ProjectPipeline:
             from .scientific_planning.model_recipe_planner import (
                 _all_records, _collect_fields, _unique_confirmed, _route_for,
             )
-            confirmed_fields = _collect_fields(
-                _all_records(planning_input),
-                available_refs,
-            )
+            confirmed_fields = _collect_fields(_all_records(planning_input), available_refs)
             model_type_value, _, _ = _unique_confirmed(confirmed_fields, "model_type")
-            # A previously authorized Owner model-family decision has the same
-            # precedence it will have in the Planner: it overrides Manifest
-            # candidates. Read and verify it from this exact Run before routing.
-            prior_owner_types = []
-            for owner_record in self.lifecycle.owner_scientific_decision_records_for_run(run_id):
-                prior_decision = owner_record.get("decision_record")
-                if (
-                    owner_record.get("status") == "APPROVED"
-                    and isinstance(prior_decision, Mapping)
-                    and prior_decision.get("subject") == "model_recipe.model_type"
-                    and str(prior_decision.get("target_id") or "") == str(target_id)
-                ):
-                    prior_owner_types.append(prior_decision.get("selected_value"))
-            distinct_owner_types = {
-                canonical_sha256(value): value
-                for value in prior_owner_types if value is not None
-            }
-            if len(distinct_owner_types) == 1:
-                model_type_value = next(iter(distinct_owner_types.values()))
-            elif len(distinct_owner_types) > 1:
-                raise ValueError(
-                    "More than one active Owner model_type decision exists for this exact target and Run"
-                )
+            owner_rows = [
+                row.get("decision_record")
+                for row in self.lifecycle.owner_scientific_decision_records_for_run(run_id)
+                if row.get("status") == "APPROVED" and isinstance(row.get("decision_record"), Mapping)
+                and str(row.get("target_id") or "") == str(target_id)
+            ]
+            prior_types = [
+                row.get("selected_value") for row in owner_rows
+                if row.get("subject") == "model_recipe.model_type"
+            ]
+            distinct_types = {canonical_sha256(value): value for value in prior_types if value is not None}
+            if len(distinct_types) == 1:
+                model_type_value = next(iter(distinct_types.values()))
+            elif len(distinct_types) > 1:
+                raise ValueError("More than one active Owner model_type decision exists for this exact target and Run")
             from .scientific_planning.model_recipe_planner import _normalise_model_type
             model_type = _normalise_model_type(model_type_value)
             if model_type is None:
-                raise ValueError(
-                    "Owner Builder-parameter decisions require one confirmed model_type "
-                    "from the same Project Run Manifest"
-                )
+                raise ValueError("Owner Builder-parameter decisions require one confirmed model_type from this exact Project Run")
+
             route = _route_for(model_type, None)
-            parameter_fields = route.get("parameter_fields") or []
-            if isinstance(parameter_fields, Mapping):
-                parameter_schema = route.get("parameter_schema")
-                parameter_fields = list(
-                    (parameter_schema.get("properties") or {}).keys()
-                    if isinstance(parameter_schema, Mapping) else parameter_fields.keys()
-                )
-            if not isinstance(parameter_fields, Sequence) or isinstance(parameter_fields, (str, bytes)):
-                parameter_fields = []
-            registered_fields = {str(item) for item in parameter_fields if isinstance(item, str)}
-            if parameter_name not in registered_fields:
-                raise ValueError(
-                    f"Owner parameter {parameter_name!r} is not declared by registered capability "
-                    f"{route.get('plugin_id') or model_type!r}"
-                )
-            parameter_schema = route.get("parameter_schema")
-            if isinstance(parameter_schema, Mapping):
-                property_schema = (parameter_schema.get("properties") or {}).get(parameter_name)
+            declared_schemas: list[tuple[str, Mapping[str, Any]]] = []
+            registered_fields: set[str] = set()
+            route_fields = route.get("parameter_fields") or []
+            route_schema = route.get("parameter_schema")
+            if isinstance(route_fields, Mapping):
+                route_fields = list((route_schema.get("properties") or {}).keys()) if isinstance(route_schema, Mapping) else list(route_fields)
+            if isinstance(route_fields, Sequence) and not isinstance(route_fields, (str, bytes)):
+                registered_fields.update(str(item) for item in route_fields if isinstance(item, str))
+            route_properties = route_schema.get("properties") if isinstance(route_schema, Mapping) else {}
+            if isinstance(route_properties, Mapping):
+                property_schema = route_properties.get(parameter_name)
                 if isinstance(property_schema, Mapping):
+                    declared_schemas.append((str(route.get("plugin_id") or model_type), property_schema))
+
+            if model_type == "FINITE_CLUSTER":
+                from .model_plugins.structure import STRUCTURE_PLUGIN_REGISTRY
+                composition, _, _ = _unique_confirmed(confirmed_fields, "composition")
+                geometry, _, _ = _unique_confirmed(confirmed_fields, "geometry_type")
+                prior_values: dict[str, list[Any]] = {}
+                for row in owner_rows:
+                    subject = str(row.get("subject") or "")
+                    prefix = "model_recipe.construction_steps.parameters."
+                    if subject.startswith(prefix):
+                        prior_values.setdefault(subject[len(prefix):], []).append(row.get("selected_value"))
+                for name, values in prior_values.items():
+                    unique = {canonical_sha256(value): value for value in values if value is not None}
+                    if len(unique) > 1:
+                        raise ValueError(f"more than one active Owner parameter decision exists for {name!r}")
+                    if len(unique) == 1:
+                        if name == "composition" and composition is None:
+                            composition = next(iter(unique.values()))
+                        if name in {"shape", "geometry_type"} and geometry is None:
+                            geometry = next(iter(unique.values()))
+                if parameter_name == "shape":
+                    geometry = decision_value
+                if parameter_name == "composition":
+                    composition = decision_value
+                if not isinstance(composition, Mapping) or not composition:
+                    raise ValueError("a same-Run source-backed or previously approved exact composition is required before Builder parameters are approved")
+                if not isinstance(geometry, str) or not geometry.strip():
+                    raise ValueError("a same-Run explicit geometry/shape decision is required before Builder parameters are approved")
+                if parameter_name == "shape" and decision_value != geometry:
+                    raise ValueError("Owner shape decision does not match the exact requested geometry")
+                descriptors = [
+                    row for row in STRUCTURE_PLUGIN_REGISTRY.descriptors("BUILDER")
+                    if model_type in [str(item).upper() for item in row.get("model_types", [])]
+                    and row.get("applicability_status") == "VERIFIED_FOR_SCOPE"
+                    and row.get("execution_status") == "AVAILABLE"
+                    and geometry in (row.get("geometry_types") or [])
+                ]
+                from .scientific_planning.structure_builder_runtime import _normal_composition
+                normalized_composition = _normal_composition(composition)
+                try:
+                    from ase.data import atomic_numbers
+                    ase_symbols = set(atomic_numbers)
+                except Exception as exc:
+                    raise ValueError(f"trusted ASE periodic table is unavailable: {type(exc).__name__}: {exc}") from exc
+                descriptors = [
+                    row for row in descriptors
+                    if (
+                        str(row.get("element_scope") or "ENUMERATED").upper() == "ASE_PERIODIC_TABLE"
+                        and set(normalized_composition).issubset(ase_symbols)
+                        or str(row.get("element_scope") or "ENUMERATED").upper() != "ASE_PERIODIC_TABLE"
+                        and set(normalized_composition).issubset(set(row.get("supported_elements") or []))
+                    )
+                    and (
+                        str(row.get("composition_scope") or "ENUMERATED").upper() == "ANY_VALID_COMPOSITION"
+                        or normalized_composition in [
+                            _normal_composition(item) for item in row.get("supported_compositions", [])
+                            if isinstance(item, Mapping)
+                        ]
+                    )
+                ]
+                for descriptor in descriptors:
+                    properties = (descriptor.get("parameter_schema") or {}).get("properties") or {}
+                    registered_fields.update(str(name) for name in properties if isinstance(name, str))
+                    property_schema = properties.get(parameter_name)
+                    if isinstance(property_schema, Mapping):
+                        declared_schemas.append((str(descriptor.get("plugin_id") or descriptor.get("capability_id")), property_schema))
+            if parameter_name not in registered_fields or not declared_schemas:
+                raise ValueError(f"Owner parameter {parameter_name!r} is not declared by an available, verified registered Builder for model type {model_type!r}")
+            try:
+                import jsonschema
+                errors = []
+                for capability_name, property_schema in declared_schemas:
                     try:
-                        import jsonschema
                         jsonschema.validate(instance=decision_value, schema=property_schema)
-                    except ImportError:
-                        pass
+                        break
                     except jsonschema.ValidationError as exc:
-                        raise ValueError(
-                            f"Owner parameter {parameter_name!r} violates the registered capability schema: {exc.message}"
-                        ) from exc
+                        errors.append(f"{capability_name}: {exc.message}")
+                else:
+                    raise ValueError(f"Owner parameter {parameter_name!r} violates every registered capability schema: " + " | ".join(errors))
+            except ImportError:
+                pass
         requested_ids = sorted(set(str(item) for item in source_evidence_ids))
-        if (not requested_ids and parameter_name is None) or any(not item for item in requested_ids):
+        owner_only_subjects = {
+            "model_recipe.construction_mode",
+            "model_recipe.composition",
+            "model_recipe.electronic_state.charge",
+            "model_recipe.electronic_state.multiplicity",
+            "model_recipe.electronic_state.multiplicities",
+        }
+        if (
+            (not requested_ids and parameter_name is None and decision_key not in owner_only_subjects)
+            or any(not item for item in requested_ids)
+        ):
             raise ValueError("Owner model-type/role decisions must cite an exact same-Run source EvidenceRef")
         if not set(requested_ids).issubset(available_refs):
             raise ValueError("Owner DecisionRecord source EvidenceRefs must all resolve in the same Project Run")
@@ -9440,6 +9536,7 @@ class ProjectPipeline:
         comparison_group: str | Mapping[str, Any] | None = None,
         group_policy: Mapping[str, Any] | None = None,
         resources: Mapping[str, Any] | None = None,
+        spin_branch_id: str | None = None,
     ) -> dict:
         """Return structure- and frozen-Plan-derived CP2K tier proposals without generating input."""
         for stage_name in ("MODEL_APPROVAL", "MODEL_ARTIFACT_FREEZE", "CALCULATION_PLAN"):
@@ -9460,16 +9557,45 @@ class ProjectPipeline:
             run_id, data_analysis_api, data_analysis_project_root
         )
         target_id = str(candidate.get("target_id") or "").strip() or None
-        stages = [
-            item for item in plan.calculations
-            if item.get("operation") in {
-                "cp2k.geo_opt", "cp2k.energy", "cp2k.vibrational_analysis",
-            } and not item.get("depends_on", item.get("dependencies", []))
-        ]
-        if len(stages) != 1:
-            raise ValueError("CP2K tier comparison requires exactly one declared initial CP2K executable stage")
-        calculation = stages[0]
+        stages = [item for item in plan.calculations if item.get("operation") == "cp2k.geo_opt"]
+        plan_metadata = getattr(plan, "metadata", {}) or {}
+        if not isinstance(plan_metadata, Mapping):
+            plan_metadata = {}
+        spin_contract = plan_metadata.get("spin_branch_contract")
+        if spin_branch_id is None and len(stages) > 1:
+            if not isinstance(spin_contract, Mapping):
+                raise ValueError("multiple cp2k.geo_opt stages require the frozen Owner spin_branch_contract")
+            first_branch = next(iter(spin_contract.get("branches") or []), None)
+            if not isinstance(first_branch, Mapping):
+                raise ValueError("spin_branch_contract has no branch for input-generation tier preview")
+            spin_branch_id = str(first_branch.get("spin_branch_id") or "")
+        if spin_branch_id is not None:
+            selected = [
+                item for item in stages
+                if str(item.get("spin_branch_id") or "") == str(spin_branch_id)
+            ]
+            if len(selected) != 1 or not isinstance(spin_contract, Mapping):
+                raise ValueError("spin_branch_id must resolve to one frozen CP2K tier-preview stage")
+            calculation = selected[0]
+            if calculation.get("adsorption_cycle_id") != spin_contract.get("cycle_id"):
+                raise ValueError("selected tier preview stage is not bound to the frozen adsorption cycle")
+        elif len(stages) == 1:
+            calculation = stages[0]
+        else:
+            raise ValueError("CP2K tier preview requires one stage or an Owner spin_branch_id")
         method = dict(plan.method)
+        overrides = calculation.get("method_overrides")
+        if isinstance(overrides, Mapping):
+            for key, value in overrides.items():
+                if key == "scf" and isinstance(value, Mapping):
+                    method["scf"] = {**dict(method.get("scf") or {}), **dict(value)}
+                elif key in {
+                    "charge", "multiplicity", "uks", "is_metal",
+                    "strict_diagonalization", "smearing", "added_mos",
+                }:
+                    method[key] = deepcopy(value)
+                else:
+                    raise ValueError(f"unsupported CP2K tier stage method override: {key}")
         scf = method.get("scf")
         if not isinstance(scf, Mapping):
             raise ValueError("CalculationPlan method.scf must explicitly define method, eps_scf and max_scf")
@@ -9499,7 +9625,6 @@ class ProjectPipeline:
             "multiplicity": method.get("multiplicity", 1),
             "is_metal": method.get("is_metal"),
             "base_parameters": {
-                "operation": str(calculation.get("operation") or "cp2k.geo_opt"),
                 "cutoff_ry": method["cutoff_ry"],
                 "rel_cutoff_ry": method["rel_cutoff_ry"],
                 "scf": dict(scf),
@@ -9516,17 +9641,36 @@ class ProjectPipeline:
                 ),
             },
         }
-        plan_metadata = getattr(plan, "metadata", {})
-        plan_metadata = plan_metadata if isinstance(plan_metadata, Mapping) else {}
         comparison_group = comparison_group or plan_metadata.get("comparison_group")
         group_policy = group_policy or plan_metadata.get("cp2k_comparison_group_policy")
+        if spin_branch_id is not None:
+            policy = dict(group_policy or {})
+            locked = dict(policy.get("locked") or {})
+            locked["scf_solver"] = "DIAGONALIZATION"
+            locked["smearing"] = True
+            policy.update({
+                "locked_solver": "DIAGONALIZATION",
+                "locked_smearing": True,
+                "strict_diagonalization": True,
+                "locked": locked,
+            })
+            group_policy = policy
         resources = resources or plan_metadata.get("resources") or method.get("resources") or {}
-        return build_input_generation_tiers(
+        result = build_input_generation_tiers(
             tier_context,
             comparison_group=comparison_group,
             group_policy=group_policy,
             resources=resources,
         )
+        if isinstance(spin_contract, Mapping) and spin_branch_id is not None:
+            result["spin_cycle_contract"] = deepcopy(dict(spin_contract))
+            result["spin_branch_id_for_tier_preview"] = str(spin_branch_id)
+            result["tier_selection_applies_to_branches"] = [
+                str(item.get("spin_branch_id"))
+                for item in spin_contract.get("branches", [])
+                if isinstance(item, Mapping)
+            ]
+        return result
 
     def freeze_calculation_plan(self, run_id: str, raw_plan: Mapping[str, Any]) -> dict:
         """Validate and freeze a CalculationPlan without creating a Workflow Run."""
@@ -9561,6 +9705,75 @@ class ProjectPipeline:
                     metadata = dict(plan.metadata or {})
                     metadata["dft_configuration_profile"] = deepcopy(dict(selected_profile))
                     plan = CalculationPlan.from_mapping({**plan.as_dict(), "metadata": metadata})
+
+            # Expand only from the exact ModelRecipe and re-read every underlying
+            # Lifecycle Owner record before accepting the normalized approval_ref.
+            model_recipes = planning_bundle.get("model_recipes") or []
+            if isinstance(model_recipes, list):
+                approved_target_id = str(approval.get("target_id") or "")
+                candidates = [
+                    item for item in model_recipes
+                    if isinstance(item, Mapping)
+                    and (not approved_target_id or str(item.get("target_id") or "") == approved_target_id)
+                    and isinstance(item.get("electronic_state"), Mapping)
+                    and item["electronic_state"].get("multiplicities") is not None
+                ]
+                if candidates:
+                    if len(candidates) != 1:
+                        raise ValueError("Owner spin branching requires exactly one ModelRecipe bound to the approved target")
+                    recipe = candidates[0]
+                    recipe_target_id = str(recipe.get("target_id") or "")
+                    if not recipe_target_id or recipe_target_id == "run-level":
+                        raise ValueError("Owner spin branching requires an exact selected target_id")
+                    if approved_target_id and approved_target_id != recipe_target_id:
+                        raise ValueError("approved candidate target_id differs from the spin-branch ModelRecipe target_id")
+                    project_id = str(self.lifecycle.run_info(run_id).get("project_id") or "")
+                    records = [
+                        item for item in (recipe.get("decision_records") or [])
+                        if isinstance(item, Mapping)
+                    ]
+                    required_values = {
+                        "model_recipe.construction_mode": "OWNER_APPROVED_BUILDER_GENERATION",
+                        "model_recipe.electronic_state.charge": recipe["electronic_state"].get("charge"),
+                        "model_recipe.electronic_state.multiplicities": recipe["electronic_state"].get("multiplicities"),
+                    }
+                    for subject, expected_value in required_values.items():
+                        rows = [item for item in records if item.get("subject") == subject]
+                        if len(rows) != 1:
+                            raise ValueError(f"exactly one Owner DecisionRecord is required for {subject}")
+                        row = rows[0]
+                        ref = row.get("approval_ref")
+                        if not isinstance(ref, Mapping) or ref.get("object_type") != "LifecycleOwnerDecisionRecord":
+                            raise ValueError(f"{subject} lacks a Lifecycle Owner DecisionRecord reference")
+                        stored = self.lifecycle.owner_scientific_decision_record(str(ref.get("object_id") or ""))
+                        stored_payload = stored.get("record")
+                        stored_sha = str(stored.get("record_sha256") or "").lower()
+                        if (
+                            stored.get("status") != "APPROVED"
+                            or not isinstance(stored_payload, Mapping)
+                            or stored_sha != str(ref.get("sha256") or "").lower()
+                            or stored_sha != str(stored_payload.get("record_sha256") or "").lower()
+                            or stored_payload.get("project_id") != project_id
+                            or stored_payload.get("project_run_id") != run_id
+                            or stored_payload.get("target_id") != recipe_target_id
+                            or stored_payload.get("decision_key") != subject
+                            or stored_payload.get("decision_value") != expected_value
+                            or stored.get("selected_value") != expected_value
+                            or stored.get("decision_id") != row.get("decision_id")
+                            or stored.get("owner_identity") != row.get("owner_identity")
+                            or stored.get("owner_authority") != row.get("owner_authority")
+                        ):
+                            raise ValueError(f"{subject} does not match the immutable Owner DecisionRecord in this Project Run")
+                    from .scientific_planning.calculation_plan_compiler import (
+                        expand_owner_approved_spin_branches,
+                    )
+                    plan = expand_owner_approved_spin_branches(
+                        plan, recipe,
+                        project_id=project_id,
+                        project_run_id=run_id,
+                        target_id=recipe_target_id,
+                        approved_artifact=approval,
+                    )
         plan.require_valid()
         structure = dict(plan.structure)
         if (str(structure.get("artifact_id") or "") != str(approval.get("artifact_id") or "")
@@ -9615,6 +9828,7 @@ class ProjectPipeline:
         comparison_group: str | Mapping[str, Any] | None = None,
         group_policy: Mapping[str, Any] | None = None,
         resources: Mapping[str, Any] | None = None,
+        spin_branch_id: str | None = None,
     ) -> dict:
         """Create and register local CP2K input decks from a frozen plan and approved structure.
 
@@ -9685,18 +9899,157 @@ class ProjectPipeline:
                 or str(plan.structure.get("sha256") or "").lower() != str(approval["structure_sha256"]).lower()):
             raise ValueError("frozen CalculationPlan does not reference the exact approved structure Artifact")
 
-        stages = [
-            item for item in plan.calculations
-            if item.get("operation") in {
-                "cp2k.geo_opt", "cp2k.energy", "cp2k.vibrational_analysis",
-            } and not item.get("depends_on", item.get("dependencies", []))
-        ]
-        if len(stages) != 1:
-            raise ValueError("local input preparation requires exactly one declared initial CP2K executable stage")
-        calculation = stages[0]
+        stages = [item for item in plan.calculations if item.get("operation") == "cp2k.geo_opt"]
+        if not stages:
+            raise ValueError("CalculationPlan must declare at least one initial cp2k.geo_opt stage")
+        spin_contract = plan.metadata.get("spin_branch_contract")
+        if len(stages) > 1 and spin_branch_id is None:
+            if not isinstance(spin_contract, Mapping):
+                raise ValueError("multiple cp2k.geo_opt stages require the immutable Owner spin_branch_contract")
+            cycle_id = str(spin_contract.get("cycle_id") or "")
+            cycle = plan.metadata.get("adsorption_cycle")
+            if (
+                not cycle_id or not isinstance(cycle, Mapping)
+                or cycle.get("cycle_id") != cycle_id
+                or cycle.get("project_run_id") != run_id
+                or cycle.get("target_id") != target_id
+                or cycle.get("structure_artifact_id") != str(approval["artifact_id"])
+                or str(cycle.get("structure_sha256") or "").lower()
+                != str(approval["structure_sha256"]).lower()
+            ):
+                raise ValueError("spin branch cycle is not bound to this Run/target/approved structure SHA-256")
+            ordered_branches = spin_contract.get("branches") or []
+            if not isinstance(ordered_branches, list) or not ordered_branches:
+                raise ValueError("spin_branch_contract must contain its frozen branch list")
+            branch_results = []
+            for branch in ordered_branches:
+                if not isinstance(branch, Mapping):
+                    raise ValueError("spin_branch_contract contains an invalid branch row")
+                branch_id = str(branch.get("spin_branch_id") or "")
+                if not branch_id:
+                    raise ValueError("spin branch requires an explicit stable spin_branch_id")
+                result = self.prepare_cp2k_inputs(
+                    run_id,
+                    data_analysis_api=data_analysis_api,
+                    chem_scitoolkit=chem_scitoolkit,
+                    data_analysis_project_root=data_analysis_project_root,
+                    input_generation_tier=input_generation_tier,
+                    input_generation_overrides=input_generation_overrides,
+                    comparison_group=comparison_group,
+                    group_policy=group_policy,
+                    resources=resources,
+                    spin_branch_id=branch_id,
+                )
+                record_path = str(result.get("record_path") or "")
+                branch_results.append({
+                    "spin_branch_id": branch_id,
+                    "multiplicity": branch.get("multiplicity"),
+                    "geo_opt_stage_id": branch.get("geo_opt_stage_id"),
+                    "energy_stage_id": branch.get("energy_stage_id"),
+                    "status": result.get("status"),
+                    "input_artifact_id": result.get("input_artifact_id"),
+                    "input_sha256": result.get("input_sha256"),
+                    "record_path": record_path,
+                    "record_sha256": _sha256(record_path) if record_path and Path(record_path).is_file() else None,
+                    "resource_overrides": deepcopy(result.get("resource_overrides") or {}),
+                    "diagnostics": deepcopy(result.get("diagnostics") or []),
+                })
+            complete = all(item.get("status") == "PREPARED_AND_REGISTERED" for item in branch_results)
+            waiting_owner = any(item.get("status") == "NEEDS_OWNER_DECISION" for item in branch_results)
+            report = {
+                "status": (
+                    "PREPARED_AND_REGISTERED" if complete
+                    else "NEEDS_OWNER_DECISION" if waiting_owner else "BLOCKED"
+                ),
+                "project_run_id": run_id,
+                "target_id": target_id,
+                "calculation_plan_id": plan.plan_id,
+                "calculation_plan_sha256": plan.sha256,
+                "approved_structure_artifact_id": approval["artifact_id"],
+                "approved_structure_sha256": approval["structure_sha256"],
+                "adsorption_cycle_id": cycle_id,
+                "spin_branch_contract": deepcopy(dict(spin_contract)),
+                "prepared_inputs": branch_results,
+                "all_branches_prepared": complete,
+                "input_artifact_registered": complete,
+                "execution_status": "NOT_STARTED",
+                "workflow_run_created": False,
+                "scheduler_submission": "NOT_REQUESTED",
+                "execution_started": False,
+                "diagnostics": [
+                    diagnostic for item in branch_results
+                    for diagnostic in item.get("diagnostics", [])
+                ],
+                "resource_overrides": {
+                    item["spin_branch_id"]: deepcopy(item.get("resource_overrides") or {})
+                    for item in branch_results
+                },
+            }
+            aggregate_path = self._run_root(run_id) / "cp2k_input_preparation.json"
+            _write_json(aggregate_path, report)
+            self.store.event(
+                run_id, None,
+                "CP2K_SPIN_BRANCH_INPUTS_PREPARED" if complete
+                else "CP2K_SPIN_BRANCH_INPUT_PREPARATION_BLOCKED",
+                report,
+            )
+            return {**report, "record_path": str(aggregate_path)}
+
+        if spin_branch_id is not None:
+            if not isinstance(spin_contract, Mapping):
+                raise ValueError("spin_branch_id cannot be selected without a frozen Owner spin_branch_contract")
+            selected_stages = [
+                item for item in stages
+                if str(item.get("spin_branch_id") or "") == str(spin_branch_id)
+            ]
+            if len(selected_stages) != 1:
+                raise ValueError("spin_branch_id must resolve to exactly one frozen cp2k.geo_opt stage")
+            calculation = selected_stages[0]
+            if (
+                str(calculation.get("adsorption_cycle_id") or "") != str(spin_contract.get("cycle_id") or "")
+                or calculation.get("spin_multiplicity") not in (spin_contract.get("multiplicities") or [])
+            ):
+                raise ValueError("selected CP2K stage does not match the frozen spin branch contract")
+        else:
+            if len(stages) != 1:
+                raise ValueError("select one exact spin_branch_id from the multi-branch CalculationPlan")
+            calculation = stages[0]
+        run_root = self._run_root(run_id)
+        if spin_branch_id is None:
+            report_path = run_root / "cp2k_input_preparation.json"
+        else:
+            if not re.fullmatch(r"[A-Za-z0-9_.-]+", str(spin_branch_id)):
+                raise ValueError("spin_branch_id must be a safe single-token identifier")
+            report_path = run_root / "derived" / "cp2k_input_preparation" / f"{spin_branch_id}.json"
+            report_path.parent.mkdir(parents=True, exist_ok=True)
         # CalculationPlan.from_mapping()/require_valid() already enforce its full schema,
         # including method fields. Do not duplicate that schema in this integration layer.
         method = dict(plan.method)
+        method_overrides = calculation.get("method_overrides")
+        if method_overrides is not None:
+            if not isinstance(method_overrides, Mapping):
+                raise ValueError("CalculationPlan stage method_overrides must be a mapping")
+            allowed_overrides = {
+                "charge", "multiplicity", "uks", "is_metal",
+                "strict_diagonalization", "scf", "smearing", "added_mos",
+            }
+            unknown_overrides = sorted(set(method_overrides) - allowed_overrides)
+            if unknown_overrides:
+                raise ValueError("unsupported CalculationPlan stage method override(s): " + ", ".join(unknown_overrides))
+            for key, value in method_overrides.items():
+                if key == "scf":
+                    if not isinstance(value, Mapping):
+                        raise ValueError("stage method_overrides.scf must be a mapping")
+                    method["scf"] = {**dict(method.get("scf") or {}), **dict(value)}
+                else:
+                    method[key] = deepcopy(value)
+            if (
+                method.get("uks") is not True
+                or str((method.get("scf") or {}).get("method") or "").upper() != "DIAGONALIZATION"
+                or method.get("strict_diagonalization") is not True
+                or method.get("is_metal") is not True
+            ):
+                raise ValueError("Owner-approved open-shell branch must retain UKS, DIAGONALIZATION and metallic Advisor routing")
         cell = plan.structure.get("cell")
         if not isinstance(cell, Mapping) or any(cell.get(key) is None for key in ("a", "b", "c", "alpha", "beta", "gamma")):
             raise ValueError("CalculationPlan structure.cell must explicitly contain all six cell values")
@@ -9749,11 +10102,28 @@ class ProjectPipeline:
             raise ValueError("an explicit input_generation_tier selection is required before CP2K input generation")
         plan_metadata = getattr(plan, "metadata", {})
         plan_metadata = plan_metadata if isinstance(plan_metadata, Mapping) else {}
+        execution_resources = (
+            plan.execution.get("resources")
+            if isinstance(getattr(plan, "execution", None), Mapping) else None
+        )
         resource_context = deepcopy(dict(
-            resources or plan_metadata.get("resources") or method.get("resources") or {}
+            resources or plan_metadata.get("resources")
+            or execution_resources or method.get("resources") or {}
         ))
         comparison_group = comparison_group or plan_metadata.get("comparison_group")
         group_policy = group_policy or plan_metadata.get("cp2k_comparison_group_policy")
+        if spin_branch_id is not None:
+            policy = dict(group_policy or {})
+            locked = dict(policy.get("locked") or {})
+            locked["scf_solver"] = "DIAGONALIZATION"
+            locked["smearing"] = True
+            policy.update({
+                "locked_solver": "DIAGONALIZATION",
+                "locked_smearing": True,
+                "strict_diagonalization": True,
+                "locked": locked,
+            })
+            group_policy = policy
         tier_context = {
             "atom_count": len(symbols),
             "elements": symbols,
@@ -9767,7 +10137,6 @@ class ProjectPipeline:
             "multiplicity": method.get("multiplicity", 1),
             "is_metal": method.get("is_metal"),
             "base_parameters": {
-                "operation": str(calculation.get("operation") or "cp2k.geo_opt"),
                 "cutoff_ry": method["cutoff_ry"],
                 "rel_cutoff_ry": method["rel_cutoff_ry"],
                 "scf": dict(scf_source),
@@ -9784,6 +10153,7 @@ class ProjectPipeline:
                 ),
             },
         }
+        requested_resource_context = deepcopy(resource_context)
         tier_catalog = build_input_generation_tiers(
             tier_context,
             comparison_group=comparison_group,
@@ -9831,7 +10201,7 @@ class ProjectPipeline:
                 }],
                 "execution_started": False,
             }
-            report_path = run_root / "cp2k_input_preparation.json"
+
             _write_json(report_path, decision_record)
             self.store.event(run_id, None, "CP2K_INPUT_PREPARATION_OWNER_DECISION_REQUIRED", decision_record)
             return {**decision_record, "record_path": str(report_path)}
@@ -9891,20 +10261,10 @@ class ProjectPipeline:
         scf = method.get("scf")
         if not isinstance(scf, Mapping):
             raise ValueError("CalculationPlan method.scf must explicitly define method, eps_scf and max_scf")
-        operation = str(calculation.get("operation") or "")
-        run_type = {
-            "cp2k.geo_opt": "GEO_OPT",
-            "cp2k.energy": "ENERGY",
-            "cp2k.vibrational_analysis": "VIBRATIONAL_ANALYSIS",
-        }.get(operation)
-        if run_type is None:
-            raise ValueError(f"local CP2K input preparation does not support operation {operation!r}")
-        builder_run_type = (
-            "ENERGY" if operation == "cp2k.vibrational_analysis" else run_type
-        )
+        run_type = "GEO_OPT"
         builder = builder_class(
             project_name=f"{run_id}-{calculation['id']}",
-            run_type=builder_run_type,
+            run_type=run_type,
             functional=str(method["xc"]),
             cutoff_ry=float(method["cutoff_ry"]),
             rel_cutoff_ry=float(method["rel_cutoff_ry"]),
@@ -9927,7 +10287,7 @@ class ProjectPipeline:
             "xc_functional": str(method["xc"]),
             "cutoff_ry": float(method["cutoff_ry"]),
             "rel_cutoff_ry": float(method["rel_cutoff_ry"]),
-            "run_type": builder_run_type,
+            "run_type": run_type,
             "scf_method": str(scf["method"]),
             "eps_scf": float(scf["eps_scf"]),
             "max_scf": int(scf["max_scf"]),
@@ -9940,11 +10300,7 @@ class ProjectPipeline:
             "print_sections": list(method["print_sections"]) if isinstance(method.get("print_sections"), list) else None,
         }
         input_text = builder.build_finite_system(**builder_parameters)
-        if operation == "cp2k.geo_opt":
-            input_text = apply_cp2k_optimization_parameters(input_text, effective_parameters)
-        elif operation == "cp2k.vibrational_analysis":
-            from .input_backends.cp2k import add_cp2k_vibrational_analysis_section
-            input_text = add_cp2k_vibrational_analysis_section(input_text, plan, calculation)
+        input_text = apply_cp2k_optimization_parameters(input_text, effective_parameters)
         if not isinstance(input_text, str) or "&GLOBAL" not in input_text or "&COORD" not in input_text or "&KIND " not in input_text:
             raise ValueError("chem-scitoolkit Builder did not return a complete finite-system CP2K input deck")
 
@@ -9983,6 +10339,9 @@ class ProjectPipeline:
                 "approved_structure_sha256": approval["structure_sha256"],
                 "calculation_plan_id": plan.plan_id,
                 "calculation_plan_sha256": plan.sha256,
+                "spin_branch_id": calculation.get("spin_branch_id"),
+                "spin_multiplicity": calculation.get("spin_multiplicity"),
+                "adsorption_cycle_id": calculation.get("adsorption_cycle_id"),
                 "input_generation": deepcopy(input_generation),
                 "cp2k_advisor_receipt": deepcopy(advisor_receipt),
                 "input_written": False,
@@ -9998,7 +10357,7 @@ class ProjectPipeline:
                 }],
                 "execution_started": False,
             }
-            report_path = run_root / "cp2k_input_preparation.json"
+
             _write_json(report_path, decision_record)
             self.store.event(run_id, None, "CP2K_INPUT_PREPARATION_OWNER_DECISION_REQUIRED", decision_record)
             return {**decision_record, "record_path": str(report_path)}
@@ -10008,6 +10367,21 @@ class ProjectPipeline:
         # while the frozen tier preset remains a Plan-derived proposal.
         builder_parameters["cell"] = deepcopy(cell)
         resource_context = dict(advisor_result.get("resources") or resource_context)
+        resource_overrides = {
+            key: deepcopy(value)
+            for key, value in resource_context.items()
+            if key not in requested_resource_context or requested_resource_context.get(key) != value
+        }
+        if spin_branch_id is not None:
+            mpi_ranks = resource_context.get("mpi_ranks")
+            if isinstance(mpi_ranks, bool) or not isinstance(mpi_ranks, int) or mpi_ranks < 1:
+                raise ValueError("open-shell finite-cluster Advisor must return an explicit positive mpi_ranks value")
+            root_ranks = int(round(mpi_ranks ** 0.5))
+            if root_ranks * root_ranks != mpi_ranks:
+                raise ValueError(f"open-shell finite-cluster MPI rank count must be square; received {mpi_ranks}")
+            # Preserve the effective per-branch MPI choice explicitly in
+            # the prepared-input receipt even when it equals the Plan request.
+            resource_overrides["mpi_ranks"] = mpi_ranks
 
         run_root = self._run_root(run_id)
         stage_id = str(calculation["id"])
@@ -10056,6 +10430,10 @@ class ProjectPipeline:
                     "builder_version": chem_scitoolkit.get("library_version"),
                     "calculation_plan_id": plan.plan_id,
                     "calculation_plan_sha256": plan.sha256,
+                    "spin_branch_id": calculation.get("spin_branch_id"),
+                    "spin_multiplicity": calculation.get("spin_multiplicity"),
+                    "adsorption_cycle_id": calculation.get("adsorption_cycle_id"),
+                    "resource_overrides": deepcopy(resource_overrides),
                     "source_structure_artifact_id": approval["artifact_id"],
                     "source_structure_sha256": approval["structure_sha256"],
                     "input_sha256": input_sha,
@@ -10115,6 +10493,10 @@ class ProjectPipeline:
                 "approved_structure_sha256": approval["structure_sha256"],
                 "calculation_plan_id": plan.plan_id,
                 "calculation_plan_sha256": plan.sha256,
+                "spin_branch_id": calculation.get("spin_branch_id"),
+                "spin_multiplicity": calculation.get("spin_multiplicity"),
+                "adsorption_cycle_id": calculation.get("adsorption_cycle_id"),
+                "resource_overrides": deepcopy(resource_overrides),
                 "builder_repository": chem_scitoolkit.get("api_repository"),
                 "builder_commit": chem_scitoolkit.get("api_commit"),
                 "builder_version": chem_scitoolkit.get("library_version"),
@@ -10141,7 +10523,7 @@ class ProjectPipeline:
                 ),
                 "diagnostics": [],
             }
-            report_path = run_root / "cp2k_input_preparation.json"
+
             _write_json(report_path, record)
             self.store.event(run_id, None, "CP2K_INPUTS_PREPARED", {
                 "calculation_plan_id": plan.plan_id,
@@ -10177,6 +10559,10 @@ class ProjectPipeline:
                 "target_id": target_id,
                 "calculation_plan_id": plan.plan_id,
                 "calculation_plan_sha256": plan.sha256,
+                "spin_branch_id": calculation.get("spin_branch_id"),
+                "spin_multiplicity": calculation.get("spin_multiplicity"),
+                "adsorption_cycle_id": calculation.get("adsorption_cycle_id"),
+                "resource_overrides": deepcopy(resource_overrides),
                 "input_artifact_registered": bool(registered_result),
                 "registered_input_artifact_id": (
                     str(registered_result.get("artifact_id")) if isinstance(registered_result, Mapping) else None
@@ -10192,7 +10578,7 @@ class ProjectPipeline:
                 }],
                 "execution_started": False,
             }
-            report_path = run_root / "cp2k_input_preparation.json"
+
             _write_json(report_path, record)
             self.store.event(run_id, None, "CP2K_INPUT_PREPARATION_BLOCKED", record)
             raise
