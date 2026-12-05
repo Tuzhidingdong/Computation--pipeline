@@ -439,7 +439,19 @@ def test_generic_unary_builder_is_advertised_and_keeps_direct_invocation_compati
         row for row in query["selected"]
         if row["operation_id"] == "build_finite_metal_cluster"
     )
+    assert row["query_scope_status"] == "COMPOSITION_MATCHED"
     assert row["query_execution_eligible"] is True
+
+    mismatched_element = MODEL_PLUGIN_REGISTRY.query_operations(
+        "FINITE_CLUSTER",
+        elements=["Cu"],
+        geometry="decahedron",
+        composition={"Ni": 13},
+    )
+    assert "build_finite_metal_cluster" not in [
+        item["operation_id"] for item in mismatched_element["selected"]
+    ]
+
     result = MODEL_PLUGIN_REGISTRY.invoke(
         "build_finite_metal_cluster",
         {"shape": "decahedron", "element": "Ni", "p": 2, "q": 2, "r": 0,

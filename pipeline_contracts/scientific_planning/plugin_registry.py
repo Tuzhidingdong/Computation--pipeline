@@ -437,6 +437,8 @@ class ModelPluginRegistry:
                     else:
                         if element not in atomic_numbers or atomic_numbers[element] <= 0:
                             reasons.append("element is not a valid ASE chemical symbol")
+                    if elements is not None and (len(elements) != 1 or elements[0] != element):
+                        reasons.append("element selector must exactly match the explicit unary composition")
                 if descriptor.get("composition_applicability_status") != "VERIFIED_FOR_SCOPE":
                     reasons.append("generic unary composition policy is not verified for this operation")
             elif supported_compositions is not None:
@@ -478,6 +480,9 @@ class ModelPluginRegistry:
                 elif supported_compositions is not None and composition is None:
                     selected_row["query_scope_status"] = "COMPOSITION_UNRESOLVED_PLANNING_ONLY"
                     selected_row["query_execution_eligible"] = False
+                elif composition_policy == "UNARY_RUNTIME_COMPOSITION":
+                    selected_row["query_scope_status"] = "COMPOSITION_MATCHED"
+                    selected_row["query_execution_eligible"] = True
                 selected.append(selected_row)
         return {"selected": selected, "rejected": rejected}
 
