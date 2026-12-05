@@ -9935,6 +9935,8 @@ class ProjectPipeline:
             "multiplicity": method.get("multiplicity", 1),
             "is_metallic": method.get("is_metal"),
             "psolver": method.get("poisson_solver"),
+            "band_gap_ev": method.get("band_gap_ev", method.get("band_gap")),
+            "strict_diagonalization": method.get("strict_diagonalization") is True,
         }
         advisor_result = refine_cp2k_generated_input(
             input_text,
@@ -10313,6 +10315,27 @@ class ProjectPipeline:
         backend_id = str(plan.execution.get("backend") or "")
         resources_ref = str(plan.execution.get("resources", {}).get("profile") or "")
         _backend_config, resources = validate_runtime_for_backend(runtime, backend_id, resources_ref)
+        # The preparation report records the Advisor's post-rewrite resource
+        # selection. Keep the frozen resource profile and package identity intact;
+        # pass only scheduler overrides as a separate handoff contract.
+        advisor_resources = report.get("resource_context")
+        resource_overrides: dict[str, Any] = {}
+        if isinstance(advisor_resources, Mapping):
+            task_count = advisor_resources.get("ntasks", advisor_resources.get("mpi_ranks"))
+            if isinstance(task_count, int) and not isinstance(task_count, bool) and task_count > 0:
+                resource_overrides["ntasks"] = task_count
+            cpu_count = advisor_resources.get("cpus_per_task")
+            if isinstance(cpu_count, int) and not isinstance(cpu_count, bool) and cpu_count > 0:
+                resource_overrides["cpus_per_task"] = cpu_count
+            memory_value = next((
+                advisor_resources[key] for key in ("memory", "mem", "memory_gb", "total_mem_gb", "total_memory_gb", "mem_gb")
+                if advisor_resources.get(key) not in (None, "")
+            ), None)
+            if isinstance(memory_value, (int, float)) and not isinstance(memory_value, bool) and memory_value > 0:
+                memory_key = next((key for key in ("memory", "mem") if advisor_resources.get(key) == memory_value), None)
+                resource_overrides["memory"] = memory_value if memory_key else f"{memory_value:g}G"
+            elif isinstance(memory_value, str) and memory_value.strip():
+                resource_overrides["memory"] = memory_value.strip()
         dependencies = []
         runtime_files = dict(runtime.get("input_files") or {})
         for role, name_key in (("basis", "basis_file_name"), ("potential", "potential_file_name")):
@@ -10363,6 +10386,7 @@ class ProjectPipeline:
             "backend_id": backend_id,
             "resource_profile": resources_ref,
             "resource_profile_sha256": canonical_json_sha256(resources),
+            "resource_overrides": resource_overrides,
             "dependencies": dependencies,
             "cp2k_advisor_receipt": deepcopy(advisor_receipt),
         }

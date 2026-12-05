@@ -48,6 +48,7 @@ class PreparedInputHandoff(TypedDict, total=False):
     resource_profile_sha256: str
     dependencies: list[PreparedInputDependency]
     cp2k_advisor_receipt: dict[str, Any]
+    resource_overrides: dict[str, Any]
 
 
 def canonical_json_sha256(value: Any) -> str:
@@ -91,6 +92,31 @@ def validate_prepared_input_handoff(value: Mapping[str, Any]) -> PreparedInputHa
         ):
             raise PreparedInputHandoffError("cp2k_advisor_receipt revision_count must be an integer from 0 to 1")
         item["cp2k_advisor_receipt"] = dict(advisor_receipt)
+    overrides = item.get("resource_overrides")
+    if overrides is not None:
+        if not isinstance(overrides, Mapping):
+            raise PreparedInputHandoffError("resource_overrides must be an object when supplied")
+        normalized_overrides = {}
+        for key, raw_value in dict(overrides).items():
+            if key not in {"ntasks", "cpus_per_task", "memory"}:
+                raise PreparedInputHandoffError(f"unsupported resource override field: {key}")
+            if key in {"ntasks", "cpus_per_task"}:
+                if isinstance(raw_value, bool) or not isinstance(raw_value, int) or raw_value <= 0:
+                    raise PreparedInputHandoffError(f"resource_overrides.{key} must be a positive integer")
+                normalized_overrides[key] = raw_value
+            else:
+                if isinstance(raw_value, bool) or not isinstance(raw_value, (int, float, str)):
+                    raise PreparedInputHandoffError("resource_overrides.memory must be a positive number or unit-bearing string")
+                if isinstance(raw_value, str):
+                    if not raw_value.strip() or not re.fullmatch(r"[0-9]+(?:\.[0-9]+)?\s*[KMGTP]?(?:B)?", raw_value.strip(), re.IGNORECASE):
+                        raise PreparedInputHandoffError("resource_overrides.memory has an invalid format")
+                    normalized_overrides[key] = raw_value.strip()
+                else:
+                    if raw_value <= 0:
+                        raise PreparedInputHandoffError("resource_overrides.memory must be positive")
+                    normalized_overrides[key] = raw_value
+        item["resource_overrides"] = normalized_overrides
+
     if item.get("input_format_id") != "cp2k_input":
         raise PreparedInputHandoffError("prepared input Artifact format must be cp2k_input")
     if item.get("backend_id") not in {"ucas", "beilong"}:

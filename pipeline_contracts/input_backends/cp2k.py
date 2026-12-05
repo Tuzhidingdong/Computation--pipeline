@@ -19,6 +19,7 @@ from ..calculation_input import (
     CalculationInputError,
 )
 from ..cp2k_input_advisor import refine_cp2k_draft_once
+from ..cp2k_coordinate_guard import validate_cp2k_coordinate_bounds
 
 
 CP2K_REQUIRED_METHOD = {
@@ -416,6 +417,18 @@ class CP2KCalculationInputBackend:
             }
         if str(parsed.get("status", "")).upper() != "PASS":
             return {"status": "FAIL", "reason": "CP2K parser did not pass"}
+        try:
+            coordinate_check = validate_cp2k_coordinate_bounds(
+                Path(input_path).read_text(encoding="utf-8")
+            )
+        except (OSError, UnicodeError, ValueError) as exc:
+            return {"status": "FAIL", "reason": f"CP2K finite-cell coordinate check failed: {type(exc).__name__}: {exc}"}
+        if not coordinate_check.get("passed", False):
+            return {
+                "status": "FAIL",
+                "reason": "CP2K PERIODIC NONE atom coordinates are outside &CELL/vacuum-margin bounds or cannot be verified",
+                "coordinate_check": coordinate_check,
+            }
         expected_run_type = {
             "cp2k.geo_opt": "GEO_OPT",
             "cp2k.energy": "ENERGY",

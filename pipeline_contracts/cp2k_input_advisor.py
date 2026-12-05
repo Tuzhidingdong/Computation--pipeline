@@ -11,6 +11,14 @@ import math
 import re
 from copy import deepcopy
 from typing import Any, Callable, Mapping, Sequence
+from .cp2k_coordinate_guard import (
+    center_cp2k_coordinates,
+    center_geometry_coordinates,
+    coordinate_bounds,
+    ensure_center_coordinates,
+    has_topology_center_coordinates,
+    parse_cp2k_coordinates,
+)
 
 BOHR_TO_ANGSTROM = 0.529177210903
 _COMPLEX_BYTES = 16
@@ -211,12 +219,24 @@ def _is_isolated(geometry: Mapping[str, Any], text: str) -> bool:
 
 
 def _closed_shell_nonmetal(geometry: Mapping[str, Any], symbols: Sequence[str]) -> bool:
-    if geometry.get("closed_shell") is False or geometry.get("is_metallic") is True:
+    if (
+        geometry.get("closed_shell") is False
+        or geometry.get("is_metallic") is True
+        or geometry.get("is_metal") is True
+        or geometry.get("open_shell") is True
+        or geometry.get("uks") is True
+    ):
         return False
     multiplicity = _positive_int(
         geometry.get("multiplicity", geometry.get("spin_multiplicity", 1)), 1
     ) or 1
     if multiplicity != 1 or not symbols:
+        return False
+    unpaired = _number(geometry.get("unpaired_electrons"))
+    if unpaired is not None and unpaired > 0:
+        return False
+    band_gap = _number(geometry.get("band_gap_ev", geometry.get("band_gap")))
+    if band_gap is not None and band_gap <= 0.5:
         return False
     atomic_numbers = [_ATOMIC_NUMBERS.get(symbol.strip().capitalize()) for symbol in symbols]
     if any(number is None or number >= 21 for number in atomic_numbers):
@@ -224,6 +244,8 @@ def _closed_shell_nonmetal(geometry: Mapping[str, Any], symbols: Sequence[str]) 
     charge = _number(geometry.get("charge", 0)) or 0.0
     electron_count = sum(int(number) for number in atomic_numbers if number is not None) - charge
     return abs(electron_count - round(electron_count)) < 1e-8 and int(round(electron_count)) % 2 == 0
+
+
 def _solver_locked(group_policy: Any) -> tuple[bool, str | None, bool, str | None]:
     """Return solver lock/value and smearing lock/value from varied policy shapes."""
     if not isinstance(group_policy, Mapping):
@@ -311,6 +333,9 @@ def audit_cp2k_draft(
 
     cell = _cell_lengths(geometry_map, text)
     coordinates, symbols = _coordinates_and_symbols(geometry_map)
+    deck_coordinates = parse_cp2k_coordinates(text)
+    if deck_coordinates:
+        coordinates = deck_coordinates
     atom_count = _positive_int(geometry_map.get("atom_count"), len(symbols) or len(coordinates))
     d_eff = _effective_diameter(coordinates)
     psolver_match = re.search(r"(?im)^\s*PSOLVER\s+([A-Z0-9_]+)", text)
@@ -466,45 +491,218 @@ def audit_cp2k_draft(
             "diagnostic_code": "MPI_MEMORY_PRESSURE",
         })
 
+    coordinate_margin = _number(
+        geometry_map.get("vacuum_margin_angstrom", geometry_map.get("vacuum_margin"))
+    )
+    if coordinate_margin is None:
+        coordinate_margin = 2.0 if psolver in {"MT", "WAVELET"} and periodic_none else 0.0
+
+    if periodic_none and not has_topology_center_coordinates(text):
+        diagnostics.append({
+            "code": "NONPERIODIC_TOPOLOGY_CENTERING_MISSING",
+            "severity": "warning",
+            "message": "PERIODIC NONE requires &SUBSYS/&TOPOLOGY/&CENTER_COORDINATES to center finite-system coordinates in the cell.",
+            "metrics": {},
+        })
+        advice.append({
+            "field": "subsys.topology.center_coordinates",
+            "original_value": False,
+            "target_value": True,
+            "reason": "Declare CP2K topology coordinate centering for every non-periodic finite-system input.",
+            "diagnostic_code": "NONPERIODIC_TOPOLOGY_CENTERING_MISSING",
+        })
+    if periodic_none and cell is not None and coordinates:
+        bounds = coordinate_bounds(coordinates, cell, max(0.0, coordinate_margin))
+        metrics["coordinate_bounds"] = bounds
+        if not bounds["inside"]:
+            diagnostics.append({
+                "code": "NONPERIODIC_COORDINATES_OUTSIDE_CELL",
+                "severity": "high",
+                "message": "One or more Cartesian atom coordinates lie outside &CELL after applying the vacuum margin; center and re-audit before execution.",
+                "metrics": bounds,
+            })
+            advice.append({
+                "field": "geometry.center_coordinates",
+                "original_value": False,
+                "target_value": True,
+                "reason": "Translate the Cartesian coordinate centroid to the center of the current finite cell, then verify every atom remains inside the vacuum-margin bounds.",
+                "diagnostic_code": "NONPERIODIC_COORDINATES_OUTSIDE_CELL",
+            })
+
     solver_locked, required_solver, smear_locked, smear_value = _solver_locked(group_policy)
     diagonalization = bool(re.search(r"(?im)^\s*&DIAGONALIZATION\b", text)) or bool(
         re.search(r"(?im)^\s*(?:SCF_)?METHOD\s+DIAGONALIZATION\b", text)
     )
-    if (
-        diagonalization
-        and not solver_locked
-        and _is_isolated(geometry_map, text)
+    ot_present = bool(re.search(r"(?im)^\s*&OT\b", text)) or bool(
+        re.search(r"(?im)^\s*(?:SCF_)?METHOD\s+OT\b", text)
+    )
+    smear_on = bool(re.search(r"(?im)^\s*&SMEAR\b", text))
+    strict_diagonalization = (
+        geometry_map.get("strict_diagonalization") is True
+        or (isinstance(group_policy, Mapping) and group_policy.get("strict_diagonalization") is True)
+    )
+    molecular_ot_eligible = (
+        _is_isolated(geometry_map, text)
         and _closed_shell_nonmetal(geometry_map, symbols)
         and (atom_count is None or atom_count <= 20)
-    ):
-        diagnostics.append({
-            "code": "SMALL_MOLECULE_SOLVER_CHOICE",
-            "severity": "recommendation",
-            "message": "An isolated closed-shell non-metal molecule is a good candidate for CP2K OT; explicit diagonalization is not the efficient default here.",
-            "metrics": {"atom_count": atom_count, "closed_shell": True, "solver_locked": False},
-        })
-        advice.append({
-            "field": "scf.solver",
-            "original_value": "DIAGONALIZATION",
-            "target_value": "OT",
-            "reason": "For a small isolated closed-shell molecular system, orbital transformation (OT) is generally a more efficient SCF route than explicit diagonalization.",
-            "diagnostic_code": "SMALL_MOLECULE_SOLVER_CHOICE",
-        })
-        if re.search(r"(?im)^\s*&SMEAR\b", text) and not smear_locked:
+        and not strict_diagonalization
+    )
+    prefer_molecular_ot = molecular_ot_eligible
+    if molecular_ot_eligible:
+        ot_body = re.search(
+            r"(?ims)^[ \t]*&OT\b[^\n]*\n(?P<body>.*?)^[ \t]*&END\s+OT\b",
+            text,
+        )
+        ot_configured = bool(
+            ot_body
+            and re.search(r"(?im)^[ \t]*MINIMIZER\s+DIIS\b", ot_body.group("body"))
+            and re.search(r"(?im)^[ \t]*PRECONDITIONER\s+FULL_ALL\b", ot_body.group("body"))
+            and re.search(r"(?im)^[ \t]*&OUTER_SCF\b", text)
+        )
+        if (
+            not ot_configured
+            or smear_on
+            or re.search(r"(?im)^\s*ADDED_MOS\s+\S+", text)
+        ):
+            diagnostics.append({
+                "code": "VARIATIONAL_EQUIVALENT_CLOSED_SHELL_OT",
+                "severity": "recommendation",
+                "message": "Closed-shell, large-gap isolated molecule: use variational-equivalent OT with DIIS/FULL_ALL and OUTER_SCF while keeping the comparison-group Hamiltonian fixed.",
+                "metrics": {
+                    "atom_count": atom_count,
+                    "closed_shell": True,
+                    "solver_locked": solver_locked,
+                    "strict_diagonalization": False,
+                    "hamiltonian_preserved": True,
+                },
+            })
+            advice.append({
+                "field": "scf.solver",
+                "original_value": "OT" if ot_present else "DIAGONALIZATION" if diagonalization else "UNSPECIFIED",
+                "target_value": "OT",
+                "reason": "A closed-shell large-gap isolated molecule uses variational-equivalent OT while the comparison-group Hamiltonian remains locked; only strict_diagonalization=True disables this route.",
+                "diagnostic_code": "VARIATIONAL_EQUIVALENT_CLOSED_SHELL_OT",
+            })
+        if smear_on:
+            diagnostics.append({
+                "code": "MOLECULAR_OT_MUST_NOT_USE_SMEARING",
+                "severity": "high",
+                "message": "The variational-equivalent closed-shell molecular OT route uses integer occupations and must not retain &SMEAR or ADDED_MOS.",
+                "metrics": {"smearing_enabled": True},
+            })
             advice.append({
                 "field": "scf.smearing",
                 "original_value": "enabled",
                 "target_value": "disabled",
-                "reason": "The isolated closed-shell OT path uses integer occupations; remove the metallic smearing section when switching this unconstrained molecular deck to OT.",
-                "diagnostic_code": "SMALL_MOLECULE_SOLVER_CHOICE",
+                "reason": "Remove metallic fractional-occupation smearing and ADDED_MOS from the closed-shell molecular OT route.",
+                "diagnostic_code": "MOLECULAR_OT_MUST_NOT_USE_SMEARING",
             })
-    elif diagonalization and solver_locked and required_solver == "DIAGONALIZATION":
-        diagnostics.append({
-            "code": "GROUP_POLICY_SOLVER_PRESERVED",
-            "severity": "info",
-            "message": "DIAGONALIZATION is locked by the comparison-group policy; the advisor will preserve the solver and any shared smearing settings.",
-            "metrics": {"solver_locked": True, "required_solver": required_solver, "smearing_locked": smear_locked, "smearing_policy": smear_value},
-        })
+    else:
+        multiplicity = _positive_int(
+            geometry_map.get("multiplicity", geometry_map.get("spin_multiplicity", 1)), 1
+        ) or 1
+        band_gap = _number(geometry_map.get("band_gap_ev", geometry_map.get("band_gap")))
+        atomic_numbers = [_ATOMIC_NUMBERS.get(str(item).strip().capitalize()) for item in symbols]
+        metallic_or_open_shell = bool(
+            geometry_map.get("is_metallic") is True
+            or geometry_map.get("is_metal") is True
+            or geometry_map.get("open_shell") is True
+            or geometry_map.get("uks") is True
+            or multiplicity > 1
+            or (_number(geometry_map.get("unpaired_electrons")) or 0) > 0
+            or (band_gap is not None and band_gap <= 0.5)
+            or any(number is not None and number >= 21 for number in atomic_numbers)
+            or "metal" in str(geometry_map.get("system_type") or "").lower()
+        )
+        if metallic_or_open_shell:
+            if not diagonalization:
+                diagnostics.append({
+                    "code": "METALLIC_OPEN_SHELL_REQUIRES_DIAGONALIZATION",
+                    "severity": "high",
+                    "message": "Metallic, open-shell or narrow-gap CP2K systems must use DIAGONALIZATION with SMEAR rather than OT.",
+                    "metrics": {
+                        "multiplicity": multiplicity,
+                        "band_gap_ev": band_gap,
+                        "is_metallic": geometry_map.get("is_metallic", geometry_map.get("is_metal")),
+                        "uks": geometry_map.get("uks"),
+                    },
+                })
+                advice.append({
+                    "field": "scf.solver",
+                    "original_value": "OT" if ot_present else "UNSPECIFIED",
+                    "target_value": "DIAGONALIZATION",
+                    "reason": "Metallic/open-shell/narrow-gap systems use the robust diagonalization route with fractional occupations.",
+                    "diagnostic_code": "METALLIC_OPEN_SHELL_REQUIRES_DIAGONALIZATION",
+                })
+            if not smear_on:
+                diagnostics.append({
+                    "code": "METALLIC_OPEN_SHELL_REQUIRES_SMEARING",
+                    "severity": "high",
+                    "message": "Metallic, open-shell or narrow-gap CP2K systems require an explicit &SMEAR section.",
+                    "metrics": {"recommended_temperature_k": 300},
+                })
+                advice.append({
+                    "field": "scf.smearing",
+                    "original_value": "disabled",
+                    "target_value": "enabled",
+                    "reason": "Enable Fermi-Dirac smearing for metallic/open-shell/narrow-gap systems.",
+                    "diagnostic_code": "METALLIC_OPEN_SHELL_REQUIRES_SMEARING",
+                })
+                advice.append({
+                    "field": "scf.added_mos",
+                    "original_value": None,
+                    "target_value": 100,
+                    "reason": "A new SMEAR section must be paired with a positive ADDED_MOS value.",
+                    "diagnostic_code": "SMEAR_REQUIRES_ADDED_MOS",
+                })
+        elif strict_diagonalization and not diagonalization:
+            diagnostics.append({
+                "code": "STRICT_DIAGONALIZATION_REQUESTED",
+                "severity": "warning",
+                "message": "strict_diagonalization=True disables the molecular OT exception and requires explicit diagonalization.",
+                "metrics": {},
+            })
+            advice.append({
+                "field": "scf.solver",
+                "original_value": "OT" if ot_present else "UNSPECIFIED",
+                "target_value": "DIAGONALIZATION",
+                "reason": "The explicit strict_diagonalization option requires the diagonalization solver.",
+                "diagnostic_code": "STRICT_DIAGONALIZATION_REQUESTED",
+            })
+        elif diagonalization and solver_locked and required_solver == "DIAGONALIZATION":
+            diagnostics.append({
+                "code": "GROUP_POLICY_SOLVER_PRESERVED",
+                "severity": "info",
+                "message": "DIAGONALIZATION is locked by the comparison-group policy and the target is not eligible for the closed-shell molecular OT exception.",
+                "metrics": {
+                    "solver_locked": True,
+                    "required_solver": required_solver,
+                    "smearing_locked": smear_locked,
+                    "smearing_policy": smear_value,
+                },
+            })
+
+    smear_on_after_advice = smear_on or any(
+        item.get("field") == "scf.smearing" and item.get("target_value") == "enabled"
+        for item in advice
+    )
+    added_mos_match = re.search(r"(?im)^\s*ADDED_MOS\s+([-+]?\d+)\b", text)
+    added_mos_value = _positive_int(added_mos_match.group(1)) if added_mos_match else None
+    if smear_on_after_advice and not molecular_ot_eligible and added_mos_value is None:
+        if not any(item.get("field") == "scf.added_mos" for item in advice):
+            diagnostics.append({
+                "code": "SMEAR_REQUIRES_ADDED_MOS",
+                "severity": "high",
+                "message": "&SMEAR ON requires a positive ADDED_MOS value; CP2K may abort when this occupation-space setting is missing.",
+                "metrics": {"recommended_added_mos": 100},
+            })
+            advice.append({
+                "field": "scf.added_mos",
+                "original_value": added_mos_match.group(1) if added_mos_match else None,
+                "target_value": 100,
+                "reason": "Automatically provide a positive ADDED_MOS value whenever the diagonalization/smearing route is enabled.",
+                "diagnostic_code": "SMEAR_REQUIRES_ADDED_MOS",
+            })
 
     metrics["diagnostic_count"] = len(diagnostics)
     metrics["revision_count"] = len(advice)
@@ -559,12 +757,111 @@ def _rewrite_cell(text: str, target: Sequence[float]) -> str:
     return text
 
 
+def _ensure_ot_configuration(text: str) -> str:
+    """Normalize the nested OT block and OUTER_SCF as distinct CP2K sections."""
+    scf = re.search(
+        r"(?ims)^(?P<indent>[ \t]*)&SCF\b(?P<header>[^\n]*)\n(?P<body>.*?)^(?P<endindent>[ \t]*)&END\s+SCF\b(?P<endtail>[^\n]*)(?:\n|$)",
+        text,
+    )
+    if not scf:
+        return text
+
+    body = scf.group("body")
+    # A previous rewrite may have left adjacent section terminators on one line.
+    # Split them before parsing, so the OUTER_SCF keyword is never captured as
+    # trailing text belonging to the &END OT line.
+    body = re.sub(
+        r"(?im)(&END\s+OT)\s+(&OUTER_SCF\b)",
+        r"\1\n      \2",
+        body,
+    )
+
+    ot_pattern = re.compile(
+        r"(?ims)^(?P<indent>[ \t]*)&OT\b[^\n]*\n.*?^[ \t]*&END\s+OT\b[^\n]*(?:\n|$)"
+    )
+    existing_ot = ot_pattern.search(body)
+    indent = existing_ot.group("indent") if existing_ot else scf.group("indent") + "  "
+    canonical_ot = (
+        indent + "&OT\n"
+        + indent + "  MINIMIZER DIIS\n"
+        + indent + "  PRECONDITIONER FULL_ALL\n"
+        + indent + "&END OT\n"
+    )
+    if existing_ot:
+        body = body[:existing_ot.start()] + canonical_ot + body[existing_ot.end():]
+    else:
+        body += canonical_ot
+
+    if not re.search(r"(?im)^[ \t]*&OUTER_SCF\b", body):
+        body += (
+            indent + "&OUTER_SCF\n"
+            + indent + "  EPS_SCF 1.0E-6\n"
+            + indent + "  MAX_SCF 20\n"
+            + indent + "&END OUTER_SCF\n"
+        )
+
+    if body and not body.endswith("\n"):
+        body += "\n"
+    updated_scf = (
+        scf.group("indent") + "&SCF" + scf.group("header") + "\n"
+        + body
+        + scf.group("endindent") + "&END SCF" + scf.group("endtail") + "\n"
+    )
+    return text[:scf.start()] + updated_scf + text[scf.end():]
+
+def _remove_smearing(text: str) -> str:
+    text = re.sub(
+        r"(?ims)^[ \t]*&SMEAR\b[^\n]*\n.*?^[ \t]*&END\s+SMEAR\b[^\n]*(?:\n|$)",
+        "",
+        text,
+    )
+    text = re.sub(r"(?im)^[ \t]*SMEAR\s+ON\s*(?:\n|$)", "", text)
+    return re.sub(r"(?im)^[ \t]*ADDED_MOS\s+[-+]?\d+\s*(?:\n|$)", "", text)
+
+
+def _ensure_smearing(text: str) -> str:
+    smear = re.search(
+        r"(?ims)^[ \t]*(?P<indent>[ \t]*)&SMEAR\b(?P<header>[^\n]*)\n.*?^[ \t]*&END\s+SMEAR\b[^\n]*(?:\n|$)",
+        text,
+    )
+    if smear:
+        if re.search(r"(?i)\bON\b", smear.group("header")):
+            return text
+        start = smear.start()
+        prefix = smear.group(0)
+        prefix = re.sub(r"(?i)^([ \t]*&SMEAR)\b", r"\1 ON", prefix, count=1)
+        return text[:start] + prefix + text[smear.end():]
+    scf = re.search(
+        r"(?ims)^(?P<indent>[ \t]*)&SCF\b(?P<header>[^\n]*)\n(?P<body>.*?)^(?P<endindent>[ \t]*)&END\s+SCF\b(?P<endtail>[^\n]*)(?:\n|$)",
+        text,
+    )
+    if not scf:
+        return text
+    indent = scf.group("indent") + "  "
+    smear_block = (
+        indent + "&SMEAR ON\n"
+        + indent + "  METHOD FERMI_DIRAC\n"
+        + indent + "  ELECTRONIC_TEMPERATURE 300\n"
+        + indent + "&END SMEAR\n"
+    )
+    body = scf.group("body") + smear_block
+    updated_scf = (
+        scf.group("indent") + "&SCF" + scf.group("header") + "\n"
+        + body + scf.group("endindent") + "&END SCF" + scf.group("endtail") + "\n"
+    )
+    return text[:scf.start()] + updated_scf + text[scf.end():]
+
+
 def _rewrite_solver(text: str) -> str:
     diagonal_pattern = re.compile(
         r"(?ims)^(?P<indent>[ \t]*)&DIAGONALIZATION\b[^\n]*\n.*?^[ \t]*&END\s+DIAGONALIZATION\b[^\n]*(?:\n|$)"
     )
-    replacement = "{indent}&OT\n{indent}  MINIMIZER DIIS\n{indent}&END OT\n"
-    text, count = diagonal_pattern.subn(lambda match: replacement.format(indent=match.group("indent")), text, count=1)
+    replacement = "{indent}&OT\n{indent}  MINIMIZER DIIS\n{indent}  PRECONDITIONER FULL_ALL\n{indent}&END OT\n"
+    text, count = diagonal_pattern.subn(
+        lambda match: replacement.format(indent=match.group("indent")),
+        text,
+        count=1,
+    )
     if not count:
         text = re.sub(
             r"(?im)^(?P<indent>[ \t]*)(?:SCF_)?METHOD\s+DIAGONALIZATION\b",
@@ -572,14 +869,69 @@ def _rewrite_solver(text: str) -> str:
             text,
             count=1,
         )
-    # OT and fractional-occupation smearing are not combined for this molecular path.
-    smear_pattern = re.compile(
-        r"(?ims)^[ \t]*&SMEAR\b[^\n]*\n.*?^[ \t]*&END\s+SMEAR\b[^\n]*(?:\n|$)"
+    text = _remove_smearing(text)
+    return _ensure_ot_configuration(text)
+
+
+def _rewrite_solver_diagonalization(text: str, *, enable_smearing: bool = True) -> str:
+    ot_pattern = re.compile(
+        r"(?ims)^(?P<indent>[ \t]*)&OT\b[^\n]*\n.*?^[ \t]*&END\s+OT\b[^\n]*(?:\n|$)"
     )
-    text = smear_pattern.sub("", text, count=1)
-    text = re.sub(r"(?im)^[ \t]*SMEAR\s+ON\s*(?:\n|$)", "", text, count=1)
+    replacement = "{indent}&DIAGONALIZATION\n{indent}  ALGORITHM STANDARD\n{indent}&END DIAGONALIZATION\n"
+    text, count = ot_pattern.subn(
+        lambda match: replacement.format(indent=match.group("indent")),
+        text,
+        count=1,
+    )
+    if not count:
+        text = re.sub(
+            r"(?im)^(?P<indent>[ \t]*)(?:SCF_)?METHOD\s+OT\b",
+            r"\g<indent>METHOD DIAGONALIZATION",
+            text,
+            count=1,
+        )
+        if not re.search(r"(?im)^[ \t]*&DIAGONALIZATION\b", text):
+            scf = re.search(
+                r"(?ims)^(?P<indent>[ \t]*)&SCF\b(?P<header>[^\n]*)\n(?P<body>.*?)^(?P<endindent>[ \t]*)&END\s+SCF\b(?P<endtail>[^\n]*)(?:\n|$)",
+                text,
+            )
+            if scf:
+                indent = scf.group("indent") + "  "
+                body = scf.group("body") + (
+                    indent + "&DIAGONALIZATION\n"
+                    + indent + "  ALGORITHM STANDARD\n"
+                    + indent + "&END DIAGONALIZATION\n"
+                )
+                updated_scf = (
+                    scf.group("indent") + "&SCF" + scf.group("header") + "\n"
+                    + body + scf.group("endindent") + "&END SCF" + scf.group("endtail") + "\n"
+                )
+                text = text[:scf.start()] + updated_scf + text[scf.end():]
+    if enable_smearing:
+        text = _ensure_smearing(text)
+        return _set_scf_integer_keyword(text, "ADDED_MOS", 100)
     return text
 
+
+def _set_scf_integer_keyword(text: str, key: str, value: int) -> str:
+    scf = re.search(
+        r"(?ims)^(?P<indent>[ \t]*)&SCF\b(?P<header>[^\n]*)\n(?P<body>.*?)^(?P<endindent>[ \t]*)&END\s+SCF\b(?P<endtail>[^\n]*)(?:\n|$)",
+        text,
+    )
+    if not scf:
+        return text
+    body = scf.group("body")
+    pattern = re.compile(rf"(?im)^[ \t]*{re.escape(key)}\s+\S+.*$")
+    replacement = "      " + key + " " + str(int(value))
+    if pattern.search(body):
+        body = pattern.sub(replacement, body, count=1)
+    else:
+        body += replacement + "\n"
+    updated_scf = (
+        scf.group("indent") + "&SCF" + scf.group("header") + "\n"
+        + body + scf.group("endindent") + "&END SCF" + scf.group("endtail") + "\n"
+    )
+    return text[:scf.start()] + updated_scf + text[scf.end():]
 
 def _update_geometry_cell(geometry: Any, target: Sequence[float]) -> Any:
     if not isinstance(geometry, Mapping):
@@ -596,7 +948,7 @@ def _update_geometry_cell(geometry: Any, target: Sequence[float]) -> Any:
         updated["cell"] = next_cell
     elif isinstance(cell, (list, tuple)):
         updated["cell"] = list(target)
-    return updated
+    return center_geometry_coordinates(updated, target)
 
 
 def _default_rewriter(
@@ -614,12 +966,36 @@ def _default_rewriter(
         target = item.get("target_value")
         if field == "cell.abc_angstrom" and isinstance(target, (list, tuple)) and len(target) == 3:
             revised_text = _rewrite_cell(revised_text, [float(value) for value in target])
+            revised_text = center_cp2k_coordinates(revised_text, [float(value) for value in target])
             revised_geometry = _update_geometry_cell(revised_geometry, target)
+        elif field == "geometry.center_coordinates" and target is True:
+            current_cell = _cell_lengths(revised_geometry or {}, revised_text)
+            if current_cell is not None:
+                revised_text = center_cp2k_coordinates(revised_text, current_cell)
+                revised_geometry = center_geometry_coordinates(revised_geometry, current_cell)
+        elif field == "subsys.topology.center_coordinates" and target is True:
+            revised_text = ensure_center_coordinates(revised_text)
         elif field.startswith("resources."):
             key = field.split(".", 1)[1]
             revised_resources[key] = int(target)
         elif field == "scf.solver" and str(target).upper() == "OT":
             revised_text = _rewrite_solver(revised_text)
+        elif field == "scf.solver" and str(target).upper() == "DIAGONALIZATION":
+            enable_smearing = any(
+                item.get("field") == "scf.smearing" and str(item.get("target_value")).lower() == "enabled"
+                for item in revision_advice
+            ) or bool(re.search(r"(?im)^\s*&SMEAR\b", revised_text))
+            revised_text = _rewrite_solver_diagonalization(
+                revised_text, enable_smearing=enable_smearing
+            )
+        elif field == "scf.smearing" and str(target).lower() == "enabled":
+            revised_text = _ensure_smearing(revised_text)
+        elif field == "scf.smearing" and str(target).lower() == "disabled":
+            revised_text = _remove_smearing(revised_text)
+        elif field == "scf.added_mos":
+            revised_text = _set_scf_integer_keyword(
+                revised_text, "ADDED_MOS", _positive_int(target, 100) or 100
+            )
     return {
         "draft": _replace_draft_text(draft, revised_text),
         "geometry": revised_geometry,

@@ -185,16 +185,43 @@ def test_energy_quantity_is_a_required_group_locked_convention():
     assert report["status"] == "LOCKED_FIELD_MISMATCH"
     assert any(item["field"] == "energy.quantity" for item in report["conflicts"])
 
-def test_adsorption_cycle_rejects_mixed_direct_OT_and_diagonalization():
+def test_adsorption_cycle_allows_closed_shell_gas_molecule_ot_without_smearing():
     targets = _adsorption_targets()
     gas = targets[1]
+    gas["atom_count"] = 5
+    gas["multiplicity"] = 1
+    gas["electrostatics"]["periodic"] = "NONE"
     gas["scf"]["method"] = "OT"
     gas["scf"]["smearing"] = {"enabled": False, "method": "NONE", "temperature_k": 0.0}
     contract = resolve_comparison_group_policy("adsorption_cycle", targets)
     report = check_group_comparability(contract, targets)
-    assert report["status"] == "SCIENTIFIC_TRADEOFF_CONFLICT"
-    assert any(item["field"] == "scf.method" for item in report["scientific_tradeoffs"])
-    assert any(item["field"] == "scf.smearing.enabled" for item in report["scientific_tradeoffs"])
+    assert report["status"] == "PASS", report["conflicts"]
+    assert any(
+        item["code"] == "VARIATIONAL_EQUIVALENT_CLOSED_SHELL_OT"
+        and "H2CCO" in item["target_ids"]
+        for item in report["warnings"]
+    )
+    assert report["target_roles"]["H2CCO"] == "gas_adsorbate"
+
+
+def test_strict_diagonalization_disables_molecular_ot_exception():
+    targets = _adsorption_targets()
+    targets[1]["atom_count"] = 5
+    targets[1]["multiplicity"] = 1
+    targets[1]["electrostatics"]["periodic"] = "NONE"
+    targets[1]["strict_diagonalization"] = True
+    targets[1]["scf"]["method"] = "DIAGONALIZATION"
+    targets[1]["scf"]["smearing"] = {
+        "enabled": True, "method": "FERMI_DIRAC", "temperature_k": 300.0,
+    }
+    contract = resolve_comparison_group_policy("adsorption_cycle", targets)
+    report = check_group_comparability(contract, targets)
+    assert report["status"] == "PASS", report
+    assert not any(
+        "H2CCO" in item.get("target_ids", [])
+        for item in report["warnings"]
+        if item.get("code") == "VARIATIONAL_EQUIVALENT_CLOSED_SHELL_OT"
+    )
 
 
 def test_controlled_OT_acceleration_requires_single_point_equivalence_receipt():

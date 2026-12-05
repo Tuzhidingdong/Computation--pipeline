@@ -81,7 +81,7 @@ def _geometry(context):
 def _assert_independent_tier_advice(catalog):
     assert list(catalog["tiers"]) == ["Fast", "Balanced", "High-Accuracy"]
     for tier_name, tier in catalog["tiers"].items():
-        assert tier["advisor"]["status"] == "PASS_AFTER_REWRITE", tier_name
+        assert tier["advisor"]["status"] == "PASS_AFTER_REWRITE", (tier_name, tier["advisor"])
         assert tier["advisor"]["revision_count"] == 1
         assert tier["scf_method"] == "OT"
         assert "&OT" in tier["advisor"]["draft"]
@@ -215,7 +215,7 @@ def _adsorption_group():
     }
 
 
-def test_adsorption_group_keeps_diagonalization_smearing_and_numerical_locks():
+def test_adsorption_group_keeps_hamiltonian_locks_but_allows_molecular_ot():
     positions = [
         [-1.9, 0.0, 0.0], [-0.7, 0.0, 0.0], [0.6, 0.0, 0.0],
         [1.8, 0.0, 0.0], [-2.5, 0.8, 0.0],
@@ -237,12 +237,15 @@ def test_adsorption_group_keeps_diagonalization_smearing_and_numerical_locks():
     for tier_name, tier in catalog["tiers"].items():
         assert tier["advisor"]["status"] == "PASS_AFTER_REWRITE", tier_name
         assert tier["advisor"]["revision_count"] == 1
-        assert tier["scf_method"] == "DIAGONALIZATION"
+        assert tier["scf_method"] == "OT"
         deck = tier["advisor"]["draft"]
-        assert "&DIAGONALIZATION" in deck
-        assert "&OT" not in deck
-        assert "&SMEAR ON" in deck
-        assert "METHOD FERMI_DIRAC" in deck
+        assert "&OT" in deck
+        assert "MINIMIZER DIIS" in deck
+        assert "PRECONDITIONER FULL_ALL" in deck
+        assert "&OUTER_SCF" in deck
+        assert "&DIAGONALIZATION" not in deck
+        assert "&SMEAR" not in deck
+        assert "ADDED_MOS" not in deck
         assert tier["group_locked_parameters"] == {
             "cutoff_ry": 500,
             "rel_cutoff_ry": 60,
@@ -264,9 +267,10 @@ def test_adsorption_group_keeps_diagonalization_smearing_and_numerical_locks():
     )
     assert prepared["status"] == "PASS_AFTER_REWRITE"
     assert prepared["cp2k_advisor_receipt"]["comparison_group_id"] == "Cu13-H2CCO-adsorption"
-    assert "&DIAGONALIZATION" in prepared["draft"]
-    assert "&OT" not in prepared["draft"]
-    assert "&SMEAR ON" in prepared["draft"]
+    assert "&OT" in prepared["draft"]
+    assert "&DIAGONALIZATION" not in prepared["draft"]
+    assert "&SMEAR" not in prepared["draft"]
+    assert "ADDED_MOS" not in prepared["draft"]
     assert all(12.0 <= value <= 15.0 for value in _cell_from_deck(prepared["draft"]))
     assert prepared["resources"]["mpi_ranks"] in range(8, 17)
 

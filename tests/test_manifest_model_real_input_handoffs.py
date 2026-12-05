@@ -113,24 +113,70 @@ class FakeCP2KInputBuilder:
 
     def build_finite_system(self, **kwargs) -> str:
         self.build_parameters = dict(kwargs)
+        scf_method = str(kwargs.get("scf_method", "OT")).upper()
+        scf_solver = (
+            [
+                "      &OT",
+                "        MINIMIZER DIIS",
+                "        PRECONDITIONER FULL_ALL",
+                "      &END OT",
+            ]
+            if scf_method == "OT"
+            else [
+                "      &DIAGONALIZATION",
+                "        ALGORITHM STANDARD",
+                "      &END DIAGONALIZATION",
+            ]
+        )
         lines = [
             "&GLOBAL",
             "  PROJECT synthetic-project",
             "  RUN_TYPE GEO_OPT",
             "&END GLOBAL",
             "&FORCE_EVAL",
+            "  METHOD QS",
+            "  &DFT",
+            f"    CHARGE {int(kwargs.get('total_charge', 0))}",
+            f"    MULTIPLICITY {int(kwargs.get('multiplicity', 1))}",
+            *(["    UKS TRUE"] if kwargs.get("uks") else []),
+            f"    BASIS_SET_FILE_NAME {kwargs.get('basis_file_name', 'BASIS_MOLOPT')}",
+            f"    POTENTIAL_FILE_NAME {kwargs.get('potential_file_name', 'GTH_POTENTIALS')}",
+            "    &MGRID",
+            f"      CUTOFF {float(kwargs.get('cutoff_ry', 500.0)):g}",
+            f"      REL_CUTOFF {float(kwargs.get('rel_cutoff_ry', 60.0)):g}",
+            "    &END MGRID",
+            "    &SCF",
+            f"      EPS_SCF {float(kwargs.get('eps_scf', 1.0e-6)):g}",
+            f"      MAX_SCF {int(kwargs.get('max_scf', 100))}",
+            *scf_solver,
+            "    &END SCF",
+            "    &POISSON",
+            f"      PERIODIC {kwargs.get('poisson_periodicity', 'NONE')}",
+            f"      PSOLVER {kwargs.get('poisson_solver', 'MT')}",
+            "    &END POISSON",
+            "    &XC",
+            "      &XC_FUNCTIONAL PBE",
+            "      &END XC_FUNCTIONAL",
+            "    &END XC",
+            "  &END DFT",
             "  &SUBSYS",
             "    &CELL",
             "      ABC 20 20 20",
-            "      PERIODIC NONE",
+            f"      PERIODIC {kwargs.get('cell_periodicity', 'NONE')}",
             "    &END CELL",
             "    &COORD",
         ]
         for label, x, y, z in kwargs["atoms"]:
             lines.append(f"      {label} {x} {y} {z}")
         lines += ["    &END COORD"]
-        for label in kwargs["kind_definitions"]:
-            lines += [f"    &KIND {label}", "    &END KIND"]
+        for label, definition in kwargs["kind_definitions"].items():
+            lines += [
+                f"    &KIND {label}",
+                f"      ELEMENT {definition.get('element', label)}",
+                f"      BASIS_SET {definition.get('basis_set', 'DZVP-MOLOPT-SR-GTH')}",
+                f"      POTENTIAL {definition.get('potential', 'GTH-PBE')}",
+                "    &END KIND",
+            ]
         lines += ["  &END SUBSYS", "&END FORCE_EVAL"]
         lines += [
             "&MOTION", "  &GEO_OPT", "    OPTIMIZER BFGS",
@@ -731,12 +777,29 @@ def test_freeze_approved_structure_and_prepare_resolver_verified_cp2k_input_with
         data_analysis_project_root=artifact_root,
         input_generation_tier="Balanced",
     )
-    assert prepared["status"] == "PREPARED_AND_REGISTERED"
+    if prepared["status"] != "PREPARED_AND_REGISTERED":
+        receipt = prepared.get("cp2k_advisor_receipt") or {}
+        audit_after = receipt.get("audit_after") or {}
+        diagnostics = audit_after.get("diagnostics") or []
+        revision_advice = audit_after.get("revision_advice") or []
+        raise AssertionError(
+            "CP2K Advisor blocked manifest input: "
+            f"status={prepared['status']} advisor_status={receipt.get('status')} "
+            f"audit_after_status={audit_after.get('status')} "
+            f"diagnostics={[(item.get('code'), item.get('severity'), item.get('message')) for item in diagnostics]} "
+            f"revision_fields={[(item.get('field'), item.get('target_value')) for item in revision_advice]} "
+            f"owner_options={receipt.get('owner_options')}"
+        )
     input_path = Path(prepared["input_path"])
     assert input_path.is_file() and input_path.suffix == ".inp"
     assert hashlib.sha256(input_path.read_bytes()).hexdigest() == prepared["input_sha256"]
     assert Path(prepared["resolved_path"]).read_bytes() == input_path.read_bytes()
     assert prepared["approved_structure_artifact_id"] == approval["artifact_id"]
+    assert prepared["cp2k_advisor_receipt"]["status"] == "PASS_AFTER_REWRITE"
+    prepared_deck = input_path.read_text(encoding="utf-8")
+    assert "&DIAGONALIZATION" in prepared_deck
+    assert "&SMEAR ON" in prepared_deck
+    assert "ADDED_MOS 100" in prepared_deck
     assert prepared["target_id"] == "target-h2"
     assert prepared["input_generation"]["system"]["target_id"] == "target-h2"
     assert prepared["input_parent_artifact_ids"] == [approval["artifact_id"]]

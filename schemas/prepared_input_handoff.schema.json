@@ -127,6 +127,20 @@
     "resource_profile_sha256": {
       "$ref": "#/$defs/sha256"
     },
+    "resource_overrides": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "ntasks": { "type": "integer", "minimum": 1 },
+        "cpus_per_task": { "type": "integer", "minimum": 1 },
+        "memory": {
+          "oneOf": [
+            { "type": "number", "exclusiveMinimum": 0 },
+            { "type": "string", "pattern": "^[0-9]+(\\.[0-9]+)?\\s*[KMGTP]?(B)?$" }
+          ]
+        }
+      }
+    },
     "dependencies": {
       "type": "array",
       "minItems": 2,

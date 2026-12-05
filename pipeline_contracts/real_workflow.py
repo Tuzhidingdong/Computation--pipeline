@@ -779,6 +779,7 @@ class RealCP2KWorkflowAdapter:
             "input_filename": input_name,
             "calculation_operation": str(task["operation"]),
             "resource_profile": str(self.plan.execution.get("resources", {}).get("profile") or ""),
+            "resource_overrides": dict(handoff.get("resource_overrides") or {}),
             "resources": {
                 "backend_id": self.backend_id,
                 "profile": str(self.plan.execution.get("resources", {}).get("profile") or ""),

@@ -266,18 +266,31 @@ def _comparison_context(system_context, comparison_group, group_policy):
 def _advisor_geometry(system_context):
     base = system_context.get("base_parameters")
     base = base if isinstance(base, Mapping) else {}
+    method = system_context.get("method")
+    method = method if isinstance(method, Mapping) else {}
+    band_gap = system_context.get(
+        "band_gap_ev",
+        system_context.get("band_gap", method.get("band_gap_ev", method.get("band_gap"))),
+    )
+    strict_diagonalization = (
+        system_context.get("strict_diagonalization") is True
+        or base.get("strict_diagonalization") is True
+        or method.get("strict_diagonalization") is True
+    )
     return {
         "cell": deepcopy(system_context.get("cell")),
         "positions": deepcopy(system_context.get("positions") or []),
         "elements": deepcopy(system_context.get("elements") or []),
         "atom_count": system_context.get("atom_count"),
         "boundary_conditions": str(system_context.get("boundary_conditions") or "NONE").upper(),
-        "system_type": str(system_context.get("system_type") or ""),
-        "charge": system_context.get("charge", 0),
-        "multiplicity": system_context.get("multiplicity", 1),
-        "closed_shell": system_context.get("closed_shell"),
-        "is_metallic": system_context.get("is_metal"),
-        "psolver": str(base.get("poisson_solver") or "MT"),
+        "system_type": str(system_context.get("system_type") or method.get("system_type") or ""),
+        "charge": system_context.get("charge", method.get("charge", 0)),
+        "multiplicity": system_context.get("multiplicity", method.get("multiplicity", 1)),
+        "closed_shell": system_context.get("closed_shell", method.get("closed_shell")),
+        "is_metallic": system_context.get("is_metal", method.get("is_metal")),
+        "band_gap_ev": band_gap,
+        "strict_diagonalization": strict_diagonalization,
+        "psolver": str(base.get("poisson_solver") or method.get("poisson_solver") or "MT"),
     }
 
 
