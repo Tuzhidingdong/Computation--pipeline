@@ -22,7 +22,8 @@ import threading
 from functools import wraps
 from typing import Any, Iterator, Mapping
 
-EXPECTED_DATA_ANALYSIS_COMMIT = "d43329a58ea34a037337c2e7b6af78856f1598aa"
+EXPECTED_DATA_ANALYSIS_COMMIT = "PENDING_DATA_ANALYSIS_MERGE_SHA"
+EXPECTED_DATA_ANALYSIS_TREE = "08587ddce39e09bc6f6559fe3b95ecd76aeaa518"
 EXPECTED_DATA_ANALYSIS_REPOSITORY = "Tuzhidingdong/Data_analysis"
 _CP2K_OUTPUT_COMPAT_LOCK = threading.RLock()
 
@@ -128,6 +129,43 @@ def _git_commit(checkout: Path) -> str:
     return result.stdout.strip().lower()
 
 
+def _git_tree(checkout: Path) -> str:
+    """Return the exact Git tree object for the checkout's HEAD."""
+    try:
+        result = subprocess.run(
+            ["git", "-C", str(checkout), "rev-parse", "HEAD^{tree}"],
+            check=True, capture_output=True, text=True, timeout=10,
+        )
+    except (OSError, subprocess.SubprocessError) as exc:
+        raise DataAnalysisIntegrationUnavailable(
+            f"cannot verify Data_analysis checkout tree: {type(exc).__name__}"
+        ) from exc
+    tree_sha = result.stdout.strip().lower()
+    if not re.fullmatch(r"[0-9a-f]{40}", tree_sha):
+        raise DataAnalysisIntegrationUnavailable("Git returned an invalid Data_analysis tree SHA")
+    return tree_sha
+
+
+def _verify_checkout_revision(checkout: Path) -> tuple[str, str, str]:
+    """Prefer the pinned commit; otherwise accept only its exact immutable tree."""
+    actual_commit = _git_commit(checkout)
+    actual_tree = _git_tree(checkout)
+    if actual_commit == EXPECTED_DATA_ANALYSIS_COMMIT:
+        if actual_tree != EXPECTED_DATA_ANALYSIS_TREE:
+            raise DataAnalysisIntegrationUnavailable(
+                "Data_analysis pinned commit has an unexpected tree: "
+                f"expected {EXPECTED_DATA_ANALYSIS_TREE}, got {actual_tree}"
+            )
+        return actual_commit, actual_tree, "commit"
+    if actual_tree == EXPECTED_DATA_ANALYSIS_TREE:
+        return actual_commit, actual_tree, "tree"
+    raise DataAnalysisIntegrationUnavailable(
+        "Data_analysis checkout revision/tree mismatch: "
+        f"expected commit {EXPECTED_DATA_ANALYSIS_COMMIT} or exact tree {EXPECTED_DATA_ANALYSIS_TREE}, "
+        f"got commit {actual_commit} and tree {actual_tree}"
+    )
+
+
 def _require_clean_checkout(checkout: Path) -> None:
     try:
         result = subprocess.run(
@@ -181,6 +219,8 @@ class DataAnalysisArtifactAPI:
     resolve_artifact_path_function: Any
     checkout_root: Path
     checkout_commit: str
+    checkout_tree_sha: str
+    pin_verification: str
     module_origins: Mapping[str, str]
     list_dft_readers_function: Any | None = None
     list_dft_operations_function: Any | None = None
@@ -378,7 +418,10 @@ class DataAnalysisArtifactAPI:
             "status": "AVAILABLE",
             "api_repository": EXPECTED_DATA_ANALYSIS_REPOSITORY,
             "api_commit": self.checkout_commit,
+            "api_tree": self.checkout_tree_sha,
             "expected_commit": EXPECTED_DATA_ANALYSIS_COMMIT,
+            "expected_tree": EXPECTED_DATA_ANALYSIS_TREE,
+            "pin_verification": self.pin_verification,
             "module_origins": dict(self.module_origins),
         }
 
@@ -408,11 +451,7 @@ def build_data_analysis_integration(
         raise DataAnalysisIntegrationUnavailable(
             "source_root must be the Data_analysis repository root containing src/data_analysis"
         )
-    actual_commit = _git_commit(checkout)
-    if actual_commit != EXPECTED_DATA_ANALYSIS_COMMIT:
-        raise DataAnalysisIntegrationUnavailable(
-            f"Data_analysis checkout revision mismatch: expected {EXPECTED_DATA_ANALYSIS_COMMIT}, got {actual_commit}"
-        )
+    actual_commit, actual_tree, pin_verification = _verify_checkout_revision(checkout)
     _require_clean_checkout(checkout)
     workspace = data_analysis_project_root or os.environ.get("PIPELINE_DATA_ANALYSIS_PROJECT_ROOT")
     if not workspace:
@@ -456,7 +495,9 @@ def build_data_analysis_integration(
         ) from exc
 
     _require_signature(register_inputs, "data_analysis.register.register_inputs",
-                       ("project_root", "input_path", "source_class", "received_from"))
+                       ("project_root", "input_path", "source_class", "received_from",
+                        "format_id", "format_overrides", "project_id", "project_run_id",
+                        "task_id", "calculation_family", "metadata", "provenance"))
     _require_signature(register_derived, "data_analysis.artifact_store.register_derived_artifact",
                        ("project_root", "file_path", "source_artifact_ids", "format_id",
                         "source_class", "parser_id", "parser_version", "provenance",
@@ -511,6 +552,8 @@ def build_data_analysis_integration(
         resolve_artifact_path_function=resolver,
         checkout_root=checkout,
         checkout_commit=actual_commit,
+        checkout_tree_sha=actual_tree,
+        pin_verification=pin_verification,
         module_origins=origins,
         list_dft_readers_function=list_dft_readers,
         list_dft_operations_function=list_dft_operations,
@@ -529,7 +572,7 @@ def build_data_analysis_integration(
 
 
 __all__ = [
-    "EXPECTED_DATA_ANALYSIS_COMMIT", "DataAnalysisArtifactAPI",
+    "EXPECTED_DATA_ANALYSIS_COMMIT", "EXPECTED_DATA_ANALYSIS_TREE", "DataAnalysisArtifactAPI",
     "DataAnalysisIntegrationUnavailable", "build_data_analysis_integration",
     "wrap_cp2k_output_reader",
 ]

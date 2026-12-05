@@ -89,14 +89,20 @@ class SyntheticDataAnalysisPublicAPI:
     def add_existing(self, source: Path, *, source_class: str = COMPUTATIONAL_OUTPUT_SOURCE_CLASS) -> str:
         return self._register_record(source, source_class=source_class, received_from="SYNTHETIC_EXISTING_ARTIFACT")["artifact_id"]
 
-    def register_inputs(self, project_root: str, input_path: str, *, source_class: str, received_from: str | None) -> dict[str, Any]:
+    def register_inputs(self, project_root: str, input_path: str, *, source_class: str, received_from: str | None, **registration_context) -> dict[str, Any]:
         source = Path(input_path)
         self.register_calls.append({
             "source_class": source_class,
             "received_from": received_from,
             "sha256_before": _sha(source),
+            **registration_context,
         })
         record = self._register_record(source, source_class=source_class, received_from=received_from)
+        for key in ("project_id", "project_run_id", "task_id", "calculation_family", "metadata", "provenance"):
+            if registration_context.get(key) is not None:
+                record[key] = registration_context[key]
+        record_path = self.root / "registry" / "artifacts" / f"{record['artifact_id']}.json"
+        record_path.write_text(json.dumps(record, ensure_ascii=False, sort_keys=True), encoding="utf-8")
         self.register_calls[-1]["artifact_id"] = record["artifact_id"]
         return {
             "schema_version": "1.0.0",
@@ -789,3 +795,35 @@ def test_result_intake_provenance_drives_plan_progress_and_exact_reuse(tmp_path)
     assert decision.reusable is True, decision.reason
     assert decision.match_status == "REUSABLE_HIT"
     assert derived["artifact_id"] in decision.matched_artifact_ids
+
+
+def test_new_local_result_registration_passes_project_and_calculation_lineage(tmp_path):
+    root = tmp_path / "data-analysis-project"
+    root.mkdir()
+    source = _source(tmp_path)
+    api = SyntheticDataAnalysisPublicAPI(root)
+    family_evidence = {
+        "evidence_type": "owner_supplied_test_context",
+        "calculation_family": "ground_state_dft",
+    }
+
+    receipt = _service(root, api).intake(_request(
+        root,
+        input_path=source,
+        task_id="task-intake-001",
+        parameters={
+            "calculation_family": "ground_state_dft",
+            "calculation_family_evidence": family_evidence,
+        },
+    ))
+
+    assert receipt.status == "ANALYSIS_COMPLETED", receipt.to_dict()
+    registration = api.register_calls[0]
+    assert registration["project_id"] == "project-synthetic-001"
+    assert registration["project_run_id"] == "project-run-synthetic-001"
+    assert registration["task_id"] == "task-intake-001"
+    assert registration["calculation_family"] == "ground_state_dft"
+    record = api.records[registration["artifact_id"]]
+    assert record["project_id"] == "project-synthetic-001"
+    assert record["project_run_id"] == "project-run-synthetic-001"
+    assert record["provenance"]["calculation_family_evidence"] == family_evidence
