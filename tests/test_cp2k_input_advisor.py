@@ -109,37 +109,37 @@ def _advisor_failure_summary(result):
 def _assert_advisor_status(result, expected, label):
     if result.get("status") == expected:
         return
-    def compact(audit):
-        if not isinstance(audit, dict):
-            return {"missing": True}
-        return {
-            "status": audit.get("status"),
-            "passed": audit.get("passed"),
-            "diagnostics": [
-                {
-                    "code": item.get("code"),
-                    "severity": item.get("severity"),
-                    "metrics": item.get("metrics"),
-                }
-                for item in audit.get("diagnostics", [])
-            ],
-            "revision_fields": [
-                item.get("field") for item in audit.get("revision_advice", [])
-            ],
+    audit = result.get("audit_after") or {}
+    diagnostics = [
+        {
+            "code": item.get("code"),
+            "severity": item.get("severity"),
+            "metrics": item.get("metrics"),
+            "message": str(item.get("message", ""))[:100],
         }
-    before = compact(result.get("audit_before"))
-    after = compact(result.get("audit_after"))
+        for item in audit.get("diagnostics", [])
+    ] if isinstance(audit, dict) else str(audit)
     owner = [
         {
             "decision": item.get("decision"),
-            "issue": str(item.get("issue", ""))[:160],
+            "issue": str(item.get("issue", ""))[:100],
         }
         for item in result.get("owner_options", [])
     ]
+    draft = result.get("draft")
+    if isinstance(draft, dict):
+        draft = draft.get("input_text", draft.get("text", str(draft)))
+    draft_text = str(draft)
+    start = draft_text.find("&SCF")
+    end = draft_text.find("&END SCF", start + 4) if start >= 0 else -1
+    scf_excerpt = draft_text[start:end + len("&END SCF")] if start >= 0 and end >= 0 else "SCF block not found"
     raise AssertionError(
         f"{label}: status={result.get('status')}; "
-        f"before={before}; after={after}; owner={owner}; "
-        f"rewrite={result.get('change_summary')}"
+        f"audit_after_status={audit.get('status') if isinstance(audit, dict) else audit}; "
+        f"audit_after_diagnostics={diagnostics}; "
+        f"audit_after_revision_fields={[item.get('field') for item in audit.get('revision_advice', [])] if isinstance(audit, dict) else []}; "
+        f"owner={owner}; rewrite={result.get('change_summary')}; "
+        f"scf={scf_excerpt[:700]}"
     )
 
 
