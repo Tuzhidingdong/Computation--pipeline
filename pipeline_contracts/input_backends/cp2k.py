@@ -255,10 +255,6 @@ def cp2k_vibrational_analysis_settings(
         ) if isinstance(value, Mapping)
     ]
     candidates.extend([stage_parameters, stage, method])
-    thermochemistry_method = method.get("thermochemistry")
-    if isinstance(thermochemistry_method, Mapping):
-        candidates.append({"thermochemistry": thermochemistry_method})
-
     def first_value(*paths: str) -> Any:
         for candidate in candidates:
             for path in paths:
@@ -304,7 +300,11 @@ def cp2k_vibrational_analysis_settings(
         "thermochemistry.pressure_pa",
         first_value("pressure_pa", "tc_pressure", "thermochemistry.pressure_pa"),
     )
-    thermo_value = first_value("thermochemistry.enabled", "thermochemistry")
+    thermo_value = first_value(
+        "thermochemistry.enabled", "compute_thermochemistry", "thermochemistry",
+    )
+    if isinstance(thermo_value, Mapping):
+        thermo_value = thermo_value.get("enabled")
     if thermo_value is not None and not isinstance(thermo_value, bool):
         raise CalculationInputError(
             "thermochemistry must be an explicit boolean",
