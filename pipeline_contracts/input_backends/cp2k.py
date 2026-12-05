@@ -506,6 +506,8 @@ class CP2KCalculationInputBackend:
                 required_files = ["cp2k_output"]
                 if operation == "cp2k.geo_opt":
                     required_files.append("optimized_structure")
+                elif operation == "cp2k.vibrational_analysis":
+                    required_files.append("vibrational_analysis")
                 for output_key in required_files:
                     output_name = str(output_files.get(output_key) or "")
                     normalized_name = output_name.replace("\\", "/")
