@@ -36,6 +36,7 @@ _ASE_CONSTRUCTORS = {
     "icosahedron": "ase.cluster.Icosahedron",
     "decahedron": "ase.cluster.Decahedron",
     "octahedron": "ase.cluster.Octahedron",
+    "cuboctahedron": "ase.cluster.Octahedron",
     "wulff": "ase.cluster.wulff.wulff_construction",
 }
 
@@ -48,7 +49,7 @@ def _generic_scope(geometry: Any, constructor: Any) -> dict[str, Any]:
             "candidate geometry and constructor must match a registered ASE finite-cluster constructor"
         )
     return {
-        "builder_shape": geometry_name,
+        "builder_shape": "octahedron" if geometry_name == "cuboctahedron" else geometry_name,
         "scale_meaning": "NEAREST_NEIGHBOR_DISTANCE",
         "topology_check": "CONNECTED_NONDEGENERATE_3D",
     }
