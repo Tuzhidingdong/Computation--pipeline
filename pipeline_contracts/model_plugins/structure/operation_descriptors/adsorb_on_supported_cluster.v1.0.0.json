@@ -5,7 +5,6 @@
   "operation_id": "adsorb_on_supported_cluster",
   "operation_name": "adsorb_on_supported_cluster",
   "model_families": [
-    "COORDINATION_COMPLEX",
     "FINITE_CLUSTER"
   ],
   "parameter_contract": {},
