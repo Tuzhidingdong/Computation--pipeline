@@ -100,3 +100,33 @@ jobs:
         if: always()
         run: python -m compileall -q pipeline_contracts tests examples projects/corr_dft_v4_1/intake_compiler.py
 
+  windows-full-regression:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    env:
+      PYTHONUTF8: "0"
+    steps:
+      - name: Check out the tested PR head
+        uses: actions/checkout@v4
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install repository and full-suite dependencies
+        shell: pwsh
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements-finite-cluster-modelrecipe.txt
+          python -m pip install -r requirements-literature-acquisition.txt
+      - name: Verify Windows legacy code-page execution mode
+        shell: pwsh
+        run: |
+          chcp 936
+          python -X utf8=0 -c "import sys; assert sys.flags.utf8_mode == 0, sys.flags; print('utf8_mode=0')"
+      - name: Run the complete pytest suite on native Windows
+        shell: pwsh
+        run: python -X utf8=0 -m pytest -q
+      - name: Compile all Python contracts and tests
+        if: always()
+        shell: pwsh
+        run: python -X utf8=0 -m compileall -q pipeline_contracts tests examples projects/corr_dft_v4_1/intake_compiler.py
