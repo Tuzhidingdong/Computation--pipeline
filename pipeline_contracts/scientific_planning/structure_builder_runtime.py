@@ -413,6 +413,8 @@ def invoke_registered_structure_builder(
     )
     builder_recipe["construction_parameter_sources"] = validated_parameter_sources
     builder_recipe["model_recipe_sha256"] = str(step.get("recipe_sha256") or _canonical_sha(dict(recipe)))
+    builder_recipe["construction_parameters_sha256"] = _canonical_sha(dict(parameters))
+    builder_recipe["construction_parameter_sources_sha256"] = _canonical_sha(validated_parameter_sources)
     builder_recipe["construction_step_id"] = str(step.get("step_id") or "")
     decision_rows = [
         row for row in (recipe.get("decision_records") or [])
