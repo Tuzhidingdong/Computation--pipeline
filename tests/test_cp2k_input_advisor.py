@@ -246,17 +246,17 @@ def test_custom_rewriter_can_return_revised_deck_and_resources():
 def test_already_clean_input_passes_without_calling_rewriter():
     clean_deck = _deck().replace("ABC 30 30 30", "ABC 12 12 12")
     clean_deck = clean_deck.replace(
-        "      &DIAGONALIZATION\\n"
-        "        ALGORITHM STANDARD\\n"
-        "      &END DIAGONALIZATION\\n",
-        "      &OT\\n"
-        "        MINIMIZER DIIS\\n"
-        "        PRECONDITIONER FULL_ALL\\n"
-        "      &END OT\\n"
-        "      &OUTER_SCF\\n"
-        "        EPS_SCF 1.0E-6\\n"
-        "        MAX_SCF 20\\n"
-        "      &END OUTER_SCF\\n",
+        "      &DIAGONALIZATION\n"
+        "        ALGORITHM STANDARD\n"
+        "      &END DIAGONALIZATION\n",
+        "      &OT\n"
+        "        MINIMIZER DIIS\n"
+        "        PRECONDITIONER FULL_ALL\n"
+        "      &END OT\n"
+        "      &OUTER_SCF\n"
+        "        EPS_SCF 1.0E-6\n"
+        "        MAX_SCF 20\n"
+        "      &END OUTER_SCF\n",
     )
     clean_deck = clean_deck.replace(
         "  &SUBSYS\n",
@@ -276,7 +276,7 @@ def test_already_clean_input_passes_without_calling_rewriter():
         {"total_mem_gb": 128, "mpi_ranks": 8},
         rewriter=rewriter,
     )
-    assert result["status"] == "PASS"
+    assert result["status"] == "PASS", {"before": result.get("audit_before"), "after": result.get("audit_after"), "owner_options": result.get("owner_options")}
     assert result["revision_count"] == 0
     assert calls == []
 
@@ -304,7 +304,7 @@ def test_geometry_mapping_draft_is_preserved_and_revised_copy_is_returned():
         _geometry(["H", "H"], [[-0.37, 0, 0], [0.37, 0, 0]]),
         _resources(),
     )
-    assert result["status"] == "PASS_AFTER_REWRITE"
+    assert result["status"] == "PASS_AFTER_REWRITE", {"summary": result.get("change_summary"), "after": result.get("audit_after"), "owner_options": result.get("owner_options")}
     assert result["draft"]["metadata"] == {"source": "builder"}
     assert "ABC 30 30 30" in original["input_text"]
     assert original == original_copy
