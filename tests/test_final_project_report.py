@@ -407,8 +407,13 @@ def test_all_completed_registers_and_reads_back_four_pieces_and_excel(tmp_path: 
 
     _, manifest_bytes = _read_deliverable(root, api, result, "visualization_bundle")
     manifest = json.loads(manifest_bytes)
-    assert manifest["status"] == "COMPLETED"
+    assert manifest["status"] == "COMPLETED_WITH_WARNINGS"
     assert len(manifest["registered_visualization_artifacts"]) == 1
+    assert manifest["requests"][0]["status"] == "COMPLETED_WITH_WARNINGS"
+    assert any(
+        warning.get("code") == "MISSING_PLOT_SOURCE_DATA"
+        for warning in manifest["requests"][0]["warnings"]
+    )
     assert manifest["registered_visualization_artifacts"][0]["verified_readback"] is True
 
     _, conclusions = _read_deliverable(root, api, result, "scientific_conclusions.md")
