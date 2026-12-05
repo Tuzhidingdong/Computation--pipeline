@@ -1349,16 +1349,87 @@ def plan_model_recipe_from_context(
             evidence_refs,
         ))
 
+    construction_mode_decision = approved_by_subject.get("model_recipe.construction_mode")
+    construction_mode_approval_ref = (
+        construction_mode_decision.get("approval_ref")
+        if isinstance(construction_mode_decision, Mapping) else None
+    )
+    owner_approved_builder_generation = bool(
+        model_type == "FINITE_CLUSTER"
+        and isinstance(construction_mode_decision, Mapping)
+        and construction_mode_decision.get("status") == "APPROVED_BY_USER"
+        and construction_mode_decision.get("selected_value") == "OWNER_APPROVED_BUILDER_GENERATION"
+        and str(construction_mode_decision.get("target_id") or "") == str(target_id or "")
+        and isinstance(construction_mode_approval_ref, Mapping)
+        and construction_mode_approval_ref.get("object_type") == "LifecycleOwnerDecisionRecord"
+        and isinstance(construction_mode_approval_ref.get("object_id"), str)
+        and bool(construction_mode_approval_ref.get("object_id").strip())
+        and isinstance(construction_mode_approval_ref.get("sha256"), str)
+        and len(construction_mode_approval_ref.get("sha256")) == 64
+    )
+    if model_type == "FINITE_CLUSTER" and not existing_structure_input and not owner_approved_builder_generation:
+        evidence_gaps.append(evidence_gap(
+            "OWNER_FINITE_CLUSTER_CONSTRUCTION_DECISION_REQUIRED",
+            "model_recipe.construction_mode",
+            "A finite-cluster Builder cannot supply missing source coordinates unless the exact target has an explicit Owner construction-mode DecisionRecord.",
+            "Submit a same-Run Owner DecisionRecord with selected_value OWNER_APPROVED_BUILDER_GENERATION; do not infer geometry or coordinates from the missing-evidence state.",
+            evidence_refs,
+        ))
+        owner_decision_requirements.append({
+            "decision_key": "model_recipe.construction_mode",
+            "status": "NEEDS_OWNER_DECISION",
+            "target_id": target_id,
+            "required_fields": ["decision_value", "owner_identity", "owner_authority", "authorization_ref", "rationale"],
+            "question": "May the registered finite-cluster Builder generate an initial geometry for this exact target?",
+            "value_contract": "OWNER_APPROVED_BUILDER_GENERATION",
+        })
+
+    # A Builder parameter decision may be the only normalized composition or
+    # geometry declaration. Project those exact values into the registry query;
+    # the parameter-level decision remains the provenance source in ModelRecipe.
+    parameter_composition_decision = approved_by_subject.get(
+        "model_recipe.construction_steps.parameters.composition"
+    )
+    if (
+        model_type == "FINITE_CLUSTER" and not isinstance(composition, Mapping)
+        and isinstance(parameter_composition_decision, Mapping)
+        and parameter_composition_decision.get("status") == "APPROVED_BY_USER"
+        and isinstance(parameter_composition_decision.get("selected_value"), Mapping)
+    ):
+        composition = deepcopy(dict(parameter_composition_decision["selected_value"]))
+        composition_options = [{
+            "value": deepcopy(composition),
+            "evidence_refs": deepcopy(parameter_composition_decision.get("source_evidence_refs") or []),
+        }]
+    parameter_shape_decision = approved_by_subject.get(
+        "model_recipe.construction_steps.parameters.shape"
+    )
+    if (
+        model_type == "FINITE_CLUSTER"
+        and (not isinstance(structure_geometry_value, str) or not structure_geometry_value.strip())
+        and isinstance(parameter_shape_decision, Mapping)
+        and parameter_shape_decision.get("status") == "APPROVED_BY_USER"
+        and isinstance(parameter_shape_decision.get("selected_value"), str)
+    ):
+        structure_geometry_value = str(parameter_shape_decision["selected_value"])
+        structure_geometry_options = [{
+            "value": structure_geometry_value,
+            "evidence_refs": deepcopy(parameter_shape_decision.get("source_evidence_refs") or []),
+        }]
+
     structure_builder_model_descriptors: list[dict[str, Any]] = []
     structure_builder_scope_descriptors: list[dict[str, Any]] = []
     selected_structure_builder_descriptor: dict[str, Any] | None = None
     structure_builder_capability_ref: dict[str, str] | None = None
-    structure_geometry_value, structure_geometry_options, _ = _unique_confirmed(fields, "geometry_type")
-    # Existing specialized DAGs retain their candidate-selection and approval
-    # semantics. Other families may use the neutral scoped Builder registry.
+    # FINITE_CLUSTER uses the same data-driven Builder registry only after
+    # the exact Owner construction-mode DecisionRecord; coordination complexes
+    # retain their fragment-first DAG and all other families keep the same path.
     if (
         not existing_structure_input
-        and model_type not in {"FINITE_CLUSTER", "COORDINATION_COMPLEX"}
+        and (
+            model_type not in {"FINITE_CLUSTER", "COORDINATION_COMPLEX"}
+            or (model_type == "FINITE_CLUSTER" and owner_approved_builder_generation)
+        )
         and structure_plugin_registry is not None
     ):
         try:
@@ -1692,7 +1763,7 @@ def plan_model_recipe_from_context(
     composition_source_refs = next(
         (x["evidence_refs"] for x in composition_options if _equivalent(x["value"], composition)), []
     )
-    if model_type == "FINITE_CLUSTER" and not existing_structure_input:
+    if model_type == "FINITE_CLUSTER" and not existing_structure_input and not owner_approved_builder_generation:
         if not isinstance(composition, Mapping) or not composition:
             evidence_gaps.append(evidence_gap(
                 "FINITE_CLUSTER_COMPOSITION_MISSING",
@@ -1713,23 +1784,34 @@ def plan_model_recipe_from_context(
                 "Normalize the selected target's own composition from its source; do not guess missing counts.",
                 evidence_refs,
             ))
-        elif len(composition) == 1:
-            composition_element = next(iter(composition))
-            selected_element = params.get("element")
-            if selected_element is not None and selected_element != composition_element:
+        elif isinstance(composition, Mapping):
+            requested_composition = dict(composition)
+            existing_parameter_composition = params.get("composition")
+            if existing_parameter_composition is not None and not _equivalent(existing_parameter_composition, requested_composition):
                 evidence_gaps.append(evidence_gap(
-                    "FINITE_CLUSTER_ELEMENT_COMPOSITION_MISMATCH",
-                    "model_recipe.construction_steps.parameters.element",
-                    "The explicit Builder element conflicts with the normalized composition.",
-                    "Resolve the source-backed element/composition conflict; do not select one silently.",
+                    "FINITE_CLUSTER_COMPOSITION_PARAMETER_CONFLICT",
+                    "model_recipe.construction_steps.parameters.composition",
+                    "The Builder composition parameter conflicts with the exact ModelRecipe target composition.",
+                    "Resolve the composition through the same-Run Owner/source decision path; the Planner will not select one.",
                     evidence_refs,
                 ))
-            elif selected_element is None:
-                params["element"] = composition_element
-                parameter_sources["element"] = deepcopy(composition_source_refs)
-                parameter_source_rows["element"] = [_parameter_source_row(
-                    "element", composition_element, composition_source_refs,
-                )]
+            elif existing_parameter_composition is None and "composition" in parameter_fields:
+                params["composition"] = deepcopy(requested_composition)
+                owner_composition_parameter = approved_by_subject.get(
+                    "model_recipe.construction_steps.parameters.composition"
+                )
+                if isinstance(owner_composition_parameter, Mapping) and _equivalent(
+                    owner_composition_parameter.get("selected_value"), requested_composition,
+                ):
+                    parameter_sources["composition"] = deepcopy(owner_composition_parameter.get("source_evidence_refs") or [])
+                    parameter_source_rows["composition"] = [_parameter_source_row(
+                        "composition", requested_composition, [], owner_composition_parameter,
+                    )]
+                else:
+                    parameter_sources["composition"] = deepcopy(composition_source_refs)
+                    parameter_source_rows["composition"] = [_parameter_source_row(
+                        "composition", requested_composition, composition_source_refs,
+                    )]
 
     if structure_builder_model_descriptors and not existing_structure_input:
         composition_is_normalized = (
@@ -2690,7 +2772,10 @@ def plan_model_recipe_from_context(
     # Issue #201 integration: keep the semantic and deterministic stages as a
     # separately hashed sidecar. A missing SemanticIntent provider must not
     # suppress the Python-only parameter engine; Builder remains gated.
-    if model_type == "FINITE_CLUSTER" and not existing_structure_input and isinstance(compiled_plan, Mapping):
+    if (
+        model_type == "FINITE_CLUSTER" and not existing_structure_input
+        and not owner_approved_builder_generation and isinstance(compiled_plan, Mapping)
+    ):
         try:
             from .model_recipe_finite_cluster_integration import (
                 run_finite_cluster_parameter_pipeline,
@@ -2745,6 +2830,7 @@ def plan_model_recipe_from_context(
     # remains authoritative and this compatibility path is not used.
     finite_cluster_direct_route_ready = (
         model_type == "FINITE_CLUSTER"
+        and not owner_approved_builder_generation
         and semantic_context is None
         and finite_cluster_dag_result is None
         and finite_cluster_capability_ref is not None
@@ -2815,8 +2901,9 @@ def plan_model_recipe_from_context(
             construction_steps.append(step)
         recipe_status = "BLOCKED"
         if model_type == "FINITE_CLUSTER" and isinstance(finite_cluster_dag_result, Mapping) and finite_cluster_dag_result.get("construction_steps"):
-            # A component-level planning DAG is useful before candidate selection;
-            # the schema-level ModelRecipe remains DRAFT, never review-ready.
+            # Legacy candidate-set plans remain planning-only until an exact
+            # candidate is selected; Owner-approved direct construction uses
+            # the normal registered-Builder/ModelRecipe review lifecycle.
             recipe_status = "DRAFT"
         elif decision_proposals:
             recipe_status = "DRAFT"
