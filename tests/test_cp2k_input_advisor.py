@@ -97,7 +97,7 @@ def test_h2_single_rewrite_compacts_box_reduces_ranks_and_switches_to_ot():
         [[-0.37, 0.0, 0.0], [0.37, 0.0, 0.0]],
     )
 
-    assert result["status"] == "PASS_AFTER_REWRITE"
+    assert result["status"] == "PASS_AFTER_REWRITE", result
     assert result["revision_count"] == 1
     assert result["audit_after"]["status"] == "PASS"
     cell = _cell_from_deck(result["draft"])
@@ -242,8 +242,8 @@ def test_already_clean_input_passes_without_calling_rewriter():
     clean_deck = _deck().replace("ABC 30 30 30", "ABC 12 12 12")
     clean_deck = clean_deck.replace("&DIAGONALIZATION", "&OT").replace("&END DIAGONALIZATION", "&END OT")
     clean_deck = clean_deck.replace(
-        "  &SUBSYS\\n",
-        "  &SUBSYS\\n    &TOPOLOGY\\n      &CENTER_COORDINATES\\n      &END CENTER_COORDINATES\\n    &END TOPOLOGY\\n",
+        "  &SUBSYS\n",
+        "  &SUBSYS\n    &TOPOLOGY\n      &CENTER_COORDINATES\n      &END CENTER_COORDINATES\n    &END TOPOLOGY\n",
     )
     calls = []
 
@@ -327,12 +327,12 @@ def test_strict_diagonalization_without_smearing_does_not_add_metallic_occupatio
 
 def test_shrinking_30_angstrom_cell_centers_real_coord_block_and_adds_topology():
     deck = _deck().replace(
-        "  &END SUBSYS\\n",
-        "    &COORD\\n"
-        "      H 15.35 15.0 15.0\\n"
-        "      H 15.65 15.0 15.0\\n"
-        "    &END COORD\\n"
-        "  &END SUBSYS\\n",
+        "  &END SUBSYS\n",
+        "    &COORD\n"
+        "      H 15.35 15.0 15.0\n"
+        "      H 15.65 15.0 15.0\n"
+        "    &END COORD\n"
+        "  &END SUBSYS\n",
     )
     geometry = _geometry(["H", "H"], [[15.35, 15.0, 15.0], [15.65, 15.0, 15.0]])
     result = refine_cp2k_draft_once(deck, geometry, {"total_mem_gb": 128, "mpi_ranks": 8})
@@ -349,8 +349,8 @@ def test_shrinking_30_angstrom_cell_centers_real_coord_block_and_adds_topology()
 
 def test_12_angstrom_cell_out_of_bounds_atom_is_detected_and_recentered():
     deck = _deck().replace("ABC 30 30 30", "ABC 12 12 12").replace(
-        "  &END SUBSYS\\n",
-        "    &COORD\\n      H 15.35 15.0 15.0\\n      H 15.65 15.0 15.0\\n    &END COORD\\n  &END SUBSYS\\n",
+        "  &END SUBSYS\n",
+        "    &COORD\n      H 15.35 15.0 15.0\n      H 15.65 15.0 15.0\n    &END COORD\n  &END SUBSYS\n",
     )
     before = validate_cp2k_coordinate_bounds(deck)
     assert before["status"] == "FAIL"
