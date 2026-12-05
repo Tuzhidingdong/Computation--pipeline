@@ -138,10 +138,222 @@ def _runtime_estimate(atom_count: int, tier: str, boundary: str) -> dict[str, st
     }
 
 
-def build_input_generation_tiers(system_context: Mapping[str, Any]) -> dict[str, Any]:
+
+def _comparison_context(system_context, comparison_group, group_policy):
+    """Resolve system class and a serializable policy for the CP2K advisor."""
+    from .cp2k_comparability import (
+        check_group_comparability, classify_cp2k_system,
+        resolve_comparison_group_policy,
+    )
+
+    boundary = str(system_context.get("boundary_conditions") or "NONE").upper()
+    elements = system_context.get("elements") or []
+    if isinstance(elements, Mapping):
+        element_list = [str(symbol) for symbol, count in elements.items() for _ in range(int(count))]
+    else:
+        element_list = [str(symbol) for symbol in elements]
+    raw_type = str(system_context.get("system_type") or "").strip()
+    known_types = {
+        "isolated_molecule_closed_shell", "isolated_molecule_open_shell",
+        "isolated_cluster_metal", "periodic_slab_metal",
+        "periodic_bulk_insulator", "periodic_bulk_metal",
+    }
+    system_spec = {
+        "elements": element_list,
+        "atom_count": int(system_context.get("atom_count") or len(element_list)),
+        "periodic": boundary != "NONE",
+        "pbc": boundary,
+        "multiplicity": system_context.get("multiplicity", 1),
+        "charge": system_context.get("charge", 0),
+        "is_metal": system_context.get("is_metal"),
+        "is_cluster": system_context.get("is_cluster"),
+        "system_kind": (
+            raw_type if raw_type in known_types else
+            "finite_cluster" if raw_type in {"finite_cluster", "cluster"} else
+            "molecule" if raw_type in {"molecule", "isolated_molecule"} else
+            "slab" if raw_type in {"periodic_slab", "slab", "surface"} else
+            "bulk" if raw_type in {"periodic_bulk", "bulk"} else ""
+        ),
+    }
+    if raw_type in known_types:
+        system_spec["system_type"] = raw_type
+    classification = classify_cp2k_system(system_spec)
+
+    group_value = comparison_group
+    if group_value is None:
+        group_value = system_context.get("comparison_group")
+    group_mapping = dict(group_value) if isinstance(group_value, Mapping) else {}
+    group_type = (
+        str(group_mapping.get("group_type") or group_mapping.get("type") or group_mapping.get("name") or "")
+        if group_mapping else str(group_value or "")
+    ) or "standalone_single_target"
+    group_id = str(
+        group_mapping.get("group_id") or group_mapping.get("id")
+        or (group_policy.get("group_id") if isinstance(group_policy, Mapping) else "")
+        or group_type
+    )
+    targets = group_mapping.get("target_specs", group_mapping.get("targets"))
+    if not isinstance(targets, (list, tuple)):
+        targets = system_context.get("comparison_target_specs")
+    if not isinstance(targets, (list, tuple)):
+        targets = [{
+            "target_id": str(system_context.get("target_id") or "current-target"),
+            "role": str(system_context.get("target_role") or "target"),
+            "system_type": classification.get("system_type", raw_type or "unknown"),
+            "elements": element_list,
+            "atom_count": len(element_list),
+            "periodic": boundary != "NONE",
+            "is_metal": system_context.get("is_metal"),
+            "multiplicity": system_context.get("multiplicity", 1),
+        }]
+
+    selected_policy = group_policy
+    if selected_policy is not None and callable(getattr(selected_policy, "to_dict", None)):
+        selected_policy = selected_policy.to_dict()
+    if isinstance(selected_policy, Mapping):
+        contract = dict(selected_policy)
+        contract.setdefault("group_type", group_type)
+        contract.setdefault("group_id", group_id)
+        contract.setdefault("group_locked_fields", list(contract.get("locked_fields") or []))
+    else:
+        contract = resolve_comparison_group_policy(group_type, targets, group_id=group_id).to_dict()
+
+    scf_policy = contract.get("scf_policy") if isinstance(contract.get("scf_policy"), Mapping) else {}
+    locked_fields = list(contract.get("group_locked_fields") or contract.get("locked_fields") or [])
+    advisor_policy = dict(contract)
+    advisor_policy["locked_fields"] = locked_fields
+    uniform_solver = scf_policy.get("uniform_method")
+    if uniform_solver:
+        advisor_policy["locked_solver"] = str(uniform_solver).upper()
+        advisor_policy["lock_solver"] = True
+    uniform_smearing = scf_policy.get("uniform_smearing")
+    if isinstance(uniform_smearing, Mapping):
+        advisor_policy["locked_smearing"] = True
+        advisor_policy["lock_smearing"] = True
+        advisor_policy["uniform_smearing"] = dict(uniform_smearing)
+    elif any(str(field).startswith("scf.smearing.") for field in locked_fields):
+        advisor_policy["lock_smearing"] = True
+        advisor_policy["locked_smearing"] = True
+    group_kind = str(contract.get("group_type") or group_type)
+    comparability_check = check_group_comparability(contract, targets)
+    comparison_owner_options = []
+    if comparability_check.get("status") != "PASS":
+        for conflict in list(comparability_check.get("conflicts") or []) + list(comparability_check.get("scientific_tradeoffs") or []):
+            comparison_owner_options.append({
+                "decision": "scientific_comparability",
+                "field": conflict.get("field"),
+                "issue": conflict.get("reason") or conflict.get("kind") or "Comparison-group contract is unresolved.",
+                "options": [conflict.get("suggestion") or "Resolve the declared group-locked field consistently across every member."],
+            })
+    resolved_lock_status = (
+        "NO_CROSS_TASK_ENERGY_CONSTRAINT" if group_kind == "standalone_single_target"
+        else "OWNER_DECISION_REQUIRED" if comparability_check.get("status") != "PASS"
+        else "LOCKED"
+    )
+    return {
+        "classification": classification,
+        "group_contract": contract,
+        "advisor_group_policy": advisor_policy,
+        "group_id": str(contract.get("group_id") or group_id),
+        "group_type": group_kind,
+        "locked_fields": locked_fields,
+        "lock_status": resolved_lock_status,
+        "comparability_check": comparability_check,
+        "comparison_owner_options": comparison_owner_options,
+    }
+
+
+def _advisor_geometry(system_context):
+    base = system_context.get("base_parameters")
+    base = base if isinstance(base, Mapping) else {}
+    return {
+        "cell": deepcopy(system_context.get("cell")),
+        "positions": deepcopy(system_context.get("positions") or []),
+        "elements": deepcopy(system_context.get("elements") or []),
+        "atom_count": system_context.get("atom_count"),
+        "boundary_conditions": str(system_context.get("boundary_conditions") or "NONE").upper(),
+        "system_type": str(system_context.get("system_type") or ""),
+        "charge": system_context.get("charge", 0),
+        "multiplicity": system_context.get("multiplicity", 1),
+        "closed_shell": system_context.get("closed_shell"),
+        "is_metallic": system_context.get("is_metal"),
+        "psolver": str(base.get("poisson_solver") or "MT"),
+    }
+
+
+def _advisor_preview_deck(parameters, scf_method, base_parameters, comparison, boundary_conditions='NONE'):
+    """Build a non-executable deterministic deck fragment for a tier audit."""
+    cell = parameters.get("cell") if isinstance(parameters.get("cell"), Mapping) else {}
+    lengths = [float(cell.get(axis, 30.0)) for axis in ("a", "b", "c")]
+    method = str(scf_method or "UNRESOLVED").upper()
+    if method not in {"OT", "DIAGONALIZATION"}:
+        method = "DIAGONALIZATION"
+    solver = (
+        "&OT\n      MINIMIZER DIIS\n      &END OT" if method == "OT"
+        else "&DIAGONALIZATION\n        ALGORITHM STANDARD\n      &END DIAGONALIZATION"
+    )
+    group_policy = comparison.get("advisor_group_policy") if isinstance(comparison, Mapping) else {}
+    scf_policy = group_policy.get("scf_policy", {}) if isinstance(group_policy, Mapping) else {}
+    smear = base_parameters.get("smearing")
+    if not isinstance(smear, Mapping):
+        smear = scf_policy.get("uniform_smearing")
+    smear_block = ""
+    if isinstance(smear, Mapping) and bool(smear.get("enabled", True)):
+        smear_block = (
+            "      &SMEAR ON\n"
+            f"        METHOD {str(smear.get('method') or 'FERMI_DIRAC')}\n"
+            f"        ELECTRONIC_TEMPERATURE {float(smear.get('temperature_k') or 300.0):g}\n"
+            "      &END SMEAR\n"
+        )
+    return (
+        "&GLOBAL\n  RUN_TYPE ENERGY\n&END GLOBAL\n"
+        "&FORCE_EVAL\n  &DFT\n"
+        f"    CUTOFF {float(parameters.get('cutoff_ry') or 500):g}\n"
+        f"    REL_CUTOFF {float(parameters.get('rel_cutoff_ry') or 60):g}\n"
+        "    &SCF\n"
+        f"      EPS_SCF {float(parameters.get('eps_scf') or 1e-6):.8g}\n"
+        f"      {solver}\n{smear_block}"
+        "    &END SCF\n"
+        "    &POISSON\n"
+        f"      PERIODIC {str(base_parameters.get('poisson_periodicity') or boundary_conditions)}\n"
+        f"      PSOLVER {str(base_parameters.get('poisson_solver') or 'MT')}\n"
+        "    &END POISSON\n"
+        "  &END DFT\n  &SUBSYS\n    &CELL\n"
+        f"      ABC {lengths[0]:g} {lengths[1]:g} {lengths[2]:g}\n"
+        f"      PERIODIC {str(boundary_conditions or 'NONE')}\n    &END CELL\n"
+        "  &END SUBSYS\n&END FORCE_EVAL\n"
+    )
+
+
+def _solver_from_draft(draft, fallback):
+    raw = draft if isinstance(draft, str) else (
+        draft.get("input_text", "") if isinstance(draft, Mapping) else ""
+    )
+    text = str(raw)
+    if "&OT" in text.upper() or re.search(r"(?im)^\s*(?:SCF_)?METHOD\s+OT\b", text):
+        return "OT"
+    if "&DIAGONALIZATION" in text.upper() or re.search(
+        r"(?im)^\s*(?:SCF_)?METHOD\s+DIAGONALIZATION\b", text
+    ):
+        return "DIAGONALIZATION"
+    return str(fallback or "UNRESOLVED").upper()
+
+
+def build_input_generation_tiers(
+    system_context: Mapping[str, Any],
+    *,
+    comparison_group: str | Mapping[str, Any] | None = None,
+    group_policy: Any = None,
+    resources: Mapping[str, Any] | None = None,
+    draft_factory: Any = None,
+) -> dict[str, Any]:
     """Build reproducible tier proposals from a frozen-plan baseline."""
     if not isinstance(system_context, Mapping):
         raise ValueError("system_context must be an object")
+    from .cp2k_input_advisor import refine_cp2k_draft_once
+
+    comparison = _comparison_context(system_context, comparison_group, group_policy)
+    resource_context = deepcopy(dict(resources or system_context.get("resources") or {}))
     atom_count = system_context.get("atom_count")
     if isinstance(atom_count, bool) or not isinstance(atom_count, int) or atom_count < 1:
         raise ValueError("atom_count must be a positive integer")
@@ -280,13 +492,107 @@ def build_input_generation_tiers(system_context: Mapping[str, Any]) -> dict[str,
             unresolved.append("冻结 CalculationPlan 未提供最大几何优化步数")
         if parameters["max_force_hartree_per_bohr"] is None:
             unresolved.append("冻结 CalculationPlan 未提供几何优化力收敛判据")
+        base_solver = str(scf.get("method") or source.get("scf_method") or "UNRESOLVED")
+        locked_values = {}
+        locked_fields = set(str(item) for item in comparison["locked_fields"])
+        if "numerics.cutoff_ry" in locked_fields:
+            parameters["cutoff_ry"] = int(cutoff)
+            locked_values["cutoff_ry"] = int(cutoff)
+        if "numerics.rel_cutoff_ry" in locked_fields:
+            parameters["rel_cutoff_ry"] = int(rel_cutoff)
+            locked_values["rel_cutoff_ry"] = int(rel_cutoff)
+        if "scf.eps_scf" in locked_fields:
+            parameters["eps_scf"] = float(eps_scf)
+            locked_values["eps_scf"] = float(eps_scf)
+        if "scf.method" in locked_fields:
+            base_solver = str(comparison["advisor_group_policy"].get("locked_solver") or base_solver).upper()
+            locked_values["scf_method"] = base_solver
+        factory = draft_factory or system_context.get("cp2k_draft_factory")
+        if callable(factory):
+            draft = factory(
+                tier=name, parameters=deepcopy(parameters), system_context=system_context,
+                comparison_group=deepcopy(comparison["group_contract"]),
+                resources=deepcopy(resource_context),
+            )
+        else:
+            supplied_draft = system_context.get("cp2k_draft")
+            draft = deepcopy(supplied_draft) if supplied_draft is not None else _advisor_preview_deck(
+                parameters, base_solver, source, comparison,
+                boundary_conditions=boundary,
+            )
+        geometry = _advisor_geometry(system_context)
+        advisor = refine_cp2k_draft_once(
+            draft, geometry, resource_context,
+            group_policy=comparison["advisor_group_policy"],
+        )
+        effective_draft = advisor.get("draft", draft)
+        effective_geometry = advisor.get("geometry") if isinstance(advisor.get("geometry"), Mapping) else geometry
+        effective_cell = effective_geometry.get("cell")
+        if isinstance(effective_cell, Mapping) and isinstance(parameters.get("cell"), Mapping):
+            parameters["cell"] = {**dict(parameters["cell"]), **{
+                key: effective_cell[key] for key in ("a", "b", "c") if key in effective_cell
+            }}
+        solver = _solver_from_draft(effective_draft, base_solver)
+        advisor_metrics = dict(advisor.get("audit_after", {}).get("metrics") or {})
+        if not advisor_metrics:
+            advisor_metrics = dict(advisor.get("audit_before", {}).get("metrics") or {})
+        revised_resources = advisor.get("resources") if isinstance(advisor.get("resources"), Mapping) else resource_context
+        revised_ranks = next(
+            (revised_resources.get(key) for key in ("mpi_ranks", "ranks", "ntasks", "num_mpi_ranks")
+             if revised_resources.get(key) is not None), None,
+        )
+        total_memory = next(
+            (revised_resources.get(key) for key in ("total_mem_gb", "total_memory_gb", "memory_gb", "mem_gb")
+             if revised_resources.get(key) is not None), None,
+        )
+        memory_per_rank = (
+            float(total_memory) / int(revised_ranks)
+            if total_memory is not None and revised_ranks not in (None, 0) else None
+        )
+        cell_lengths = None
+        if isinstance(effective_cell, Mapping) and all(key in effective_cell for key in ("a", "b", "c")):
+            cell_lengths = [float(effective_cell[key]) for key in ("a", "b", "c")]
+        else:
+            cell_lengths = advisor_metrics.get("cell_angstrom")
+        fft_shape = advisor_metrics.get("fft_grid_shape")
+        base_grid = advisor_metrics.get("base_grid_shape")
+        fft_label = None
+        if advisor_metrics.get("fft_grid_points") is not None:
+            factor = int(advisor_metrics.get("mt_fft_volume_factor") or 1)
+            fft_label = (
+                f"{advisor_metrics.get('fft_grid_points')} points (MT × 8)"
+                if factor == 8 else f"{advisor_metrics.get('fft_grid_points')} points"
+            )
+        decision_status = str(advisor.get("status") or "NEEDS_OWNER_DECISION")
+        owner_options = list(advisor.get("owner_options") or []) + deepcopy(comparison["comparison_owner_options"])
+        owner_decision_required = (
+            decision_status == "NEEDS_OWNER_DECISION"
+            or comparison["comparability_check"].get("status") != "PASS"
+        )
         tiers[name] = {
             "parameters": parameters,
-            "scf_method": str(scf.get("method") or source.get("scf_method") or "UNRESOLVED"),
+            "scf_method": solver,
             "tradeoff": spec["tradeoff"],
             "estimated_runtime": _runtime_estimate(atom_count, name, boundary),
             "unresolved_fields": unresolved,
             "recommended": name == "Balanced",
+            "advisor": deepcopy(advisor),
+            "group_locked_parameters": locked_values,
+            "resource_estimate": {
+                "recommended_box_angstrom": cell_lengths,
+                "base_grid_shape": base_grid,
+                "fft_grid_shape": fft_shape,
+                "fft_grid_points": advisor_metrics.get("fft_grid_points"),
+                "fft_grid_label": fft_label,
+                "mt_fft_volume_factor": advisor_metrics.get("mt_fft_volume_factor", 1),
+                "recommended_mpi_ranks": revised_ranks,
+                "total_memory_gb": total_memory,
+                "memory_gb_per_rank": memory_per_rank,
+                "scf_solver": solver,
+                "energy_comparability_lock_status": comparison["lock_status"],
+            },
+            "owner_decision_required": owner_decision_required,
+            "owner_options": deepcopy(owner_options),
         }
     return {
         "schema_version": INPUT_GENERATION_TIER_SCHEMA_VERSION,
@@ -300,6 +606,19 @@ def build_input_generation_tiers(system_context: Mapping[str, Any]) -> dict[str,
             **({"target_id": target_id} if target_id is not None else {}),
         },
         "baseline_parameters": baseline,
+        "comparison": {
+            "group_id": comparison["group_id"],
+            "group_type": comparison["group_type"],
+            "lock_status": comparison["lock_status"],
+            "group_locked_fields": deepcopy(comparison["locked_fields"]),
+            "target_adaptive_fields": deepcopy(comparison["group_contract"].get("target_adaptive_fields") or []),
+            "group_contract": deepcopy(comparison["group_contract"]),
+            "advisor_group_policy": deepcopy(comparison["advisor_group_policy"]),
+            "system_classification": deepcopy(comparison["classification"]),
+            "comparability_check": deepcopy(comparison["comparability_check"]),
+            "owner_options": deepcopy(comparison["comparison_owner_options"]),
+        },
+        "resources": resource_context,
         "tiers": tiers,
         "allowed_overrides": {
             key: {
@@ -458,6 +777,11 @@ def resolve_input_generation_selection(
         "effective_parameters": effective,
         "system": deepcopy(dict(tier_catalog.get("system") or {})),
         "estimated_runtime": deepcopy(dict(tiers[selected_tier].get("estimated_runtime") or {})),
+        "advisor": deepcopy(dict(tiers[selected_tier].get("advisor") or {})),
+        "resource_estimate": deepcopy(dict(tiers[selected_tier].get("resource_estimate") or {})),
+        "comparison": deepcopy(dict(tier_catalog.get("comparison") or {})),
+        "owner_decision_required": bool(tiers[selected_tier].get("owner_decision_required")),
+        "owner_options": deepcopy(list(tiers[selected_tier].get("owner_options") or [])),
         "unresolved_fields": unresolved,
         "requires_scientific_revalidation": bool(changed),
         "scientific_approval": "NOT_GRANTED_BY_TIER_SELECTION",

@@ -18,6 +18,7 @@ from ..calculation_input import (
     BackendCapability,
     CalculationInputError,
 )
+from ..cp2k_input_advisor import refine_cp2k_draft_once
 
 
 CP2K_REQUIRED_METHOD = {
@@ -49,6 +50,95 @@ _CAPABILITY = BackendCapability(
         "lint_pass_semantics": "technical-only; not scientific approval or execution authorization",
     },
 )
+
+
+def _advisor_audit_summary(audit: Any) -> dict[str, Any] | None:
+    if not isinstance(audit, Mapping):
+        return None
+    return {
+        "status": audit.get("status"),
+        "passed": bool(audit.get("passed")),
+        "diagnostics": [
+            {
+                "code": item.get("code"),
+                "severity": item.get("severity"),
+                "message": item.get("message"),
+            }
+            for item in audit.get("diagnostics", [])
+            if isinstance(item, Mapping)
+        ],
+        "metrics": dict(audit.get("metrics") or {}),
+    }
+
+
+def refine_cp2k_generated_input(
+    draft: str,
+    *,
+    geometry: Mapping[str, Any],
+    resources: Mapping[str, Any] | None = None,
+    group_policy: Mapping[str, Any] | None = None,
+    comparison_group_id: str | None = None,
+) -> dict[str, Any]:
+    """Apply the one-pass CP2K advisor and return a receipt or Owner decision.
+
+    This function never writes files and never raises for an advisor decision.
+    On NEEDS_OWNER_DECISION the original draft is returned unchanged so callers
+    can persist the structured decision without registering or preparing bytes.
+    """
+    result = refine_cp2k_draft_once(
+        draft, geometry, resources, group_policy=group_policy,
+    )
+    status = str(result.get("status") or "NEEDS_OWNER_DECISION")
+    audit_before = result.get("audit_before")
+    audit_after = result.get("audit_after")
+    policy = group_policy if isinstance(group_policy, Mapping) else {}
+    locked_fields = list(
+        policy.get("group_locked_fields")
+        or policy.get("locked_fields")
+        or []
+    )
+    metrics = {}
+    if isinstance(audit_after, Mapping):
+        metrics = dict(audit_after.get("metrics") or {})
+    if not metrics and isinstance(audit_before, Mapping):
+        metrics = dict(audit_before.get("metrics") or {})
+    receipt = {
+        "schema_version": "1.0.0",
+        "status": status,
+        "revision_count": int(result.get("revision_count") or 0),
+        "rewrite_before_summary": _advisor_audit_summary(audit_before),
+        "rewrite_after_summary": _advisor_audit_summary(audit_after),
+        "change_summary": list(result.get("change_summary") or []),
+        "grid_memory_estimate": metrics,
+        "comparison_group_id": (
+            str(comparison_group_id or policy.get("group_id") or "")
+            or None
+        ),
+        "locked_fields": locked_fields,
+        "owner_options": list(result.get("owner_options") or []),
+    }
+    accepted = status in {"PASS", "PASS_AFTER_REWRITE"}
+    return {
+        "status": status,
+        "draft": result.get("draft", draft) if accepted else draft,
+        "geometry": result.get("geometry", geometry) if accepted else geometry,
+        "resources": result.get("resources", dict(resources or {})) if accepted else dict(resources or {}),
+        "cp2k_advisor_receipt": receipt,
+        "owner_decision_required": not accepted,
+    }
+
+
+class CP2KGeneratedDraft(str):
+    """String-compatible generated deck carrying its non-authorizing advisor receipt."""
+
+    def __new__(cls, value: str, *, generation_status: str, receipt: Mapping[str, Any]):
+        instance = str.__new__(cls, value)
+        instance.generation_status = str(generation_status)
+        instance.cp2k_advisor_receipt = dict(receipt)
+        return instance
+
+
+
 
 
 def _positive_number(value: Any) -> bool:
@@ -727,7 +817,37 @@ class CP2KCalculationInputBackend:
             output_files = dict(stage.get("output_files") or {})
             trajectory_name = str(output_files.get("optimized_structure") or "optimized_structure.xyz")
             text = self._inject_geo_opt_trajectory(text, trajectory_name)
-        return text
+        geometry = context.get("cp2k_advisor_geometry")
+        if not isinstance(geometry, Mapping):
+            elements = [
+                str((method.get("kind_definitions") or {}).get(kind, {}).get("element") or kind)
+                for kind, _x, _y, _z in atoms
+            ]
+            geometry = {
+                "elements": elements,
+                "positions": [[x, y, z] for _kind, x, y, z in atoms],
+                "atom_count": len(atoms),
+                "cell": dict(cell),
+                "boundary_conditions": str(method.get("cell_periodicity") or "NONE"),
+                "system_type": str(method.get("system_type") or getattr(plan, "structure", {}).get("system_type") or ""),
+                "charge": method.get("charge", 0),
+                "multiplicity": method.get("multiplicity", 1),
+                "is_metallic": method.get("is_metal"),
+                "psolver": method.get("poisson_solver"),
+            }
+        policy = context.get("advisor_group_policy", context.get("group_policy"))
+        advised = refine_cp2k_generated_input(
+            text,
+            geometry=geometry,
+            resources=context.get("resources") or context.get("resource_context") or {},
+            group_policy=policy if isinstance(policy, Mapping) else None,
+            comparison_group_id=context.get("comparison_group_id"),
+        )
+        return CP2KGeneratedDraft(
+            advised["draft"],
+            generation_status=advised["status"],
+            receipt=advised["cp2k_advisor_receipt"],
+        )
 
     def compile_initial_tasks(
         self, plan: Any, input_identity: Mapping[str, Any] | None = None
@@ -818,4 +938,4 @@ class CP2KCalculationInputBackend:
         }
 
 
-__all__ = ["CP2KCalculationInputBackend", "CP2K_REQUIRED_METHOD"]
+__all__ = ["CP2KCalculationInputBackend", "CP2K_REQUIRED_METHOD", "CP2KGeneratedDraft", "refine_cp2k_generated_input"]

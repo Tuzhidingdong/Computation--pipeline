@@ -47,6 +47,7 @@ class PreparedInputHandoff(TypedDict, total=False):
     resource_profile: str
     resource_profile_sha256: str
     dependencies: list[PreparedInputDependency]
+    cp2k_advisor_receipt: dict[str, Any]
 
 
 def canonical_json_sha256(value: Any) -> str:
@@ -71,6 +72,25 @@ def validate_prepared_input_handoff(value: Mapping[str, Any]) -> PreparedInputHa
         if not _SHA256.fullmatch(digest):
             raise PreparedInputHandoffError(f"{key} must be a 64-character SHA-256")
         item[key] = digest
+    advisor_receipt = item.get("cp2k_advisor_receipt")
+    if advisor_receipt is not None:
+        if not isinstance(advisor_receipt, Mapping):
+            raise PreparedInputHandoffError("cp2k_advisor_receipt must be an object when supplied")
+        advisor_status = str(advisor_receipt.get("status") or "").upper()
+        if advisor_status not in {"PASS", "PASS_AFTER_REWRITE"}:
+            raise PreparedInputHandoffError(
+                "prepared CP2K input requires a passing CP2K advisor receipt; "
+                "NEEDS_OWNER_DECISION cannot enter the prepared-input handoff"
+            )
+        advisor_revision_count = advisor_receipt.get("revision_count")
+        if (
+            isinstance(advisor_revision_count, bool)
+            or not isinstance(advisor_revision_count, int)
+            or advisor_revision_count < 0
+            or advisor_revision_count > 1
+        ):
+            raise PreparedInputHandoffError("cp2k_advisor_receipt revision_count must be an integer from 0 to 1")
+        item["cp2k_advisor_receipt"] = dict(advisor_receipt)
     if item.get("input_format_id") != "cp2k_input":
         raise PreparedInputHandoffError("prepared input Artifact format must be cp2k_input")
     if item.get("backend_id") not in {"ucas", "beilong"}:

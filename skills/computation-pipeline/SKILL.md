@@ -235,3 +235,31 @@ The checked-in CLI exposes these relevant route names:
 - `user-supplied import`, `user-supplied validate`, `user-supplied confirm`, `user-supplied run`, `user-supplied resume`.
 
 The unified `start-input` modes are `DOCX`, `TEXT`, `STRUCTURE_ONLY`, `STRUCTURE_AND_INPUTS`, and `RESULT_FILE`. Re-check `pipeline_contracts/cli.py` before relying on any future flag or newly added subcommand.
+
+## CP2K comparison-group contracts and generation-time advisor (mandatory default)
+
+For every newly generated CP2K deck, classify the exact target with classify_cp2k_system(...) and resolve its comparison policy with resolve_comparison_group_policy(...) before proposing Fast / Balanced / High-Accuracy settings. When the calculation belongs to a group, pass the same resolved group policy to every member; do not infer a group from a filename or silently change its scientific scope. When there is no cross-task energy difference, use one standalone_single_target contract for that independent target.
+
+The five supported energy-comparability contracts are:
+
+1. **Adsorption energy (adsorption_cycle)** — keep substrate, gas adsorbate and adsorbed complex on one functional/dispersion, element-wise basis and pseudopotential, CUTOFF/REL_CUTOFF/grid, EPS_SCF, energy quantity, electrostatics and SCF/occupation protocol. If any member is metallic or open-shell, use the resolved group-wide DIAGONALIZATION + identical SMEAR policy for the gas reference as well as the cluster/complex. Do not switch only the isolated molecule to direct OT.
+2. **Transition-state pathway (transition_state_pathway)** — keep IS, FS, CI-NEB or DIMER path replicas and TS on one electronic/grid/boundary/spin/SCF baseline. Lock the chosen path algorithm and its own parameters. CI-NEB image count, spring convention and endpoint constraints must match; do not impose NEB-only controls on DIMER. A highest-energy NEB image is not by itself a verified first-order saddle.
+3. **Implicit solvation (implicit_solvation)** — retain the explicit gas-reference / solvated-target role switch while locking the electronic method and all SCCS physical parameters, including dielectric, method, ALPHA/BETA/GAMMA/DELTA_RHO, derivative/core-fill convention and method-specific cavity controls. SCCS MIXING and MAX_ITER are target-adaptive only if the same declared convergence thresholds are met.
+4. **Frequency thermochemistry (thermochemistry_vib)** — lock the energy-reference method and geometry policy, finite-difference displacement DX and unit, temperature, pressure/standard-state convention, frozen-atom policy and the declared harmonic/low-frequency treatment before combining ZPE/Gibbs terms.
+5. **Independent task (standalone_single_target)** — impose no cross-task energy-difference lock, but still classify the system and run the per-target convergence, grid, memory and resource checks.
+
+Keep group-locked scientific fields distinct from target-adaptive settings. Functional, dispersion, basis/pseudopotential for a shared element, CUTOFF, REL_CUTOFF, grid setup, EPS_SCF, SCF route/smearing, spin-treatment protocol, energy quantity, electrostatic convention, periodic supercell and k-point mesh are not resource-tuning knobs. MPI ranks, nodes and memory allocation; compact finite-system box lengths subject to the density-boundary rule; preconditioner, mixing, restart and iteration budget may adapt only within the resolved contract. An isolated finite-box size may change between group members when the Poisson/density criterion is satisfied; a periodic supercell may not.
+
+### One-pass CP2K draft health check
+
+Before an input-generation tier is presented, audit each tier draft with refine_cp2k_draft_once(...) using the resolved system geometry, comparison-group policy and available resource profile. The same one-pass check is mandatory again on the actual CP2K deck returned by the pinned Builder immediately before it is written or registered.
+
+- The automated rewrite budget is **at most one**. Accept only PASS or PASS_AFTER_REWRITE; record the before/after diagnostics, change summary, cell/grid/FFT estimate, MPI ranks and memory per rank.
+- For PSOLVER MT with PERIODIC NONE, clearly label the FFT volume as **MT × 8**: CP2K's three doubled dimensions multiply the grid volume by eight. Report both the estimated grid scale and memory estimate; one complex FFT array is not a full-process memory estimate.
+- For a small independent closed-shell molecule, the advisor may propose a compact 12–15 Å-class box when its coordinate/density extent supports that choice, fewer MPI ranks, and direct &SCF / &OT. These are generated-draft performance recommendations, not silent edits to a frozen Plan or proof of scientific convergence.
+- In a metal/open-shell adsorption or pathway group, preserve the resolved group-wide DIAGONALIZATION and identical SMEAR policy; the isolated adsorbate is not an exception. Do not rewrite a locked SCF/occupation field to OT.
+- On NEEDS_OWNER_DECISION, a scientific comparability conflict, unresolved post-rewrite diagnostic or genuine hardware/memory ceiling must be returned as a structured Owner decision. Do not throw a fatal generation exception, write/register a deck as prepared, create a Workflow Run, or submit anything. Present the explicit scientific-vs-resource trade-off and wait for the Owner's decision through the existing decision contract.
+- Persist the optional cp2k_advisor_receipt alongside the existing preparation report and Artifact provenance without changing existing Artifact or handoff schema versions. The receipt is evidence of a generation-time technical check only; it is not scientific approval, model approval, Plan Freeze, or submission authorization.
+
+The advisor never changes the frozen CalculationPlan, does not waive MODEL_VALIDATE, does not bind a new SHA to old approval, and does not grant --authorize-submit. Preserve the existing exact-package/input SHA-256, Artifact parent lineage, evidence/approval/Freeze, backend authorization and execution gates. A changed energy-sensitive field still requires scientific revalidation and a newly reviewed/frozen Plan.
+
