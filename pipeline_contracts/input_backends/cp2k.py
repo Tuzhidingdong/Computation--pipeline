@@ -32,7 +32,7 @@ _CAPABILITY = BackendCapability(
     backend_id="cp2k",
     backend_version="1.0.0",
     input_formats=("cp2k_input",),
-    operations=("cp2k.geo_opt", "cp2k.energy"),
+    operations=("cp2k.geo_opt", "cp2k.energy", "cp2k.vibrational_analysis"),
     capabilities=(
         "parse_input",
         "validate_input",
@@ -214,7 +214,7 @@ def _parse_cp2k_text(text: str) -> dict[str, Any]:
         line_errors.append("CP2K &GLOBAL RUN_TYPE is required")
     elif len(run_types) > 1:
         line_errors.append("CP2K input declares multiple RUN_TYPE values")
-    elif run_types[0] not in {"GEO_OPT", "ENERGY"}:
+    elif run_types[0] not in {"GEO_OPT", "ENERGY", "VIBRATIONAL_ANALYSIS"}:
         line_errors.append(
             f"CP2K RUN_TYPE {run_types[0]!r} is not supported by the registered workflow backend"
         )
@@ -227,6 +227,178 @@ def _parse_cp2k_text(text: str) -> dict[str, Any]:
         "line_count": len(text.splitlines()),
         "errors": line_errors,
     }
+
+
+def _mapping_path(mapping: Mapping[str, Any], path: str) -> Any:
+    current: Any = mapping
+    for part in path.split("."):
+        if not isinstance(current, Mapping) or part not in current:
+            return None
+        current = current[part]
+    return current
+
+
+def cp2k_vibrational_analysis_settings(
+    plan: Any, stage: Mapping[str, Any],
+) -> dict[str, Any]:
+    """Resolve explicit finite-difference and thermochemistry settings from a Plan."""
+    method = dict(getattr(plan, "method", {}) or {})
+    stage_parameters = stage.get("parameters")
+    stage_parameters = stage_parameters if isinstance(stage_parameters, Mapping) else {}
+    candidates = [
+        value for value in (
+            stage.get("vibrational_analysis"),
+            stage.get("vibrations"),
+            stage_parameters.get("vibrational_analysis"),
+            method.get("vibrational_analysis"),
+            method.get("vib"),
+        ) if isinstance(value, Mapping)
+    ]
+    candidates.extend([stage_parameters, stage, method])
+    def first_value(*paths: str) -> Any:
+        for candidate in candidates:
+            for path in paths:
+                value = _mapping_path(candidate, path)
+                if value is not None:
+                    return value
+        return None
+
+    def positive_number(name: str, value: Any) -> float | None:
+        if value is None:
+            return None
+        if isinstance(value, bool):
+            raise CalculationInputError(
+                f"{name} must be a finite positive number",
+                code="CP2K_VIBRATIONAL_PARAMETER_INVALID",
+            )
+        try:
+            normalized = float(value)
+        except (TypeError, ValueError, OverflowError) as exc:
+            raise CalculationInputError(
+                f"{name} must be a finite positive number",
+                code="CP2K_VIBRATIONAL_PARAMETER_INVALID",
+            ) from exc
+        if not math.isfinite(normalized) or normalized <= 0:
+            raise CalculationInputError(
+                f"{name} must be a finite positive number",
+                code="CP2K_VIBRATIONAL_PARAMETER_INVALID",
+            )
+        return normalized
+
+    dx_angstrom = positive_number(
+        "vib.displacement_angstrom",
+        first_value(
+            "dx_angstrom", "displacement_angstrom", "dx", "DX",
+            "vib.displacement_angstrom",
+        ),
+    )
+    temperature_k = positive_number(
+        "thermochemistry.temperature_k",
+        first_value("temperature_k", "tc_temperature", "thermochemistry.temperature_k"),
+    )
+    pressure_pa = positive_number(
+        "thermochemistry.pressure_pa",
+        first_value("pressure_pa", "tc_pressure", "thermochemistry.pressure_pa"),
+    )
+    thermo_value = first_value(
+        "thermochemistry.enabled", "compute_thermochemistry", "thermochemistry",
+    )
+    if isinstance(thermo_value, Mapping):
+        thermo_value = thermo_value.get("enabled")
+    if thermo_value is not None and not isinstance(thermo_value, bool):
+        raise CalculationInputError(
+            "thermochemistry must be an explicit boolean",
+            code="CP2K_VIBRATIONAL_PARAMETER_INVALID",
+        )
+    thermochemistry = (
+        bool(thermo_value)
+        if thermo_value is not None
+        else temperature_k is not None or pressure_pa is not None
+    )
+    if thermochemistry and (temperature_k is None or pressure_pa is None):
+        raise CalculationInputError(
+            "thermochemistry requires explicit temperature_k and pressure_pa in the frozen Plan",
+            code="CP2K_VIBRATIONAL_PARAMETER_MISSING",
+        )
+    if not thermochemistry and (temperature_k is not None or pressure_pa is not None):
+        raise CalculationInputError(
+            "temperature_k/pressure_pa were declared while thermochemistry is disabled",
+            code="CP2K_VIBRATIONAL_PARAMETER_INVALID",
+        )
+    return {
+        "dx_angstrom": dx_angstrom,
+        "temperature_k": temperature_k,
+        "pressure_pa": pressure_pa,
+        "thermochemistry": thermochemistry,
+        "frozen_atom_policy": first_value("frozen_atom_policy", "vib.frozen_atom_policy"),
+        "reference_electronic_method": first_value(
+            "reference_electronic_method", "energy.reference_electronic_method",
+        ),
+        "reference_geometry_policy": first_value(
+            "reference_geometry_policy", "energy.reference_geometry_policy",
+        ),
+    }
+
+
+def add_cp2k_vibrational_analysis_section(
+    input_text: str, plan: Any, stage: Mapping[str, Any],
+) -> str:
+    """Insert the CP2K top-level VIBRATIONAL_ANALYSIS section exactly once."""
+    if not isinstance(input_text, str):
+        raise CalculationInputError(
+            "CP2K vibrational-analysis deck must be text",
+            code="CP2K_GENERATED_DECK_INVALID",
+        )
+    if re.search(r"(?im)^\s*&VIBRATIONAL_ANALYSIS\b", input_text):
+        raise CalculationInputError(
+            "CP2K Builder already emitted &VIBRATIONAL_ANALYSIS; refusing duplicate or implicit settings",
+            code="CP2K_GENERATED_DECK_INVALID",
+        )
+    if re.search(r"(?im)^\s*&(?:MOTION|GEO_OPT)\b", input_text):
+        raise CalculationInputError(
+            "VIBRATIONAL_ANALYSIS input must not contain unrelated &MOTION or &GEO_OPT sections",
+            code="CP2K_GENERATED_DECK_INVALID",
+        )
+    settings = cp2k_vibrational_analysis_settings(plan, stage)
+    directives: list[str] = []
+    if settings["dx_angstrom"] is not None:
+        directives.append(f"  DX {settings['dx_angstrom']:.12g} [angstrom]")
+    if settings["thermochemistry"]:
+        directives.extend([
+            "  THERMOCHEMISTRY T",
+            f"  TC_TEMPERATURE {settings['temperature_k']:.12g} [K]",
+            f"  TC_PRESSURE {settings['pressure_pa']:.12g} [Pa]",
+        ])
+    output_files = stage.get("output_files")
+    output_files = output_files if isinstance(output_files, Mapping) else {}
+    output_name = str(output_files.get("vibrational_analysis") or "vibrational_analysis.vibLog")
+    if not output_name.endswith(".vibLog"):
+        raise CalculationInputError(
+            "vibrational_analysis output file must use the CP2K .vibLog extension",
+            code="CP2K_VIBRATIONAL_OUTPUT_INVALID",
+        )
+    if not re.fullmatch(r"[A-Za-z0-9_.=-]+", output_name) or output_name in {"", ".", ".."}:
+        raise CalculationInputError(
+            "vibrational_analysis output file must have a safe .vibLog basename",
+            code="CP2K_VIBRATIONAL_OUTPUT_INVALID",
+        )
+    directives.extend([
+        "  &PRINT",
+        "    &PROGRAM_RUN_INFO ON",
+        f"      FILENAME ={output_name}",
+        "    &END PROGRAM_RUN_INFO",
+        "  &END PRINT",
+    ])
+    block = "&VIBRATIONAL_ANALYSIS\n" + (
+        "\n".join(directives) + "\n" if directives else ""
+    ) + "&END VIBRATIONAL_ANALYSIS\n"
+    marker = re.search(r"(?im)^\s*&END\s+GLOBAL\b[^\r\n]*(?:\r?\n|$)", input_text)
+    if marker is None:
+        raise CalculationInputError(
+            "CP2K vibrational-analysis deck is missing the closing &END GLOBAL marker",
+            code="CP2K_GENERATED_DECK_INVALID",
+        )
+    return input_text[:marker.end()] + block + input_text[marker.end():]
 
 
 class CP2KCalculationInputBackend:
@@ -244,6 +416,12 @@ class CP2KCalculationInputBackend:
             quality_gates = dict(getattr(plan, "quality_gates", {}) or {})
             if "geo_opt_converged" not in quality_gates:
                 issues.append("quality_gates.geo_opt_converged rule is required for CP2K GEO_OPT")
+        for stage in calculations:
+            if stage.get("operation") == "cp2k.vibrational_analysis":
+                try:
+                    cp2k_vibrational_analysis_settings(plan, stage)
+                except CalculationInputError as exc:
+                    issues.append(f"{stage.get('id')}: {exc.code}: {exc}")
         method = dict(getattr(plan, "method", {}) or {})
         missing = sorted(CP2K_REQUIRED_METHOD - set(method))
         if missing:
@@ -348,6 +526,8 @@ class CP2KCalculationInputBackend:
                 required_files = ["cp2k_output"]
                 if operation == "cp2k.geo_opt":
                     required_files.append("optimized_structure")
+                elif operation == "cp2k.vibrational_analysis":
+                    required_files.append("vibrational_analysis")
                 for output_key in required_files:
                     output_name = str(output_files.get(output_key) or "")
                     normalized_name = output_name.replace("\\", "/")
@@ -362,6 +542,12 @@ class CP2KCalculationInputBackend:
                     ):
                         issues.append(
                             f"{stage.get('id')}: output_files.{output_key} must be a safe basename"
+                        )
+                if operation == "cp2k.vibrational_analysis":
+                    vibration_output = str(output_files.get("vibrational_analysis") or "")
+                    if not vibration_output.endswith(".vibLog"):
+                        issues.append(
+                            f"{stage.get('id')}: output_files.vibrational_analysis must end with '.vibLog'"
                         )
         return issues
 
@@ -432,6 +618,7 @@ class CP2KCalculationInputBackend:
         expected_run_type = {
             "cp2k.geo_opt": "GEO_OPT",
             "cp2k.energy": "ENERGY",
+            "cp2k.vibrational_analysis": "VIBRATIONAL_ANALYSIS",
         }.get(str(context.get("operation") or ""))
         if expected_run_type and str(parsed.get("run_type") or "").upper() != expected_run_type:
             return {
@@ -586,6 +773,8 @@ class CP2KCalculationInputBackend:
             return "GEO_OPT"
         if operation == "cp2k.energy":
             return "ENERGY"
+        if operation == "cp2k.vibrational_analysis":
+            return "VIBRATIONAL_ANALYSIS"
         raise CalculationInputError(
             f"CP2K generator does not implement operation {operation!r}",
             code="CP2K_OPERATION_UNSUPPORTED",
@@ -830,6 +1019,8 @@ class CP2KCalculationInputBackend:
             output_files = dict(stage.get("output_files") or {})
             trajectory_name = str(output_files.get("optimized_structure") or "optimized_structure.xyz")
             text = self._inject_geo_opt_trajectory(text, trajectory_name)
+        elif run_type == "VIBRATIONAL_ANALYSIS":
+            text = add_cp2k_vibrational_analysis_section(text, plan, stage)
         geometry = context.get("cp2k_advisor_geometry")
         if not isinstance(geometry, Mapping):
             elements = [
@@ -876,11 +1067,16 @@ class CP2KCalculationInputBackend:
                 code="CP2K_INITIAL_STAGE_MISSING",
             )
         operation = str(stage["operation"])
-        task_prefix = "geo-opt" if operation == "cp2k.geo_opt" else "energy"
-        default_outputs = (
-            ["cp2k_output", "optimized_structure"]
-            if operation == "cp2k.geo_opt" else ["cp2k_output"]
-        )
+        task_prefix = {
+            "cp2k.geo_opt": "geo-opt",
+            "cp2k.energy": "energy",
+            "cp2k.vibrational_analysis": "vib",
+        }[operation]
+        default_outputs = {
+            "cp2k.geo_opt": ["cp2k_output", "optimized_structure"],
+            "cp2k.energy": ["cp2k_output"],
+            "cp2k.vibrational_analysis": ["cp2k_output", "vibrational_analysis"],
+        }[operation]
         params = {
             "method": dict(plan.method),
             "stage": dict(stage),
@@ -951,4 +1147,11 @@ class CP2KCalculationInputBackend:
         }
 
 
-__all__ = ["CP2KCalculationInputBackend", "CP2K_REQUIRED_METHOD", "CP2KGeneratedDraft", "refine_cp2k_generated_input"]
+__all__ = [
+    "CP2KCalculationInputBackend",
+    "CP2K_REQUIRED_METHOD",
+    "CP2KGeneratedDraft",
+    "refine_cp2k_generated_input",
+    "cp2k_vibrational_analysis_settings",
+    "add_cp2k_vibrational_analysis_section",
+]
