@@ -4,8 +4,15 @@ import numpy as np
 import pytest
 from ase import Atoms
 
+from pipeline_contracts.model_plugins.structure import STRUCTURE_PLUGIN_REGISTRY
 from pipeline_contracts.model_plugins.structure.core import ase_structure_mapping
 from pipeline_contracts.scientific_planning.plugin_registry import MODEL_PLUGIN_REGISTRY
+
+
+def _invoke_structure_operation(operation_id, arguments, *, output_dir=None):
+    return STRUCTURE_PLUGIN_REGISTRY.invoke_operation(
+        operation_id, arguments, output_dir=output_dir, platform="win32",
+    )
 
 
 def _support():
@@ -88,7 +95,7 @@ def _supported_cluster() -> Atoms:
 
 
 def test_registry_invokes_rigid_docking_then_mock_mace_relaxation():
-    docked = MODEL_PLUGIN_REGISTRY.invoke(
+    docked = _invoke_structure_operation(
         "dock_finite_cluster_on_support",
         {
             "support_structure": _support(),
@@ -420,3 +427,70 @@ def test_v41_recipe_data_drives_registry_wp1_wp2_wp3_wp4_chain(tmp_path):
         observed = Counter(built["structure"]["species"])
         expected = {"H2": {"H": 2}, "H2CCO": {"C": 2, "H": 2, "O": 1}}[gas["system_id"]]
         assert dict(observed) == expected
+
+
+
+def test_model_recipe_operation_runner_uses_structure_capability_registry(tmp_path):
+    """The production DAG operation runner resolves capability pins before provider dispatch."""
+    from pipeline_contracts.scientific_planning.model_recipe_dag_dispatch import (
+        _registry_operation_runner,
+    )
+
+    parent = _supported_cluster()
+    structure = ase_structure_mapping(parent)
+    recipe = {
+        "recipe_id": "SYNTHETIC_TEST-structure-capability-dispatch",
+        "project_run_id": "SYNTHETIC_TEST-run",
+        "data_classification": "SYNTHETIC_TEST_ONLY",
+    }
+    step = {
+        "step_id": "export-mask",
+        "operation_id": "export_sub_hessian_mask",
+        "capability_ref": {
+            "capability_id": "structure.fragments.sub_hessian_mask",
+            "capability_version": "1.0.0",
+            "operation_id": "export_sub_hessian_mask",
+        },
+        "input_bindings": [],
+        "parameters": {
+            "structure": structure,
+            "adsorbate_role": "cluster",
+        },
+        "output_bindings": [{
+            "output_name": "mask",
+            "data_type": "sub_hessian_mask",
+            "format_id": "application/vnd.pipeline.sub-hessian-mask+json",
+            "schema_version": "1.0.0",
+            "validator_operation_id": "validate_structure_operation_output",
+            "validator_status": "VERIFIED",
+            "output_adapter_id": "json_operation_result.v1",
+        }],
+    }
+    runner = _registry_operation_runner(
+        MODEL_PLUGIN_REGISTRY,
+        recipe,
+        structure_plugin_registry=STRUCTURE_PLUGIN_REGISTRY,
+    )
+    result = runner(step, {}, tmp_path)
+    assert result["status"] == "SUCCEEDED"
+    record = result["outputs"]["mask"]
+    payload = json.loads(Path(record["path"]).read_text(encoding="utf-8"))
+    assert payload["operation_id"] == "export_sub_hessian_mask"
+    assert payload["payload"]["status"] == "SUB_HESSIAN_MASK_EXPORTED"
+    assert payload["scientific_approval"] is False
+
+
+def test_structure_capability_registry_rejects_wrong_capability_pin():
+    from pipeline_contracts.model_plugins.structure import STRUCTURE_PLUGIN_REGISTRY
+
+    assert STRUCTURE_PLUGIN_REGISTRY.supports_operation("export_sub_hessian_mask")
+    with pytest.raises(LookupError):
+        STRUCTURE_PLUGIN_REGISTRY.invoke_operation(
+            "export_sub_hessian_mask",
+            {"structure": ase_structure_mapping(_supported_cluster()), "adsorbate_role": "cluster"},
+            platform="win32",
+            capability_ref={
+                "capability_id": "structure.fragments.not_the_mask",
+                "capability_version": "1.0.0",
+            },
+        )
