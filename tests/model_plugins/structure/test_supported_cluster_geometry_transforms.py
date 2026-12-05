@@ -171,8 +171,13 @@ def test_sub_hessian_mask_exports_variable_indices_and_true_means_frozen(tmp_pat
 
 
 def test_model_neutral_builders_are_registered_and_do_not_require_element_or_formula_scope():
-    descriptors = STRUCTURE_PLUGIN_REGISTRY.descriptors("BUILDER")
+    descriptors = STRUCTURE_PLUGIN_REGISTRY.descriptors(
+        "BUILDER", include_model_neutral=True
+    )
     capability_ids = {row["capability_id"] for row in descriptors}
+    # Legacy enumeration intentionally retains model-scoped-only defaults.
+    legacy_descriptors = STRUCTURE_PLUGIN_REGISTRY.descriptors("BUILDER")
+    assert all(row["model_type_scope"] == "MODEL_SCOPED" for row in legacy_descriptors)
     assert {
         "structure.supported_cluster.adsorption",
         "structure.adsorbate.variant_derivation",

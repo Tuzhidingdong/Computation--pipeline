@@ -42,14 +42,30 @@ class StructurePluginRegistry:
     def __init__(self, descriptor_dir: str | Path | None = None) -> None:
         self.descriptor_dir = Path(descriptor_dir) if descriptor_dir else _DESCRIPTORS
 
-    def descriptors(self, plugin_type: str | None = None) -> list[dict[str, Any]]:
+    def descriptors(
+        self, plugin_type: str | None = None, *, include_model_neutral: bool = False,
+    ) -> list[dict[str, Any]]:
+        """List registered capabilities.
+
+        For backwards compatibility, a BUILDER-only listing includes only
+        model-scoped Builders by default. Model-neutral transforms remain fully
+        registered and can be listed with include_model_neutral=True.
+        Calling without plugin_type returns the complete registry.
+        """
         rows = []
         if not self.descriptor_dir.is_dir():
             return rows
         for path in sorted(self.descriptor_dir.glob("*.json")):
             row = _validate(json.loads(path.read_text(encoding="utf-8")))
-            if plugin_type is None or row["plugin_type"] == plugin_type:
-                rows.append(row)
+            if plugin_type is not None and row["plugin_type"] != plugin_type:
+                continue
+            if (
+                plugin_type == "BUILDER"
+                and row["model_type_scope"] == "MODEL_NEUTRAL"
+                and not include_model_neutral
+            ):
+                continue
+            rows.append(row)
         return rows
 
     def importer_for(self, structure_format: str, *, platform: str | None = None) -> dict[str, Any]:
@@ -137,7 +153,7 @@ class StructurePluginRegistry:
             raise RuntimeError("jsonschema is required for Builder resolution") from exc
         host = platform or _host_platform()
         selected, rejected = [], []
-        for row in self.descriptors("BUILDER"):
+        for row in self.descriptors("BUILDER", include_model_neutral=True):
             if row["model_type_scope"] != "MODEL_NEUTRAL":
                 continue
             reasons = []
