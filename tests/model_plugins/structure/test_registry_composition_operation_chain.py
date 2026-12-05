@@ -227,3 +227,190 @@ def test_registry_invokes_site_adsorption_derivation_fixed_grid_and_hessian_mask
     )
     assert mask["status"] == "SUB_HESSIAN_MASK_EXPORTED"
     assert mask["variable_atom_indices"]
+
+
+
+def test_v41_recipe_data_drives_registry_wp1_wp2_wp3_wp4_chain(tmp_path):
+    """Load WP1-WP4 JSON and pass their parameters through the generic registry."""
+    import json
+    from collections import Counter
+    from pathlib import Path
+    from copy import deepcopy
+
+    recipe_root = Path(__file__).resolve().parents[3] / "projects" / "corr_dft_v4_1" / "recipes"
+    wp1 = json.loads((recipe_root / "wp1_coordination_and_docking.json").read_text(encoding="utf-8"))
+    wp2 = json.loads((recipe_root / "wp2_fixed_grid_slicing.json").read_text(encoding="utf-8"))
+    wp34 = json.loads((recipe_root / "wp3_wp4_adsorption_and_electronics.json").read_text(encoding="utf-8"))
+
+    # Support fixture is deliberately geometry-only. The v4.1 Cu13 coordinates,
+    # IDs, topology edges, forbidden Cu-Sn rule and all numerical thresholds are
+    # read from the project recipe data above.
+    xy = [(x, y, 15.0) for x in (11.0, 15.0, 19.0) for y in (11.0, 15.0, 19.0)]
+    symbols = ["C"] * 8 + ["Sn"]
+    support_positions = [point for point in xy if point != (15.0, 15.0, 15.0)] + [(15.0, 15.0, 15.0)]
+    support = Atoms(symbols=symbols, positions=support_positions, cell=[30.0, 30.0, 30.0], pbc=False)
+    support.new_array("atom_id", np.asarray([f"support:atom:{i:03d}" for i in range(len(support))], dtype="U32"))
+    support.new_array("fragment_id", np.asarray(["support"] * len(support), dtype="U16"))
+    support.new_array("role", np.asarray(["support"] * len(support), dtype="U16"))
+
+    cluster_recipe = wp1["supported_cluster_docking"]["cluster"]
+    cluster_mapping = cluster_recipe["structure_mapping"]
+    dock_parameters = dict(wp1["supported_cluster_docking"]["operation_chain"][0]["parameters"])
+    docked = MODEL_PLUGIN_REGISTRY.invoke(
+        "dock_finite_cluster_on_support",
+        {
+            "support_structure": support,
+            "cluster_structure": cluster_mapping,
+            **dock_parameters,
+        },
+    )
+    assert docked["candidate_count"] == dock_parameters["n_candidates"] == 4
+    assert docked["parameters"]["forbidden_pair_min_distance"][0]["min_angstrom"] == 2.8
+
+    atom_ids = cluster_mapping["arrays"]["atom_id"]
+    topology = {
+        "scope": {"role": ["support", "cluster"]},
+        "bonds": [
+            {
+                "atom1_id": atom_ids[int(bond["atom1"]) - 1],
+                "atom2_id": atom_ids[int(bond["atom2"]) - 1],
+                "distance_range_angstrom": [2.30, 2.80],
+            }
+            for bond in cluster_recipe["bonds"]
+        ],
+        "new_bond_cutoffs_angstrom": {
+            "Cu-Cu": 2.10, "Cu-Sn": 2.20, "Cu-C": 2.20, "default": 1.50,
+        },
+    }
+
+    def recipe_mock_relaxer(structure, *, calculator, fmax, max_steps):
+        assert calculator is not None
+        assert fmax == pytest.approx(0.05)
+        assert max_steps == wp1["supported_cluster_docking"]["operation_chain"][1]["parameters"]["max_steps"]
+        updated = deepcopy(structure)
+        updated["positions_angstrom"] = (
+            np.asarray(updated["positions_angstrom"], dtype=float) + [0.001, 0.0, 0.0]
+        ).tolist()
+        return updated, {
+            "energy_ev": -1.0,
+            "max_force_ev_per_angstrom": 0.01,
+            "converged": True,
+            "optimizer": "v4.1-recipe-mock-relaxer",
+        }
+
+    relax_parameters = dict(wp1["supported_cluster_docking"]["operation_chain"][1]["parameters"])
+    relaxed = MODEL_PLUGIN_REGISTRY.invoke(
+        "pre_relax_and_filter_candidates",
+        {
+            "candidate_set": docked,
+            "topology": topology,
+            "calculator": object(),
+            "relaxer": recipe_mock_relaxer,
+            "fmax": relax_parameters["fmax"],
+            "max_steps": relax_parameters["max_steps"],
+            "n_keep": relax_parameters["n_keep"],
+            "selection_policy": relax_parameters["selection_policy"],
+            "rmsd_threshold_angstrom": relax_parameters["rmsd_threshold_angstrom"],
+            "topology_failure_policy": relax_parameters["topology_failure_policy"],
+        },
+    )
+    assert relaxed["relaxation_performed"] is True
+    assert relaxed["selected_candidate_count"] >= 3
+    assert all(row["topology_preserved"] for row in relaxed["selected_candidates"])
+
+    adsorption_template = wp34["adsorbate_template"]
+    adsorption_parameters = dict(wp34["adsorption"]["parameters"])
+    adsorbed = MODEL_PLUGIN_REGISTRY.invoke(
+        "adsorb_on_supported_cluster",
+        {
+            "structure": relaxed["selected_candidates"][0]["structure"],
+            "adsorbate_template": adsorption_template,
+            **adsorption_parameters,
+        },
+    )
+    assert {row["site_class"] for row in adsorbed["candidates"]}.issuperset({"top", "edge"})
+
+    # Restore the recipe's stable HCCO atom identities on the four appended
+    # template atoms so the two end-selective derivations use exact atom labels.
+    parent_structure = adsorbed["candidates"][0]["structure"]
+    arrays = parent_structure["arrays"]
+    hcco_ids = list(adsorption_template["atom_ids"])
+    total = len(parent_structure["species"])
+    atom_labels = [f"source-atom-{i:06d}" for i in range(total - len(hcco_ids))] + hcco_ids
+    arrays["atom_label"] = atom_labels
+    adsorbate_indices = [
+        i for i, role in enumerate(arrays["role"]) if role == "adsorbate"
+    ]
+
+    derived_results = {}
+    for derivation in wp34["derivations"]:
+        parameters = dict(derivation["parameters"])
+        derived = MODEL_PLUGIN_REGISTRY.invoke(
+            "derive_adsorbate_variant",
+            {
+                "optimized_structure": parent_structure,
+                "adsorbate_indices": adsorbate_indices,
+                "target_atom": derivation["target_atom"],
+                "functional_group": derivation["functional_group"],
+                **parameters,
+            },
+        )
+        assert derived["status"] == "DERIVED_VARIANT_READY"
+        derived_results[derivation["variant_id"]] = derived
+    assert set(derived_results) == {
+        "H2CCO_C_terminal_hydrogenation",
+        "HCCOH_O_terminal_hydrogenation",
+    }
+
+    # Slice the HCCOH branch into the three fragments on the chosen WP2 cell.
+    hccoh = derived_results["HCCOH_O_terminal_hydrogenation"]["structure"]
+    slice_parameters = dict(wp2["slicing"]["operations"][0]["parameters"])
+    sliced = MODEL_PLUGIN_REGISTRY.invoke(
+        "slice_fragments_fixed_grid",
+        {
+            "structure": hccoh,
+            "group_by": wp2["slicing"]["group_by"],
+            "grid_parameters": wp2["slicing"]["mgrid_parameters"],
+            "include_groups": wp2["slicing"]["required_fragment_ids"],
+            "cell_angstrom": slice_parameters["cell_angstrom"],
+        },
+    )
+    assert set(sliced["fragments"]) == set(wp2["slicing"]["required_fragment_ids"])
+    assert len({
+        row["cp2k_input_contract"]["grid_lock_sha256"]
+        for row in sliced["fragments"].values()
+    }) == 1
+    assert all(
+        row["cp2k_input_contract"]["center_coordinates"] is False
+        for row in sliced["fragments"].values()
+    )
+
+    mask = MODEL_PLUGIN_REGISTRY.invoke(
+        "export_sub_hessian_mask",
+        {
+            "structure": hccoh,
+            "adsorbate_role": wp2["slicing"]["operations"][1]["parameters"]["adsorbate_role"],
+        },
+    )
+    assert mask["status"] == "SUB_HESSIAN_MASK_EXPORTED"
+    assert mask["variable_atom_indices"]
+
+    # Gas-phase products are built from the WP3/WP4 SMILES via the public
+    # RDKit+ASE operation, not reconstructed from formulas in the test.
+    for gas in wp34["gas_phase_systems"]:
+        output_dir = tmp_path / "gas" / gas["system_id"]
+        built = MODEL_PLUGIN_REGISTRY.invoke(
+            "build_molecule_conformer_from_smiles",
+            {
+                "smiles": gas["smiles"],
+                "random_seed": gas["random_seed"],
+                "optimize": False,
+                "output_name": f"{gas['system_id']}.extxyz",
+            },
+            output_dir=output_dir,
+        )
+        assert built["status"] == "STRUCTURE_BUILT_FOR_REVIEW", built.get("errors")
+        assert (output_dir / f"{gas['system_id']}.extxyz").is_file()
+        observed = Counter(built["structure"]["species"])
+        expected = {"H2": {"H": 2}, "H2CCO": {"C": 2, "H": 2, "O": 1}}[gas["system_id"]]
+        assert dict(observed) == expected

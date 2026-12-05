@@ -1940,8 +1940,8 @@
         "parameters": {
           "n_candidates": 4,
           "distance_range_angstrom": [
-            2.5,
-            5
+            5.5,
+            7.5
           ],
           "random_seed": 4101,
           "max_attempts_per_candidate": 800,
