@@ -298,7 +298,46 @@ def invoke_registered_structure_builder(
     target = root / ("structure" + extension)
     if target.exists():
         raise FileExistsError("Builder output path already exists; existing files are never overwritten")
-    result = builder(recipe=recipe, output_path=target)
+
+    # Builder execution receives a flattened, immutable view of ModelRecipe
+    # plus the exact registered construction-step parameters. The original
+    # Recipe remains embedded for downstream provenance and re-validation.
+    builder_recipe = dict(recipe)
+    builder_recipe.update(dict(parameters))
+    builder_recipe["model_recipe"] = dict(recipe)
+    builder_recipe["construction_parameters"] = dict(parameters)
+    decision_rows = [
+        row for row in (recipe.get("decision_records") or [])
+        if isinstance(row, Mapping)
+        and row.get("subject") == "model_recipe.construction_mode"
+    ]
+    if len(decision_rows) != 1:
+        raise ValueError("exactly one Owner construction-mode DecisionRecord is required before finite-cluster Builder invocation")
+    owner_decision = decision_rows[0]
+    approval_ref = owner_decision.get("approval_ref")
+    approval_sha = str(approval_ref.get("sha256") or "").lower() if isinstance(approval_ref, Mapping) else ""
+    if not (
+        owner_decision.get("status") == "APPROVED_BY_USER"
+        and owner_decision.get("selected_value") == "OWNER_APPROVED_BUILDER_GENERATION"
+        and owner_decision.get("project_id") == recipe.get("project_id")
+        and owner_decision.get("project_run_id") == recipe.get("project_run_id")
+        and owner_decision.get("target_id") == recipe.get("target_id")
+        and str(owner_decision.get("owner_identity") or "").strip()
+        and owner_decision.get("owner_authority") in {"PROJECT_OWNER", "AUTHORIZED_DELEGATE"}
+        and isinstance(approval_ref, Mapping)
+        and approval_ref.get("object_type") == "LifecycleOwnerDecisionRecord"
+        and str(approval_ref.get("object_id") or "").strip()
+        and len(approval_sha) == 64
+        and all(char in "0123456789abcdef" for char in approval_sha)
+    ):
+        raise ValueError("Owner construction DecisionRecord is not exact Project/Run/target-bound with a SHA-256 approval receipt")
+    builder_recipe["owner_construction_decision"] = {
+        "decision_id": owner_decision.get("decision_id"),
+        "subject": owner_decision.get("subject"),
+        "decision_sha256": approval_sha,
+        "approval_ref": dict(approval_ref),
+    }
+    result = builder(recipe=builder_recipe, output_path=target)
     if not isinstance(result, Mapping):
         raise TypeError("registered Builder must return a Mapping")
     status = str(result.get("status") or "").upper()
@@ -359,6 +398,10 @@ def invoke_registered_structure_builder(
             "capability_version": str(descriptor["capability_version"]),
             "implementation_sha256": implementation_sha,
             "parameter_schema_sha256": pin["parameter_schema_sha256"],
+            "owner_construction_decision": builder_recipe["owner_construction_decision"],
+            "construction_parameters_sha256": hashlib.sha256(
+                json.dumps(dict(parameters), ensure_ascii=False, sort_keys=True, separators=(",", ":"), allow_nan=False).encode("utf-8")
+            ).hexdigest(),
         },
     )
     return {
