@@ -327,6 +327,20 @@ def postprocess_project_run(
                         "diagnostics": [f"{type(exc).__name__}: {exc}"],
                     })
         rows, task_map, verified, failures = _verify_artifacts()
+        pending_collection = [
+            {
+                "task_id": str(row.get("task_id")),
+                "status": str(row.get("status") or "UNKNOWN").upper(),
+                "job_id": row.get("job_id"),
+            }
+            for row, task, result in load_rows()
+            if row.get("job_id")
+            and str(row.get("status") or "").upper() in {
+                "SUBMITTED", "QUEUED", "RUNNING", "INTERRUPTED_RECOVERY",
+                "SUBMISSION_UNKNOWN", "UNAVAILABLE",
+            }
+            and not _task_outputs(result)
+        ]
         missing_outputs = [
             str(row.get("task_id"))
             for row, task, result in load_rows()
@@ -343,8 +357,12 @@ def postprocess_project_run(
         warnings = []
         if missing_outputs:
             warnings.append("completed task records without registered output Artifacts: " + ", ".join(missing_outputs))
+        if pending_collection and adapter is None:
+            warnings.append(
+                "live backend polling/retrieval was not attempted; supply --runtime-config to attach to persisted Job IDs"
+            )
         return {
-            "status": "COMPLETED_WITH_WARNINGS" if warnings or any(
+            "status": "COMPLETED_WITH_WARNINGS" if warnings or pending_collection or any(
                 item["status"] != "COMPLETED" for item in collected_jobs
             ) else "COMPLETED",
             "workflow_run_id": str(workflow_id),
@@ -368,6 +386,9 @@ def postprocess_project_run(
                 outputs = _task_outputs(result)
                 if not any(str(item.get("kind") or "") == "cp2k_output" for item in outputs):
                     continue
+                existing_qc = result.get("qc")
+                if isinstance(existing_qc, Mapping) and isinstance(existing_qc.get("cst"), Mapping):
+                    continue
                 runtime_state = dict(result)
                 handoff = task.get("user_supplied_input_handoff")
                 if handoff is not None:
@@ -390,20 +411,39 @@ def postprocess_project_run(
             pipeline.store, str(workflow_id), plan, data_analysis_api, root,
             project_id=str(project_info.get("project_id") or ""),
         )
+        missing_cst_qc = []
+        if adapter is None:
+            for row, task, result in load_rows():
+                outputs = _task_outputs(result)
+                if (
+                    str(row.get("status") or "").upper() in {"COMPLETED", "QC_PASSED"}
+                    and any(str(item.get("kind") or "") == "cp2k_output" for item in outputs)
+                    and not (
+                        isinstance(result.get("qc"), Mapping)
+                        and isinstance(result["qc"].get("cst"), Mapping)
+                    )
+                ):
+                    missing_cst_qc.append(str(row.get("task_id")))
         failures = [
             item for item in recovery.get("subtask_briefs", ())
             if str(item.get("brief_status") or "").upper() in {
                 "POSTPROCESS_BLOCKED", "OUTPUT_ARTIFACT_UNAVAILABLE",
             }
         ]
+        qc_warnings = [
+            str(item.get("reason") or item.get("brief_status"))
+            for item in failures
+        ]
+        if missing_cst_qc:
+            qc_warnings.append(
+                "RealCSTAdapter was not run for tasks without persisted CST evidence; supply --runtime-config: "
+                + ", ".join(missing_cst_qc)
+            )
         return {
-            "status": "COMPLETED_WITH_WARNINGS" if failures else "COMPLETED",
+            "status": "COMPLETED_WITH_WARNINGS" if failures or missing_cst_qc else "COMPLETED",
             "real_cst_qc_updates": qc_updates,
             "recovery": recovery,
-            "warnings": [
-                str(item.get("reason") or item.get("brief_status"))
-                for item in failures
-            ],
+            "warnings": qc_warnings,
         }
 
     def analyze_handler(*, requested_operations, **_kwargs):
