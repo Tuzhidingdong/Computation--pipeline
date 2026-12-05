@@ -260,3 +260,39 @@ def test_generic_finite_cluster_builder_scope_accepts_unary_composition_and_reje
         "icosahedron",
         platform="linux",
     ) == []
+
+
+def test_generic_unary_extxyz_readback_validator_checks_bytes_composition_and_nonperiodicity(tmp_path: Path):
+    pytest.importorskip("ase")
+    from ase import Atoms
+    from ase.io import write
+    from pipeline_contracts.model_plugins.structure.adapters import (
+        validate_finite_metal_cluster_readback,
+    )
+
+    atoms = Atoms("Ag13", positions=[
+        [float(index), 0.25 * (index % 3), 0.5 * (index % 2)]
+        for index in range(13)
+    ], cell=[30.0, 30.0, 30.0], pbc=False)
+    output = tmp_path / "generic-unary-cluster.extxyz"
+    write(output, atoms, format="extxyz")
+    from hashlib import sha256
+    record = {
+        "path": str(output),
+        "format_id": "extxyz",
+        "size_bytes": output.stat().st_size,
+        "sha256": sha256(output.read_bytes()).hexdigest(),
+    }
+
+    receipt = validate_finite_metal_cluster_readback(record, {"Ag": 13})
+    assert receipt["status"] == "PASS"
+    assert receipt["composition"] == {"Ag": 13}
+    assert receipt["atom_count"] == 13
+    assert receipt["pbc"] == [False, False, False]
+    assert receipt["scientific_approval"] is False
+
+    assert validate_finite_metal_cluster_readback(record, {"Ag": 12})["status"] == "FAIL"
+    assert validate_finite_metal_cluster_readback(record, {"Ag": 12, "Au": 1})["status"] == "FAIL"
+    tampered = dict(record)
+    tampered["sha256"] = "0" * 64
+    assert validate_finite_metal_cluster_readback(tampered, {"Ag": 13})["status"] == "FAIL"

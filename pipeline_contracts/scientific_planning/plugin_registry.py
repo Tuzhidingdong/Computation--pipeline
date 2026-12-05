@@ -312,6 +312,11 @@ def run_structure_plugin(operation: str, arguments: Mapping[str, Any],
             raise ValueError("finite metal cluster generation requires an explicit output directory")
         output = Path(output_dir) / "ase_finite_metal_cluster.extxyz"
         return build_finite_metal_cluster(args, output_path=output)
+    if operation == "validate_finite_metal_cluster_readback":
+        return validate_finite_metal_cluster_readback(
+            args.get("output_record", {}),
+            args.get("expected_composition", {}),
+        )
     if operation == "build_explicit_solvent_box":
         if output_dir is None:
             raise ValueError("Packmol requires an explicit output directory")

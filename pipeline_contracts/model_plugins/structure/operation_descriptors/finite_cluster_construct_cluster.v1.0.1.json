@@ -17,7 +17,7 @@
   "default_parameters": {
     "vacuum_padding_per_side_angstrom": {
       "default_id": "finite_cluster.vacuum_padding_per_side_angstrom",
-      "value": 15.0,
+      "value": 15,
       "unit": "angstrom",
       "semantics": "15.0 Å is added beyond both negative and positive coordinate extrema on each Cartesian axis; each resulting cell dimension is the atom-position extent plus 30.0 Å.",
       "default_source": "Checked-in, versioned Pipeline operation descriptor; generic operational fallback.",
@@ -183,7 +183,7 @@
       "data_type": "structure_candidate",
       "format_id": "application/vnd.pipeline.structure-candidate+json",
       "schema_version": "1.0.0",
-      "validator_operation_id": "validate_finite_cluster_build_readback",
+      "validator_operation_id": "validate_finite_metal_cluster_readback",
       "validator_status": "VERIFIED",
       "provenance_requirements": [
         "operation_id",
@@ -206,5 +206,11 @@
     "linux",
     "win32",
     "darwin"
-  ]
+  ],
+  "validation_receipt_contract": {
+    "operation_id": "validate_finite_metal_cluster_readback",
+    "data_type": "validation_report",
+    "format_id": "application/vnd.pipeline.structure-validation-report+json",
+    "schema_version": "StructureValidationReport/1.0.0"
+  }
 }
