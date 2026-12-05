@@ -36,7 +36,7 @@ def _decision(subject: str, value, suffix: str) -> dict:
             "object_type": "LifecycleOwnerDecisionRecord",
             "object_id": f"SYNTHETIC_LIFECYCLE_RECORD_{suffix}",
             "schema_version": "1.0.0",
-            "sha256": suffix.lower().ljust(64, "a")[:64],
+            "sha256": hashlib.sha256(f"{subject}|{suffix}".encode("utf-8")).hexdigest(),
         },
     }
 
