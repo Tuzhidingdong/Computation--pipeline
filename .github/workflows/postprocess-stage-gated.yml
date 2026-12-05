@@ -1,0 +1,52 @@
+name: Stage-gated postprocess
+
+on:
+  pull_request:
+    branches:
+      - main
+    paths:
+      - "pipeline_contracts/postprocess.py"
+      - "pipeline_contracts/project_pipeline.py"
+      - "pipeline_contracts/real_workflow.py"
+      - "pipeline_contracts/manuscript_and_viz_delivery.py"
+      - "pipeline_contracts/final_project_report.py"
+      - "pipeline_contracts/project_task_integration.py"
+      - "pipeline_contracts/cli.py"
+      - "skills/computation-pipeline/SKILL.md"
+      - "tests/test_postprocess_stage_gates.py"
+      - "tests/test_project_postprocess_cli.py"
+      - "tests/test_manuscript_and_viz_delivery.py"
+      - ".github/workflows/postprocess-stage-gated.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  stage-gated-postprocess:
+    name: Stage-gated postprocess (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os:
+          - ubuntu-latest
+          - windows-latest
+        python-version:
+          - "3.11"
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+          cache: pip
+      - name: Install focused test dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install pytest openpyxl
+      - name: Run stage-gated postprocess contract tests
+        run: |
+          python -m pytest -q tests/test_postprocess_stage_gates.py tests/test_project_postprocess_cli.py tests/test_manuscript_and_viz_delivery.py tests/test_project_cli_task_wiring.py
+      - name: Compile Pipeline contracts
+        run: python -m compileall -q pipeline_contracts

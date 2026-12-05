@@ -10,7 +10,7 @@ import shutil
 import sys
 import uuid
 from pathlib import Path, PurePosixPath
-from typing import Any, Callable, Mapping
+from typing import Any, Callable, Mapping, Sequence
 
 from .hpc_callable import (
     BackendCallableHpcAdapter, BackendCallableBlocked, BackendCallableError,
@@ -1041,6 +1041,28 @@ class RealCP2KWorkflowAdapter:
                     log_ref = self._register_retrieved(log_role, accepted_roles[log_role], job.job_id)
                     outputs.append({"artifact_id": log_ref.artifact_id, "sha256": log_ref.sha256, "kind": log_role})
 
+            # The stage-gated postprocess API can stop after bounded collection.
+            # This path is used only by explicit collect-only requests; ordinary
+            # workflow execution retains the established CST/QC gate below.
+            selected_postprocess_stages = state.get("_postprocess_stages")
+            if (
+                isinstance(selected_postprocess_stages, (list, tuple))
+                and "collect" in selected_postprocess_stages
+                and "qc" not in selected_postprocess_stages
+            ):
+                return ExecutionResult(
+                    status="COMPLETED",
+                    job_id=job.job_id,
+                    scheduler_state="COMPLETED",
+                    application_exit_code=0,
+                    output_artifacts=tuple(outputs),
+                    converged=None,
+                    qc={"status": "NOT_RUN", "stage": "collect_only"},
+                    diagnostics=(),
+                    execution_mode="real",
+                    runtime=runtime_receipt,
+                )
+
             cst = self.cst.execute(CSTTaskRequest(
                 task_id=task_id + "-output-qc",
                 operation="cp2k.validate_output",
@@ -1145,6 +1167,91 @@ class RealCP2KWorkflowAdapter:
                 diagnostics=(f"{type(exc).__name__}: {exc}",), execution_mode="real",
                 runtime=self.hpc.execution_state(task_id) if hasattr(self.hpc, "execution_state") else {},
             )
+
+    def qc_task(
+        self,
+        task: Mapping[str, Any],
+        artifacts: Sequence[Mapping[str, Any]],
+        *,
+        runtime_state: Mapping[str, Any] | None = None,
+    ) -> Mapping[str, Any]:
+        """Run only the independent RealCSTAdapter output validation for one task."""
+        try:
+            prepared = self._prepare_task(task, dict(runtime_state or {}))
+            output_item = next(
+                (item for item in artifacts if str(item.get("kind") or item.get("artifact_kind") or "") == "cp2k_output"),
+                None,
+            )
+            if not isinstance(output_item, Mapping):
+                raise RealWorkflowUnavailable("QC requires a registered cp2k_output Artifact")
+            artifact = ArtifactRef(
+                artifact_id=str(output_item.get("artifact_id") or ""),
+                sha256=str(output_item.get("sha256") or ""),
+                format_id="cp2k_output",
+                source_system="Data_analysis",
+            )
+            output_path = Path(self.da.resolve_artifact_path(artifact)).expanduser().resolve(strict=True)
+            if not output_path.is_file() or _sha(output_path).lower() != artifact.sha256.lower():
+                raise RealWorkflowUnavailable("cp2k_output Artifact failed SHA-256 verification before QC")
+            cst = self.cst.execute(CSTTaskRequest(
+                task_id=str(task["task_id"]) + "-postprocess-qc",
+                operation="cp2k.validate_output",
+                input_artifacts=(artifact,),
+                parameters={"run_type": prepared["run_type"]},
+                upstream_job_reference=str(task.get("_upstream_job_reference") or ""),
+            ))
+            if cst.status != TaskStatus.SUCCEEDED:
+                return {
+                    "status": "FAILED_QC",
+                    "qc": {"status": "FAILED", "cst_error": cst.error or "RealCSTAdapter validation failed"},
+                    "diagnostics": [cst.error or "RealCSTAdapter validation failed"],
+                }
+            raw_validation = cst.structured_result
+            method_parameters = getattr(self.plan, "method", None)
+            validation = extract_standardized_cp2k_summary(
+                output_path=output_path,
+                structured_result=raw_validation,
+                input_parameters=method_parameters if isinstance(method_parameters, Mapping) else None,
+                run_type=prepared.get("run_type"),
+                allowed_root=output_path.parent,
+            )
+            if _sha(output_path).lower() != artifact.sha256.lower():
+                raise RealWorkflowUnavailable("cp2k_output bytes changed while standardized QC summary was extracted")
+            validation["output_path"] = output_path.name
+            expected_version = str(task.get("tool_version") or "")
+            observed_version = str(validation.get("cp2k_version") or "")
+            if not observed_version or (expected_version and expected_version not in observed_version):
+                return {
+                    "status": "FAILED_QC",
+                    "qc": {"status": "FAILED", "cst": dict(validation)},
+                    "diagnostics": [
+                        f"CP2K output version {observed_version or 'missing'} does not match required {expected_version or 'unspecified'}"
+                    ],
+                }
+            passed = (
+                validation.get("program_normal_termination") is True
+                and validation.get("scf_converged") is True
+            )
+            if task.get("operation") == "cp2k.geo_opt":
+                passed = passed and validation.get("geometry_optimization_completed") is True
+            return {
+                "status": "COMPLETED" if passed else "FAILED_QC",
+                "converged": passed,
+                "qc": {
+                    "status": "PASS" if passed else "FAIL",
+                    "cst": dict(validation),
+                    "scientific_qc": "not_assessed",
+                },
+                "diagnostics": [] if passed else [
+                    "CP2K normal termination, SCF convergence, or geometry optimization completion was not confirmed"
+                ],
+            }
+        except Exception as exc:
+            return {
+                "status": "FAILED_QC",
+                "qc": {"status": "FAILED", "error": f"{type(exc).__name__}: {exc}"},
+                "diagnostics": [f"{type(exc).__name__}: {exc}"],
+            }
 
     def analyze(self, task: Mapping[str, Any], artifacts: tuple[Mapping[str, Any], ...]) -> ExecutionResult:
         try:

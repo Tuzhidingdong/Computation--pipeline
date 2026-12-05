@@ -520,6 +520,35 @@ def _project_cli(args) -> int:
                 data_analysis_project_root=integration["data_analysis_project_root"],
                 task_id=args.task_id,
             )
+        elif args.project_action == "postprocess":
+            from .integrations.data_analysis import build_data_analysis_integration
+            from .postprocess import postprocess_project_run
+            run_root = pipeline._run_root(args.project_run_id)
+            integration = build_data_analysis_integration(
+                project_root=run_root, run_root=run_root,
+                source_root=args.data_analysis_source_root,
+                data_analysis_project_root=args.data_analysis_project_root,
+            )
+            def split_requests(values):
+                return tuple(
+                    item.strip()
+                    for value in (values or ())
+                    for item in str(value).split(",")
+                    if item.strip()
+                )
+            result = postprocess_project_run(
+                pipeline,
+                args.project_run_id,
+                workflow_run_id=args.workflow_run_id,
+                data_analysis_api=integration["data_analysis_api"],
+                data_analysis_project_root=str(integration["data_analysis_project_root"]),
+                data_analysis_source_root=args.data_analysis_source_root,
+                runtime_config=args.runtime_config,
+                stages=split_requests(args.stages) if args.stages is not None else None,
+                requested_analyses=split_requests(args.analyses),
+                requested_plots=split_requests(args.plots),
+                force_partial_report=args.force_partial_report,
+            )
         elif args.project_action == "deliver-final-report":
             from .integrations.data_analysis import build_data_analysis_integration
             run_root = pipeline._run_root(args.project_run_id)
@@ -534,6 +563,7 @@ def _project_cli(args) -> int:
                 data_analysis_project_root=integration["data_analysis_project_root"],
                 force_partial_report=args.force_partial_report,
                 data_analysis_source_root=args.data_analysis_source_root,
+                auto_discover_visualizations=False,
             )
         elif args.project_action in {"preflight-prepared-inputs", "execute-prepared-inputs"}:
             run_root = pipeline._run_root(args.project_run_id)
@@ -1233,6 +1263,22 @@ def main(argv=None):
     p.add_argument("--data-analysis-source-root", required=True)
     p.add_argument("--data-analysis-project-root", required=True)
     p.add_argument("--task-id")
+    p=project_sub.add_parser(
+        "postprocess",
+        help="run only explicitly selected collection, QC, analysis, plotting or report stages",
+    )
+    p.add_argument("project_run_id")
+    p.add_argument("--state-db", required=True)
+    p.add_argument("--output-root", required=True)
+    p.add_argument("--data-analysis-source-root", required=True)
+    p.add_argument("--data-analysis-project-root", required=True)
+    p.add_argument("--runtime-config", help="local runtime JSON used only to attach to persisted HPC jobs and run RealCSTAdapter QC")
+    p.add_argument("--workflow-run-id", help="explicit persisted Workflow Run ID when it is not bound on the Project Run")
+    p.add_argument("--stages", action="append", help="comma-separated stages: collect,qc,analyze,plot,report; default: collect,qc")
+    p.add_argument("--analyses", action="append", default=[], help="explicit comma-separated Data_analysis operation IDs or unique operation suffixes")
+    p.add_argument("--plots", action="append", default=[], help="explicit comma-separated plot kinds such as pdos,scf,cube")
+    p.add_argument("--force-partial-report", action="store_true",
+                   help="allow a clearly labelled interim report when report stage is explicitly selected")
     p=project_sub.add_parser(
         "deliver-final-report",
         help="gate and register computational methods, workbook, visualization bundle and scientific conclusions",

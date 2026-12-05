@@ -11,6 +11,7 @@ from datetime import datetime, timezone
 import hashlib
 import json
 import math
+import shutil
 from pathlib import Path
 import uuid
 from typing import Any, Mapping, Sequence
@@ -714,6 +715,48 @@ def _run_visualizations(
             if not isinstance(execution, Mapping):
                 raise FinalProjectReportError("registered renderer returned a non-object result")
 
+            # Enforce the publication Source Data contract on every plot.
+            # The executor's claim is never trusted without a second canonical
+            # Data_analysis read-back here.
+            source_data_rows = execution.get("source_data_artifacts") or ()
+            verified_source_data: list[dict[str, Any]] = []
+            if isinstance(source_data_rows, (list, tuple)):
+                for source_item in source_data_rows:
+                    if not isinstance(source_item, Mapping):
+                        continue
+                    source_id = source_item.get("source_data_artifact_id") or source_item.get("artifact_id")
+                    source_sha = source_item.get("source_data_sha256") or source_item.get("sha256")
+                    source_format = source_item.get("source_data_format") or source_item.get("format_id")
+                    if not (isinstance(source_id, str) and source_id
+                            and isinstance(source_sha, str) and len(source_sha) == 64
+                            and isinstance(source_format, str) and source_format):
+                        continue
+                    source_readback = read_data_analysis_artifact(
+                        source_id, project_root=project_root, api=data_analysis_api,
+                        expected_sha256=source_sha,
+                    )
+                    if not source_readback.verified or source_readback.format_id != source_format:
+                        raise FinalProjectReportError(
+                            f"Source Data Artifact {source_id} failed independent format/hash read-back"
+                        )
+                    if not set(request.input_artifact_ids).issubset(set(source_readback.parent_artifact_ids)):
+                        raise FinalProjectReportError(
+                            f"Source Data Artifact {source_id} does not retain all selected source parents"
+                        )
+                    verified_source_data.append({
+                        "source_data_artifact_id": source_readback.artifact_id,
+                        "source_data_sha256": source_readback.sha256,
+                        "source_data_format": source_readback.format_id,
+                        "verified_readback": True,
+                        "readback": source_readback.to_receipt(),
+                    })
+            missing_source_warning = None
+            if not verified_source_data:
+                missing_source_warning = {
+                    "code": "MISSING_PLOT_SOURCE_DATA",
+                    "message": "plot completed without a registered, independently verified companion Source Data Artifact; journal-grade reproducibility is not satisfied",
+                }
+
             # DFT plotting operations register their own Data_analysis Artifacts.
             # Verify the complete parent chain and Provider-read-back bytes; do
             # not register a second copy or flatten Cube's intermediate lineage.
@@ -780,14 +823,32 @@ def _run_visualizations(
                         "verified_readback": True,
                         "readback": readback.to_receipt(),
                     }
+                    if request.operation_id == "dft.pdos.plot" and request.parameters.get("plot_group"):
+                        original_name = str(record.get("original_name") or "")
+                        suffix = Path(original_name).suffix.lower()
+                        if suffix not in {".png", ".svg"}:
+                            suffix = ".svg" if readback.format_id.casefold() in {"svg", "svg_image", "svg_document"} else ".png"
+                        alias_name = str(request.parameters["plot_group"]) + suffix
+                        alias_path = visual_dir / alias_name
+                        shutil.copyfile(readback.resolved_path, alias_path)
+                        summary["output_alias"] = alias_name
                     summaries.append(summary)
                     registered.append(summary)
+                plot_warnings = list(execution.get("warnings") or ())
+                if missing_source_warning:
+                    plot_warnings.append(missing_source_warning)
                 records.append({
                     "operation_id": request.operation_id,
                     "operation_version": request.operation_version,
-                    "status": "COMPLETED",
+                    "status": "COMPLETED" if verified_source_data else "COMPLETED_WITH_WARNINGS",
                     "artifacts": summaries,
-                    "warnings": list(execution.get("warnings") or ()),
+                    "source_data_artifacts": verified_source_data,
+                    **({
+                        "source_data_artifact_id": verified_source_data[0]["source_data_artifact_id"],
+                        "source_data_sha256": verified_source_data[0]["source_data_sha256"],
+                        "source_data_format": verified_source_data[0]["source_data_format"],
+                    } if len(verified_source_data) == 1 else {}),
+                    "warnings": plot_warnings,
                 })
                 continue
 
@@ -826,12 +887,21 @@ def _run_visualizations(
                 summary = _artifact_summary(artifact)
                 summaries.append(summary)
                 registered.append(summary)
+            plot_warnings = list(execution.get("warnings") or ())
+            if missing_source_warning:
+                plot_warnings.append(missing_source_warning)
             records.append({
                 "operation_id": request.operation_id,
                 "operation_version": request.operation_version,
-                "status": "COMPLETED",
+                "status": "COMPLETED" if verified_source_data else "COMPLETED_WITH_WARNINGS",
                 "artifacts": summaries,
-                "warnings": list(execution.get("warnings") or ()),
+                "source_data_artifacts": verified_source_data,
+                **({
+                    "source_data_artifact_id": verified_source_data[0]["source_data_artifact_id"],
+                    "source_data_sha256": verified_source_data[0]["source_data_sha256"],
+                    "source_data_format": verified_source_data[0]["source_data_format"],
+                } if len(verified_source_data) == 1 else {}),
+                "warnings": plot_warnings,
             })
         except Exception as exc:
             records.append({
@@ -849,6 +919,7 @@ def generate_final_project_report(
     data_analysis_api: Any,
     project_root: str | Path,
     visualization_executor: RegisteredVisualizationExecutor | None = None,
+    auto_discover_visualizations: bool = True,
 ) -> FinalProjectReportResult:
     """Generate and register the four-piece final or explicitly interim report.
 
@@ -954,8 +1025,18 @@ def generate_final_project_report(
 
     visualization_requests = list(selected.requested_visualizations)
     default_request_builder = getattr(visualization_executor, "build_default_requests", None)
-    if callable(default_request_builder):
-        discovered = default_request_builder(verified_by_id)
+    if auto_discover_visualizations and callable(default_request_builder):
+        task_ids_by_artifact: dict[str, str] = {}
+        for task in selected.subtasks:
+            task_id = str(task.get("task_id") or task.get("id") or "")
+            for artifact_id in _task_artifact_ids(task):
+                if task_id:
+                    task_ids_by_artifact.setdefault(artifact_id, task_id)
+        discovered = default_request_builder(
+            verified_by_id,
+            task_ids_by_artifact=task_ids_by_artifact,
+            project_root=root,
+        )
         existing_keys = {
             (item.operation_id, tuple(item.input_artifact_ids))
             for item in visualization_requests
@@ -978,8 +1059,10 @@ def generate_final_project_report(
     )
     if not visualization_requests:
         visual_status = "NOT_REQUESTED"
-    elif any(item["status"] == "COMPLETED" for item in visual_records):
-        visual_status = "COMPLETED"
+    elif any(item["status"] in {"COMPLETED", "COMPLETED_WITH_WARNINGS"} for item in visual_records):
+        visual_status = "COMPLETED_WITH_WARNINGS" if any(
+            item["status"] == "COMPLETED_WITH_WARNINGS" for item in visual_records
+        ) else "COMPLETED"
     else:
         visual_status = "VISUALIZATION_CAPABILITY_UNAVAILABLE"
 
@@ -1002,6 +1085,19 @@ def generate_final_project_report(
         "sha256": item["sha256"],
         "parent_artifact_ids": item["parent_artifact_ids"],
     } for item in visual_artifacts)
+    source_data_artifacts = [
+        dict(source_item)
+        for visual_record in visual_records
+        for source_item in (visual_record.get("source_data_artifacts") or ())
+        if isinstance(source_item, Mapping)
+    ]
+    provenance_rows.extend({
+        "artifact_id": item["source_data_artifact_id"],
+        "role": "plot_source_data",
+        "format_id": item["source_data_format"],
+        "sha256": item["source_data_sha256"],
+        "parent_artifact_ids": list(item.get("readback", {}).get("parent_artifact_ids") or ()),
+    } for item in source_data_artifacts)
     conclusions_markdown = _build_conclusions(
         report_mode=str(gate.report_mode),
         rows=task_rows,
@@ -1017,6 +1113,7 @@ def generate_final_project_report(
         "status": visual_status,
         "requests": visual_records,
         "registered_visualization_artifacts": visual_artifacts,
+        "registered_source_data_artifacts": source_data_artifacts,
         "unavailable_status": "VISUALIZATION_CAPABILITY_UNAVAILABLE",
         "note": "No chart is represented as generated unless a registered renderer produced and registered its output.",
     }
@@ -1083,6 +1180,12 @@ def generate_final_project_report(
         visualization_artifacts=tuple(visual_artifacts),
         visualization_bundle=visualization_manifest,
         warnings=tuple(
-            item["reason"] for item in visual_records if item.get("status") != "COMPLETED"
+            str(item.get("reason") or "; ".join(
+                str(warning.get("message") or warning.get("code") or warning)
+                if isinstance(warning, Mapping) else str(warning)
+                for warning in (item.get("warnings") or ())
+            ) or item.get("status"))
+            for item in visual_records
+            if item.get("status") != "COMPLETED"
         ),
     )

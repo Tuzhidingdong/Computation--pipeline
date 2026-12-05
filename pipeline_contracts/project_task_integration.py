@@ -729,6 +729,8 @@ def generate_project_final_report(
     force_partial_report: bool = False,
     data_analysis_source_root: str | Path | None = None,
     visualization_executor: Any | None = None,
+    requested_visualizations: Sequence[Any] = (),
+    auto_discover_visualizations: bool = False,
 ) -> dict[str, Any]:
     """Build a Data_analysis provenance receipt, then four manuscript-grade deliverables."""
     from .final_project_report import (
@@ -899,6 +901,7 @@ def generate_project_final_report(
         "calculation_plan_frozen": calculation_plan_frozen,
         "analysis_receipt": receipt,
         "input_deck_parameters": _mapping(plan_data.get("method")),
+        "requested_visualizations": list(requested_visualizations),
     }
     executor = visualization_executor or DefaultDataAnalysisVisualizationExecutor(
         data_analysis_api, source_root=data_analysis_source_root,
@@ -909,6 +912,7 @@ def generate_project_final_report(
         project_root=project_root,
         visualization_executor=executor,
         data_analysis_source_root=data_analysis_source_root,
+        auto_discover_visualizations=auto_discover_visualizations,
     )
     payload = result.to_dict() if callable(getattr(result, "to_dict", None)) else dict(result)
     payload["workflow_run_id"] = workflow_run_id

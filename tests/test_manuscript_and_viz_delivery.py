@@ -4,6 +4,7 @@ import hashlib
 import json
 from contextlib import contextmanager
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any, Mapping
 
 import pytest
@@ -140,6 +141,21 @@ class SyntheticDataAnalysisAPI:
             },
         )
 
+    def _register_synthetic_source_data(self, operation_id: str, *, parents: list[str]) -> dict[str, Any]:
+        path = self.root / "data" / "derived" / "synthetic-dft-visuals" / f"{operation_id.replace('.', '-')}-source-data.csv"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("Energy_minus_EF_eV [eV],dos [states/eV]\\n0.0,1.0\\n", encoding="utf-8")
+        return self.register_derived_artifact(
+            self.root,
+            path,
+            source_artifact_ids=list(parents),
+            format_id="csv",
+            provenance={
+                "role": "source_data",
+                "operation": {"operation_id": operation_id, "operation_version": "1.0.0"},
+            },
+        )
+
     def run_dft_operation(self, operation_id: str, **parameters: Any) -> dict[str, Any]:
         self.dft_operation_calls.append({"operation_id": operation_id, "parameters": dict(parameters)})
         if operation_id == "dft.artifact.read":
@@ -152,7 +168,20 @@ class SyntheticDataAnalysisAPI:
             image = self._register_synthetic_dft_visual(
                 operation_id, "scf-convergence.png", format_id="png_image", parents=[source_id],
             )
-            return {"status": "completed", "derived_artifacts": [image], "warnings": []}
+            source_data = self._register_synthetic_source_data(operation_id, parents=[source_id])
+            source_id_value = source_data["artifact_id"]
+            source_sha = source_data["sha256"]
+            return {
+                "status": "completed",
+                "derived_artifacts": [image],
+                "evidence": {"source_data_artifact_id": source_id_value, "source_data_sha256": source_sha},
+                "source_data_artifacts": [{
+                    "source_data_artifact_id": source_id_value,
+                    "source_data_sha256": source_sha,
+                    "source_data_format": "csv",
+                }],
+                "warnings": [],
+            }
         if operation_id == "dft.pdos.plot":
             source_ids = list(parameters["artifact_ids"])
             png = self._register_synthetic_dft_visual(
@@ -161,9 +190,23 @@ class SyntheticDataAnalysisAPI:
             svg = self._register_synthetic_dft_visual(
                 operation_id, "pdos.svg", format_id="svg_image", parents=source_ids,
             )
+            source_data = self._register_synthetic_source_data(operation_id, parents=source_ids)
+            source_id_value = source_data["artifact_id"]
+            source_sha = source_data["sha256"]
             return {
                 "status": "completed",
-                "result": {"figure_artifacts": [png, svg], "warnings": []},
+                "result": {
+                    "figure_artifacts": [png, svg],
+                    "source_data_artifact_id": source_id_value,
+                    "source_data_sha256": source_sha,
+                    "warnings": [],
+                },
+                "evidence": {"source_data_artifact_id": source_id_value, "source_data_sha256": source_sha},
+                "source_data_artifacts": [{
+                    "source_data_artifact_id": source_id_value,
+                    "source_data_sha256": source_sha,
+                    "source_data_format": "csv",
+                }],
             }
         if operation_id == "dft.cube.read":
             source_id = parameters["source_artifact_id"]
@@ -199,9 +242,23 @@ class SyntheticDataAnalysisAPI:
                 generated[key] = self._register_synthetic_dft_visual(
                     operation_id, name, format_id=fmt, parents=parents,
                 )
+            source_data = self._register_synthetic_source_data(operation_id, parents=parents)
+            source_id_value = source_data["artifact_id"]
+            source_sha = source_data["sha256"]
+            generated["source_data"] = {
+                "artifact_id": source_id_value,
+                "sha256": source_sha,
+                "format_id": "csv",
+            }
             return {
                 "status": "completed",
                 "output_artifacts": generated,
+                "evidence": {"source_data_artifact_id": source_id_value, "source_data_sha256": source_sha},
+                "source_data_artifacts": [{
+                    "source_data_artifact_id": source_id_value,
+                    "source_data_sha256": source_sha,
+                    "source_data_format": "csv",
+                }],
                 "warnings": [],
             }
         raise AssertionError(f"unexpected synthetic Data_analysis operation: {operation_id}")
@@ -577,7 +634,11 @@ def test_default_executor_dispatches_registered_renderer_and_registers_derived_a
     parents = [call["parents"] for call in api.register_calls]
     assert ["RESULT-001"] in parents
     manifest = result.visualization_bundle
-    assert manifest["requests"][0]["status"] == "COMPLETED"
+    assert manifest["requests"][0]["status"] == "COMPLETED_WITH_WARNINGS"
+    assert any(
+        item.get("code") == "MISSING_PLOT_SOURCE_DATA"
+        for item in manifest["requests"][0]["warnings"]
+    )
     assert len(manifest["registered_visualization_artifacts"]) >= 2
     assert all(item["verified_readback"] is True for item in manifest["registered_visualization_artifacts"])
 
@@ -669,6 +730,27 @@ def _add_verified_dft_source(api: SyntheticDataAnalysisAPI, request: dict[str, A
     request["subtasks"][0]["result_artifact_ids"].append(artifact_id)
 
 
+def test_report_stage_does_not_auto_discover_or_render_plots(tmp_path: Path):
+    root, api, request = _fixture(tmp_path)
+    _enable_synthetic_dft_visualizations(api)
+    _add_verified_dft_source(api, request, "SOURCE-SCF-REPORT-ONLY", "cp2k_output")
+    _add_verified_dft_source(api, request, "SOURCE-PDOS-REPORT-ONLY", "cp2k_pdos")
+    executor = DefaultDataAnalysisVisualizationExecutor(api)
+
+    result = build_manuscript_grade_deliverables(
+        request,
+        data_analysis_api=api,
+        project_root=root,
+        visualization_executor=executor,
+        auto_discover_visualizations=False,
+    )
+
+    assert result.status == "COMPLETED"
+    assert result.visualization_bundle["status"] == "NOT_REQUESTED"
+    assert result.visualization_bundle["requests"] == []
+    assert api.dft_operation_calls == []
+
+
 def test_default_executor_auto_discovers_dft_plots_and_preserves_registered_lineage(
     tmp_path: Path,
 ):
@@ -718,9 +800,9 @@ def test_default_executor_auto_discovers_dft_plots_and_preserves_registered_line
     calls = [item["operation_id"] for item in api.dft_operation_calls]
     assert calls == [
         "dft.scf.convergence.plot",
-        "dft.pdos.plot",
         "dft.cube.read",
         "dft.cube.slice.plot",
+        "dft.pdos.plot",
     ]
     records = {
         item["operation_id"]: item
@@ -751,6 +833,81 @@ def test_default_executor_auto_discovers_dft_plots_and_preserves_registered_line
     assert len(manifest["registered_visualization_artifacts"]) == 6
     assert all(item["readback"]["bytes_sha256"] == item["sha256"]
                for item in manifest["registered_visualization_artifacts"])
+
+
+def test_explicit_pdos_plot_groups_projection_files_and_binds_source_data(tmp_path: Path):
+    root, api, _ = _fixture(tmp_path)
+    _enable_synthetic_dft_visualizations(api)
+    source_specs = [
+        ("PDOS-K-001", "calc-k1-1.pdos", "cp2k_pdos"),
+        ("PDOS-LIST-001", "calc-list-1.pdos", "cp2k_pdos"),
+        ("SCF-001", "calc.out", "cp2k_output"),
+        ("CUBE-001", "density.cube", "gaussian_cube"),
+    ]
+    verified = {}
+    task_ids = {}
+    for artifact_id, filename, format_id in source_specs:
+        api.add_artifact(
+            artifact_id,
+            f"verified bytes for {filename}".encode("utf-8"),
+            format_id=format_id,
+            role="output",
+            parents=("INPUT-001",),
+        )
+        record = api.read_artifact_record(root, artifact_id)
+        record["original_name"] = filename
+        api._write_record(record)
+        verified[artifact_id] = SimpleNamespace(
+            reference=SimpleNamespace(format_id=format_id),
+            path=api.resolve_artifact_path(root, artifact_id),
+            project_root=root,
+        )
+        task_ids[artifact_id] = "subtask-A"
+
+    executor = DefaultDataAnalysisVisualizationExecutor(api)
+    requests = executor.build_default_requests(
+        verified,
+        requested_plots=("pdos",),
+        task_ids_by_artifact=task_ids,
+        project_root=root,
+    )
+
+    assert len(requests) == 2
+    assert all(item.operation_id == "dft.pdos.plot" for item in requests)
+    grouped = {item.parameters["plot_group"]: item.input_artifact_ids for item in requests}
+    assert grouped == {
+        "pdos_by_kind": ("PDOS-K-001",),
+        "pdos_by_list": ("PDOS-LIST-001",),
+    }
+
+    descriptor = next(
+        item for item in executor.list_registered_operations()
+        if item["operation_id"] == "dft.pdos.plot"
+    )
+    output_dir = root / "data" / "derived" / "requested-pdos"
+    output_dir.mkdir(parents=True)
+    for item in requests:
+        result = executor.execute(
+            descriptor,
+            input_paths=[verified[artifact_id].path for artifact_id in item.input_artifact_ids],
+            output_dir=output_dir,
+            parameters={
+                **dict(item.parameters),
+                "source_artifact_ids": list(item.input_artifact_ids),
+                "_project_root": str(root),
+            },
+        )
+        assert len(result["registered_artifacts"]) == 2
+        assert len(result["source_data_artifacts"]) == 1
+        source_data = result["source_data_artifacts"][0]
+        assert source_data["source_data_artifact_id"]
+        assert len(source_data["source_data_sha256"]) == 64
+        assert source_data["source_data_format"] == "csv"
+        assert source_data["verified_readback"] is True
+
+    assert [item["operation_id"] for item in api.dft_operation_calls] == [
+        "dft.pdos.plot", "dft.pdos.plot",
+    ]
 
 
 def test_unregistered_dft_plot_is_reported_unavailable_without_placeholder(
