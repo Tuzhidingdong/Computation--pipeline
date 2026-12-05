@@ -1207,52 +1207,69 @@ class CP2KCalculationInputBackend:
     def compile_initial_tasks(
         self, plan: Any, input_identity: Mapping[str, Any] | None = None
     ) -> list[dict[str, Any]]:
-        stage = next((
+        root_stages = [
             item for item in plan.calculations
             if item.get("operation") in self.capability.operations
             and not item.get("depends_on", item.get("dependencies", []))
-        ), None)
-        if stage is None:
+        ]
+        # GEO_OPT roots take priority so dependent energy/vibrational stages
+        # are not submitted before the optimized structure exists. All
+        # same-cycle Owner spin branches are compiled independently.
+        geo_opt_roots = [
+            item for item in root_stages
+            if item.get("operation") == "cp2k.geo_opt"
+        ]
+        stages = geo_opt_roots or root_stages
+        if not stages:
             raise CalculationInputError(
                 "CP2K workflow has no supported initial stage without dependencies",
                 code="CP2K_INITIAL_STAGE_MISSING",
             )
-        operation = str(stage["operation"])
-        task_prefix = {
-            "cp2k.geo_opt": "geo-opt",
-            "cp2k.energy": "energy",
-            "cp2k.vibrational_analysis": "vib",
-        }[operation]
-        default_outputs = {
-            "cp2k.geo_opt": ["cp2k_output", "optimized_structure"],
-            "cp2k.energy": ["cp2k_output"],
-            "cp2k.vibrational_analysis": ["cp2k_output", "vibrational_analysis"],
-        }[operation]
-        params = {
-            "method": dict(plan.method),
-            "stage": dict(stage),
-            "resources": dict(plan.execution["resources"]),
-        }
         from ..calculation_plan import canonical_hash
-        task_id = task_prefix + "-" + canonical_hash(
-            {"plan": plan.sha256, "parameters": params}
-        )[:16]
-        return [{
-            "task_id": task_id,
-            "stage_id": str(stage["id"]),
-            "operation": operation,
-            "dependencies": [],
-            "input": dict(input_identity or plan.structure),
-            "parameters": params,
-            "parameter_hash": canonical_hash(params),
-            "input_hash": canonical_hash(input_identity or plan.structure),
-            "tool_version": str(stage["tool_version"]),
-            "backend": str(plan.execution["backend"]),
-            "input_backend_id": self.capability.backend_id,
-            "resources": dict(plan.execution["resources"]),
-            "expected_outputs": list(stage.get("outputs") or default_outputs),
-            "status": "PENDING",
-        }]
+        tasks = []
+        for stage in stages:
+            operation = str(stage["operation"])
+            method = self._effective_method(plan, stage)
+            params = {
+                "method": method,
+                "stage": dict(stage),
+                "resources": dict(plan.execution["resources"]),
+            }
+            task_prefix = {
+                "cp2k.geo_opt": "geo-opt",
+                "cp2k.energy": "energy",
+                "cp2k.vibrational_analysis": "vib",
+            }[operation]
+            default_outputs = {
+                "cp2k.geo_opt": ["cp2p_output", "optimized_structure"],
+                "cp2k.energy": ["cp2p_output"],
+                "cp2k.vibrational_analysis": ["cp2p_output", "vibrational_analysis"],
+            }[operation]
+            task_id = task_prefix + "-" + canonical_hash({
+                "plan": plan.sha256,
+                "stage_id": str(stage["id"]),
+                "spin_branch_id": stage.get("spin_branch_id"),
+                "parameters": params,
+            })[:16]
+            tasks.append({
+                "task_id": task_id,
+                "stage_id": str(stage["id"]),
+                "operation": operation,
+                "dependencies": [],
+                "input": dict(input_identity or plan.structure),
+                "parameters": params,
+                "parameter_hash": canonical_hash(params),
+                "input_hash": canonical_hash(input_identity or plan.structure),
+                "tool_version": str(stage["tool_version"]),
+                "backend": str(plan.execution["backend"]),
+                "input_backend_id": self.capability.backend_id,
+                "resources": dict(plan.execution["resources"]),
+                "expected_outputs": list(stage.get("outputs") or default_outputs),
+                "spin_branch_id": stage.get("spin_branch_id"),
+                "adsorption_cycle_id": stage.get("adsorption_cycle_id"),
+                "status": "PENDING",
+            })
+        return tasks
 
     def compile_dependent_task(
         self, plan: Any, geo_task: Mapping[str, Any],
