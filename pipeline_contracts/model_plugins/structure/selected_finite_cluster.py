@@ -653,7 +653,7 @@ def _normalise_request(request: Mapping[str, Any]) -> dict[str, Any]:
         or not math.isfinite(float(vacuum)) or float(vacuum) < 0
         or len(vacuum_source_rows) != 1
         or vacuum_source_rows[0].get("source_kind") != "OPERATION_DEFAULT"
-        or vacuum_ref.get("descriptor_version") != "1.0.1"
+        or vacuum_ref.get("descriptor_version") != "1.0.2"
     ):
         raise SelectedFiniteClusterBuildError("versioned per-side vacuum default provenance is incomplete or unexpected")
 
