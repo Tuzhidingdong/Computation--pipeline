@@ -222,7 +222,7 @@ def _json_pointer_value(payload: Any, pointer: str) -> Any:
 
 
 def _registry_operation_runner(
-    registry, model_recipe, calculator_bindings, structure_plugin_registry=None,
+    registry, model_recipe, calculator_bindings=None, structure_plugin_registry=None,
     structure_artifact_registrar=None, handoffs=None,
 ):
     def run(step, resolved_inputs, attempt_root):

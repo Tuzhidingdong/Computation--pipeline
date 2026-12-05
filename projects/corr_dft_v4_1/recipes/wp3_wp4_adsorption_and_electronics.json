@@ -78,7 +78,7 @@
       "interface_height_angstrom": 2.6,
       "interface_contact_angstrom": 2.8,
       "top_height_tolerance_angstrom": 1,
-      "edge_max_coordination": 5,
+      "edge_max_coordination": 6,
       "collision_scale": 0.72,
       "minimum_separation_angstrom": 0.75
     },
