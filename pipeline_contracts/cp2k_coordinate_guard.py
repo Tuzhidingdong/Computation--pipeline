@@ -154,9 +154,15 @@ def center_geometry_coordinates(geometry: Any, cell: Sequence[float]) -> Any:
     from copy import deepcopy
 
     updated = deepcopy(dict(geometry))
-    key = "positions" if isinstance(updated.get("positions"), (list, tuple)) else "coordinates"
-    raw = updated.get(key)
-    if isinstance(raw, (list, tuple)) and raw:
+    key = next(
+        (
+            candidate for candidate in ("positions", "coordinates")
+            if isinstance(updated.get(candidate), (list, tuple)) and updated[candidate]
+        ),
+        None,
+    )
+    if key is not None:
+        raw = updated[key]
         parsed = []
         for item in raw:
             if isinstance(item, Mapping):
@@ -182,6 +188,39 @@ def center_geometry_coordinates(geometry: Any, cell: Sequence[float]) -> Any:
                 else:
                     next_raw.append([*xyz, *list(item[3:])])
             updated[key] = next_raw
+            return updated
+
+    atoms = updated.get("atoms")
+    if isinstance(atoms, (list, tuple)) and atoms:
+        records = []
+        for index, atom in enumerate(atoms):
+            if not isinstance(atom, Mapping):
+                records = []
+                break
+            position_key = next(
+                (
+                    candidate for candidate in ("position", "coordinates", "xyz")
+                    if isinstance(atom.get(candidate), (list, tuple)) and len(atom[candidate]) >= 3
+                ),
+                None,
+            )
+            if position_key is None:
+                records = []
+                break
+            try:
+                xyz = [float(value) for value in atom[position_key][:3]]
+            except (TypeError, ValueError):
+                records = []
+                break
+            records.append((index, position_key, atom[position_key], xyz))
+        if len(records) == len(atoms):
+            centered = _center([item[3] for item in records], cell)
+            revised = list(atoms)
+            for (index, position_key, raw_position, _), xyz in zip(records, centered):
+                atom = dict(revised[index])
+                atom[position_key] = [*xyz, *list(raw_position[3:])]
+                revised[index] = atom
+            updated["atoms"] = revised
     return updated
 
 
@@ -195,21 +234,32 @@ def ensure_center_coordinates(text: str) -> str:
     if not subsys:
         return text
     body = subsys.group("body")
-    if re.search(r"(?im)^[ \t]*&CENTER_COORDINATES\b", body):
+    topology = re.search(
+        r"(?ims)^(?P<indent>[ \t]*)&TOPOLOGY\b(?P<header>[^\n]*)\n"
+        r"(?P<body>.*?)^(?P<endindent>[ \t]*)&END\s+TOPOLOGY\b(?P<endtail>[^\n]*)(?:\n|$)",
+        body,
+    )
+    if topology and re.search(r"(?im)^[ \t]*&CENTER_COORDINATES\b", topology.group("body")):
         return text
-    topology_end = re.search(r"(?im)^([ \t]*)&END\s+TOPOLOGY\b[^\n]*$", body)
-    if topology_end:
-        indent = topology_end.group(1) + "  "
-        insertion = indent + "&CENTER_COORDINATES\n" + indent + "&END CENTER_COORDINATES\n"
-        body = body[:topology_end.start()] + insertion + body[topology_end.start():]
+    if topology:
+        indent = topology.group("indent") + "  "
+        addition = indent + "&CENTER_COORDINATES\n" + indent + "&END CENTER_COORDINATES\n"
+        revised_body = topology.group("body") + addition
+        revised_topology = (
+            topology.group("indent") + "&TOPOLOGY" + topology.group("header") + "\n"
+            + revised_body
+            + topology.group("endindent") + "&END TOPOLOGY" + topology.group("endtail")
+        )
+        body = body[:topology.start()] + revised_topology + body[topology.end():]
     else:
         indent = subsys.group("indent") + "  "
-        body += (
+        block = (
             indent + "&TOPOLOGY\n"
             + indent + "  &CENTER_COORDINATES\n"
             + indent + "  &END CENTER_COORDINATES\n"
             + indent + "&END TOPOLOGY\n"
         )
+        body += block
     replacement = (
         subsys.group("indent") + "&SUBSYS" + subsys.group("header") + "\n"
         + body + subsys.group("endindent") + "&END SUBSYS" + subsys.group("endtail")
