@@ -1131,3 +1131,18 @@ def test_undeclared_cp2k_operation_remains_fail_closed(tmp_path: Path):
         and "cp2k.vibrational" in issue
         for issue in issues
     )
+
+
+@pytest.mark.parametrize("output_name", ["../vibrations.out", "nested/vibrations.out", "C:\\temp\\vib.out"])
+def test_vibrational_output_name_must_be_a_safe_basename(tmp_path: Path, output_name: str):
+    payload = _plan(
+        tmp_path / "structure.extxyz",
+        operation="cp2k.vibrational_analysis",
+    )
+    payload["calculations"][0]["output_files"]["vibrational_analysis"] = output_name
+    parsed = CalculationPlan.from_mapping(payload)
+    issues = parsed.validate()
+    assert any(
+        "output_files.vibrational_analysis must be a safe basename" in issue
+        for issue in issues
+    )
