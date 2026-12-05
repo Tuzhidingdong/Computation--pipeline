@@ -673,6 +673,11 @@ def _run_visualizations(
     }
     visual_dir = output_dir / "visualizations"
     _ensure_directory(project_root, visual_dir)
+    pdos_group_counts: dict[str, int] = {}
+    for request in requests:
+        if request.operation_id == "dft.pdos.plot":
+            group = str(request.parameters.get("plot_group") or "pdos")
+            pdos_group_counts[group] = pdos_group_counts.get(group, 0) + 1
     for request in requests:
         descriptor = descriptors.get(request.operation_id)
         if (
@@ -828,7 +833,11 @@ def _run_visualizations(
                         suffix = Path(original_name).suffix.lower()
                         if suffix not in {".png", ".svg"}:
                             suffix = ".svg" if readback.format_id.casefold() in {"svg", "svg_image", "svg_document"} else ".png"
-                        alias_name = str(request.parameters["plot_group"]) + suffix
+                        alias_stem = str(request.parameters["plot_group"])
+                        if pdos_group_counts.get(alias_stem, 0) > 1:
+                            task_group = str(request.parameters.get("subtask_group") or "")
+                            alias_stem += "__" + hashlib.sha256(task_group.encode("utf-8")).hexdigest()[:8]
+                        alias_name = alias_stem + suffix
                         alias_path = visual_dir / alias_name
                         shutil.copyfile(readback.resolved_path, alias_path)
                         summary["output_alias"] = alias_name
