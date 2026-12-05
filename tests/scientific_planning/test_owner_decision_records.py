@@ -395,6 +395,18 @@ def test_owner_can_supply_registered_builder_parameter_via_verified_lifecycle_re
             source_evidence_ids=[],
             owner_authorizer=_authorized,
         )
+        owner_seed_result = pipeline.submit_owner_scientific_decision(
+            run_id,
+            target_id=TARGET,
+            decision_key="model_recipe.construction_steps.parameters.random_seed",
+            decision_value=17,
+            owner_identity="SYNTHETIC_TEST_OWNER",
+            owner_authority="PROJECT_OWNER",
+            authorization_ref="SYNTHETIC_TEST_RANDOM_SEED_AUTHORIZATION",
+            rationale="SYNTHETIC_TEST explicit Owner-selected deterministic conformer seed.",
+            source_evidence_ids=[],
+            owner_authorizer=_authorized,
+        )
 
         assert owner_model_type_result["status"] == "OWNER_DECISION_RECORDED"
         assert owner_model_type_result["read_back_verified"] is True
@@ -402,6 +414,10 @@ def test_owner_can_supply_registered_builder_parameter_via_verified_lifecycle_re
         assert owner_result["read_back_verified"] is True
         assert owner_result["builder_invoked"] is False
         assert owner_result["artifact_registered"] is False
+        assert owner_seed_result["status"] == "OWNER_DECISION_RECORDED"
+        assert owner_seed_result["read_back_verified"] is True
+        assert owner_seed_result["builder_invoked"] is False
+        assert owner_seed_result["artifact_registered"] is False
 
         stored_model_type = pipeline.lifecycle.owner_scientific_decision_record(
             owner_model_type_result["decision_record_id"]
@@ -409,8 +425,12 @@ def test_owner_can_supply_registered_builder_parameter_via_verified_lifecycle_re
         stored = pipeline.lifecycle.owner_scientific_decision_record(
             owner_result["decision_record_id"]
         )
+        stored_seed = pipeline.lifecycle.owner_scientific_decision_record(
+            owner_seed_result["decision_record_id"]
+        )
         model_type_decision = owner_model_type_result["planner_decision_record"]
         decision = owner_result["planner_decision_record"]
+        seed_decision = owner_seed_result["planner_decision_record"]
         assert stored_model_type["record_sha256"] == owner_model_type_result["record_sha256"]
         assert model_type_decision["selected_value"] == "MOLECULE"
         assert stored["record_sha256"] == owner_result["record_sha256"]
@@ -423,6 +443,12 @@ def test_owner_can_supply_registered_builder_parameter_via_verified_lifecycle_re
         assert decision["source_evidence_refs"] == []
         assert decision["approval_ref"]["sha256"] == stored["record_sha256"]
         assert decision["applicable_scope"].find(run_id) >= 0
+        assert stored_seed["record_sha256"] == owner_seed_result["record_sha256"]
+        assert seed_decision["selected_value"] == 17
+        assert seed_decision["approval_ref"]["sha256"] == stored_seed["record_sha256"]
+        assert seed_decision["subject"] == (
+            "model_recipe.construction_steps.parameters.random_seed"
+        )
 
         planning_input = {
             "schema_version": "manifest-planning-input/v1",
@@ -442,12 +468,7 @@ def test_owner_can_supply_registered_builder_parameter_via_verified_lifecycle_re
             }],
             "systems": [],
             "task_intents": [],
-            "model_requirements": [{
-                "field_path": "model_requirements.random_seed",
-                "value": 17,
-                "claim_status": "CONFIRMED",
-                "evidence_ids": [evidence["evidence_id"]],
-            }],
+            "model_requirements": [],
             "scientific_constraints": [],
             "method_requirements": [],
             "evidence_refs": [evidence],
@@ -466,7 +487,7 @@ def test_owner_can_supply_registered_builder_parameter_via_verified_lifecycle_re
         result = plan_model_recipe_from_context(
             planning_input,
             capability_routes=capability_routes,
-            approved_decisions=[model_type_decision, decision],
+            approved_decisions=[model_type_decision, decision, seed_decision],
             target_id=TARGET,
         )
 
@@ -480,7 +501,20 @@ def test_owner_can_supply_registered_builder_parameter_via_verified_lifecycle_re
         )
         assert source_row["source_kind"] == "APPROVED_DECISION"
         assert source_row["decision_id"] == decision["decision_id"]
+        assert source_row["decision_subject"] == (
+            "model_recipe.construction_steps.parameters.smiles"
+        )
+        seed_source_row = next(
+            row for row in step["parameter_sources"]
+            if row["parameter_path"] == "random_seed"
+        )
+        assert seed_source_row["source_kind"] == "APPROVED_DECISION"
+        assert seed_source_row["decision_id"] == seed_decision["decision_id"]
+        assert seed_source_row["decision_subject"] == (
+            "model_recipe.construction_steps.parameters.random_seed"
+        )
         assert "evidence_ids" not in source_row
+        assert "evidence_ids" not in seed_source_row
         stored_decision = next(
             row for row in recipe["decision_records"]
             if row["decision_id"] == decision["decision_id"]
@@ -492,6 +526,13 @@ def test_owner_can_supply_registered_builder_parameter_via_verified_lifecycle_re
         assert stored_decision["project_id"] == PROJECT
         assert stored_decision["project_run_id"] == run_id
         assert stored_decision["source_evidence_refs"] == []
+        stored_seed_decision = next(
+            row for row in recipe["decision_records"]
+            if row["decision_id"] == seed_decision["decision_id"]
+        )
+        assert stored_seed_decision["approval_ref"] == seed_decision["approval_ref"]
+        assert stored_seed_decision["selected_value"] == 17
+        assert stored_seed_decision["source_evidence_refs"] == []
         assert model_type_decision["project_run_id"] == run_id
 
         foreign_run_decision = dict(decision)
