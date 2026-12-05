@@ -1114,7 +1114,7 @@ def _normalise_cp2k_asset_values(value: Any, label: str) -> list[str]:
 def _normalise_cp2k_lookup_names(value: Any, label: str) -> list[str]:
     values = _normalise_cp2k_asset_values(value, label)
     if (
-        any(item != item.strip() or any(char.isspace() or char == "\\x00" for char in item) for item in values)
+        any(item != item.strip() or any(char.isspace() or char == "\x00" for char in item) for item in values)
         or len(set(values)) != len(values)
     ):
         raise ValueError(f"{label} entries must be unique, individual CP2K filename tokens")
