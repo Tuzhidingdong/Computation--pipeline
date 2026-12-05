@@ -909,6 +909,8 @@ def generate_final_project_report(
     data_analysis_api: Any,
     project_root: str | Path,
     visualization_executor: RegisteredVisualizationExecutor | None = None,
+    *,
+    auto_discover_visualizations: bool = True,
 ) -> FinalProjectReportResult:
     """Generate and register the four-piece final or explicitly interim report.
 
@@ -1014,8 +1016,18 @@ def generate_final_project_report(
 
     visualization_requests = list(selected.requested_visualizations)
     default_request_builder = getattr(visualization_executor, "build_default_requests", None)
-    if callable(default_request_builder):
-        discovered = default_request_builder(verified_by_id)
+    if auto_discover_visualizations and callable(default_request_builder):
+        task_ids_by_artifact: dict[str, str] = {}
+        for task in selected.subtasks:
+            task_id = str(task.get("task_id") or task.get("id") or "")
+            for artifact_id in _task_artifact_ids(task):
+                if task_id:
+                    task_ids_by_artifact.setdefault(artifact_id, task_id)
+        discovered = default_request_builder(
+            verified_by_id,
+            task_ids_by_artifact=task_ids_by_artifact,
+            project_root=root,
+        )
         existing_keys = {
             (item.operation_id, tuple(item.input_artifact_ids))
             for item in visualization_requests
