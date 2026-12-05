@@ -11065,6 +11065,7 @@ class ProjectPipeline:
         force_partial_report: bool = False,
         data_analysis_source_root: str | Path | None = None,
         requested_visualizations: Sequence[Any] = (),
+        visualization_executor: Any | None = None,
         auto_discover_visualizations: bool = False,
     ) -> dict:
         """Gate and register the four provenance-first final Project deliverables."""
@@ -11149,6 +11150,7 @@ class ProjectPipeline:
                 force_partial_report=force_partial_report,
                 data_analysis_source_root=data_analysis_source_root,
                 requested_visualizations=requested_visualizations,
+                visualization_executor=visualization_executor,
                 auto_discover_visualizations=auto_discover_visualizations,
             )
         self.store.event(project_run_id, None, "FINAL_PROJECT_REPORT_GATE_AND_DELIVERY", {
