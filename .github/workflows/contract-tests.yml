@@ -125,8 +125,10 @@ jobs:
         uses: actions/setup-python@v5
         with:
           python-version: "3.11"
-      - name: Install USER_SUPPLIED test dependencies
-        run: python -m pip install -r requirements-finite-cluster-modelrecipe.txt
+      - name: Install full Windows test dependencies
+        run: |
+          python -m pip install -r requirements-finite-cluster-modelrecipe.txt
+          python -m pip install -r requirements-literature-acquisition.txt
       - name: Scan execution-chain files for undefined names
         run: |
           python -m pip install ruff
@@ -139,5 +141,7 @@ jobs:
         run: python -m pytest -q tests/test_computation_pipeline_skill.py tests/scientific_planning/test_information_gap_loop.py tests/scientific_planning/test_owner_facing_choices.py tests/scientific_planning_engines/test_method_planner.py tests/scientific_planning_engines/test_resource_planner.py
       - name: Run Data_analysis commit/tree pin and Project Result Intake regressions on native Windows
         run: python -m pytest -q tests/test_data_analysis_factory.py tests/test_project_result_intake.py
+      - name: Run full pytest suite on native Windows
+        run: python -m pytest -q
       - name: Compile Pipeline and USER_SUPPLIED tests
         run: python -m compileall -q pipeline_contracts tests
