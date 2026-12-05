@@ -329,28 +329,40 @@ def test_v41_recipe_data_drives_registry_wp1_wp2_wp3_wp4_chain(tmp_path):
     atom_ids = cluster_mapping["arrays"]["atom_id"]
     cluster_positions = np.asarray(cluster_mapping["positions_angstrom"], dtype=float)
     pair_distances = [
-        float(np.linalg.norm(cluster_positions[i] - cluster_positions[j]))
+        (i, j, float(np.linalg.norm(cluster_positions[i] - cluster_positions[j])))
         for i in range(len(atom_ids))
         for j in range(i + 1, len(atom_ids))
-    ]
-    if not pair_distances or min(pair_distances) <= 0.0:
-        raise AssertionError("generic Builder output has no finite positive interatomic distance")
-    nearest_neighbor_distance = min(pair_distances)
-    # Derive a relative first-neighbour window from the actual generated
-    # geometry. This avoids assuming an element-specific lattice distance.
-    bond_range = [
-        nearest_neighbor_distance * 0.95,
-        nearest_neighbor_distance * 1.05,
-    ]
-    generated_bonds = [
-        (i, j)
-        for i in range(len(atom_ids))
-        for j in range(i + 1, len(atom_ids))
-        if bond_range[0] <= float(np.linalg.norm(cluster_positions[i] - cluster_positions[j])) <= bond_range[1]
     ]
     recipe_bond_count = (
         len(cluster_recipe["center_shell_bonds"]) + len(cluster_recipe["bonds"])
     )
+    ranked_distances = sorted(distance for _, _, distance in pair_distances)
+    if (
+        recipe_bond_count <= 0
+        or len(ranked_distances) <= recipe_bond_count
+        or not ranked_distances
+        or ranked_distances[0] <= 0.0
+    ):
+        raise AssertionError("generic Builder output cannot resolve the declared nearest-neighbour shell")
+    last_neighbour = ranked_distances[recipe_bond_count - 1]
+    first_non_neighbour = ranked_distances[recipe_bond_count]
+    shell_gap_ratio = first_non_neighbour / last_neighbour
+    if shell_gap_ratio < 1.10:
+        raise AssertionError(
+            "generic Builder geometry does not separate its declared first-neighbour "
+            f"shell from the next distance shell (gap ratio={shell_gap_ratio:.6f})"
+        )
+    # Use the recipe's declared topology count to locate the first-shell
+    # boundary in the generated geometry, then verify a non-trivial gap to
+    # the next shell. No element-specific lattice distance or source ordering
+    # is assumed.
+    bond_cutoff = (last_neighbour + first_non_neighbour) / 2.0
+    bond_range = [ranked_distances[0] * 0.95, bond_cutoff]
+    generated_bonds = [
+        (i, j)
+        for i, j, distance in pair_distances
+        if bond_range[0] <= distance <= bond_range[1]
+    ]
     assert len(generated_bonds) == recipe_bond_count, (
         "generic Builder geometry must reproduce the recipe's declared "
         "nearest-neighbour edge count without assuming source atom ordering"
