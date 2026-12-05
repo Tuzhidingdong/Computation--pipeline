@@ -741,7 +741,13 @@ def test_owner_approved_cu13_construction_parameters_and_spin_set_enter_model_re
         assert recipe["electronic_state"]["multiplicities"] == [2, 4, 6]
         assert len(recipe["construction_steps"]) == 1
         step = recipe["construction_steps"][0]
-        assert step["operation_id"] == "build_finite_metal_cluster"
+        assert step["operation_id"] == "invoke_registered_structure_builder"
+        assert step["builder_capability_ref"]["plugin_id"] == "owner_approved_cu13_icosahedron"
+        assert step["builder_capability_ref"]["capability_id"] == (
+            "structure.builder.owner_approved_cu13_icosahedron"
+        )
+        assert len(step["builder_capability_ref"]["implementation_sha256"]) == 64
+        assert len(step["builder_capability_ref"]["parameter_schema_sha256"]) == 64
         assert step["parameters"] == {
             "shape": "icosahedron",
             "element": "Cu",
@@ -759,11 +765,54 @@ def test_owner_approved_cu13_construction_parameters_and_spin_set_enter_model_re
         assert source_by_path["vacuum_padding_per_side_angstrom"]["decision_subject"] == (
             "model_recipe.construction_steps.parameters.vacuum_angstrom"
         )
-        assert step["operation_descriptor_ref"]["descriptor_version"] == "1.0.1"
         assert all(
             record["approval_ref"]["object_type"] == "LifecycleOwnerDecisionRecord"
             for record in recipe["decision_records"]
         )
+
+        from pipeline_contracts.scientific_planning.structure_generation_adapter import (
+            STRUCTURES_BUILT,
+            execute_model_recipe,
+        )
+        registered_artifact = {}
+
+        def registrar(artifact, validation_report, run_binding):
+            registered_artifact.update({
+                "artifact": dict(artifact),
+                "validation_report": dict(validation_report),
+                "run_binding": dict(run_binding),
+            })
+            return {
+                "object_type": "DataAnalysisArtifact",
+                "object_id": "SYNTHETIC_OWNER_CU13_ARTIFACT",
+                "schema_version": "1.0.0",
+                "sha256": artifact["sha256"],
+            }
+
+        execution = execute_model_recipe(
+            recipe,
+            output_dir=tmp_path / "owner-approved-cu13",
+            structure_artifact_registrar=registrar,
+        )
+        assert execution["status"] == STRUCTURES_BUILT, execution.get("diagnostics")
+        assert len(execution["candidate_structures"]) == 1
+        candidate = execution["candidate_structures"][0]
+        candidate_path = Path(candidate["path"])
+        assert candidate_path.is_file()
+        assert hashlib.sha256(candidate_path.read_bytes()).hexdigest() == candidate["sha256"]
+        assert candidate["composition"] == {"Cu": 13}
+        assert candidate["atom_count"] == 13
+        assert candidate["validation"]["status"] == "PASS"
+        assert candidate["validation"]["readback"] == "PASS"
+        assert candidate["validation"]["independent_report"]["validator_id"] == (
+            "structure_builder_runtime.ase_readback"
+        )
+        assert candidate["data_analysis_artifact_ref"]["object_id"] == (
+            "SYNTHETIC_OWNER_CU13_ARTIFACT"
+        )
+        assert registered_artifact["validation_report"]["artifact_sha256"] == candidate["sha256"]
+        assert registered_artifact["run_binding"]["project_run_id"] == run_id
+        assert registered_artifact["run_binding"]["target_id"] == TARGET
 
         from pipeline_contracts.scientific_planning.runtime_target_readiness import (
             evaluate_target_runtime_readiness,

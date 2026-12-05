@@ -691,3 +691,32 @@ def test_typed_dag_registers_builder_custody_report_not_the_public_validator_rep
     assert observed["validation_report"]["validator_id"] == "structure_builder_runtime.ase_readback"
     assert observed["binding"]["schema_version"] == "structure_binding/1.0.0"
     assert observed["artifact"]["source_type"] == "PIPELINE_GENERATED"
+
+
+def test_owner_approved_cu13_builder_is_a_separate_scope_and_requires_owner_receipts():
+    descriptors = STRUCTURE_PLUGIN_REGISTRY.descriptors("BUILDER")
+    owner = [
+        row for row in descriptors
+        if row.get("capability_id") == "structure.builder.owner_approved_cu13_icosahedron"
+    ]
+    legacy = [
+        row for row in descriptors
+        if row.get("capability_id") == "structure.builder.cu13_icosahedron_cartesian_seed"
+    ]
+    assert len(owner) == 1
+    assert len(legacy) == 1
+    assert owner[0]["entrypoint"].endswith(":build_owner_approved_finite_metal_cluster")
+    assert owner[0]["model_types"] == ["FINITE_CLUSTER"]
+    assert owner[0]["supported_compositions"] == [{"Cu": 13}]
+    assert owner[0]["geometry_types"] == ["icosahedron"]
+    assert set(owner[0]["platforms"]) == {"linux", "win32"}
+    assert "distance_evidence_refs" not in owner[0]["parameter_schema"]["required"]
+    assert "distance_evidence_refs" in legacy[0]["parameter_schema"]["required"]
+    exact = builder_scope_candidates(
+        STRUCTURE_PLUGIN_REGISTRY, "FINITE_CLUSTER", {"Cu": 13}, "icosahedron",
+        platform="linux",
+    )
+    assert {row["capability_id"] for row in exact} == {
+        "structure.builder.owner_approved_cu13_icosahedron",
+        "structure.builder.cu13_icosahedron_cartesian_seed",
+    }

@@ -1609,7 +1609,17 @@ def build_owner_approved_finite_metal_cluster(
     ]
     provenance["construction_mode"] = "OWNER_APPROVED_BUILDER_GENERATION"
     provenance["source_evidence_fabricated"] = False
+    target = Path(output_path).expanduser().resolve()
+    actual_sha = sha256_file(target)
+    actual_size = target.stat().st_size
+    provenance["output_sha256"] = actual_sha
     result["provenance"] = provenance
+    result["output_record"] = {
+        "path": str(target),
+        "sha256": actual_sha,
+        "size_bytes": actual_size,
+        "format_id": "extxyz",
+    }
     return result
 
 
