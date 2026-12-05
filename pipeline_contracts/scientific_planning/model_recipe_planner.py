@@ -1833,6 +1833,77 @@ def plan_model_recipe_from_context(
                         "composition", requested_composition, composition_source_refs,
                     )]
 
+    if (
+        model_type == "FINITE_CLUSTER" and not existing_structure_input
+        and owner_approved_builder_generation
+    ):
+        if not isinstance(composition, Mapping) or not composition:
+            evidence_gaps.append(evidence_gap(
+                "OWNER_BUILDER_COMPOSITION_REQUIRED",
+                "model_recipe.composition",
+                "The Owner-approved generic Builder route requires an exact normalized composition.",
+                "Submit an exact composition decision or provide source-backed composition evidence before construction.",
+                evidence_refs,
+            ))
+        else:
+            requested_composition = deepcopy(dict(composition))
+            if params.get("composition") is not None and not _equivalent(params["composition"], requested_composition):
+                evidence_gaps.append(evidence_gap(
+                    "FINITE_CLUSTER_COMPOSITION_PARAMETER_CONFLICT",
+                    "model_recipe.construction_steps.parameters.composition",
+                    "The construction parameter composition differs from the exact ModelRecipe composition.",
+                    "Resolve the conflict through one same-Run Owner DecisionRecord or source evidence.",
+                    evidence_refs,
+                ))
+            else:
+                params["composition"] = requested_composition
+                if not parameter_source_rows.get("composition"):
+                    decision = (
+                        approved_by_subject.get("model_recipe.construction_steps.parameters.composition")
+                        or approved_by_subject.get("model_recipe.composition")
+                    )
+                    refs = composition_source_refs or evidence_refs
+                    parameter_sources["composition"] = deepcopy(
+                        decision.get("source_evidence_refs") or [] if isinstance(decision, Mapping) else refs
+                    )
+                    parameter_source_rows["composition"] = [
+                        _parameter_source_row("composition", requested_composition, refs, decision)
+                    ]
+        if not isinstance(params.get("shape"), str) or not params["shape"].strip():
+            if isinstance(structure_geometry_value, str) and structure_geometry_value.strip():
+                params["shape"] = structure_geometry_value
+                decision = approved_by_subject.get(
+                    "model_recipe.construction_steps.parameters.shape"
+                )
+                refs = []
+                if structure_geometry_options:
+                    refs = list(structure_geometry_options[0].get("evidence_refs") or [])
+                parameter_sources["shape"] = deepcopy(
+                    decision.get("source_evidence_refs") or [] if isinstance(decision, Mapping) else refs
+                )
+                parameter_source_rows["shape"] = [
+                    _parameter_source_row("shape", structure_geometry_value, refs, decision)
+                ]
+            else:
+                evidence_gaps.append(evidence_gap(
+                    "OWNER_BUILDER_GEOMETRY_REQUIRED",
+                    "model_recipe.construction_steps.parameters.shape",
+                    "The Owner-approved generic Builder route requires one explicit registered geometry.",
+                    "Submit a shape/geometry Owner decision or source-backed shape value.",
+                    evidence_refs,
+                ))
+        # Every parameter which reaches the registered capability must have a
+        # source row. User-answer and unverified values remain non-executable.
+        for parameter_name, parameter_value in params.items():
+            if not parameter_source_rows.get(parameter_name):
+                decision = approved_by_subject.get(
+                    f"model_recipe.construction_steps.parameters.{parameter_name}"
+                )
+                refs = list(parameter_sources.get(parameter_name) or [])
+                parameter_source_rows[parameter_name] = [
+                    _parameter_source_row(parameter_name, parameter_value, refs, decision)
+                ]
+
     if structure_builder_model_descriptors and not existing_structure_input:
         composition_is_normalized = (
             isinstance(composition, Mapping) and bool(composition)
