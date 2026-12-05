@@ -537,12 +537,18 @@ def test_model_recipe_runner_never_falls_back_after_a_structure_pin_mismatch(tmp
 
 def test_mace_mp_0_recipe_configuration_reaches_optional_calculator_factory(monkeypatch):
     """Verify the recipe maps to MACE-MP-0 factory arguments without loading weights."""
+    import json
     import sys
+    from pathlib import Path
     from types import ModuleType
 
     from pipeline_contracts.model_plugins.structure.controlled_docking import (
         _make_mace_calculator,
     )
+
+    recipe_root = Path(__file__).resolve().parents[3] / "projects" / "corr_dft_v4_1" / "recipes"
+    wp1 = json.loads((recipe_root / "wp1_coordination_and_docking.json").read_text(encoding="utf-8"))
+    relax_parameters = wp1["supported_cluster_docking"]["operation_chain"][1]["parameters"]
 
     calls = {}
     calculator = object()
@@ -559,13 +565,12 @@ def test_mace_mp_0_recipe_configuration_reaches_optional_calculator_factory(monk
     monkeypatch.setitem(sys.modules, "mace.calculators", calculators_module)
 
     observed = _make_mace_calculator(
-        "mace_mp_0",
-        {"model": "medium", "device": "cpu"},
+        relax_parameters["calculator_name"],
+        relax_parameters["calculator_options"],
     )
 
     assert observed is calculator
     assert calls == {
-        "model": "medium",
-        "device": "cpu",
+        **relax_parameters["calculator_options"],
         "default_dtype": "float32",
     }
