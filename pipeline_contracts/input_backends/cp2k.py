@@ -22,9 +22,37 @@ from ..cp2k_input_advisor import refine_cp2k_draft_once
 from ..cp2k_coordinate_guard import validate_cp2k_coordinate_bounds
 
 
+def _cp2k_file_name_tokens(value: Any, label: str) -> list[str]:
+    """Normalize one CP2K lookup file or an ordered list of lookup files."""
+    if isinstance(value, str):
+        values = [value]
+    elif isinstance(value, (list, tuple)):
+        values = list(value)
+    else:
+        values = []
+    if (
+        not values
+        or any(
+            not isinstance(item, str)
+            or not item
+            or item != item.strip()
+            or any(character.isspace() or character == "\\x00" for character in item)
+            for item in values
+        )
+        or len(set(values)) != len(values)
+    ):
+        raise ValueError(f"{label} must be a non-empty file name or ordered list of unique file names")
+    return values
+
+
+def _cp2k_builder_file_name(value: Any, label: str) -> str:
+    """Render declared CP2K lookup names as the Builder's whitespace-delimited directive."""
+    return " ".join(_cp2k_file_name_tokens(value, label))
+
+
 CP2K_REQUIRED_METHOD = {
     "xc", "basis_set", "pseudopotential", "cutoff_ry", "scf", "charge", "multiplicity",
-    "kind_definitions", "basis_file_name", "potential_file_name", "rel_cutoff_ry",
+    "kind_definitions", "potential_file_name", "rel_cutoff_ry",
     "poisson_solver", "cell_periodicity", "poisson_periodicity", "uks", "center_coordinates",
 }
 
@@ -248,6 +276,20 @@ class CP2KCalculationInputBackend:
         missing = sorted(CP2K_REQUIRED_METHOD - set(method))
         if missing:
             issues.append("missing scientific method fields: " + ", ".join(missing))
+        try:
+            _cp2k_file_name_tokens(
+                method.get("basis_set_file_name", method.get("basis_file_name")),
+                "method.basis_set_file_name",
+            )
+        except ValueError as exc:
+            issues.append(str(exc))
+        try:
+            _cp2k_file_name_tokens(
+                method.get("potential_file_name"),
+                "method.potential_file_name",
+            )
+        except ValueError as exc:
+            issues.append(str(exc))
         if not isinstance(method.get("scf"), Mapping):
             issues.append("CP2K method.scf must be an object")
         else:
@@ -730,6 +772,14 @@ class CP2KCalculationInputBackend:
             )
         method = dict(getattr(plan, "method", {}) or {})
         run_type = self._stage_run_type(stage)
+        basis_file_name = _cp2k_builder_file_name(
+            method.get("basis_set_file_name", method.get("basis_file_name")),
+            "method.basis_set_file_name",
+        )
+        potential_file_name = _cp2k_builder_file_name(
+            method.get("potential_file_name"),
+            "method.potential_file_name",
+        )
         builder_cls = context.get("cp2k_builder_class")
         builder = context.get("cp2k_builder")
         if builder is None and builder_cls is None:
@@ -793,8 +843,8 @@ class CP2KCalculationInputBackend:
             "poisson_periodicity": str(method["poisson_periodicity"]),
             "poisson_solver": str(method["poisson_solver"]),
             "center_coordinates": bool(method["center_coordinates"]),
-            "basis_file_name": str(method["basis_file_name"]),
-            "potential_file_name": str(method["potential_file_name"]),
+            "basis_file_name": basis_file_name,
+            "potential_file_name": potential_file_name,
             "xc_functional": str(method["xc"]),
             "dispersion_model": method.get("dispersion_model"),
             "dispersion_reference_functional": method.get("dispersion_reference_functional"),

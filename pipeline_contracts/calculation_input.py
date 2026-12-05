@@ -14,7 +14,7 @@ import re
 import threading
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
-from typing import Any, Mapping, Protocol, runtime_checkable
+from typing import Any, Mapping, Protocol, Sequence, runtime_checkable
 
 
 CALCULATION_INPUT_SCHEMA_VERSION = "1.0.0"
@@ -859,7 +859,7 @@ def write_prepared_calculation_input_handoff(
     project_id: str,
     plan_id: str,
     plan_sha256: str,
-    dependencies: Mapping[str, Mapping[str, Any]] | None = None,
+    dependencies: Mapping[str, Mapping[str, Any] | Sequence[Mapping[str, Any]]] | None = None,
     data_classification: str = "UNSPECIFIED",
 ) -> dict[str, Any]:
     """Write an immutable, SHA-bound prepared-input package without registering an Artifact.
@@ -952,49 +952,52 @@ def write_prepared_calculation_input_handoff(
     dependency_dir = root / "dependencies"
     if dependency_records:
         dependency_dir.mkdir(exist_ok=False)
-    seen_roles: set[str] = set()
-    for role, raw in sorted(dependency_records.items()):
+    for role, raw_group in sorted(dependency_records.items()):
         if (
             not isinstance(role, str)
             or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,63}", role)
-            or role in seen_roles
-            or not isinstance(raw, Mapping)
         ):
-            raise CalculationInputError("dependency roles and records must be unique, safe mappings")
-        seen_roles.add(role)
-        source_value = Path(str(raw.get("path") or "")).expanduser()
-        evidence_id = raw.get("evidence_id")
-        expected_sha = str(raw.get("sha256") or "").lower()
-        if not isinstance(evidence_id, str) or not evidence_id.strip():
-            raise CalculationInputError(f"dependency {role!r} requires a source evidence_id")
-        if not _SHA256.fullmatch(expected_sha):
-            raise CalculationInputError(f"dependency {role!r} requires a SHA-256")
-        if _has_symlink_component(source_value):
-            raise CalculationInputError(f"dependency {role!r} path traverses a symlink")
-        source_path = source_value.resolve(strict=True)
-        if not source_path.is_file():
-            raise CalculationInputError(f"dependency {role!r} is not a regular file")
-        dependency_bytes = source_path.read_bytes()
-        observed_sha = hashlib.sha256(dependency_bytes).hexdigest()
-        if observed_sha != expected_sha:
+            raise CalculationInputError("dependency role names must be safe identifiers")
+        records = list(raw_group) if isinstance(raw_group, (list, tuple)) else [raw_group]
+        if not records or any(not isinstance(raw, Mapping) for raw in records):
             raise CalculationInputError(
-                f"dependency {role!r} bytes do not match their source SHA-256",
-                code="INPUT_HANDOFF_DEPENDENCY_SHA_MISMATCH",
+                f"dependency {role!r} must map to one source record or an ordered list of source records"
             )
-        basename = source_path.name
-        if not re.fullmatch(r"[A-Za-z0-9_.=-]{1,128}", basename):
-            raise CalculationInputError(f"dependency {role!r} has an unsafe filename")
-        relative_path = Path("dependencies") / f"{role}_{basename}"
-        destination = root / relative_path
-        _atomic_create(destination, dependency_bytes)
-        normalized_dependencies.append({
-            "role": role,
-            "path": relative_path.as_posix(),
-            "basename": basename,
-            "size_bytes": len(dependency_bytes),
-            "sha256": observed_sha,
-            "source_evidence_id": evidence_id,
-        })
+        for index, raw in enumerate(records, start=1):
+            source_value = Path(str(raw.get("path") or "")).expanduser()
+            evidence_id = raw.get("evidence_id")
+            expected_sha = str(raw.get("sha256") or "").lower()
+            if not isinstance(evidence_id, str) or not evidence_id.strip():
+                raise CalculationInputError(f"dependency {role!r} item #{index} requires a source evidence_id")
+            if not _SHA256.fullmatch(expected_sha):
+                raise CalculationInputError(f"dependency {role!r} item #{index} requires a SHA-256")
+            if _has_symlink_component(source_value):
+                raise CalculationInputError(f"dependency {role!r} item #{index} path traverses a symlink")
+            source_path = source_value.resolve(strict=True)
+            if not source_path.is_file():
+                raise CalculationInputError(f"dependency {role!r} item #{index} is not a regular file")
+            dependency_bytes = source_path.read_bytes()
+            observed_sha = hashlib.sha256(dependency_bytes).hexdigest()
+            if observed_sha != expected_sha:
+                raise CalculationInputError(
+                    f"dependency {role!r} item #{index} bytes do not match their source SHA-256",
+                    code="INPUT_HANDOFF_DEPENDENCY_SHA_MISMATCH",
+                )
+            basename = source_path.name
+            if not re.fullmatch(r"[A-Za-z0-9_.=-]{1,128}", basename):
+                raise CalculationInputError(f"dependency {role!r} item #{index} has an unsafe filename")
+            path_role = role if len(records) == 1 else f"{role}_{index}"
+            relative_path = Path("dependencies") / f"{path_role}_{basename}"
+            destination = root / relative_path
+            _atomic_create(destination, dependency_bytes)
+            normalized_dependencies.append({
+                "role": role,
+                "path": relative_path.as_posix(),
+                "basename": basename,
+                "size_bytes": len(dependency_bytes),
+                "sha256": observed_sha,
+                "source_evidence_id": evidence_id,
+            })
 
     packaged_contract = contract.as_dict()
     packaged_contract["file"] = {
