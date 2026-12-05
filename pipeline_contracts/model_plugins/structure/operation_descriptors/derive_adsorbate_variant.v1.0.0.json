@@ -5,7 +5,6 @@
   "operation_id": "derive_adsorbate_variant",
   "operation_name": "derive_adsorbate_variant",
   "model_families": [
-    "COORDINATION_COMPLEX",
     "FINITE_CLUSTER"
   ],
   "parameter_contract": {},
