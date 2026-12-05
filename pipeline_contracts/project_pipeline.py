@@ -9935,6 +9935,7 @@ class ProjectPipeline:
             "multiplicity": method.get("multiplicity", 1),
             "is_metallic": method.get("is_metal"),
             "psolver": method.get("poisson_solver"),
+            "strict_diagonalization": method.get("strict_diagonalization") is True,
         }
         advisor_result = refine_cp2k_generated_input(
             input_text,
