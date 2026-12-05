@@ -1182,6 +1182,74 @@ class RealCP2KWorkflowAdapter:
                 runtime=self.hpc.execution_state(task_id) if hasattr(self.hpc, "execution_state") else {},
             )
 
+    def synchronize_job_status(
+        self,
+        task: Mapping[str, Any],
+        existing_job_id: str,
+        *,
+        runtime_state: Mapping[str, Any] | None = None,
+    ) -> Mapping[str, Any]:
+        """Attach to and poll an existing Job without submission, retrieval or QC."""
+        from .models import JobReference
+
+        if not isinstance(existing_job_id, str) or not existing_job_id.strip():
+            raise ValueError("status synchronization requires a persisted Job ID")
+        state = dict(runtime_state or {})
+        prepared = self._prepare_task(task, state)
+        if not prepared.get("pipeline_reference"):
+            prepared["pipeline_reference"] = dict(state.get("pipeline_reference") or {
+                "task_id": str(task["task_id"]),
+                "stage_id": str(task.get("stage_id") or ""),
+            })
+        manifest = self._hpc_manifest(task, prepared)
+        persisted_ref = state.get("backend_job_reference") or {"opaque_id": existing_job_id}
+        self.hpc.attach_task(
+            manifest,
+            prepared_reference=state.get("prepared_reference"),
+            runtime_state=state,
+            backend_job_reference=persisted_ref,
+        )
+        job = JobReference(existing_job_id, str(task["task_id"]), self.backend_id)
+        status = self.hpc.get_status(job)
+        runtime_receipt = self.hpc.execution_state(str(task["task_id"]))
+        state_name = str(status.state.value).upper()
+        scheduler_state = str(status.scheduler_state or state_name).upper()
+        normalized = {
+            "SUBMITTED": "SUBMITTED",
+            "QUEUED": "QUEUED",
+            "RUNNING": "RUNNING",
+            "UNKNOWN": "UNAVAILABLE",
+            "SUBMISSION_UNKNOWN": "SUBMISSION_UNKNOWN",
+        }.get(state_name, state_name)
+        if scheduler_state == "SUBMISSION_UNKNOWN":
+            normalized = "SUBMISSION_UNKNOWN"
+        elif state_name in {"SUBMITTED", "QUEUED", "RUNNING", "UNKNOWN"}:
+            normalized = {
+                "SUBMITTED": "SUBMITTED",
+                "QUEUED": "QUEUED",
+                "RUNNING": "RUNNING",
+                "UNKNOWN": "UNAVAILABLE",
+            }[state_name]
+        elif scheduler_state == "COMPLETED":
+            record = self.hpc.get_record(job)
+            if record.application_exit_code is None:
+                normalized = "INTERRUPTED_RECOVERY"
+            elif record.application_exit_code == 0:
+                normalized = "COMPLETED"
+            else:
+                normalized = "FAILED_PERMANENT"
+        elif scheduler_state == "CANCELLED":
+            normalized = "CANCELLED"
+        elif scheduler_state in {"FAILED", "TIMEOUT", "OUT_OF_MEMORY"}:
+            normalized = "FAILED_PERMANENT"
+        return {
+            "status": normalized,
+            "job_id": existing_job_id,
+            "scheduler_state": scheduler_state,
+            "diagnostics": [item.message for item in status.diagnostics],
+            "runtime": dict(runtime_receipt or {}),
+        }
+
     def qc_task(
         self,
         task: Mapping[str, Any],
