@@ -104,6 +104,14 @@ def _make_candidate_output(tmp_path: Path):
         "provenance": {
             "output_adapter_id": "json_operation_result.v1",
             "operation_id": "dock_finite_cluster_on_support",
+            "source_input_sha256s": {
+                name: record["sha256"] for name, record in input_records.items()
+            },
+            "verification_parameters_sha256": hashlib.sha256(
+                json.dumps(expected, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8")
+            ).hexdigest(),
+            "scientific_approval": False,
+            "artifact_registration": "NOT_PERFORMED",
         },
         "input_records": input_records,
     }
