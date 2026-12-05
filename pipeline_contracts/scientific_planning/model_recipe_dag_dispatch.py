@@ -350,9 +350,35 @@ def _registry_operation_runner(
                     }
                 },
             }
-        result = registry.invoke(
-            str(step.get("operation_id") or ""), arguments, output_dir=attempt_root
+        operation_id = str(step.get("operation_id") or "")
+        selected_structure_registry = structure_plugin_registry
+        if selected_structure_registry is None:
+            from pipeline_contracts.model_plugins.structure import STRUCTURE_PLUGIN_REGISTRY
+            selected_structure_registry = STRUCTURE_PLUGIN_REGISTRY
+        supports_registered_capability = getattr(
+            selected_structure_registry, "supports_operation", None
         )
+        invoke_registered_capability = getattr(
+            selected_structure_registry, "invoke_operation", None
+        )
+        if (
+            callable(supports_registered_capability)
+            and callable(invoke_registered_capability)
+            and supports_registered_capability(operation_id)
+        ):
+            result = invoke_registered_capability(
+                operation_id,
+                arguments,
+                output_dir=attempt_root,
+                platform=sys.platform,
+                capability_ref=step.get("capability_ref"),
+            )
+        else:
+            # Keep existing ModelPluginRegistry operations available while
+            # progressively promoting them into explicit Structure capabilities.
+            result = registry.invoke(
+                operation_id, arguments, output_dir=attempt_root
+            )
         if not isinstance(result, Mapping):
             raise ConstructionStepError(
                 "STEP_OUTPUT_INVALID",
