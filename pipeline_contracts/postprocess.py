@@ -194,7 +194,11 @@ def postprocess_project_run(
 
     workflow_info = pipeline.store.run_info(str(workflow_id))
     persisted_plan = json.loads(workflow_info["plan_json"])
-    if persisted_plan.get("source_kind") == "USER_SUPPLIED":
+    plan_metadata = persisted_plan.get("metadata") if isinstance(persisted_plan.get("metadata"), Mapping) else {}
+    workflow_source_kind = str(
+        persisted_plan.get("source_kind") or plan_metadata.get("source_kind") or ""
+    ).upper()
+    if workflow_source_kind == "USER_SUPPLIED":
         from .user_supplied import UserSuppliedWorkflowPlan
         plan = UserSuppliedWorkflowPlan.from_mapping(persisted_plan)
     else:
@@ -219,7 +223,7 @@ def postprocess_project_run(
         from .real_workflow import RealCP2KWorkflowAdapter, UserSuppliedRealCP2KWorkflowAdapter
         adapter_type = (
             UserSuppliedRealCP2KWorkflowAdapter
-            if persisted_plan.get("source_kind") == "USER_SUPPLIED"
+            if workflow_source_kind == "USER_SUPPLIED"
             else RealCP2KWorkflowAdapter
         )
         adapter = adapter_type(
