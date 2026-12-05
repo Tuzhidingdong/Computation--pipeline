@@ -1176,7 +1176,7 @@ def build_manuscript_grade_deliverables(
     project_root: str | Path,
     visualization_executor: Any | None = None,
     data_analysis_source_root: str | Path | None = None,
-    auto_discover_visualizations: bool = True,
+    auto_discover_visualizations: bool = False,
 ) -> FinalProjectReportResult:
     """Build the four manuscript deliverables from verified records.
 
