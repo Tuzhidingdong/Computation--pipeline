@@ -1529,7 +1529,7 @@ def build_finite_metal_cluster(
             "vacuum_padding_per_side_angstrom": float(vacuum),
             "vacuum_padding_semantics": "Equal Cartesian padding on both faces of every axis via ASE Atoms.center(vacuum=value).",
             "explicit_parameters": {key: value for key, value in values.items() if key not in {"model_recipe"}},
-            "owner_construction_decision": deepcopy(dict(owner_decision)),
+            "owner_construction_decision": dict(owner_decision),
             "topology_status": "NOT_EVALUATED_BY_BUILDER",
             "relaxation_status": "NOT_PERFORMED",
             "scientific_approval": False,
