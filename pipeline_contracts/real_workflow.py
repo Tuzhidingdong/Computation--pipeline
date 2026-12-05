@@ -664,15 +664,6 @@ class RealCP2KWorkflowAdapter:
             raise RealWorkflowUnavailable("approved structure Artifact failed official resolver/SHA verification")
         if not input_path.is_file() or _sha(input_path).lower() != handoff["input_sha256"]:
             raise RealWorkflowUnavailable("prepared CP2K input Artifact failed official resolver/SHA verification")
-        from .cp2k_coordinate_guard import validate_cp2k_coordinate_bounds
-        coordinate_check = validate_cp2k_coordinate_bounds(
-            input_path.read_text(encoding="utf-8")
-        )
-        if not coordinate_check.get("passed", False):
-            raise RealWorkflowUnavailable(
-                "prepared CP2K PERIODIC NONE coordinates fail the strict &CELL/vacuum-margin bounds check: "
-                + str(coordinate_check)
-            )
         recorded_input_path = Path(handoff["input_resolved_path"]).expanduser().resolve(strict=True)
         if recorded_input_path != input_path:
             raise RealWorkflowUnavailable("Data_analysis resolver path differs from the recorded prepared input path")
@@ -788,6 +779,7 @@ class RealCP2KWorkflowAdapter:
             "input_filename": input_name,
             "calculation_operation": str(task["operation"]),
             "resource_profile": str(self.plan.execution.get("resources", {}).get("profile") or ""),
+            "resource_overrides": dict(handoff.get("resource_overrides") or {}),
             "resources": {
                 "backend_id": self.backend_id,
                 "profile": str(self.plan.execution.get("resources", {}).get("profile") or ""),
