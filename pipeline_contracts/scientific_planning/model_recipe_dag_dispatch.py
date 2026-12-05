@@ -31,6 +31,7 @@ _VALIDATOR_EXPORTS = (
     "validate_valence_electron_spin_parity",
     "validate_structure_operation_output",
     "validate_docked_candidate_set",
+    "validate_topology_preservation_report",
 )
 
 
@@ -375,6 +376,11 @@ def _registry_operation_runner(
                     "minimum_interfragment_distance_angstrom",
                     "random_seed", "max_attempts_per_candidate",
                     "duplicate_rmsd_tolerance_angstrom",
+                    "fmax", "max_steps", "n_keep", "selection_policy",
+                    "rmsd_threshold_angstrom",
+                    "coordination_fingerprint_cutoff_angstrom",
+                    "bond_stretch_factor", "bond_tolerance_angstrom",
+                    "topology_failure_policy",
                 )
                 expected_parameters = {
                     name: arguments[name]
@@ -396,6 +402,11 @@ def _registry_operation_runner(
                     encoding="utf-8",
                 )
                 provider_digest = canonical_sha256(jsonable(payload))
+                calculator_payload = payload.get("calculator")
+                calculator_identity = (
+                    calculator_payload.get("name")
+                    if isinstance(calculator_payload, Mapping) else None
+                )
                 provenance = {
                     "output_adapter_id": "json_operation_result.v1",
                     "operation_id": operation_id,
@@ -407,6 +418,7 @@ def _registry_operation_runner(
                         if value.get("sha256")
                     },
                     "verification_parameters_sha256": canonical_sha256(expected_parameters),
+                    "calculator_identity": calculator_identity,
                     "scientific_approval": False,
                     "artifact_registration": "NOT_PERFORMED",
                     "data_classification": model_recipe.get("data_classification", "UNSPECIFIED"),

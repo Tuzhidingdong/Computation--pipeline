@@ -739,6 +739,8 @@ def pre_relax_and_filter_candidates(
             "n_keep": n_keep,
             "rmsd_threshold_angstrom": rmsd_threshold,
             "coordination_fingerprint_cutoff_angstrom": coordination_cutoff,
+            "bond_stretch_factor": stretch,
+            "bond_tolerance_angstrom": tolerance,
             "topology_failure_policy": topology_failure_policy,
         },
         "selected_candidate_count": len(selected),

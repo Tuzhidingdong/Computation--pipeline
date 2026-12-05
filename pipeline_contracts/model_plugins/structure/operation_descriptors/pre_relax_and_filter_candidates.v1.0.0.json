@@ -88,9 +88,13 @@
       "format_id": "application/vnd.pipeline.structure-candidate-set+json",
       "schema_version": "1.0.0",
       "validator_operation_id": "validate_topology_preservation_report",
-      "validator_status": "NOT_REGISTERED",
+      "validator_status": "NOT_VERIFIED",
       "provenance_requirements": [
-        "input_candidate_set_sha256",
+        "output_adapter_id",
+        "operation_id",
+        "operation_result_sha256",
+        "source_input_sha256s",
+        "verification_parameters_sha256",
         "calculator_identity",
         "fmax",
         "topology_before_after",
@@ -98,8 +102,11 @@
         "selection_policy",
         "coordination_fingerprint",
         "aligned_rmsd",
-        "energy_not_used_for_selection"
-      ]
+        "energy_not_used_for_selection",
+        "scientific_approval",
+        "artifact_registration"
+      ],
+      "output_adapter_id": "json_operation_result.v1"
     }
   ],
   "integration_status": "NOT_REGISTERED",
