@@ -638,20 +638,46 @@ def validate_model_recipe_dag(
                 ):
                     raise ValueError(f"{step_id}.{output.get('output_name')} lacks an independently verified output validator")
             if step.get("execution_status") == "EXECUTABLE":
-                if (
-                    descriptor.get("integration_status") != "VERIFIED_FOR_SCOPE"
-                    or descriptor.get("execution_status") not in {"AVAILABLE", "EXECUTABLE"}
-                    or descriptor.get("license_status") != "VERIFIED"
-                    or descriptor.get("applicability_status") != "VERIFIED"
-                    or descriptor.get("source_evidence_status") != "VERIFIED"
-                    or not descriptor.get("source_evidence_refs")
-                ):
-                    raise ValueError(f"{step_id} is marked EXECUTABLE without verified capability, source evidence, license and applicability")
                 supported = descriptor.get("supported_elements") or {}
                 composition = recipe.get("composition") or {}
                 requested_elements = set(composition) if isinstance(composition, Mapping) else set()
                 declared_elements = set(supported.get("elements") or [])
-                if supported.get("status") != "VERIFIED" or not requested_elements.issubset(declared_elements):
+                element_neutral_scope = (
+                    descriptor.get("integration_status") == "VERIFIED"
+                    and supported.get("status") == "VERIFIED"
+                    and "*" in declared_elements
+                )
+                declared_evidence = descriptor.get("source_evidence_refs")
+                runtime_evidence_required = (
+                    descriptor.get("source_evidence_status") == "RUNTIME_TYPED_EVIDENCE_REFS_REQUIRED"
+                    and isinstance(recipe.get("source_evidence_refs"), list)
+                    and bool(recipe.get("source_evidence_refs"))
+                )
+                pinned_evidence = (
+                    descriptor.get("source_evidence_status") == "VERIFIED"
+                    and isinstance(declared_evidence, list)
+                    and bool(declared_evidence)
+                )
+                source_evidence_verified = runtime_evidence_required or pinned_evidence
+                integration_verified = (
+                    descriptor.get("integration_status") == "VERIFIED_FOR_SCOPE"
+                    or element_neutral_scope
+                )
+                if (
+                    not integration_verified
+                    or descriptor.get("execution_status") not in {"AVAILABLE", "EXECUTABLE", "VERIFIED"}
+                    or descriptor.get("license_status") != "VERIFIED"
+                    or descriptor.get("applicability_status") != "VERIFIED"
+                    or not source_evidence_verified
+                ):
+                    raise ValueError(f"{step_id} is marked EXECUTABLE without verified capability, runtime source evidence, license and applicability")
+                if (
+                    supported.get("status") != "VERIFIED"
+                    or not (
+                        element_neutral_scope
+                        or requested_elements.issubset(declared_elements)
+                    )
+                ):
                     raise ValueError(f"{step_id} is marked EXECUTABLE without verified element coverage")
                 requested_geometry = (recipe.get("validation_contract") or {}).get("requested_geometry_type")
                 declared_geometry = set(descriptor.get("geometry_types") or [])
