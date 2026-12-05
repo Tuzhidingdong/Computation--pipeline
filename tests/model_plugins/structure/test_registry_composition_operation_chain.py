@@ -9,10 +9,23 @@ from pipeline_contracts.model_plugins.structure.core import ase_structure_mappin
 from pipeline_contracts.scientific_planning.plugin_registry import MODEL_PLUGIN_REGISTRY
 
 
-def _invoke_structure_operation(operation_id, arguments, *, output_dir=None):
-    return STRUCTURE_PLUGIN_REGISTRY.invoke_operation(
-        operation_id, arguments, output_dir=output_dir, platform="win32",
-    )
+def _invoke_structure_operation(operation_id, arguments, *, output_dir=None, capability_ref=None):
+    if STRUCTURE_PLUGIN_REGISTRY.supports_operation(operation_id):
+        return STRUCTURE_PLUGIN_REGISTRY.invoke_operation(
+            operation_id,
+            arguments,
+            output_dir=output_dir,
+            platform="win32",
+            capability_ref=capability_ref,
+        )
+    if capability_ref is not None:
+        raise LookupError(
+            f"explicit Structure capability reference has no registered owner for {operation_id!r}"
+        )
+    # Legacy RDKit conformer construction is still registered only with the
+    # shared ModelPluginRegistry. New Structure capabilities never use this
+    # compatibility path, and an explicit Structure pin can never fall back.
+    return MODEL_PLUGIN_REGISTRY.invoke(operation_id, arguments, output_dir=output_dir)
 
 
 def _support():
