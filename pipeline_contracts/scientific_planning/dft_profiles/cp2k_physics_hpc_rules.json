@@ -69,7 +69,7 @@
         "smearing": {
           "enabled": true,
           "method": "FERMI_DIRAC",
-          "temperature_k": 300.0
+          "temperature_k": 300
         },
         "spin_treatment": "EXPLICIT_SPIN_POLICY"
       },
@@ -92,9 +92,9 @@
           "MT",
           "WAVELET"
         ],
-        "minimum_length_angstrom": 12.0,
+        "minimum_length_angstrom": 12,
         "formula": "L >= max(12.0, 2 * D_eff + margin)",
-        "default_margin_angstrom": 6.0,
+        "default_margin_angstrom": 6,
         "measure_extent": "electronic_density_extent_not_only_nuclear_extent",
         "adaptive_by_target": true
       },
@@ -109,7 +109,7 @@
         "smearing": {
           "enabled": true,
           "method": "FERMI_DIRAC",
-          "temperature_k": 300.0
+          "temperature_k": 300
         },
         "spin_treatment": "EXPLICIT_SPIN_POLICY"
       },
@@ -156,7 +156,7 @@
         "smearing": {
           "enabled": true,
           "method": "FERMI_DIRAC",
-          "temperature_k": 300.0
+          "temperature_k": 300
         },
         "spin_treatment": "EXPLICIT_SPIN_POLICY"
       },
@@ -227,23 +227,23 @@
       },
       {
         "path": "scf.method",
-        "reason": "Do not mix direct OT and DIAGONALIZATION SCF routes inside a group without a separate controlled equivalence study.",
+        "reason": "Lock the SCF convention within each solver class; explicitly closed-shell large-gap isolated molecules may use variational-equivalent OT while the shared Hamiltonian remains locked, unless strict_diagonalization is requested.",
         "required": true,
         "conflict_class": "SCIENTIFIC_TRADEOFF_CONFLICT"
       },
       {
         "path": "scf.smearing.enabled",
-        "reason": "Occupation/smearing treatment must be consistent.",
+        "reason": "Lock occupation/smearing treatment for metallic and open-shell members; closed-shell large-gap isolated molecules on the variational-equivalent OT path use integer occupations without SMEAR.",
         "required": true
       },
       {
         "path": "scf.smearing.method",
-        "reason": "Smearing distribution must match.",
+        "reason": "Smearing distribution must match across members using the diagonalization route; it is not applied to the variational-equivalent closed-shell OT exception.",
         "required": true
       },
       {
         "path": "scf.smearing.temperature_k",
-        "reason": "Electronic temperature/smearing width must match.",
+        "reason": "Electronic temperature/smearing width must match across members using the diagonalization route; it is not applied to the variational-equivalent closed-shell OT exception.",
         "required": true
       },
       {
@@ -340,9 +340,9 @@
         "MT",
         "WAVELET"
       ],
-      "minimum_length_angstrom": 12.0,
+      "minimum_length_angstrom": 12,
       "formula": "L >= max(12.0, 2 * D_eff + margin)",
-      "default_margin_angstrom": 6.0,
+      "default_margin_angstrom": 6,
       "measure_extent": "electronic_density_extent_not_only_nuclear_extent",
       "failure_status": "SCIENTIFIC_TRADEOFF_CONFLICT"
     }
@@ -381,11 +381,19 @@
       "scf_policy": {
         "closed_shell_isolated_small_molecule_default": "OT",
         "metal_or_open_shell_group_default": "DIAGONALIZATION_WITH_UNIFORM_SMEAR",
-        "never_mix_direct_ot_and_diagonalization": true,
-        "controlled_ot_requires_single_point_equivalence": true
+        "never_mix_direct_ot_and_diagonalization": false,
+        "controlled_ot_requires_single_point_equivalence": true,
+        "variational_equivalent_closed_shell_ot_exception": true,
+        "strict_diagonalization_opt_in": true,
+        "closed_shell_molecular_ot_parameters": {
+          "minimizer": "DIIS",
+          "preconditioner": "FULL_ALL",
+          "outer_scf": true
+        }
       },
       "notes": [
-        "Keep the gas adsorbate reference on the same declared method, basis/potential, grid, SCF, spin-treatment, electrostatic and cell/k-point convention as the substrate/complex energy cycle."
+        "Keep the gas adsorbate reference on the same declared method, basis/potential, grid, SCF, spin-treatment, electrostatic and cell/k-point convention as the substrate/complex energy cycle.",
+        "Metal/open-shell members retain DIAGONALIZATION+uniform SMEAR. A closed-shell large-gap isolated gas molecule may use variational-equivalent OT without SMEAR/ADDED_MOS when the XC, dispersion, basis, pseudopotential, CUTOFF, REL_CUTOFF and PSOLVER Hamiltonian baseline is locked; strict_diagonalization=true disables this target-scoped exception."
       ]
     },
     "transition_state_pathway": {
