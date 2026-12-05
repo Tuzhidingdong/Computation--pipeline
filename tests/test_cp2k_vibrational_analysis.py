@@ -95,7 +95,7 @@ def test_vibrational_section_uses_explicit_angstrom_dx_and_thermochemistry_metad
     assert "TC_PRESSURE 101325 [Pa]" in deck
     assert "&PRINT" in deck
     assert "&PROGRAM_RUN_INFO ON" in deck
-    assert "FILENAME =vibrations" in deck
+    assert "FILENAME =vibrations.vibLog" in deck
     assert "&CENTER_COORDINATES T" in deck
     assert "&MOTION" not in deck
     assert "&GEO_OPT" not in deck
