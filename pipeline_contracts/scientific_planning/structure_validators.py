@@ -1590,6 +1590,129 @@ def validate_finite_cluster_build_readback(
                 checks, violations, "embedded_owner_decision_lineage", False,
                 "Builder bytes contain parseable provenance with the Owner construction decision.",
             )
+
+        construction_parameters = request.get("construction_parameters")
+        construction_sources = request.get("construction_parameter_sources")
+        if not isinstance(construction_parameters, Mapping) or not construction_parameters:
+            raise _Blocked("exact construction_parameters mapping is required for independent parameter provenance validation")
+        if not isinstance(construction_sources, list) or not construction_sources:
+            raise _Blocked("construction_parameter_sources is required for independent parameter provenance validation")
+        recipe_sha = canonical_sha256(dict(recipe))
+        expected_recipe_sha = str(request.get("model_recipe_sha256") or "").lower()
+        _check(
+            checks, violations, "model_recipe_sha256_binding",
+            bool(expected_recipe_sha)
+            and expected_recipe_sha == recipe_sha
+            and isinstance(embedded_metadata, Mapping)
+            and embedded_metadata.get("model_recipe_sha256") == recipe_sha,
+            "Embedded structure provenance is bound to the exact frozen ModelRecipe mapping.",
+            observed=embedded_metadata.get("model_recipe_sha256") if isinstance(embedded_metadata, Mapping) else None,
+            expected=recipe_sha,
+        )
+        parameters_sha = canonical_sha256(dict(construction_parameters))
+        _check(
+            checks, violations, "construction_parameters_sha256_binding",
+            isinstance(embedded_metadata, Mapping)
+            and embedded_metadata.get("construction_parameters_sha256") == parameters_sha,
+            "Embedded structure provenance preserves the exact registered Builder parameter payload.",
+            observed=embedded_metadata.get("construction_parameters_sha256") if isinstance(embedded_metadata, Mapping) else None,
+            expected=parameters_sha,
+        )
+        sources_sha = canonical_sha256(construction_sources)
+        _check(
+            checks, violations, "construction_parameter_sources_sha256_binding",
+            isinstance(embedded_metadata, Mapping)
+            and embedded_metadata.get("construction_parameter_sources_sha256") == sources_sha
+            and embedded_metadata.get("construction_parameter_sources") == construction_sources,
+            "Embedded structure provenance preserves the exact parameter-source rows and their SHA-256.",
+            observed=embedded_metadata.get("construction_parameter_sources_sha256") if isinstance(embedded_metadata, Mapping) else None,
+            expected=sources_sha,
+        )
+        by_path: dict[str, Mapping[str, Any]] = {}
+        for source_row in construction_sources:
+            if not isinstance(source_row, Mapping):
+                raise _Blocked("construction_parameter_sources entries must be objects")
+            parameter_path = str(source_row.get("parameter_path") or "")
+            if not parameter_path or parameter_path in by_path:
+                raise _Blocked("construction_parameter_sources must contain unique parameter_path rows")
+            by_path[parameter_path] = source_row
+        if set(by_path) != set(construction_parameters):
+            raise _Blocked("construction_parameter_sources must cover every and only exact construction parameters")
+        decision_by_id: dict[str, list[Mapping[str, Any]]] = {}
+        for decision in recipe.get("decision_records") or []:
+            if isinstance(decision, Mapping) and decision.get("decision_id"):
+                decision_by_id.setdefault(str(decision["decision_id"]), []).append(decision)
+        same_run_evidence = {
+            str(row.get("evidence_id")): dict(row)
+            for row in (recipe.get("source_evidence_refs") or [])
+            if isinstance(row, Mapping) and row.get("evidence_id")
+        }
+        provenance_results = []
+        for parameter_path, source_row in by_path.items():
+            if source_row.get("value_sha256") != canonical_sha256(construction_parameters[parameter_path]):
+                raise _Blocked(f"construction parameter {parameter_path!r} source value SHA-256 does not match the exact value")
+            source_kind = str(source_row.get("source_kind") or "").upper()
+            if source_kind == "APPROVED_DECISION":
+                decision_id = str(source_row.get("decision_id") or "")
+                records = decision_by_id.get(decision_id) or []
+                if len(records) != 1:
+                    raise _Blocked(f"construction parameter {parameter_path!r} must resolve to exactly one Owner DecisionRecord")
+                decision = records[0]
+                decision_ref = decision.get("approval_ref")
+                decision_sha = _sha(decision_ref.get("sha256")) if isinstance(decision_ref, Mapping) else None
+                expected_subject = f"model_recipe.construction_steps.parameters.{parameter_path}"
+                if not (
+                    decision.get("subject") == expected_subject
+                    and decision.get("status") == "APPROVED_BY_USER"
+                    and decision.get("selected_value") == construction_parameters[parameter_path]
+                    and decision.get("project_id") == binding.get("project_id")
+                    and decision.get("project_run_id") == binding.get("project_run_id")
+                    and decision.get("target_id") == binding.get("target_id")
+                    and str(decision.get("owner_identity") or "").strip()
+                    and decision.get("owner_authority") in {"PROJECT_OWNER", "AUTHORIZED_DELEGATE"}
+                    and decision.get("requires_user_approval") is False
+                    and isinstance(decision_ref, Mapping)
+                    and decision_ref.get("object_type") == "LifecycleOwnerDecisionRecord"
+                    and decision_sha == source_row.get("decision_record_sha256")
+                    and dict(decision_ref) == source_row.get("decision_record_ref")
+                ):
+                    raise _Blocked(f"construction parameter {parameter_path!r} is not bound to its exact approved Owner DecisionRecord")
+                provenance_results.append({
+                    "parameter_path": parameter_path,
+                    "source_kind": source_kind,
+                    "decision_id": decision_id,
+                    "decision_record_sha256": decision_sha,
+                    "status": "PASS",
+                })
+            elif source_kind in {"MANIFEST_EVIDENCE", "PROJECT_PROFILE", "ARTIFACT_METADATA"}:
+                evidence_ids = source_row.get("evidence_ids")
+                evidence_rows = source_row.get("evidence_refs")
+                if not isinstance(evidence_ids, list) or not evidence_ids or not isinstance(evidence_rows, list):
+                    raise _Blocked(f"construction parameter {parameter_path!r} lacks exact same-Run EvidenceRefs")
+                refs_by_id = {
+                    str(ref.get("evidence_id")): dict(ref)
+                    for ref in evidence_rows if isinstance(ref, Mapping) and ref.get("evidence_id")
+                }
+                if set(refs_by_id) != {str(item) for item in evidence_ids}:
+                    raise _Blocked(f"construction parameter {parameter_path!r} EvidenceRef IDs do not match their source row")
+                for evidence_id, ref in refs_by_id.items():
+                    if same_run_evidence.get(evidence_id) != ref:
+                        raise _Blocked(f"construction parameter {parameter_path!r} references evidence outside this exact Project Run")
+                provenance_results.append({
+                    "parameter_path": parameter_path,
+                    "source_kind": source_kind,
+                    "evidence_ids": list(evidence_ids),
+                    "status": "PASS",
+                })
+            else:
+                raise _Blocked(f"construction parameter {parameter_path!r} uses unresolved or unsupported source_kind {source_kind!r}")
+        _check(
+            checks, violations, "all_construction_parameter_sources_verified",
+            len(provenance_results) == len(construction_parameters),
+            "Every exact Builder parameter is traceable to a verified same-Run Owner DecisionRecord or EvidenceRef.",
+            observed=provenance_results,
+            expected_parameter_paths=sorted(construction_parameters),
+        )
     except _Blocked as exc:
         blockers.append({"code": "FINITE_CLUSTER_READBACK_BLOCKED", "message": str(exc)})
     except Exception as exc:
@@ -1615,6 +1738,17 @@ def validate_finite_cluster_build_readback(
         "target_id": binding.get("target_id"),
         "owner_construction_decision": owner_provenance if isinstance(owner_row, Mapping) else None,
         "expected_composition": dict(expected_composition) if isinstance(expected_composition, Mapping) else None,
+        "model_recipe_sha256": (
+            canonical_sha256(dict(recipe)) if isinstance(recipe, Mapping) else None
+        ),
+        "construction_parameters_sha256": (
+            canonical_sha256(dict(request.get("construction_parameters")))
+            if isinstance(request.get("construction_parameters"), Mapping) else None
+        ),
+        "construction_parameter_sources_sha256": (
+            canonical_sha256(request.get("construction_parameter_sources"))
+            if isinstance(request.get("construction_parameter_sources"), list) else None
+        ),
     })
     report["report_id"] = f"validation-report-{canonical_sha256({key: value for key, value in report.items() if key not in {'report_id', 'output_report_sha256'}})[:24]}"
     report["output_report_sha256"] = canonical_sha256({
