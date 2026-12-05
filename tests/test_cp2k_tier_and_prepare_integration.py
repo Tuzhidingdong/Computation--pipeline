@@ -309,3 +309,100 @@ def test_prepared_handoff_refuses_owner_decision_receipt():
     }
     with pytest.raises(PreparedInputHandoffError, match="passing CP2K advisor receipt"):
         validate_prepared_input_handoff(handoff)
+
+
+def _thermochemistry_vib_group():
+    targets = []
+    for target_id, role in (
+        ("optimized", "optimized_structure"),
+        ("frequencies", "vibrational_analysis"),
+        ("reference", "electronic_reference"),
+    ):
+        target = {
+            "target_id": target_id,
+            "role": role,
+            "system_type": "isolated_molecule_closed_shell",
+            "elements": ["H", "H"],
+            "periodic": False,
+            "xc": {"functional": "PBE"},
+            "dispersion": {"model": "D3(BJ)"},
+            "basis": {"by_element": {"H": "DZVP-MOLOPT-SR-GTH"}},
+            "potential": {"by_element": {"H": "GTH-PBE-q1"}},
+            "numerics": {
+                "cutoff_ry": 500, "rel_cutoff_ry": 60,
+                "ngrids": 5, "eps_default": 1.0e-12,
+            },
+            "scf": {
+                "method": "DIAGONALIZATION", "eps_scf": 1.0e-7,
+                "smearing": {
+                    "enabled": False, "method": "FERMI_DIRAC", "temperature_k": 300.0,
+                },
+            },
+            "electronic_state": {"spin_treatment": "CLOSED_SHELL"},
+            "energy": {"quantity": "ELECTRONIC_TOTAL_ENERGY"},
+            "electrostatics": {
+                "periodic": "NONE", "psolver": "MT", "dipole_correction": "OFF",
+            },
+            "kpoints": {"mesh": [1, 1, 1]},
+            "cell": {
+                "box_lengths_angstrom": [20.0, 20.0, 20.0],
+                "effective_diameter_angstrom": 2.0,
+                "vacuum_margin_angstrom": 6.0,
+            },
+            "resources": {"mpi_ranks": 16, "nodes": 1, "memory_per_rank_mb": 4000},
+        }
+        if role in {"vibrational_analysis", "electronic_reference"}:
+            target["energy"].update({
+                "reference_electronic_method": "PBE-D3(BJ)/GTH-DZVP",
+                "reference_geometry_policy": "same-optimized-geometry-sha",
+            })
+        if role == "vibrational_analysis":
+            target["vib"] = {
+                "displacement_angstrom": 0.01,
+                "frozen_atom_policy": "none-for-isolated-molecule",
+            }
+            target["thermochemistry"] = {
+                "temperature_k": 298.15,
+                "pressure_pa": 101325.0,
+            }
+        targets.append(target)
+    return {
+        "group_type": "thermochemistry_vib",
+        "group_id": "closed-shell-frequency-cycle",
+        "target_specs": targets,
+    }
+
+
+def test_vibrational_tiers_preserve_thermochemistry_group_locks_and_closed_shell_ot():
+    context = _context(
+        ["H", "H"],
+        [[-0.37, 0.0, 0.0], [0.37, 0.0, 0.0]],
+        target_id="H2-vib",
+        comparison_group=_thermochemistry_vib_group(),
+    )
+    context["base_parameters"]["operation"] = "cp2k.vibrational_analysis"
+    context["base_parameters"].pop("max_opt_steps")
+    context["base_parameters"].pop("max_force_hartree_per_bohr")
+
+    catalog = build_input_generation_tiers(context)
+    comparison = catalog["comparison"]
+    assert comparison["group_type"] == "thermochemistry_vib"
+    assert comparison["lock_status"] == "LOCKED"
+    assert comparison["comparability_check"]["status"] == "PASS", comparison["comparability_check"]
+    assert "numerics.cutoff_ry" in comparison["group_locked_fields"]
+    assert "numerics.rel_cutoff_ry" in comparison["group_locked_fields"]
+    assert "xc.functional" in comparison["group_locked_fields"]
+    assert "dispersion.model" in comparison["group_locked_fields"]
+    assert "vib.displacement_angstrom" in comparison["group_locked_fields"]
+    assert "thermochemistry.temperature_k" in comparison["group_locked_fields"]
+    assert "thermochemistry.pressure_pa" in comparison["group_locked_fields"]
+
+    for tier_name, tier in catalog["tiers"].items():
+        assert tier["parameters"]["operation"] == "cp2k.vibrational_analysis"
+        assert tier["advisor"]["status"] == "PASS_AFTER_REWRITE", (tier_name, tier["advisor"])
+        assert tier["scf_method"] == "OT"
+        assert "&OT" in tier["advisor"]["draft"]
+        assert "&DIAGONALIZATION" not in tier["advisor"]["draft"]
+        assert not any("几何优化" in item for item in tier["unresolved_fields"])
+        ranks = tier["resource_estimate"]["recommended_mpi_ranks"]
+        assert int(ranks ** 0.5) ** 2 == ranks
