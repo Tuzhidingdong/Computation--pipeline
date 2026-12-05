@@ -5,7 +5,6 @@
   "operation_id": "export_sub_hessian_mask",
   "operation_name": "export_sub_hessian_mask",
   "model_families": [
-    "COORDINATION_COMPLEX",
     "FINITE_CLUSTER"
   ],
   "parameter_contract": {},
