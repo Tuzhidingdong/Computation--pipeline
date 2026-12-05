@@ -9460,9 +9460,14 @@ class ProjectPipeline:
             run_id, data_analysis_api, data_analysis_project_root
         )
         target_id = str(candidate.get("target_id") or "").strip() or None
-        stages = [item for item in plan.calculations if item.get("operation") == "cp2k.geo_opt"]
+        stages = [
+            item for item in plan.calculations
+            if item.get("operation") in {
+                "cp2k.geo_opt", "cp2k.energy", "cp2k.vibrational_analysis",
+            } and not item.get("depends_on", item.get("dependencies", []))
+        ]
         if len(stages) != 1:
-            raise ValueError("CP2K tier comparison requires exactly one declared cp2k.geo_opt stage")
+            raise ValueError("CP2K tier comparison requires exactly one declared initial CP2K executable stage")
         calculation = stages[0]
         method = dict(plan.method)
         scf = method.get("scf")
@@ -9494,6 +9499,7 @@ class ProjectPipeline:
             "multiplicity": method.get("multiplicity", 1),
             "is_metal": method.get("is_metal"),
             "base_parameters": {
+                "operation": str(calculation.get("operation") or "cp2k.geo_opt"),
                 "cutoff_ry": method["cutoff_ry"],
                 "rel_cutoff_ry": method["rel_cutoff_ry"],
                 "scf": dict(scf),
@@ -9679,9 +9685,14 @@ class ProjectPipeline:
                 or str(plan.structure.get("sha256") or "").lower() != str(approval["structure_sha256"]).lower()):
             raise ValueError("frozen CalculationPlan does not reference the exact approved structure Artifact")
 
-        stages = [item for item in plan.calculations if item.get("operation") == "cp2k.geo_opt"]
+        stages = [
+            item for item in plan.calculations
+            if item.get("operation") in {
+                "cp2k.geo_opt", "cp2k.energy", "cp2k.vibrational_analysis",
+            } and not item.get("depends_on", item.get("dependencies", []))
+        ]
         if len(stages) != 1:
-            raise ValueError("local MVP input preparation requires exactly one declared initial cp2k.geo_opt stage")
+            raise ValueError("local input preparation requires exactly one declared initial CP2K executable stage")
         calculation = stages[0]
         # CalculationPlan.from_mapping()/require_valid() already enforce its full schema,
         # including method fields. Do not duplicate that schema in this integration layer.
@@ -9756,6 +9767,7 @@ class ProjectPipeline:
             "multiplicity": method.get("multiplicity", 1),
             "is_metal": method.get("is_metal"),
             "base_parameters": {
+                "operation": str(calculation.get("operation") or "cp2k.geo_opt"),
                 "cutoff_ry": method["cutoff_ry"],
                 "rel_cutoff_ry": method["rel_cutoff_ry"],
                 "scf": dict(scf_source),
@@ -9879,7 +9891,14 @@ class ProjectPipeline:
         scf = method.get("scf")
         if not isinstance(scf, Mapping):
             raise ValueError("CalculationPlan method.scf must explicitly define method, eps_scf and max_scf")
-        run_type = "GEO_OPT"
+        operation = str(calculation.get("operation") or "")
+        run_type = {
+            "cp2k.geo_opt": "GEO_OPT",
+            "cp2k.energy": "ENERGY",
+            "cp2k.vibrational_analysis": "VIBRATIONAL_ANALYSIS",
+        }.get(operation)
+        if run_type is None:
+            raise ValueError(f"local CP2K input preparation does not support operation {operation!r}")
         builder = builder_class(
             project_name=f"{run_id}-{calculation['id']}",
             run_type=run_type,
@@ -9918,7 +9937,11 @@ class ProjectPipeline:
             "print_sections": list(method["print_sections"]) if isinstance(method.get("print_sections"), list) else None,
         }
         input_text = builder.build_finite_system(**builder_parameters)
-        input_text = apply_cp2k_optimization_parameters(input_text, effective_parameters)
+        if operation == "cp2k.geo_opt":
+            input_text = apply_cp2k_optimization_parameters(input_text, effective_parameters)
+        elif operation == "cp2k.vibrational_analysis":
+            from .input_backends.cp2k import add_cp2k_vibrational_analysis_section
+            input_text = add_cp2k_vibrational_analysis_section(input_text, plan, calculation)
         if not isinstance(input_text, str) or "&GLOBAL" not in input_text or "&COORD" not in input_text or "&KIND " not in input_text:
             raise ValueError("chem-scitoolkit Builder did not return a complete finite-system CP2K input deck")
 
@@ -10353,9 +10376,14 @@ class ProjectPipeline:
                 "size_bytes": dependency_path.stat().st_size, "sha256": _sha256(dependency_path),
             })
 
-        stages = [item for item in plan.calculations if item.get("operation") == "cp2k.geo_opt"]
+        stages = [
+            item for item in plan.calculations
+            if item.get("operation") in {
+                "cp2k.geo_opt", "cp2k.energy", "cp2k.vibrational_analysis",
+            } and not item.get("depends_on", item.get("dependencies", []))
+        ]
         if len(stages) != 1:
-            raise ValueError("prepared real execution currently requires exactly one initial cp2k.geo_opt stage")
+            raise ValueError("prepared real execution requires exactly one initial CP2K executable stage")
         task = compile_initial_tasks(plan)[0]
         # The WorkflowController invokes the same-project reuse coordinator
         # before backend preflight and any scheduler submission.
@@ -10395,8 +10423,11 @@ class ProjectPipeline:
         requested_outputs = list(stages[0].get("output_files") or [])
         if "cp2k_output" not in requested_outputs:
             requested_outputs.insert(0, "cp2k_output")
-        if "optimized_structure" not in requested_outputs:
+        operation = str(task.get("operation") or "")
+        if operation == "cp2k.geo_opt" and "optimized_structure" not in requested_outputs:
             requested_outputs.append("optimized_structure")
+        elif operation == "cp2k.vibrational_analysis" and "vibrational_analysis" not in requested_outputs:
+            requested_outputs.append("vibrational_analysis")
         backend_package = {
             "calculation_operation": str(task["operation"]),
             "resource_profile": resources_ref,
