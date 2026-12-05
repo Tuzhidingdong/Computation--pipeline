@@ -131,7 +131,7 @@ class FakeCP2KInputBuilder:
         lines = [
             "&GLOBAL",
             "  PROJECT synthetic-project",
-            "  RUN_TYPE GEO_OPT",
+            f"  RUN_TYPE {str(kwargs.get('run_type', 'GEO_OPT')).upper()}",
             "&END GLOBAL",
             "&FORCE_EVAL",
             "  METHOD QS",
@@ -164,6 +164,12 @@ class FakeCP2KInputBuilder:
             "      ABC 20 20 20",
             f"      PERIODIC {kwargs.get('cell_periodicity', 'NONE')}",
             "    &END CELL",
+            "    &TOPOLOGY",
+            *(
+                ["      &CENTER_COORDINATES T", "      &END CENTER_COORDINATES"]
+                if kwargs.get("center_coordinates") else []
+            ),
+            "    &END TOPOLOGY",
             "    &COORD",
         ]
         for label, x, y, z in kwargs["atoms"]:
@@ -178,10 +184,11 @@ class FakeCP2KInputBuilder:
                 "    &END KIND",
             ]
         lines += ["  &END SUBSYS", "&END FORCE_EVAL"]
-        lines += [
-            "&MOTION", "  &GEO_OPT", "    OPTIMIZER BFGS",
-            "  &END GEO_OPT", "&END MOTION",
-        ]
+        if str(kwargs.get("run_type", "GEO_OPT")).upper() == "GEO_OPT":
+            lines += [
+                "&MOTION", "  &GEO_OPT", "    OPTIMIZER BFGS",
+                "  &END GEO_OPT", "&END MOTION",
+            ]
         return "\n".join(lines) + "\n"
 
 
@@ -392,7 +399,9 @@ def _synthetic_dft_profile_metadata(asset_root: Path) -> dict[str, Any]:
     }
 
 
-def _plan(structure_path: Path) -> dict[str, Any]:
+def _plan(
+    structure_path: Path, *, operation: str = "cp2k.geo_opt",
+) -> dict[str, Any]:
     dft_profile = _synthetic_dft_profile_metadata(structure_path.parent / "SYNTHETIC_TEST_DFT_assets")
     return {
         "schema_version": "1.0",
@@ -441,14 +450,30 @@ def _plan(structure_path: Path) -> dict[str, Any]:
             },
         },
         "calculations": [{
-            "id": "relax",
-            "operation": "cp2k.geo_opt",
+            "id": "vibrations" if operation == "cp2k.vibrational_analysis" else "relax",
+            "operation": operation,
             "tool_version": "2025.1",
-            "output_files": {"cp2k_output": "cp2k.out", "optimized_structure": "optimized.xyz"},
+            "output_files": (
+                {"cp2k_output": "cp2k.out", "vibrational_analysis": "vibrations.vibLog"}
+                if operation == "cp2k.vibrational_analysis"
+                else {"cp2k_output": "cp2k.out", "optimized_structure": "optimized.xyz"}
+            ),
+            **({
+                "vibrational_analysis": {
+                    "dx_angstrom": 0.01,
+                    "thermochemistry": True,
+                    "temperature_k": 298.15,
+                    "pressure_pa": 101325.0,
+                },
+                "outputs": ["cp2k_output", "vibrational_analysis"],
+            } if operation == "cp2k.vibrational_analysis" else {}),
         }],
         "execution": {"backend": "ucas", "resources": {"profile": "synthetic-cpu"}},
         "analysis": {"operation": "dft.artifact.read", "reader_id": "cp2k-output-tools"},
-        "quality_gates": {"geo_opt_converged": {"source": "synthetic"}},
+        "quality_gates": (
+            {"geo_opt_converged": {"source": "synthetic"}}
+            if operation == "cp2k.geo_opt" else {}
+        ),
         "retry_policy": {"infrastructure_retries": 0, "scientific_parameter_changes": False},
         "metadata": {
             "synthetic_fixture_only": True,
@@ -954,6 +979,140 @@ def test_freeze_and_input_preparation_reject_modified_plan_and_data_analysis_str
             input_generation_tier="Balanced",
         )
     assert not (run_root / "derived" / "cp2k_inputs").exists()
+    assert pipeline.lifecycle.stage(run_id, "WORKFLOW_EXECUTION")["status"] == "PENDING"
+    assert pipeline.store._db.execute("SELECT COUNT(*) FROM workflow_runs").fetchone()[0] == 0
+    pipeline.close()
+
+
+def test_vibrational_analysis_plan_tiers_preparation_and_prepared_execution_handoff(
+    tmp_path: Path, monkeypatch,
+):
+    from pipeline_contracts import runtime_config, real_workflow
+
+    pipeline, run_id, _run_root, artifact_root, api, candidate, approval = _generate_approved_model(tmp_path)
+    plan = _plan(
+        Path(candidate["structure_path"]),
+        operation="cp2k.vibrational_analysis",
+    )
+    frozen = pipeline.freeze_calculation_plan(run_id, plan)
+    assert frozen["status"] == "FROZEN"
+    assert frozen["workflow_run_created"] is False
+
+    tier_options = pipeline.input_generation_tier_options(
+        run_id,
+        data_analysis_api=api,
+        data_analysis_project_root=artifact_root,
+        resources={"mpi_ranks": 16, "total_mem_gb": 16, "cpus_per_task": 1},
+    )
+    assert tier_options["tiers"]["Balanced"]["parameters"]["operation"] == (
+        "cp2k.vibrational_analysis"
+    )
+    assert not any(
+        "几何优化" in item
+        for item in tier_options["tiers"]["Balanced"]["unresolved_fields"]
+    )
+
+    original_approved_inputs = pipeline._approved_model_inputs
+
+    def target_bound_approved_inputs(*args, **kwargs):
+        approved, selected_candidate, structure_path, selected_root = original_approved_inputs(*args, **kwargs)
+        return approved, {**selected_candidate, "target_id": "target-vib"}, structure_path, selected_root
+
+    pipeline._approved_model_inputs = target_bound_approved_inputs
+
+    def linter(input_path: str, base_dir: str | None = None):
+        path = Path(input_path)
+        deck = path.read_text(encoding="utf-8")
+        assert "&VIBRATIONAL_ANALYSIS" in deck
+        assert "DX 0.01 [angstrom]" in deck
+        assert "THERMOCHEMISTRY T" in deck
+        assert "TC_TEMPERATURE 298.15 [K]" in deck
+        assert "TC_PRESSURE 101325 [Pa]" in deck
+        assert "&CENTER_COORDINATES" in deck
+        assert "&MOTION" not in deck
+        assert "&GEO_OPT" not in deck
+        return {"status": "passed", "bytes": path.stat().st_size, "validator": "synthetic-linter"}
+
+    prepared = pipeline.prepare_cp2k_inputs(
+        run_id,
+        data_analysis_api=api,
+        chem_scitoolkit={
+            "status": "AVAILABLE",
+            "api_repository": "Tuzhidingdong/chem-scitoolkit",
+            "api_commit": CHEM_SCI_TOOLKIT_COMMIT,
+            "library_version": "synthetic-adapter-test",
+            "builder_class": FakeCP2KInputBuilder,
+            "validator": linter,
+        },
+        data_analysis_project_root=artifact_root,
+        input_generation_tier="Balanced",
+        resources={"mpi_ranks": 16, "total_mem_gb": 16, "cpus_per_task": 1},
+    )
+    assert prepared["status"] == "PREPARED_AND_REGISTERED", prepared.get("diagnostics")
+    assert prepared["approved_structure_artifact_id"] == approval["artifact_id"]
+    assert prepared["cp2k_advisor_receipt"]["status"] in {"PASS", "PASS_AFTER_REWRITE"}
+    deck = Path(prepared["input_path"]).read_text(encoding="utf-8")
+    assert "&VIBRATIONAL_ANALYSIS" in deck
+    assert "&CENTER_COORDINATES" in deck
+    assert "&MOTION" not in deck
+    assert "&GEO_OPT" not in deck
+    builder = FakeCP2KInputBuilder.instances[-1]
+    assert builder.build_parameters["run_type"] == "VIBRATIONAL_ANALYSIS"
+    assert builder.build_parameters["center_coordinates"] is True
+    assert prepared["input_parent_artifact_ids"] == [approval["artifact_id"]]
+
+    runtime_cfg = tmp_path / "runtime.json"
+    runtime_cfg.write_text("{}", encoding="utf-8")
+    dft_profile = plan["metadata"]["dft_configuration_profile"]
+    runtime_files = dft_profile["basis_potential_file_paths"]
+    monkeypatch.setattr(
+        runtime_config, "load_runtime_config",
+        lambda _path: {"input_files": dict(runtime_files)},
+    )
+    monkeypatch.setattr(
+        runtime_config, "validate_runtime_for_backend",
+        lambda _runtime, _backend_id, _profile: (
+            {"backend_id": "ucas"},
+            {"nodes": 1, "ntasks": 16, "cpus_per_task": 1},
+        ),
+    )
+    captured = {}
+
+    class _PreparedAdapter:
+        def preflight_prepared(self, task, handoff, *, hpc_preflight):
+            captured["task"] = dict(task)
+            captured["handoff"] = dict(handoff)
+            captured["hpc_preflight"] = hpc_preflight
+            return {"ready": True, "status": "READY"}
+
+    adapter = _PreparedAdapter()
+    monkeypatch.setattr(
+        real_workflow, "build_real_workflow_adapter",
+        lambda *_args, **_kwargs: adapter,
+    )
+    result = pipeline.execute_prepared_cp2k_inputs(
+        run_id,
+        data_analysis_api=api,
+        data_analysis_project_root=artifact_root,
+        runtime_config=runtime_cfg,
+        authorize_submission=False,
+    )
+    assert result["status"] == "PREFLIGHT_READY"
+    assert captured["hpc_preflight"] is True
+    task = captured["task"]
+    handoff = captured["handoff"]
+    assert task["operation"] == "cp2k.vibrational_analysis"
+    assert task["task_id"].startswith("vib-")
+    assert handoff["plan_sha256"] == frozen["plan_sha256"]
+    assert handoff["structure_artifact_id"] == approval["artifact_id"]
+    assert handoff["backend_package"]["calculation_operation"] == (
+        "cp2k.vibrational_analysis"
+    )
+    assert "vibrational_analysis" in handoff["backend_package"]["requested_outputs"]
+    assert "optimized_structure" not in handoff["backend_package"]["requested_outputs"]
+    assert handoff["resource_overrides"]["ntasks"] > 0
+    assert handoff["resource_overrides"]["memory"]
+    assert handoff["resource_overrides"]["cpus_per_task"] == 1
     assert pipeline.lifecycle.stage(run_id, "WORKFLOW_EXECUTION")["status"] == "PENDING"
     assert pipeline.store._db.execute("SELECT COUNT(*) FROM workflow_runs").fetchone()[0] == 0
     pipeline.close()
