@@ -250,7 +250,7 @@ def test_generic_finite_cluster_builder_scope_accepts_unary_composition_and_reje
         },
         platform="linux",
     )
-    assert selected["operation_id"] == "build_finite_metal_cluster"
+    assert selected["plugin_id"] == "ase_finite_metal_cluster_builder"
     assert pin["capability_id"] == "structure.finite_cluster.ase_builder"
 
     assert builder_scope_candidates(

@@ -407,7 +407,24 @@ class ModelPluginRegistry:
             if geometry and geometry not in geometries:
                 reasons.append(f"geometry {geometry!r} is not declared")
             supported_compositions = descriptor.get("supported_compositions")
-            if supported_compositions is not None:
+            composition_policy = str(descriptor.get("composition_scope_policy") or "EXACT_DECLARED")
+            if composition_policy == "UNARY_RUNTIME_COMPOSITION":
+                requested = dict(composition) if isinstance(composition, Mapping) else None
+                declared_elements = set(supported.get("elements") or [])
+                if requested is None or len(requested) != 1 or "*" not in declared_elements:
+                    reasons.append("generic finite-cluster route requires one explicit unary composition")
+                else:
+                    element = next(iter(requested))
+                    try:
+                        from ase.data import atomic_numbers
+                    except ImportError:
+                        reasons.append("ASE is unavailable for generic element-symbol validation")
+                    else:
+                        if element not in atomic_numbers or atomic_numbers[element] <= 0:
+                            reasons.append("element is not a valid ASE chemical symbol")
+                if descriptor.get("composition_applicability_status") != "VERIFIED_FOR_SCOPE":
+                    reasons.append("generic unary composition policy is not verified for this operation")
+            elif supported_compositions is not None:
                 requested = dict(composition) if isinstance(composition, Mapping) else None
                 declared = [dict(item) for item in supported_compositions if isinstance(item, Mapping)]
                 if requested is not None and requested not in declared:

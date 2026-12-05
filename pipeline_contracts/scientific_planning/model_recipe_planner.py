@@ -1684,10 +1684,37 @@ def plan_model_recipe_from_context(
             "value_sha256": canonical_sha256(default_seed),
         }]
 
-    missing_parameters = [] if (existing_structure_input or structure_builder_model_descriptors) else _required_parameter_gaps(
-        model_type or "", params, evidence_refs, route,
-    )
+    if existing_structure_input or structure_builder_model_descriptors:
+        missing_parameters = []
+    elif model_type == "FINITE_CLUSTER" and not (
+        isinstance(params.get("shape"), str) and params.get("shape", "").strip()
+    ):
+        # A FINITE_CLUSTER with an unresolved geometry remains in the bounded
+        # candidate-enumeration path. Direct ASE constructor parameters become
+        # mandatory only after a source-backed/approved shape is selected.
+        missing_parameters = []
+    else:
+        missing_parameters = _required_parameter_gaps(
+            model_type or "", params, evidence_refs, route,
+        )
     evidence_gaps.extend(missing_parameters)
+
+    if model_type == "FINITE_CLUSTER":
+        canonical_vacuum = params.get("vacuum_padding_per_side_angstrom")
+        if canonical_vacuum is not None and params.get("vacuum_angstrom") is None:
+            params["vacuum_angstrom"] = deepcopy(canonical_vacuum)
+            parameter_sources["vacuum_angstrom"] = deepcopy(
+                parameter_sources.get("vacuum_padding_per_side_angstrom", [])
+            )
+            parameter_source_rows["vacuum_angstrom"] = [
+                {
+                    **deepcopy(dict(row)),
+                    "parameter_path": "vacuum_angstrom",
+                    "value_sha256": canonical_sha256(canonical_vacuum),
+                }
+                for row in parameter_source_rows.get("vacuum_padding_per_side_angstrom", [])
+                if isinstance(row, Mapping)
+            ]
 
     composition_source_refs = next(
         (x["evidence_refs"] for x in composition_options if _equivalent(x["value"], composition)), []

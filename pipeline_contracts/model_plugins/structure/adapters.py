@@ -402,11 +402,12 @@ def _finite_cluster_operation_descriptors() -> list[dict[str, Any]]:
                     "FINITE_CLUSTER"
                 ],
                 "supported_elements": {
-                    "status": "NOT_ASSESSED",
-                    "elements": []
+                    "status": "VERIFIED",
+                    "elements": ["*"]
                 },
                 "supported_compositions": [],
-                "composition_applicability_status": "NOT_ASSESSED",
+                "composition_scope_policy": "UNARY_RUNTIME_COMPOSITION",
+                "composition_applicability_status": "VERIFIED_FOR_SCOPE",
                 "geometry_types": [
                     "icosahedron",
                     "decahedron",
