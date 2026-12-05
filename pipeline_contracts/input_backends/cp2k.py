@@ -250,8 +250,8 @@ class CP2KCalculationInputBackend:
                 code="CP2K_STAGE_METHOD_OVERRIDE_INVALID",
             )
         allowed = {
-            "charge", "multiplicity", "uks", "is_metal",
-            "strict_diagonalization", "scf", "smearing", "added_mos",
+            "charge", "multiplicity", "uks", "open_shell", "is_metal",
+            "strict_diagonalization", "band_gap_ev", "scf", "smearing", "added_mos",
         }
         unknown = sorted(set(overrides) - allowed)
         if unknown:
@@ -306,7 +306,7 @@ class CP2KCalculationInputBackend:
                 issues.append("spin_branch_contract must declare a unique cycle_id and one branch for each approved multiplicity")
             for branch_id, branch in declared_branches.items():
                 multiplicity = branch.get("multiplicity")
-                if isinstance(multiplicity, bool) or not isinstance(multiplicity, int) or multiplicity < 2:
+                if isinstance(multiplicity, bool) or not isinstance(multiplicity, int) or multiplicity < 1:
                     issues.append(f"spin_branch_contract branch {branch_id!r} has an invalid multiplicity")
         base_charge = (getattr(plan, "method", {}) or {}).get("charge")
         for stage in calculations:
@@ -315,24 +315,38 @@ class CP2KCalculationInputBackend:
             if overrides is not None:
                 if not spin_contract_valid:
                     issues.append(f"{stage.get('id')}: method_overrides require a verified spin_branch_contract")
-                elif (
-                    branch_id not in declared_branches
-                    or str(stage.get("adsorption_cycle_id") or "") != str(spin_contract.get("cycle_id") or "")
-                    or stage.get("spin_multiplicity") != declared_branches.get(branch_id, {}).get("multiplicity")
-                    or not isinstance(overrides, Mapping)
-                    or overrides.get("multiplicity") != stage.get("spin_multiplicity")
-                    or overrides.get("charge") != base_charge
-                    or overrides.get("uks") is not True
-                    or overrides.get("is_metal") is not True
-                    or overrides.get("strict_diagonalization") is not True
-                    or not isinstance(overrides.get("scf"), Mapping)
-                    or str(overrides["scf"].get("method") or "").upper() != "DIAGONALIZATION"
-                ):
-                    issues.append(f"{stage.get('id')}: spin branch is not bound to the exact Owner-approved open-shell cycle contract")
                 else:
-                    branch_stage_operations.setdefault(branch_id, []).append(
-                        str(stage.get("operation") or "")
+                    branch = declared_branches.get(branch_id, {})
+                    branch_scf_method = str(branch.get("scf_method") or "").upper()
+                    branch_smearing = branch.get("smearing")
+                    expected_added_mos = branch.get("added_mos")
+                    overrides_valid = (
+                        str(stage.get("adsorption_cycle_id") or "") == str(spin_contract.get("cycle_id") or "")
+                        and stage.get("spin_multiplicity") == branch.get("multiplicity")
+                        and isinstance(overrides, Mapping)
+                        and overrides.get("multiplicity") == stage.get("spin_multiplicity")
+                        and overrides.get("charge") == base_charge
+                        and overrides.get("uks") is branch.get("open_shell")
+                        and overrides.get("is_metal") is branch.get("is_metal")
+                        and overrides.get("strict_diagonalization") is branch.get("strict_diagonalization")
+                        and overrides.get("open_shell") is branch.get("open_shell")
+                        and overrides.get("smearing") is branch_smearing
+                        and isinstance(overrides.get("scf"), Mapping)
+                        and str(overrides["scf"].get("method") or "").upper() == branch_scf_method
+                        and (
+                            branch_scf_method != "DIAGONALIZATION"
+                            or (
+                                isinstance(expected_added_mos, int) and expected_added_mos > 0
+                                and overrides.get("added_mos") == expected_added_mos
+                            )
+                        )
                     )
+                    if not overrides_valid:
+                        issues.append(f"{stage.get('id')}: spin branch is not bound to its Owner-approved electronic-state/solver route")
+                    else:
+                        branch_stage_operations.setdefault(branch_id, []).append(
+                            str(stage.get("operation") or "")
+                        )
             elif spin_contract_valid and stage.get("spin_branch_id"):
                 issues.append(f"{stage.get('id')}: spin branch stage is missing its Owner-bound method_overrides")
         if spin_contract_valid:
@@ -947,6 +961,8 @@ class CP2KCalculationInputBackend:
                 "charge": method.get("charge", 0),
                 "multiplicity": method.get("multiplicity", 1),
                 "is_metallic": method.get("is_metal"),
+                "open_shell": method.get("open_shell", method.get("uks")),
+                "band_gap_ev": method.get("band_gap_ev"),
                 "psolver": method.get("poisson_solver"),
                 "strict_diagonalization": method.get("strict_diagonalization") is True,
             }
