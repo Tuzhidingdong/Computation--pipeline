@@ -1331,10 +1331,15 @@ def main(argv=None):
     )
     p.add_argument("project_run_id"); p.add_argument("--state-db",required=True); p.add_argument("--output-root",required=True)
     p.add_argument("--target-id",required=True)
-    p.add_argument("--decision-key",choices=[
-        "model_recipe.model_type",
-        "model_recipe.target_definition.scientific_role",
-    ],required=True)
+    p.add_argument(
+        "--decision-key",
+        required=True,
+        help=(
+            "registered ModelRecipe decision subject or "
+            "model_recipe.construction_steps.parameters.<registered-builder-field>; "
+            "the ProjectPipeline validates the exact subject against the active capability"
+        ),
+    )
     p.add_argument("--decision-value-json",required=True)
     p.add_argument("--owner-identity",required=True)
     p.add_argument("--owner-authority",choices=["PROJECT_OWNER","AUTHORIZED_DELEGATE"],required=True)
