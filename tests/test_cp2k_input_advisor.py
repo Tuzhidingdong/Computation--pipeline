@@ -361,3 +361,45 @@ def test_metallic_smearing_without_added_mos_is_rewritten_with_safe_default():
     assert "&DIAGONALIZATION" in result["draft"]
     assert "&SMEAR ON" in result["draft"]
     assert "ADDED_MOS 100" in result["draft"]
+
+
+def test_metallic_ot_without_smearing_is_routed_to_diagonalization_smear_and_added_mos():
+    geometry = _geometry(["Cu"] * 13, [[float(i), 0.0, 0.0] for i in range(13)])
+    geometry["system_type"] = "finite_cluster"
+    source = _deck(include_smearing=False).replace(
+        "&DIAGONALIZATION",
+        "&OT\n    MINIMIZER DIIS\n    PRECONDITIONER FULL_ALL\n    &END OT",
+    ).replace("&END DIAGONALIZATION", "")
+    result = refine_cp2k_draft_once(
+        source,
+        geometry,
+        {"total_mem_gb": 128, "mpi_ranks": 16},
+    )
+    assert result["status"] == "PASS_AFTER_REWRITE"
+    assert "&DIAGONALIZATION" in result["draft"]
+    assert "&OT" not in result["draft"]
+    assert "&SMEAR ON" in result["draft"]
+    assert "METHOD FERMI_DIRAC" in result["draft"]
+    assert "ADDED_MOS 100" in result["draft"]
+
+
+def test_already_ot_closed_shell_deck_removes_smearing_and_normalizes_ot():
+    geometry = _geometry(["H", "H"], [[5.8, 6.0, 6.0], [6.2, 6.0, 6.0]])
+    geometry["cell"] = {"a": 12.0, "b": 12.0, "c": 12.0}
+    geometry["boundary_conditions"] = "NONE"
+    deck = _deck(include_smearing=True).replace(
+        "&DIAGONALIZATION",
+        "&OT\n    MINIMIZER CG\n    &END OT",
+    ).replace("&END DIAGONALIZATION", "")
+    result = refine_cp2k_draft_once(
+        deck,
+        geometry,
+        {"total_mem_gb": 64, "mpi_ranks": 8},
+    )
+    assert result["status"] == "PASS_AFTER_REWRITE"
+    assert "&OT" in result["draft"]
+    assert "MINIMIZER DIIS" in result["draft"]
+    assert "PRECONDITIONER FULL_ALL" in result["draft"]
+    assert "&OUTER_SCF" in result["draft"]
+    assert "&SMEAR" not in result["draft"]
+    assert "ADDED_MOS" not in result["draft"]
