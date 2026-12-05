@@ -306,6 +306,7 @@ class DefaultDataAnalysisVisualizationExecutor:
         *,
         requested_plots: Sequence[str] | None = None,
         task_ids_by_artifact: Mapping[str, str] | None = None,
+        project_root: str | Path | None = None,
     ) -> tuple[VisualizationRequest, ...]:
         """Build explicit plot requests; PDOS files are grouped per subtask/projection."""
         plot_aliases = {
@@ -343,21 +344,8 @@ class DefaultDataAnalysisVisualizationExecutor:
                     record_loader = getattr(self.data_analysis_api, "read_artifact_record", None)
                 if not callable(record_loader):
                     raise RuntimeError("Data_analysis canonical Artifact reader is unavailable for PDOS grouping")
-                project_root = getattr(artifact, "project_root", None)
-                if project_root is None:
-                    project_root = getattr(self.data_analysis_api, "project_root", None)
-                if project_root is None:
-                    # The request builder is also used by final report generation;
-                    # the API's normal run root is passed by the dispatcher later.
-                    record = {}
-                    try:
-                        checkout = getattr(self.data_analysis_api, "checkout_root", None)
-                        project_root = getattr(self.data_analysis_api, "active_project_root", None) or checkout
-                        if project_root is not None:
-                            record = record_loader(str(project_root), str(artifact_id))
-                    except Exception:
-                        record = {}
-                else:
+                record = {}
+                if project_root is not None:
                     record = record_loader(str(project_root), str(artifact_id))
                 original_name = str(record.get("original_name") or getattr(getattr(artifact, "path", None), "name", ""))
                 lowered = original_name.casefold()
