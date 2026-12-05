@@ -2044,7 +2044,8 @@
           "selection_policy": "structural_diversity",
           "rmsd_threshold_angstrom": 0.15,
           "topology_failure_policy": "reject",
-          "fmax": 0.05
+          "fmax": 0.05,
+          "minimum_selected_candidates": 3
         }
       }
     ],
