@@ -1241,9 +1241,9 @@ class CP2KCalculationInputBackend:
                 "cp2k.vibrational_analysis": "vib",
             }[operation]
             default_outputs = {
-                "cp2k.geo_opt": ["cp2p_output", "optimized_structure"],
-                "cp2k.energy": ["cp2p_output"],
-                "cp2k.vibrational_analysis": ["cp2p_output", "vibrational_analysis"],
+                "cp2k.geo_opt": ["cp2k_output", "optimized_structure"],
+                "cp2k.energy": ["cp2k_output"],
+                "cp2k.vibrational_analysis": ["cp2k_output", "vibrational_analysis"],
             }[operation]
             task_id = task_prefix + "-" + canonical_hash({
                 "plan": plan.sha256,
@@ -1275,10 +1275,36 @@ class CP2KCalculationInputBackend:
         self, plan: Any, geo_task: Mapping[str, Any],
         optimized_artifact: Mapping[str, Any],
     ) -> dict[str, Any]:
-        stage = next(
-            (item for item in plan.calculations if item.get("operation") == "cp2k.energy"),
-            None,
-        )
+        geo_stage_id = str(geo_task.get("stage_id") or "")
+        geo_branch_id = geo_task.get("spin_branch_id")
+        energy_stages = [
+            item for item in plan.calculations
+            if item.get("operation") == "cp2k.energy"
+            and item.get("spin_branch_id") == geo_branch_id
+        ]
+        candidates = [
+            item for item in energy_stages
+            if geo_stage_id in [
+                str(value) for value in item.get("depends_on", item.get("dependencies", []))
+            ]
+        ]
+        unbranched_geo_stages = [
+            item for item in plan.calculations
+            if item.get("operation") == "cp2k.geo_opt"
+            and item.get("spin_branch_id") is None
+        ]
+        if (
+            not candidates
+            and geo_branch_id is None
+            and len(unbranched_geo_stages) == 1
+            and len(energy_stages) == 1
+        ):
+            # Backward compatibility for older single-branch plans that rely
+            # on the workflow's implicit GEO_OPT -> unique ENERGY relationship.
+            # Multiple GEO_OPT roots must declare explicit dependencies or
+            # branch IDs; never fan one ENERGY stage out across several geometries.
+            candidates = energy_stages
+        stage = candidates[0] if len(candidates) == 1 else None
         if stage is None:
             raise CalculationInputError(
                 "converged CP2K GEO_OPT has no declared cp2k.energy stage",
@@ -1286,7 +1312,7 @@ class CP2KCalculationInputBackend:
             )
         from ..calculation_plan import canonical_hash
         params = {
-            "method": dict(plan.method),
+            "method": self._effective_method(plan, stage),
             "stage": dict(stage),
             "resources": dict(plan.execution["resources"]),
         }
@@ -1311,6 +1337,8 @@ class CP2KCalculationInputBackend:
             "input_backend_id": self.capability.backend_id,
             "resources": dict(plan.execution["resources"]),
             "expected_outputs": list(stage.get("outputs", ["cp2k_output", "energy"])),
+            "spin_branch_id": stage.get("spin_branch_id"),
+            "adsorption_cycle_id": stage.get("adsorption_cycle_id"),
             "status": "PENDING",
         }
 
