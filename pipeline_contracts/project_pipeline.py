@@ -4509,10 +4509,10 @@ class ProjectPipeline:
         elif decision_key == "model_recipe.electronic_state.multiplicities":
             if (
                 not isinstance(decision_value, (list, tuple)) or len(decision_value) < 2
-                or any(isinstance(value, bool) or not isinstance(value, int) or value < 2 for value in decision_value)
+                or any(isinstance(value, bool) or not isinstance(value, int) or value < 1 for value in decision_value)
                 or len(set(decision_value)) != len(decision_value)
             ):
-                raise ValueError("model_recipe.electronic_state.multiplicities must be a list of unique integers >= 2")
+                raise ValueError("model_recipe.electronic_state.multiplicities must be a list of unique positive integers")
             decision_value = list(decision_value)
         elif decision_value is None:
             raise ValueError("Owner model parameters must be explicit and non-null")
