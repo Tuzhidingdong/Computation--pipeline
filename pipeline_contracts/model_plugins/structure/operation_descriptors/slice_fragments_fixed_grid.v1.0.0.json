@@ -1,0 +1,121 @@
+{
+  "schema_version": "1.1.0",
+  "descriptor_id": "pipeline.structure.slice_fragments_fixed_grid",
+  "descriptor_version": "1.0.0",
+  "operation_id": "slice_fragments_fixed_grid",
+  "operation_name": "slice_fragments_fixed_grid",
+  "model_families": [
+    "COORDINATION_COMPLEX",
+    "FINITE_CLUSTER"
+  ],
+  "parameter_contract": {},
+  "default_parameters": {},
+  "scope": "Slice explicitly labelled structure fragments and preserve source Cartesian coordinates under one fixed non-periodic cell and MGRID contract.",
+  "excluded_scopes": [
+    "Scientific approval, Owner approval or execution authorization",
+    "Automatic chemical-bond inference beyond the explicit operation contract",
+    "Artifact registration unless a separate authorized handoff is supplied"
+  ],
+  "capability_id": "structure.fragments.fixed_grid_slice",
+  "capability_version": "1.0.0",
+  "operation_version": "1.0.0",
+  "operation_type": "structure_generation",
+  "provider_id": "ase_fixed_grid_fragment_slicer",
+  "provider": "Pipeline generic structure provider dispatched through the registered Structure capability.",
+  "input_contract": [
+    {
+      "input_name": "structure",
+      "data_type": "structure_mapping",
+      "accepted_data_types": [
+        "structure_mapping",
+        "ase_atoms"
+      ],
+      "required": true
+    },
+    {
+      "input_name": "grid_parameters",
+      "data_type": "grid_parameters",
+      "accepted_data_types": [
+        "object"
+      ],
+      "required": true
+    },
+    {
+      "input_name": "group_by",
+      "data_type": "string",
+      "accepted_data_types": [
+        "string"
+      ],
+      "required": false
+    },
+    {
+      "input_name": "include_groups",
+      "data_type": "string_array",
+      "accepted_data_types": [
+        "array"
+      ],
+      "required": false
+    },
+    {
+      "input_name": "cell_angstrom",
+      "data_type": "cell_matrix",
+      "accepted_data_types": [
+        "array"
+      ],
+      "required": false
+    }
+  ],
+  "platforms": [
+    "linux",
+    "win32",
+    "darwin"
+  ],
+  "output_contract": [
+    {
+      "output_name": "fragment_slices",
+      "data_type": "fragment_slice_collection",
+      "format_id": "application/vnd.pipeline.fragment-slice-collection+json",
+      "schema_version": "1.0.0",
+      "validator_operation_id": "validate_structure_operation_output",
+      "validator_status": "VERIFIED",
+      "provenance_requirements": [
+        "output_adapter_id",
+        "operation_id",
+        "operation_result_sha256",
+        "source_input_sha256s",
+        "verification_parameters_sha256",
+        "scientific_approval",
+        "artifact_registration"
+      ],
+      "output_adapter_id": "json_operation_result.v1"
+    }
+  ],
+  "integration_status": "VERIFIED",
+  "execution_status": "VERIFIED",
+  "applicability_status": "VERIFIED",
+  "license_status": "VERIFIED",
+  "source_evidence_status": "RUNTIME_TYPED_EVIDENCE_REFS_REQUIRED",
+  "platform_applicability_status": "VERIFIED",
+  "geometry_applicability_status": "VERIFIED",
+  "geometry_types": [
+    "explicit_coordination_complex_recipe",
+    "non_periodic_supported_cluster",
+    "optimized_adsorbate_complex",
+    "role_tagged_atomistic_fragments"
+  ],
+  "supported_elements": {
+    "status": "VERIFIED",
+    "elements": [
+      "*"
+    ]
+  },
+  "dependencies": [
+    {
+      "dependency_id": "pipeline-runtime",
+      "status": "VERIFIED"
+    }
+  ],
+  "required_limit_fields": [],
+  "limits": {},
+  "reason": "The generic operation is executable through the shared StructurePluginRegistry and ModelPluginRegistry dispatch path. Caller-supplied inputs remain SHA-bound; the declared independent validator and existing scientific/authorization gates remain mandatory."
+}
