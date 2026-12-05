@@ -8,9 +8,7 @@ from pathlib import Path
 import pytest
 
 from pipeline_contracts.model_plugins.structure import STRUCTURE_PLUGIN_REGISTRY
-from pipeline_contracts.scientific_planning.structure_validators import (
-    validate_valence_electron_spin_parity,
-)
+from pipeline_contracts.scientific_planning.plugin_registry import MODEL_PLUGIN_REGISTRY
 
 
 REPOSITORY_ROOT = Path(__file__).resolve().parents[2]
@@ -156,6 +154,17 @@ def test_recipe_electron_accounting_checks_all_three_declared_layers():
         },
     }
     assert set(electron_data["layers"]) == set(expected)
+    assert MODEL_PLUGIN_REGISTRY.invoke(
+        "validate_valence_electron_spin_parity",
+        {
+            "composition": {"Cu": 13},
+            "valence_electron_map": electron_data["valence_electron_map"],
+            "charge": 0,
+            "multiplicity": 2,
+            "pseudopotential_labels": {"Cu": "GTH-PBE-q11"},
+            "required_pseudopotential_labels": {},
+        },
+    )["status"] == "PASS"
     for layer_name, systems in expected.items():
         declared = electron_data["layers"][layer_name]["systems"]
         assert set(declared) == set(systems)
@@ -176,7 +185,7 @@ def test_recipe_electron_accounting_checks_all_three_declared_layers():
                     dict(electron_data["required_pseudopotential_labels"])
                     if "Sn" in elements else {}
                 )
-                report = validate_valence_electron_spin_parity({
+                report = MODEL_PLUGIN_REGISTRY.invoke("validate_valence_electron_spin_parity", {
                     "composition": composition,
                     "valence_electron_map": electron_data["valence_electron_map"],
                     "charge": state["charge"],

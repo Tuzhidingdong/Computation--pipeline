@@ -1,8 +1,6 @@
 from __future__ import annotations
 
-from pipeline_contracts.scientific_planning.structure_validators import (
-    validate_valence_electron_spin_parity,
-)
+from pipeline_contracts.scientific_planning.plugin_registry import MODEL_PLUGIN_REGISTRY
 
 
 VALENCE = {"Cu": 11, "Sn": 14, "C": 4, "O": 6, "H": 1}
@@ -17,7 +15,7 @@ PSEUDOPOTENTIALS = {
 
 def _validate(composition: dict[str, int], multiplicity: int):
     elements = set(composition)
-    return validate_valence_electron_spin_parity({
+    return MODEL_PLUGIN_REGISTRY.invoke("validate_valence_electron_spin_parity", {
         "composition": composition,
         "valence_electron_map": VALENCE,
         "charge": 0,
