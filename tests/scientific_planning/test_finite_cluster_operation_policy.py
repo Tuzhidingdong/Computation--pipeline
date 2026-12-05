@@ -13,11 +13,9 @@ def source(path,value):
 
 def test_descriptor_is_discoverable_schema_valid_and_versioned():
  rows=list_operation_descriptors("build_finite_metal_cluster")
- assert [row["descriptor_version"] for row in rows]==["1.0.0","1.0.1"]
- legacy=load_operation_descriptor("build_finite_metal_cluster","1.0.0")
+ assert [row["descriptor_version"] for row in rows]==["1.0.2"]
  current=load_operation_descriptor("build_finite_metal_cluster")
- assert legacy["schema_version"]=="1.0.0"
- assert current["descriptor_version"]=="1.0.1" and current["schema_version"]=="1.1.0"
+ assert current["descriptor_version"]=="1.0.2" and current["schema_version"]=="1.1.0"
  assert current["default_parameters"]["vacuum_padding_per_side_angstrom"]["provenance_class"]=="OPERATION_DEFAULT"
  assert current["operation_name"]=="construct_cluster"
  assert operation_descriptor_ref(current)["descriptor_sha256"]
@@ -28,12 +26,12 @@ def test_existing_registry_query_exposes_finite_cluster_capability_contract():
  matches=[x for x in descriptors if x.get("operation_id")=="build_finite_metal_cluster"]
  assert len(matches)==1
  descriptor=matches[0]
- assert descriptor["descriptor_version"]=="1.0.1"
+ assert descriptor["descriptor_version"]=="1.0.2"
  assert descriptor["capability_id"]=="structure.finite_cluster.ase_builder"
  assert descriptor["capability_version"]=="1.0.0"
- assert descriptor["operation_version"]=="1.0.0"
+ assert descriptor["operation_version"]=="2.0.0"
  assert descriptor["model_families"]==["FINITE_CLUSTER"]
- assert descriptor["input_contract"][0]["input_name"]=="geometry_candidate_set"
+ assert [row["input_name"] for row in descriptor["input_contract"]]==["model_recipe","owner_decision_records","project_run_binding"]
  assert descriptor["output_contract"][0]["output_name"]=="candidate_structure"
  assert descriptor["default_parameters"]["vacuum_padding_per_side_angstrom"]["provenance_class"]=="OPERATION_DEFAULT"
  assert "CP2K POISSON/PERIODIC or POISSON_SOLVER settings, including MT" in descriptor["excluded_scopes"]
@@ -48,7 +46,7 @@ def test_missing_padding_uses_registered_default_and_distinct_source():
  assert r["status"]=="READY" and r["parameters"]["vacuum_padding_per_side_angstrom"]==15.0
  row=r["parameter_sources"]["vacuum_padding_per_side_angstrom"][0]
  assert row["source_kind"]=="OPERATION_DEFAULT"
- assert row["operation_descriptor_version"]=="1.0.1"
+ assert row["operation_descriptor_version"]=="1.0.2"
  assert row["operation_descriptor_sha256"]==r["operation_descriptor_ref"]["descriptor_sha256"]
  assert row["value_sha256"]==canonical_sha256(15.0)
 
@@ -84,16 +82,16 @@ def test_missing_descriptor_is_pending_and_does_not_invent_default(monkeypatch):
 def test_descriptor_change_changes_default_and_pinned_recipe_identity(monkeypatch):
  from pipeline_contracts.model_plugins.structure import operation_policy
  v1=load_operation_descriptor("build_finite_metal_cluster","1.0.0")
- latest=load_operation_descriptor("build_finite_metal_cluster","1.0.1")
- v2=deepcopy(latest); v2["descriptor_version"]="1.0.2"
+ latest=load_operation_descriptor("build_finite_metal_cluster","1.0.2")
+ v2=deepcopy(latest); v2["descriptor_version"]="1.0.3"
  v2["default_parameters"]["vacuum_padding_per_side_angstrom"]["value"]=16.0
  def load(op,version=None):
-  if version=="1.0.2": return deepcopy(v2)
+  if version=="1.0.3": return deepcopy(v2)
   if version=="1.0.0": return deepcopy(v1)
   return deepcopy(latest)
  monkeypatch.setattr(operation_policy,"load_operation_descriptor",load)
  a=operation_policy.materialize_operation_parameters("build_finite_metal_cluster",{}, {})
- b=operation_policy.materialize_operation_parameters("build_finite_metal_cluster",{}, {},descriptor_version="1.0.2")
+ b=operation_policy.materialize_operation_parameters("build_finite_metal_cluster",{}, {},descriptor_version="1.0.3")
  assert a["parameters"]["vacuum_padding_per_side_angstrom"]==15.0
  assert b["parameters"]["vacuum_padding_per_side_angstrom"]==16.0
  assert a["operation_descriptor_ref"]!=b["operation_descriptor_ref"]
@@ -138,11 +136,11 @@ def test_approved_decision_must_match_parameter_subject_and_selected_value():
    validate_operation_descriptor_provenance(changed)
 
 
-@pytest.mark.parametrize("descriptor_version", ["1.0.0", "1.0.1"])
+@pytest.mark.parametrize("descriptor_version", ["1.0.2"])
 def test_pinned_descriptor_maps_canonical_recipe_parameter_to_existing_builder_keyword(descriptor_version):
  descriptor = load_operation_descriptor("build_finite_metal_cluster", descriptor_version)
  contract = descriptor["parameter_contract"]["vacuum_padding_per_side_angstrom"]
- assert contract["builder_parameter"] == "vacuum_angstrom"
+ assert contract["builder_parameter"] == "vacuum_padding_per_side_angstrom"
  ref = operation_descriptor_ref(descriptor)
 
  mapped, error = _map_builder_arguments(
@@ -151,8 +149,8 @@ def test_pinned_descriptor_maps_canonical_recipe_parameter_to_existing_builder_k
   ref,
  )
  assert error is None
- assert mapped["vacuum_angstrom"] == 15.0
- assert "vacuum_padding_per_side_angstrom" not in mapped
+ assert mapped["vacuum_padding_per_side_angstrom"] == 15.0
+ assert "vacuum_angstrom" not in mapped
 
  _, unpinned_error = _map_builder_arguments(
   "build_finite_metal_cluster",
