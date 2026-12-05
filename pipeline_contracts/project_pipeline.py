@@ -9437,6 +9437,9 @@ class ProjectPipeline:
     def input_generation_tier_options(
         self, run_id: str, *, data_analysis_api,
         data_analysis_project_root: str | Path | None = None,
+        comparison_group: str | Mapping[str, Any] | None = None,
+        group_policy: Mapping[str, Any] | None = None,
+        resources: Mapping[str, Any] | None = None,
     ) -> dict:
         """Return structure- and frozen-Plan-derived CP2K tier proposals without generating input."""
         for stage_name in ("MODEL_APPROVAL", "MODEL_ARTIFACT_FREEZE", "CALCULATION_PLAN"):
@@ -9478,7 +9481,7 @@ class ProjectPipeline:
         if not isinstance(optimization, Mapping):
             optimization = {}
         from .input_generation_tiers import build_input_generation_tiers
-        return build_input_generation_tiers({
+        tier_context = {
             "atom_count": len(symbols),
             "elements": symbols,
             "target_id": target_id,
@@ -9487,10 +9490,16 @@ class ProjectPipeline:
             "system_type": str(method.get("system_type") or plan.structure.get("system_type") or ""),
             "cell": dict(plan.structure.get("cell") or {}),
             "positions": positions,
+            "charge": method.get("charge", 0),
+            "multiplicity": method.get("multiplicity", 1),
+            "is_metal": method.get("is_metal"),
             "base_parameters": {
                 "cutoff_ry": method["cutoff_ry"],
                 "rel_cutoff_ry": method["rel_cutoff_ry"],
                 "scf": dict(scf),
+                "smearing": deepcopy(method.get("smearing")),
+                "poisson_solver": method.get("poisson_solver"),
+                "poisson_periodicity": method.get("poisson_periodicity"),
                 "max_opt_steps": optimization.get(
                     "max_opt_steps",
                     optimization.get("max_steps", calculation.get("max_opt_steps", calculation.get("max_steps"))),
@@ -9500,7 +9509,18 @@ class ProjectPipeline:
                     optimization.get("max_force", calculation.get("max_force_hartree_per_bohr")),
                 ),
             },
-        })
+        }
+        plan_metadata = getattr(plan, "metadata", {})
+        plan_metadata = plan_metadata if isinstance(plan_metadata, Mapping) else {}
+        comparison_group = comparison_group or plan_metadata.get("comparison_group")
+        group_policy = group_policy or plan_metadata.get("cp2k_comparison_group_policy")
+        resources = resources or plan_metadata.get("resources") or method.get("resources") or {}
+        return build_input_generation_tiers(
+            tier_context,
+            comparison_group=comparison_group,
+            group_policy=group_policy,
+            resources=resources,
+        )
 
     def freeze_calculation_plan(self, run_id: str, raw_plan: Mapping[str, Any]) -> dict:
         """Validate and freeze a CalculationPlan without creating a Workflow Run."""
@@ -9586,6 +9606,9 @@ class ProjectPipeline:
         data_analysis_project_root: str | Path | None = None,
         input_generation_tier: str | None = None,
         input_generation_overrides: Mapping[str, Any] | None = None,
+        comparison_group: str | Mapping[str, Any] | None = None,
+        group_policy: Mapping[str, Any] | None = None,
+        resources: Mapping[str, Any] | None = None,
     ) -> dict:
         """Create and register local CP2K input decks from a frozen plan and approved structure.
 
@@ -9713,6 +9736,13 @@ class ProjectPipeline:
         )
         if input_generation_tier is None:
             raise ValueError("an explicit input_generation_tier selection is required before CP2K input generation")
+        plan_metadata = getattr(plan, "metadata", {})
+        plan_metadata = plan_metadata if isinstance(plan_metadata, Mapping) else {}
+        resource_context = deepcopy(dict(
+            resources or plan_metadata.get("resources") or method.get("resources") or {}
+        ))
+        comparison_group = comparison_group or plan_metadata.get("comparison_group")
+        group_policy = group_policy or plan_metadata.get("cp2k_comparison_group_policy")
         tier_context = {
             "atom_count": len(symbols),
             "elements": symbols,
@@ -9722,10 +9752,16 @@ class ProjectPipeline:
             "system_type": str(method.get("system_type") or plan.structure.get("system_type") or ""),
             "cell": dict(cell),
             "positions": positions,
+            "charge": method.get("charge", 0),
+            "multiplicity": method.get("multiplicity", 1),
+            "is_metal": method.get("is_metal"),
             "base_parameters": {
                 "cutoff_ry": method["cutoff_ry"],
                 "rel_cutoff_ry": method["rel_cutoff_ry"],
                 "scf": dict(scf_source),
+                "smearing": deepcopy(method.get("smearing")),
+                "poisson_solver": method.get("poisson_solver"),
+                "poisson_periodicity": method.get("poisson_periodicity"),
                 "max_opt_steps": optimization.get(
                     "max_opt_steps",
                     optimization.get("max_steps", calculation.get("max_opt_steps", calculation.get("max_steps"))),
@@ -9736,7 +9772,57 @@ class ProjectPipeline:
                 ),
             },
         }
-        tier_catalog = build_input_generation_tiers(tier_context)
+        tier_catalog = build_input_generation_tiers(
+            tier_context,
+            comparison_group=comparison_group,
+            group_policy=group_policy,
+            resources=resource_context,
+        )
+        comparison_context = tier_catalog.get("comparison") or {}
+        comparability_check = comparison_context.get("comparability_check") or {}
+        if comparability_check.get("status") != "PASS":
+            comparison_receipt = {
+                "schema_version": "1.0.0",
+                "status": "NEEDS_OWNER_DECISION",
+                "revision_count": 0,
+                "rewrite_before_summary": None,
+                "rewrite_after_summary": None,
+                "change_summary": [],
+                "grid_memory_estimate": {},
+                "comparison_group_id": comparison_context.get("group_id"),
+                "locked_fields": list(comparison_context.get("group_locked_fields") or []),
+                "owner_options": deepcopy(comparison_context.get("owner_options") or []),
+                "comparability_check": deepcopy(comparability_check),
+            }
+            run_root = self._run_root(run_id)
+            decision_record = {
+                "status": "NEEDS_OWNER_DECISION",
+                "project_run_id": run_id,
+                "candidate_id": approval["candidate_id"],
+                "target_id": target_id,
+                "approved_structure_artifact_id": approval["artifact_id"],
+                "approved_structure_sha256": approval["structure_sha256"],
+                "calculation_plan_id": plan.plan_id,
+                "calculation_plan_sha256": plan.sha256,
+                "cp2k_advisor_receipt": comparison_receipt,
+                "input_written": False,
+                "input_artifact_registered": False,
+                "execution_status": "BLOCKED_PENDING_OWNER_DECISION",
+                "workflow_run_created": False,
+                "scheduler_submission": "NOT_REQUESTED",
+                "diagnostics": [{
+                    "code": "CP2K_COMPARISON_GROUP_UNRESOLVED",
+                    "message": "The declared energy-comparison group has missing roles or inconsistent group-locked scientific settings.",
+                    "blocks_execution": True,
+                    "comparability_check": deepcopy(comparability_check),
+                    "owner_options": deepcopy(comparison_receipt["owner_options"]),
+                }],
+                "execution_started": False,
+            }
+            report_path = run_root / "cp2k_input_preparation.json"
+            _write_json(report_path, decision_record)
+            self.store.event(run_id, None, "CP2K_INPUT_PREPARATION_OWNER_DECISION_REQUIRED", decision_record)
+            return {**decision_record, "record_path": str(report_path)}
         input_generation = resolve_input_generation_selection(
             tier_catalog,
             input_generation_tier,
@@ -9836,6 +9922,65 @@ class ProjectPipeline:
         if not isinstance(input_text, str) or "&GLOBAL" not in input_text or "&COORD" not in input_text or "&KIND " not in input_text:
             raise ValueError("chem-scitoolkit Builder did not return a complete finite-system CP2K input deck")
 
+        from .input_backends.cp2k import refine_cp2k_generated_input
+        comparison_context = tier_catalog.get("comparison") or {}
+        advisor_geometry = {
+            "elements": symbols,
+            "positions": positions,
+            "atom_count": len(symbols),
+            "cell": dict(cell),
+            "boundary_conditions": str(method.get("cell_periodicity") or "NONE"),
+            "system_type": str(method.get("system_type") or plan.structure.get("system_type") or ""),
+            "charge": method.get("charge", 0),
+            "multiplicity": method.get("multiplicity", 1),
+            "is_metallic": method.get("is_metal"),
+            "psolver": method.get("poisson_solver"),
+        }
+        advisor_result = refine_cp2k_generated_input(
+            input_text,
+            geometry=advisor_geometry,
+            resources=resource_context,
+            group_policy=comparison_context.get("advisor_group_policy"),
+            comparison_group_id=comparison_context.get("group_id"),
+        )
+        advisor_receipt = advisor_result["cp2k_advisor_receipt"]
+        if advisor_result.get("owner_decision_required"):
+            run_root = self._run_root(run_id)
+            decision_record = {
+                "status": "NEEDS_OWNER_DECISION",
+                "project_run_id": run_id,
+                "candidate_id": approval["candidate_id"],
+                "target_id": target_id,
+                "approved_structure_artifact_id": approval["artifact_id"],
+                "approved_structure_sha256": approval["structure_sha256"],
+                "calculation_plan_id": plan.plan_id,
+                "calculation_plan_sha256": plan.sha256,
+                "input_generation": deepcopy(input_generation),
+                "cp2k_advisor_receipt": deepcopy(advisor_receipt),
+                "input_written": False,
+                "input_artifact_registered": False,
+                "execution_status": "BLOCKED_PENDING_OWNER_DECISION",
+                "workflow_run_created": False,
+                "scheduler_submission": "NOT_REQUESTED",
+                "diagnostics": [{
+                    "code": "CP2K_ADVISOR_NEEDS_OWNER_DECISION",
+                    "message": "The single CP2K generation-time advisor pass left a scientific or hardware trade-off for the Owner.",
+                    "blocks_execution": True,
+                    "owner_options": deepcopy(advisor_receipt.get("owner_options") or []),
+                }],
+                "execution_started": False,
+            }
+            report_path = run_root / "cp2k_input_preparation.json"
+            _write_json(report_path, decision_record)
+            self.store.event(run_id, None, "CP2K_INPUT_PREPARATION_OWNER_DECISION_REQUIRED", decision_record)
+            return {**decision_record, "record_path": str(report_path)}
+        input_text = str(advisor_result["draft"])
+        cell = dict(advisor_result.get("geometry", {}).get("cell") or cell)
+        # Keep Artifact provenance aligned with the actual Advisor-approved deck,
+        # while the frozen tier preset remains a Plan-derived proposal.
+        builder_parameters["cell"] = deepcopy(cell)
+        resource_context = dict(advisor_result.get("resources") or resource_context)
+
         run_root = self._run_root(run_id)
         stage_id = str(calculation["id"])
         safe_stage_id = "".join(char if char.isalnum() or char in "._-" else "_" for char in stage_id)
@@ -9889,6 +10034,8 @@ class ProjectPipeline:
                     "basis_potential_assets": basis_potential_assets,
                     "input_parameters": builder_parameters,
                     "input_generation": deepcopy(input_generation),
+                    "cp2k_advisor_receipt": deepcopy(advisor_receipt),
+                    "comparison_group": deepcopy(comparison_context),
                     "parser_linter_result": dict(linter_result),
                     "remote_basis_potential_module_check": "DEFERRED_TO_EXISTING_HPC_SKILL",
                     "dft_configuration_profile": (
@@ -9954,6 +10101,9 @@ class ProjectPipeline:
                 "parser_linter_result": dict(linter_result),
                 "builder_parameters": builder_parameters,
                 "input_generation": deepcopy(input_generation),
+                "cp2k_advisor_receipt": deepcopy(advisor_receipt),
+                "comparison_group": deepcopy(comparison_context),
+                "resource_context": deepcopy(resource_context),
                 "execution_status": "NOT_STARTED",
                 "workflow_run_created": False,
                 "scheduler_submission": "NOT_REQUESTED",
@@ -9977,6 +10127,7 @@ class ProjectPipeline:
                 "input_artifact_record_sha256": input_artifact_record_sha256,
                 "input_generation_tier": input_generation["selected_tier"],
                 "input_generation": deepcopy(input_generation),
+                "cp2k_advisor_receipt": deepcopy(advisor_receipt),
                 "preparation_report_sha256": _sha256(report_path),
                 "input_path": str(input_path),
                 "parser_linter_result": dict(linter_result),
@@ -10072,7 +10223,18 @@ class ProjectPipeline:
                 "and a newly reviewed/frozen Plan are required before execution"
             )
         if report.get("status") != "PREPARED_AND_REGISTERED" or report.get("execution_status") != "NOT_STARTED":
+            if report.get("status") == "NEEDS_OWNER_DECISION":
+                raise RuntimeError(
+                    "CP2K input preparation is waiting for an explicit Owner decision; "
+                    "no input was written or Artifact registered"
+                )
             raise RuntimeError("only a newly prepared, registered CP2K input can enter prepared execution")
+        advisor_receipt = report.get("cp2k_advisor_receipt")
+        if advisor_receipt is not None and (
+            not isinstance(advisor_receipt, Mapping)
+            or str(advisor_receipt.get("status") or "").upper() not in {"PASS", "PASS_AFTER_REWRITE"}
+        ):
+            raise ValueError("prepared CP2K input has no passing generation-time advisor receipt")
         if (
             report.get("project_run_id") != run_id
             or report.get("calculation_plan_id") != plan.plan_id
@@ -10131,6 +10293,7 @@ class ProjectPipeline:
             or str(receipt_event.get("input_sha256") or "").lower() != input_sha
             or receipt_event.get("input_parent_artifact_ids") != [structure_id]
             or receipt_event.get("input_artifact_record_sha256") != record_sha
+            or receipt_event.get("cp2k_advisor_receipt") != advisor_receipt
         ):
             raise ValueError("WorkflowStore has no matching durable CP2K registration/parent-lineage receipt")
 
@@ -10201,6 +10364,7 @@ class ProjectPipeline:
             "resource_profile": resources_ref,
             "resource_profile_sha256": canonical_json_sha256(resources),
             "dependencies": dependencies,
+            "cp2k_advisor_receipt": deepcopy(advisor_receipt),
         }
         from .prepared_input import validate_prepared_input_handoff
         handoff = validate_prepared_input_handoff(handoff)

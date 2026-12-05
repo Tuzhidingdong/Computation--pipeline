@@ -649,6 +649,7 @@ def prepare_calculation_input(
         )
 
     generator_called = False
+    generation_receipt = None
     if existing_input_path is not None:
         raw_path = Path(existing_input_path).expanduser()
         if _has_symlink_component(raw_path):
@@ -684,6 +685,26 @@ def prepare_calculation_input(
         # Generator is called only after plan.require_valid() and only for the
         # selected registered backend. It may not choose to overwrite a file.
         generated = backend.generate_input(plan, selected_stage, context=selected_context)
+        generation_receipt = getattr(generated, "cp2k_advisor_receipt", None)
+        generation_status = str(getattr(generated, "generation_status", "") or "").upper()
+        if generation_status == "NEEDS_OWNER_DECISION":
+            return {
+                "status": "NEEDS_OWNER_DECISION",
+                "generation_decision": {
+                    "status": generation_status,
+                    "owner_options": list((generation_receipt or {}).get("owner_options") or []),
+                    "input_written": False,
+                    "artifact_registered": False,
+                    "execution_authorized": False,
+                },
+                "cp2k_advisor_receipt": dict(generation_receipt or {}),
+                "draft_preview": str(generated),
+                "input_path": str(input_path),
+                "generator_called": True,
+                "preview_status": "PREVIEW_NOT_FOR_EXECUTION",
+                "execution_authorized": False,
+                "scientifically_approved": False,
+            }
         if isinstance(generated, str):
             payload = generated.encode("utf-8")
         elif isinstance(generated, bytes):
@@ -826,6 +847,7 @@ def prepare_calculation_input(
         "preview_status": "PREVIEW_NOT_FOR_EXECUTION",
         "execution_authorized": False,
         "scientifically_approved": False,
+        **({"cp2k_advisor_receipt": dict(generation_receipt)} if isinstance(generation_receipt, Mapping) else {}),
     }
 
 
