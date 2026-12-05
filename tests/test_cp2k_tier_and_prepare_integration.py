@@ -333,7 +333,7 @@ def _thermochemistry_vib_group():
                 "ngrids": 5, "eps_default": 1.0e-12,
             },
             "scf": {
-                "method": "DIAGONALIZATION", "eps_scf": 1.0e-7,
+                "method": "OT", "eps_scf": 1.0e-7,
                 "smearing": {
                     "enabled": False, "method": "FERMI_DIRAC", "temperature_k": 300.0,
                 },
@@ -381,6 +381,7 @@ def test_vibrational_tiers_preserve_thermochemistry_group_locks_and_closed_shell
         comparison_group=_thermochemistry_vib_group(),
     )
     context["base_parameters"]["operation"] = "cp2k.vibrational_analysis"
+    context["base_parameters"]["scf"]["method"] = "OT"
     context["base_parameters"].pop("max_opt_steps")
     context["base_parameters"].pop("max_force_hartree_per_bohr")
 
