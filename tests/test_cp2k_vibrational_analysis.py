@@ -79,6 +79,77 @@ def test_vibrational_analysis_is_a_declared_cp2k_operation_and_compiles_vib_task
     assert task["expected_outputs"] == ["cp2k_output", "vibrational_analysis"]
 
 
+def test_backend_uses_pinned_builder_energy_baseline_then_promotes_vibrational_run_type(monkeypatch):
+    from pipeline_contracts.input_backends import cp2k as cp2k_backend_module
+
+    backend = CP2KCalculationInputBackend()
+    plan, stage = _vibrational_plan()
+    plan.method = {
+        "xc": "PBE",
+        "cutoff_ry": 500,
+        "rel_cutoff_ry": 60,
+        "cell_periodicity": "NONE",
+        "poisson_periodicity": "NONE",
+        "poisson_solver": "MT",
+        "center_coordinates": True,
+        "basis_file_name": "BASIS_MOLOPT",
+        "potential_file_name": "GTH_POTENTIALS",
+        "kind_definitions": {
+            "H": {
+                "element": "H",
+                "basis_set": "DZVP-MOLOPT-SR-GTH",
+                "potential": "GTH-PBE",
+            },
+        },
+        "charge": 0,
+        "multiplicity": 1,
+        "uks": False,
+        "scf": {"method": "OT", "eps_scf": 1.0e-6, "max_scf": 100},
+    }
+    plan.structure = {
+        "cell": {
+            "a": 20.0, "b": 20.0, "c": 20.0,
+            "alpha": 90.0, "beta": 90.0, "gamma": 90.0,
+        },
+    }
+
+    class _PinnedBuilder:
+        def __init__(self):
+            self.arguments = None
+
+        def build_finite_system(self, **kwargs):
+            run_type = str(kwargs["run_type"]).upper()
+            if run_type not in {"ENERGY", "ENERGY_FORCE", "GEO_OPT"}:
+                raise ValueError(f"unsupported pinned Builder run_type: {run_type}")
+            self.arguments = dict(kwargs)
+            return _base_deck(run_type=run_type)
+
+    builder = _PinnedBuilder()
+    monkeypatch.setattr(
+        cp2k_backend_module,
+        "refine_cp2k_generated_input",
+        lambda draft, **_kwargs: {
+            "draft": draft,
+            "status": "PASS_AFTER_REWRITE",
+            "cp2k_advisor_receipt": {"status": "PASS_AFTER_REWRITE"},
+        },
+    )
+    generated = backend.generate_input(
+        plan,
+        stage,
+        context={
+            "cp2k_builder": builder,
+            "atoms": [("H", 0.0, 0.0, 0.0)],
+        },
+    )
+
+    assert builder.arguments["run_type"] == "ENERGY"
+    assert "RUN_TYPE VIBRATIONAL_ANALYSIS" in str(generated)
+    assert "&VIBRATIONAL_ANALYSIS" in str(generated)
+    assert "&MOTION" not in str(generated)
+    assert "&GEO_OPT" not in str(generated)
+
+
 def test_vibrational_section_uses_explicit_angstrom_dx_and_thermochemistry_metadata():
     plan, stage = _vibrational_plan()
     settings = cp2k_vibrational_analysis_settings(plan, stage)
