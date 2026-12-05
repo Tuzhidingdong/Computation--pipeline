@@ -305,6 +305,21 @@ def _resource_values(resources: Mapping[str, Any]) -> tuple[float | None, int | 
     return memory, ranks, memory_key, rank_key
 
 
+def _square_mpi_target(
+    atom_count: int | None, resources: Mapping[str, Any], *, maximum_ranks: int = 16,
+) -> int | None:
+    """Choose a DBCSR-friendly square MPI grid within the 64-task resource ceiling."""
+    cpus_per_task = _positive_int(resources.get("cpus_per_task"), 1) or 1
+    rank_limit = min(int(maximum_ranks), 64 // cpus_per_task)
+    if rank_limit < 4:
+        return None
+    if atom_count is not None and atom_count <= 6:
+        candidates = (9, 4)
+    else:
+        candidates = (16, 9, 4)
+    return next((candidate for candidate in candidates if candidate <= rank_limit), None)
+
+
 def audit_cp2k_draft(
     draft: Any,
     geometry: Mapping[str, Any] | None,
@@ -457,39 +472,66 @@ def audit_cp2k_draft(
                 "diagnostic_code": "EXCESSIVE_NONPERIODIC_BOX",
             })
 
-    if atom_count is not None and atom_count <= 10 and mpi_ranks is not None and mpi_ranks >= 32:
-        target_ranks = 8 if mpi_ranks >= 32 else 16
+    square_target_ranks = _square_mpi_target(atom_count, resource_map)
+    if (
+        atom_count is not None and atom_count <= 20
+        and mpi_ranks is not None and mpi_ranks >= 32
+        and square_target_ranks is not None
+    ):
+        target_ranks = square_target_ranks
         diagnostics.append({
             "code": "MPI_OVERSUBSCRIBED_FOR_SMALL_SYSTEM",
             "severity": "warning",
             "message": (
                 f"{atom_count} atoms on {mpi_ranks} MPI ranks is likely communication-bound; "
-                f"a small-molecule starting range is 8–16 MPI ranks (recommend {target_ranks})."
+                f"recommend {target_ranks} MPI ranks for a square DBCSR process grid."
             ),
-            "metrics": {"atom_count": atom_count, "current_mpi_ranks": mpi_ranks, "recommended_mpi_range": [8, 16]},
+            "metrics": {
+                "atom_count": atom_count,
+                "current_mpi_ranks": mpi_ranks,
+                "recommended_mpi_ranks": target_ranks,
+                "cpus_per_task": _positive_int(resource_map.get("cpus_per_task"), 1) or 1,
+                "maximum_total_tasks": 64,
+            },
         })
         advice.append({
             "field": f"resources.{rank_key}",
             "original_value": mpi_ranks,
             "target_value": target_ranks,
-            "reason": f"A {atom_count}-atom isolated molecule is too small to scale efficiently to {mpi_ranks} ranks; 8–16 MPI ranks is a more balanced starting range.",
+            "reason": (
+                f"A {atom_count}-atom isolated system is too small to scale efficiently to "
+                f"{mpi_ranks} ranks; {target_ranks} is a square MPI grid and keeps "
+                "ntasks × cpus_per_task at or below 64."
+            ),
             "diagnostic_code": "MPI_OVERSUBSCRIBED_FOR_SMALL_SYSTEM",
         })
     elif memory_per_rank is not None and memory_per_rank < 1.0 and mpi_ranks and mpi_ranks > 16:
-        target_ranks = max(8, min(16, int(memory_gb or 0)))
-        diagnostics.append({
-            "code": "MPI_MEMORY_PRESSURE",
-            "severity": "warning",
-            "message": f"{memory_per_rank:.3f} GB/rank is below the 1.0 GB/rank floor; reducing the MPI rank count may improve per-rank headroom.",
-            "metrics": {"current_mpi_ranks": mpi_ranks, "recommended_mpi_ranks": target_ranks},
-        })
-        advice.append({
-            "field": f"resources.{rank_key}",
-            "original_value": mpi_ranks,
-            "target_value": target_ranks,
-            "reason": f"Increase memory available to each rank from {memory_per_rank:.3f} GB toward at least 1 GB/rank; preserve a moderate MPI layout.",
-            "diagnostic_code": "MPI_MEMORY_PRESSURE",
-        })
+        target_ranks = _square_mpi_target(atom_count, resource_map)
+        if target_ranks is not None:
+            diagnostics.append({
+                "code": "MPI_MEMORY_PRESSURE",
+                "severity": "warning",
+                "message": (
+                    f"{memory_per_rank:.3f} GB/rank is below the 1.0 GB/rank floor; "
+                    f"recommend {target_ranks} MPI ranks while preserving a square process grid."
+                ),
+                "metrics": {
+                    "current_mpi_ranks": mpi_ranks,
+                    "recommended_mpi_ranks": target_ranks,
+                    "cpus_per_task": _positive_int(resource_map.get("cpus_per_task"), 1) or 1,
+                    "maximum_total_tasks": 64,
+                },
+            })
+            advice.append({
+                "field": f"resources.{rank_key}",
+                "original_value": mpi_ranks,
+                "target_value": target_ranks,
+                "reason": (
+                    f"Increase memory available to each rank from {memory_per_rank:.3f} GB "
+                    "toward at least 1 GB/rank; use a square MPI grid within the 64-task ceiling."
+                ),
+                "diagnostic_code": "MPI_MEMORY_PRESSURE",
+            })
 
     coordinate_margin = _number(
         geometry_map.get("vacuum_margin_angstrom", geometry_map.get("vacuum_margin"))

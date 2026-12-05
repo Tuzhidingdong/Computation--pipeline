@@ -1848,6 +1848,7 @@ class UserSuppliedPackage:
                 dependency_artifacts.append({**dict(dependency), "artifact_id": dependency_artifact_id})
             handoff = {
                 "schema_version": SCHEMA_VERSION, "source_kind": SOURCE_KIND,
+                "authorization_source": SOURCE_KIND,
                 "package_id": self.package_path.name, "package_path": str(self.package_path),
                 "package_digest": self.package_digest, "project_id": self.manifest["project_id"],
                 "project_run_id": self.manifest["run_id"], "case_id": case_id,

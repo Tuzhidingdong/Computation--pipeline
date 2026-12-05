@@ -49,6 +49,7 @@ class PreparedInputHandoff(TypedDict, total=False):
     dependencies: list[PreparedInputDependency]
     cp2k_advisor_receipt: dict[str, Any]
     resource_overrides: dict[str, Any]
+    authorization_source: str
 
 
 def canonical_json_sha256(value: Any) -> str:

@@ -761,6 +761,12 @@ class RealCP2KWorkflowAdapter:
             for item in verified["dependencies"]
         )
         structure_ref, input_ref = verified["structure_ref"], verified["input_ref"]
+        authorization = dict(handoff.get("authorization") or {})
+        authorization_source = (
+            handoff.get("authorization_source")
+            or authorization.get("authorization_source")
+            or ("USER_SUPPLIED" if handoff.get("source_kind") == "USER_SUPPLIED" else None)
+        )
         data = {
             "structure_artifact_id": structure_ref.artifact_id,
             "structure_sha256": structure_ref.sha256,
@@ -794,7 +800,8 @@ class RealCP2KWorkflowAdapter:
                 "task_id": str(task["task_id"]),
                 "stage_id": str(task.get("stage_id") or ""),
             },
-            "authorization": dict(handoff.get("authorization") or {}),
+            "authorization": authorization,
+            "authorization_source": authorization_source,
         }
         self._prepared[str(task["task_id"])] = data
         return data
