@@ -277,13 +277,64 @@ def postprocess_project_run(
         if adapter is not None:
             for row, task, result in load_rows():
                 outputs = _task_outputs(result)
-                if outputs or not row.get("job_id"):
+                if not row.get("job_id"):
                     continue
                 task_id = str(row.get("task_id") or task.get("task_id") or "")
                 runtime_state = dict(result)
                 runtime_state["_postprocess_stages"] = ["collect"]
                 handoff = task.get("user_supplied_input_handoff")
                 try:
+                    if outputs:
+                        synchronizer = getattr(adapter, "synchronize_job_status", None)
+                        if callable(synchronizer):
+                            sync = synchronizer(
+                                task, str(row["job_id"]),
+                                runtime_state={
+                                    **runtime_state,
+                                    **({
+                                        "user_supplied_input_handoff": dict(handoff)
+                                    } if handoff is not None else {}),
+                                },
+                            )
+                            collected_jobs.append({
+                                "task_id": task_id,
+                                "status": sync.get("status"),
+                                "job_id": sync.get("job_id"),
+                                "status_synchronized": True,
+                                "diagnostics": list(sync.get("diagnostics") or ()),
+                            })
+                            merged = {
+                                **result,
+                                "scheduler_state": sync.get("scheduler_state"),
+                                "backend_status_sync": {
+                                    "status": sync.get("status"),
+                                    "scheduler_state": sync.get("scheduler_state"),
+                                    "runtime": dict(sync.get("runtime") or {}),
+                                },
+                            }
+                            current_status = str(row.get("status") or "UNKNOWN").upper()
+                            active_statuses = {
+                                "SUBMITTED", "QUEUED", "RUNNING", "INTERRUPTED_RECOVERY",
+                                "SUBMISSION_UNKNOWN", "UNAVAILABLE",
+                            }
+                            next_status = (
+                                str(sync.get("status") or current_status).upper()
+                                if current_status in active_statuses else current_status
+                            )
+                            pipeline.store.update_task(
+                                str(workflow_id), task_id, next_status,
+                                job_id=str(row["job_id"]), result=merged, merge_result=True,
+                            )
+                        else:
+                            collected_jobs.append({
+                                "task_id": task_id,
+                                "status": str(row.get("status") or "UNKNOWN"),
+                                "job_id": row.get("job_id"),
+                                "status_synchronized": False,
+                                "diagnostics": ["adapter does not expose persisted Job status synchronization"],
+                            })
+                        continue
+                    runtime_state["_postprocess_stages"] = ["collect"]
                     if handoff is not None:
                         execute = getattr(adapter, "execute_user_supplied", None)
                         if not callable(execute):
