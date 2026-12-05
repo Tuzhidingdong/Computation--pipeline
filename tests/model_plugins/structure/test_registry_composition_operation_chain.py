@@ -422,10 +422,45 @@ def test_v41_recipe_data_drives_registry_wp1_wp2_wp3_wp4_chain(tmp_path):
 
     adsorption_template = wp34["adsorbate_template"]
     adsorption_parameters = dict(wp34["adsorption"]["parameters"])
+    # Docking candidates have different deterministic orientations. Select a
+    # relaxed representative that exposes the recipe's required site classes,
+    # instead of assuming the first diversity representative does so on every
+    # platform.
+    from pipeline_contracts.model_plugins.structure.supported_cluster import classify_cluster_sites
+
+    classifier_parameters = {
+        key: adsorption_parameters[key]
+        for key in (
+            "coordination_cutoff_angstrom",
+            "interface_height_angstrom",
+            "interface_contact_angstrom",
+            "top_height_tolerance_angstrom",
+            "edge_max_coordination",
+        )
+        if key in adsorption_parameters
+    }
+    required_site_classes = set(adsorption_parameters["required_site_classes"])
+    adsorption_structure = next(
+        (
+            candidate["structure"]
+            for candidate in relaxed["selected_candidates"]
+            if required_site_classes.issubset({
+                record["site_class"]
+                for record in classify_cluster_sites(
+                    candidate["structure"], **classifier_parameters
+                )
+            })
+        ),
+        None,
+    )
+    assert adsorption_structure is not None, (
+        "no selected relaxed docking candidate exposes the recipe's required "
+        f"site classes {sorted(required_site_classes)}"
+    )
     adsorbed = _invoke_structure_operation(
         "adsorb_on_supported_cluster",
         {
-            "structure": relaxed["selected_candidates"][0]["structure"],
+            "structure": adsorption_structure,
             "adsorbate_template": adsorption_template,
             **adsorption_parameters,
         },
