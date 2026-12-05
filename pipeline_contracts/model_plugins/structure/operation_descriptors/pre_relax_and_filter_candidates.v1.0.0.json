@@ -32,6 +32,11 @@
       "builder_parameter": "calculator_options",
       "unit": "mapping",
       "semantics": "Optional adapter-specific Calculator construction options, preserved from the caller recipe."
+    },
+    "minimum_selected_candidates": {
+      "builder_parameter": "minimum_selected_candidates",
+      "unit": "count",
+      "semantics": "Hard lower bound on the number of topology-preserved, force-gated and structurally diverse candidates that must survive selection."
     }
   },
   "default_parameters": {},
