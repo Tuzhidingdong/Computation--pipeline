@@ -1730,6 +1730,10 @@ def build_owner_approved_finite_metal_cluster(
     provenance["source_evidence_fabricated"] = False
     provenance["topology_sha256"] = topology_payload["topology_sha256"]
     provenance["topology_rule"] = "ASE_NEAREST_NEIGHBOR_TEMPLATE_V1"
+    provenance["topology_owner_decision_id"] = str(topology_decision.get("decision_id"))
+    provenance["topology_owner_decision_record_sha256"] = str(
+        (topology_decision.get("approval_ref") or {}).get("sha256") or ""
+    )
     provenance["atom_ids"] = atom_ids
     actual_sha = sha256_file(target)
     actual_size = target.stat().st_size

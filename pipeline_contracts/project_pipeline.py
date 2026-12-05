@@ -4615,32 +4615,117 @@ class ProjectPipeline:
             route = _route_for(model_type, None)
             parameter_fields = route.get("parameter_fields") or []
             if isinstance(parameter_fields, Mapping):
-                parameter_schema = route.get("parameter_schema")
+                route_schema = route.get("parameter_schema")
                 parameter_fields = list(
-                    (parameter_schema.get("properties") or {}).keys()
-                    if isinstance(parameter_schema, Mapping) else parameter_fields.keys()
+                    (route_schema.get("properties") or {}).keys()
+                    if isinstance(route_schema, Mapping) else parameter_fields.keys()
                 )
             if not isinstance(parameter_fields, Sequence) or isinstance(parameter_fields, (str, bytes)):
                 parameter_fields = []
-            registered_fields = {str(item) for item in parameter_fields if isinstance(item, str)}
-            if parameter_name not in registered_fields:
-                raise ValueError(
-                    f"Owner parameter {parameter_name!r} is not declared by registered capability "
-                    f"{route.get('plugin_id') or model_type!r}"
+            registered_fields = {
+                str(item) for item in parameter_fields if isinstance(item, str)
+            }
+            declared_schemas: list[tuple[str, Mapping[str, Any]]] = []
+            route_schema = route.get("parameter_schema")
+            if isinstance(route_schema, Mapping):
+                route_property = (route_schema.get("properties") or {}).get(parameter_name)
+                if isinstance(route_property, Mapping):
+                    declared_schemas.append((
+                        str(route.get("plugin_id") or model_type), route_property,
+                    ))
+
+            # The ModelPlugin route and the versioned StructurePlugin registry
+            # are two views of the same Builder surface. A new scoped Builder
+            # may expose a canonical parameter name that an older compatibility
+            # route aliases (for example vacuum_angstrom). Union only fields
+            # declared by an available, verified Builder for this model family,
+            # and narrow by same-Run composition/Owner-selected geometry whenever
+            # those values are already known.
+            try:
+                from .model_plugins.structure import STRUCTURE_PLUGIN_REGISTRY
+                from .scientific_planning.model_recipe_planner import _unique_confirmed
+                composition_value, _, _ = _unique_confirmed(confirmed_fields, "composition")
+                prior_geometry = []
+                for owner_record in self.lifecycle.owner_scientific_decision_records_for_run(run_id):
+                    prior_decision = owner_record.get("decision_record")
+                    if (
+                        owner_record.get("status") == "APPROVED"
+                        and isinstance(prior_decision, Mapping)
+                        and prior_decision.get("subject")
+                        == "model_recipe.construction_steps.parameters.shape"
+                        and str(prior_decision.get("target_id") or "") == str(target_id)
+                    ):
+                        prior_geometry.append(prior_decision.get("selected_value"))
+                distinct_geometry = {
+                    canonical_sha256(value): value
+                    for value in prior_geometry if isinstance(value, str)
+                }
+                geometry_value = (
+                    next(iter(distinct_geometry.values()))
+                    if len(distinct_geometry) == 1 else None
                 )
-            parameter_schema = route.get("parameter_schema")
-            if isinstance(parameter_schema, Mapping):
-                property_schema = (parameter_schema.get("properties") or {}).get(parameter_name)
-                if isinstance(property_schema, Mapping):
+                for descriptor in STRUCTURE_PLUGIN_REGISTRY.descriptors("BUILDER"):
+                    model_types = {
+                        str(item).upper() for item in descriptor.get("model_types", [])
+                    }
+                    if (
+                        model_type.upper() not in model_types
+                        or descriptor.get("applicability_status") != "VERIFIED_FOR_SCOPE"
+                        or descriptor.get("execution_status") != "AVAILABLE"
+                    ):
+                        continue
+                    compositions = descriptor.get("supported_compositions") or []
+                    if isinstance(composition_value, Mapping) and compositions:
+                        if dict(composition_value) not in [
+                            dict(item) for item in compositions if isinstance(item, Mapping)
+                        ]:
+                            continue
+                    geometries = descriptor.get("geometry_types") or []
+                    if geometry_value is not None and geometries and geometry_value not in geometries:
+                        continue
+                    builder_schema = descriptor.get("parameter_schema")
+                    properties = (
+                        builder_schema.get("properties") or []
+                        if isinstance(builder_schema, Mapping) else []
+                    )
+                    if not isinstance(properties, Mapping):
+                        continue
+                    registered_fields.update(
+                        str(name) for name in properties if isinstance(name, str)
+                    )
+                    property_schema = properties.get(parameter_name)
+                    if isinstance(property_schema, Mapping):
+                        declared_schemas.append((
+                            str(descriptor.get("plugin_id") or descriptor.get("capability_id") or model_type),
+                            property_schema,
+                        ))
+            except Exception as exc:
+                raise ValueError(
+                    "Owner Builder-parameter decisions require the trusted StructurePlugin registry: "
+                    f"{type(exc).__name__}: {exc}"
+                ) from exc
+
+            if parameter_name not in registered_fields or not declared_schemas:
+                raise ValueError(
+                    f"Owner parameter {parameter_name!r} is not declared by an available, verified registered capability "
+                    f"for model type {model_type!r}"
+                )
+            try:
+                import jsonschema
+                schema_failures = []
+                for capability_name, property_schema in declared_schemas:
                     try:
-                        import jsonschema
                         jsonschema.validate(instance=decision_value, schema=property_schema)
-                    except ImportError:
-                        pass
+                        break
                     except jsonschema.ValidationError as exc:
-                        raise ValueError(
-                            f"Owner parameter {parameter_name!r} violates the registered capability schema: {exc.message}"
-                        ) from exc
+                        schema_failures.append(f"{capability_name}: {exc.message}")
+                else:
+                    raise ValueError(
+                        f"Owner parameter {parameter_name!r} violates every registered capability schema: "
+                        + " | ".join(schema_failures[:6])
+                    )
+            except ImportError:
+                pass
         requested_ids = sorted(set(str(item) for item in source_evidence_ids))
         source_optional_owner_keys = {
             "model_recipe.composition",
