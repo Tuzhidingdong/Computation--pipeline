@@ -262,11 +262,28 @@
           "type": "string",
           "minLength": 1
         },
-        "target_id": {"type":"string","minLength":1},
-        "project_id": {"type":"string","minLength":1},
-        "project_run_id": {"type":"string","minLength":1},
-        "owner_identity": {"type":"string","minLength":1},
-        "owner_authority": {"enum":["PROJECT_OWNER","AUTHORIZED_DELEGATE"]},
+        "target_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "project_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "project_run_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "owner_identity": {
+          "type": "string",
+          "minLength": 1
+        },
+        "owner_authority": {
+          "enum": [
+            "PROJECT_OWNER",
+            "AUTHORIZED_DELEGATE"
+          ]
+        },
         "candidates": {
           "type": "array",
           "items": {
@@ -972,6 +989,22 @@
                 "$ref": "#/$defs/EvidenceRef"
               },
               "minItems": 0
+            },
+            "multiplicities": {
+              "anyOf": [
+                {
+                  "type": "array",
+                  "minItems": 2,
+                  "uniqueItems": true,
+                  "items": {
+                    "type": "integer",
+                    "minimum": 1
+                  }
+                },
+                {
+                  "type": "null"
+                }
+              ]
             }
           },
           "additionalProperties": false
@@ -1217,7 +1250,10 @@
                     },
                     "normalized_value": {},
                     "unit": {
-                      "type": ["string", "null"]
+                      "type": [
+                        "string",
+                        "null"
+                      ]
                     },
                     "responder_trust_level": {
                       "type": "string",
@@ -1228,7 +1264,10 @@
                       "const": "UNCONFIRMED"
                     },
                     "responder_id": {
-                      "type": ["string", "null"]
+                      "type": [
+                        "string",
+                        "null"
+                      ]
                     },
                     "source_refs": {
                       "type": "array",
@@ -1473,10 +1512,6 @@
             "$ref": "#/$defs/ObjectRef"
           },
           "minItems": 0
-        },
-        "project_run_id": {
-          "type": "string",
-          "minLength": 1
         }
       },
       "additionalProperties": false,
