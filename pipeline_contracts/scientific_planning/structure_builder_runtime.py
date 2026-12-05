@@ -496,6 +496,36 @@ def invoke_registered_structure_builder(
     if isinstance(declared_size, bool) or not isinstance(declared_size, int) or declared_size != actual_path.stat().st_size:
         raise ValueError("Builder output_record.size_bytes does not match the exact output bytes")
     independent_readback = _readback(actual_path, composition)
+    from .structure_validators import validate_finite_cluster_build_readback
+    finite_cluster_validation = validate_finite_cluster_build_readback(
+        {
+            "model_recipe": dict(recipe),
+            "model_recipe_sha256": builder_recipe["model_recipe_sha256"],
+            "construction_parameters": dict(parameters),
+            "construction_parameter_sources": validated_parameter_sources,
+            "shape": parameters.get("shape", parameters.get("geometry", parameters.get("geometry_type"))),
+            "project_id": recipe.get("project_id"),
+            "project_run_id": recipe.get("project_run_id"),
+            "target_id": recipe.get("target_id"),
+            "expected_composition": composition,
+            "output_record": {
+                "path": str(actual_path),
+                "format_id": returned_format,
+                "sha256": actual_sha,
+                "size_bytes": declared_size,
+            },
+        },
+        output_dir=root / "finite-cluster-validation",
+    )
+    if finite_cluster_validation.get("status") != "PASS":
+        raise ValueError(
+            "independent finite-cluster Builder Validator did not pass: "
+            + json.dumps({
+                "status": finite_cluster_validation.get("status"),
+                "violations": finite_cluster_validation.get("violations"),
+                "blockers": finite_cluster_validation.get("blockers"),
+            }, ensure_ascii=False, sort_keys=True)
+        )
     plugin_validation = result.get("validation")
     if isinstance(plugin_validation, Mapping) and str(plugin_validation.get("status") or "").upper() in {"FAIL", "FAILED", "ERROR"}:
         raise ValueError("registered Builder's own validation report indicates failure")
@@ -519,6 +549,9 @@ def invoke_registered_structure_builder(
             "owner_construction_decision": builder_recipe["owner_construction_decision"],
             "model_recipe_sha256": builder_recipe["model_recipe_sha256"],
             "construction_parameter_sources_sha256": _canonical_sha(validated_parameter_sources),
+            "finite_cluster_validation_report_id": finite_cluster_validation.get("report_id"),
+            "finite_cluster_validation_report_sha256": finite_cluster_validation.get("output_report_sha256"),
+            "finite_cluster_validation_report_file_sha256": finite_cluster_validation.get("report_file_sha256"),
             "construction_parameters_sha256": hashlib.sha256(
                 json.dumps(dict(parameters), ensure_ascii=False, sort_keys=True, separators=(",", ":"), allow_nan=False).encode("utf-8")
             ).hexdigest(),
@@ -531,6 +564,7 @@ def invoke_registered_structure_builder(
         "builder_capability_ref": pin,
         "descriptor": dict(descriptor),
         "independent_readback": independent_readback,
+        "finite_cluster_validation_report": finite_cluster_validation,
     }
 
 
