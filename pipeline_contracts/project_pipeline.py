@@ -9557,12 +9557,21 @@ class ProjectPipeline:
             run_id, data_analysis_api, data_analysis_project_root
         )
         target_id = str(candidate.get("target_id") or "").strip() or None
-        stages = [item for item in plan.calculations if item.get("operation") == "cp2k.geo_opt"]
+        root_stages = [
+            item for item in plan.calculations
+            if item.get("operation") in {
+                "cp2k.geo_opt", "cp2k.energy", "cp2k.vibrational_analysis",
+            } and not item.get("depends_on", item.get("dependencies", []))
+        ]
+        geo_stages = [
+            item for item in plan.calculations
+            if item.get("operation") == "cp2k.geo_opt"
+        ]
         plan_metadata = getattr(plan, "metadata", {}) or {}
         if not isinstance(plan_metadata, Mapping):
             plan_metadata = {}
         spin_contract = plan_metadata.get("spin_branch_contract")
-        if spin_branch_id is None and len(stages) > 1:
+        if spin_branch_id is None and len(geo_stages) > 1:
             if not isinstance(spin_contract, Mapping):
                 raise ValueError("multiple cp2k.geo_opt stages require the frozen Owner spin_branch_contract")
             first_branch = next(iter(spin_contract.get("branches") or []), None)
@@ -9571,7 +9580,7 @@ class ProjectPipeline:
             spin_branch_id = str(first_branch.get("spin_branch_id") or "")
         if spin_branch_id is not None:
             selected = [
-                item for item in stages
+                item for item in geo_stages
                 if str(item.get("spin_branch_id") or "") == str(spin_branch_id)
             ]
             if len(selected) != 1 or not isinstance(spin_contract, Mapping):
@@ -9579,10 +9588,12 @@ class ProjectPipeline:
             calculation = selected[0]
             if calculation.get("adsorption_cycle_id") != spin_contract.get("cycle_id"):
                 raise ValueError("selected tier preview stage is not bound to the frozen adsorption cycle")
-        elif len(stages) == 1:
-            calculation = stages[0]
+        elif len(root_stages) == 1:
+            calculation = root_stages[0]
+        elif len(geo_stages) == 1:
+            calculation = geo_stages[0]
         else:
-            raise ValueError("CP2K tier preview requires one stage or an Owner spin_branch_id")
+            raise ValueError("CP2K tier preview requires one initial executable stage or an Owner spin_branch_id")
         method = dict(plan.method)
         overrides = calculation.get("method_overrides")
         if isinstance(overrides, Mapping):
@@ -9590,8 +9601,8 @@ class ProjectPipeline:
                 if key == "scf" and isinstance(value, Mapping):
                     method["scf"] = {**dict(method.get("scf") or {}), **dict(value)}
                 elif key in {
-                    "charge", "multiplicity", "uks", "is_metal",
-                    "strict_diagonalization", "smearing", "added_mos",
+                    "charge", "multiplicity", "uks", "open_shell", "is_metal",
+                    "band_gap_ev", "strict_diagonalization", "smearing", "added_mos",
                 }:
                     method[key] = deepcopy(value)
                 else:
@@ -9625,6 +9636,7 @@ class ProjectPipeline:
             "multiplicity": method.get("multiplicity", 1),
             "is_metal": method.get("is_metal"),
             "base_parameters": {
+                "operation": str(calculation.get("operation") or "cp2k.geo_opt"),
                 "cutoff_ry": method["cutoff_ry"],
                 "rel_cutoff_ry": method["rel_cutoff_ry"],
                 "scf": dict(scf),
@@ -9643,18 +9655,6 @@ class ProjectPipeline:
         }
         comparison_group = comparison_group or plan_metadata.get("comparison_group")
         group_policy = group_policy or plan_metadata.get("cp2k_comparison_group_policy")
-        if spin_branch_id is not None:
-            policy = dict(group_policy or {})
-            locked = dict(policy.get("locked") or {})
-            locked["scf_solver"] = "DIAGONALIZATION"
-            locked["smearing"] = True
-            policy.update({
-                "locked_solver": "DIAGONALIZATION",
-                "locked_smearing": True,
-                "strict_diagonalization": True,
-                "locked": locked,
-            })
-            group_policy = policy
         resources = resources or plan_metadata.get("resources") or method.get("resources") or {}
         result = build_input_generation_tiers(
             tier_context,
