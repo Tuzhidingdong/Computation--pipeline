@@ -666,7 +666,7 @@ def test_existing_intake_artifact_cannot_be_reused_under_another_project_run(tmp
     second = _service(root, api).intake(other_run)
 
     assert second.status == "BLOCKED_INPUT"
-    assert second.blockers[0].code == "ARTIFACT_INTAKE_SCOPE_MISMATCH"
+    assert second.blockers[0].code == "CROSS_RUN_ARTIFACT_REFERENCE"
     assert len(api.register_calls) == 1
 
 
