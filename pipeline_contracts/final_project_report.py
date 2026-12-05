@@ -714,6 +714,48 @@ def _run_visualizations(
             if not isinstance(execution, Mapping):
                 raise FinalProjectReportError("registered renderer returned a non-object result")
 
+            # Enforce the publication Source Data contract on every plot.
+            # The executor's claim is never trusted without a second canonical
+            # Data_analysis read-back here.
+            source_data_rows = execution.get("source_data_artifacts") or ()
+            verified_source_data: list[dict[str, Any]] = []
+            if isinstance(source_data_rows, (list, tuple)):
+                for source_item in source_data_rows:
+                    if not isinstance(source_item, Mapping):
+                        continue
+                    source_id = source_item.get("source_data_artifact_id") or source_item.get("artifact_id")
+                    source_sha = source_item.get("source_data_sha256") or source_item.get("sha256")
+                    source_format = source_item.get("source_data_format") or source_item.get("format_id")
+                    if not (isinstance(source_id, str) and source_id
+                            and isinstance(source_sha, str) and len(source_sha) == 64
+                            and isinstance(source_format, str) and source_format):
+                        continue
+                    source_readback = read_data_analysis_artifact(
+                        source_id, project_root=project_root, api=data_analysis_api,
+                        expected_sha256=source_sha,
+                    )
+                    if not source_readback.verified or source_readback.format_id != source_format:
+                        raise FinalProjectReportError(
+                            f"Source Data Artifact {source_id} failed independent format/hash read-back"
+                        )
+                    if not set(request.input_artifact_ids).issubset(set(source_readback.parent_artifact_ids)):
+                        raise FinalProjectReportError(
+                            f"Source Data Artifact {source_id} does not retain all selected source parents"
+                        )
+                    verified_source_data.append({
+                        "source_data_artifact_id": source_readback.artifact_id,
+                        "source_data_sha256": source_readback.sha256,
+                        "source_data_format": source_readback.format_id,
+                        "verified_readback": True,
+                        "readback": source_readback.to_receipt(),
+                    })
+            missing_source_warning = None
+            if not verified_source_data:
+                missing_source_warning = {
+                    "code": "MISSING_PLOT_SOURCE_DATA",
+                    "message": "plot completed without a registered, independently verified companion Source Data Artifact; journal-grade reproducibility is not satisfied",
+                }
+
             # DFT plotting operations register their own Data_analysis Artifacts.
             # Verify the complete parent chain and Provider-read-back bytes; do
             # not register a second copy or flatten Cube's intermediate lineage.
@@ -782,12 +824,21 @@ def _run_visualizations(
                     }
                     summaries.append(summary)
                     registered.append(summary)
+                plot_warnings = list(execution.get("warnings") or ())
+                if missing_source_warning:
+                    plot_warnings.append(missing_source_warning)
                 records.append({
                     "operation_id": request.operation_id,
                     "operation_version": request.operation_version,
-                    "status": "COMPLETED",
+                    "status": "COMPLETED" if verified_source_data else "COMPLETED_WITH_WARNINGS",
                     "artifacts": summaries,
-                    "warnings": list(execution.get("warnings") or ()),
+                    "source_data_artifacts": verified_source_data,
+                    **({
+                        "source_data_artifact_id": verified_source_data[0]["source_data_artifact_id"],
+                        "source_data_sha256": verified_source_data[0]["source_data_sha256"],
+                        "source_data_format": verified_source_data[0]["source_data_format"],
+                    } if len(verified_source_data) == 1 else {}),
+                    "warnings": plot_warnings,
                 })
                 continue
 
@@ -826,12 +877,21 @@ def _run_visualizations(
                 summary = _artifact_summary(artifact)
                 summaries.append(summary)
                 registered.append(summary)
+            plot_warnings = list(execution.get("warnings") or ())
+            if missing_source_warning:
+                plot_warnings.append(missing_source_warning)
             records.append({
                 "operation_id": request.operation_id,
                 "operation_version": request.operation_version,
-                "status": "COMPLETED",
+                "status": "COMPLETED" if verified_source_data else "COMPLETED_WITH_WARNINGS",
                 "artifacts": summaries,
-                "warnings": list(execution.get("warnings") or ()),
+                "source_data_artifacts": verified_source_data,
+                **({
+                    "source_data_artifact_id": verified_source_data[0]["source_data_artifact_id"],
+                    "source_data_sha256": verified_source_data[0]["source_data_sha256"],
+                    "source_data_format": verified_source_data[0]["source_data_format"],
+                } if len(verified_source_data) == 1 else {}),
+                "warnings": plot_warnings,
             })
         except Exception as exc:
             records.append({
@@ -978,8 +1038,10 @@ def generate_final_project_report(
     )
     if not visualization_requests:
         visual_status = "NOT_REQUESTED"
-    elif any(item["status"] == "COMPLETED" for item in visual_records):
-        visual_status = "COMPLETED"
+    elif any(item["status"] in {"COMPLETED", "COMPLETED_WITH_WARNINGS"} for item in visual_records):
+        visual_status = "COMPLETED_WITH_WARNINGS" if any(
+            item["status"] == "COMPLETED_WITH_WARNINGS" for item in visual_records
+        ) else "COMPLETED"
     else:
         visual_status = "VISUALIZATION_CAPABILITY_UNAVAILABLE"
 
