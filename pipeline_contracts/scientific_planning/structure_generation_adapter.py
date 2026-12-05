@@ -1332,7 +1332,41 @@ def execute_model_recipe(
             })
             continue
         try:
-            plugin_result = MODEL_PLUGIN_REGISTRY.invoke(operation, step["arguments"], output_dir=step_dir)
+            plugin_arguments = dict(step["arguments"])
+            if operation == "build_finite_metal_cluster":
+                # The Builder receives the exact construction inputs plus the
+                # audit envelope. Missing owner approval is still rejected by
+                # both preflight and the Builder itself.
+                mode_records = [
+                    row for row in (model_recipe.get("decision_records") or [])
+                    if isinstance(row, Mapping)
+                    and row.get("subject") == "model_recipe.construction_mode"
+                ]
+                if len(mode_records) != 1:
+                    raise ValueError("exactly one Owner construction-mode DecisionRecord is required")
+                mode_record = dict(mode_records[0])
+                approval_ref = mode_record.get("approval_ref")
+                approval_sha = str(approval_ref.get("sha256") or "").lower() if isinstance(approval_ref, Mapping) else ""
+                plugin_arguments.update({
+                    "project_id": model_recipe.get("project_id"),
+                    "project_run_id": model_recipe.get("project_run_id"),
+                    "target_id": model_recipe.get("target_id"),
+                    "composition": plugin_arguments.get("composition") or _expected_composition(model_recipe),
+                    "owner_construction_decision": {
+                        "decision_id": mode_record.get("decision_id"),
+                        "subject": mode_record.get("subject"),
+                        "selected_value": mode_record.get("selected_value"),
+                        "project_id": mode_record.get("project_id"),
+                        "project_run_id": mode_record.get("project_run_id"),
+                        "target_id": mode_record.get("target_id"),
+                        "owner_identity": mode_record.get("owner_identity"),
+                        "owner_authority": mode_record.get("owner_authority"),
+                        "requires_user_approval": mode_record.get("requires_user_approval"),
+                        "decision_sha256": approval_sha,
+                        "approval_ref": dict(approval_ref) if isinstance(approval_ref, Mapping) else None,
+                    },
+                })
+            plugin_result = MODEL_PLUGIN_REGISTRY.invoke(operation, plugin_arguments, output_dir=step_dir)
             if not isinstance(plugin_result, Mapping):
                 raise TypeError("registered Builder returned a non-Mapping result")
             if operation == "load_structure_model" and "status" not in plugin_result:
