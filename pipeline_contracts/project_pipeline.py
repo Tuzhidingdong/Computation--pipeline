@@ -10597,21 +10597,6 @@ class ProjectPipeline:
         plan.require_valid()
         if plan.plan_id != calculation_outputs.get("plan_id") or plan.sha256 != calculation_outputs.get("plan_sha256"):
             raise ValueError("on-disk CalculationPlan differs from the frozen lifecycle Plan")
-        if aggregate_report is not None:
-            cycle_contract = plan.metadata.get("spin_branch_contract")
-            if (
-                not isinstance(cycle_contract, Mapping)
-                or cycle_contract.get("cycle_id") != aggregate_report.get("adsorption_cycle_id")
-                or aggregate_report.get("spin_branch_contract") != cycle_contract
-            ):
-                raise ValueError("aggregate spin-cycle receipt differs from the immutable CalculationPlan spin contract")
-            branch_stage = next((
-                item for item in plan.calculations
-                if item.get("operation") == "cp2k.geo_opt"
-                and item.get("spin_branch_id") == spin_branch_id
-            ), None)
-            if not isinstance(branch_stage, Mapping) or report.get("spin_multiplicity") != branch_stage.get("spin_multiplicity"):
-                raise ValueError("prepared input multiplicity differs from its frozen CalculationPlan stage")
         run_root = self._run_root(run_id)
         report_path = run_root / "cp2k_input_preparation.json"
         if not report_path.is_file() or report_path.is_symlink():
@@ -10796,10 +10781,53 @@ class ProjectPipeline:
                 "size_bytes": dependency_path.stat().st_size, "sha256": _sha256(dependency_path),
             })
 
-        stages = [item for item in plan.calculations if item.get("operation") == "cp2k.geo_opt"]
-        if len(stages) != 1:
-            raise ValueError("prepared real execution currently requires exactly one initial cp2k.geo_opt stage")
-        task = compile_initial_tasks(plan)[0]
+        all_geo_stages = [
+            item for item in plan.calculations
+            if item.get("operation") == "cp2k.geo_opt"
+        ]
+        if not all_geo_stages:
+            raise ValueError("CalculationPlan has no cp2k.geo_opt stage for prepared execution")
+        if aggregate_report is not None:
+            spin_contract = plan.metadata.get("spin_branch_contract")
+            cycle = plan.metadata.get("adsorption_cycle")
+            if (
+                not isinstance(spin_contract, Mapping)
+                or not isinstance(cycle, Mapping)
+                or spin_contract.get("cycle_id") != aggregate_report.get("adsorption_cycle_id")
+                or aggregate_report.get("spin_branch_contract") != spin_contract
+                or cycle.get("cycle_id") != spin_contract.get("cycle_id")
+                or cycle.get("project_run_id") != run_id
+                or cycle.get("target_id") != target_id
+                or cycle.get("structure_artifact_id") != structure_id
+                or str(cycle.get("structure_sha256") or "").lower() != structure_sha
+            ):
+                raise ValueError("aggregate spin-cycle receipt differs from the immutable CalculationPlan/approved structure")
+            selected_stages = [
+                item for item in all_geo_stages
+                if str(item.get("spin_branch_id") or "") == str(spin_branch_id)
+            ]
+            if len(selected_stages) != 1:
+                raise ValueError("selected spin_branch_id does not resolve to one frozen cp2k.geo_opt stage")
+            selected_geo_stage = selected_stages[0]
+            if (
+                selected_geo_stage.get("adsorption_cycle_id") != spin_contract.get("cycle_id")
+                or report.get("spin_multiplicity") != selected_geo_stage.get("spin_multiplicity")
+            ):
+                raise ValueError("prepared input multiplicity/cycle differs from its frozen CalculationPlan stage")
+        else:
+            if spin_branch_id is not None or len(all_geo_stages) != 1:
+                raise ValueError("single-input execution requires exactly one unbranched cp2k.geo_opt stage")
+            selected_geo_stage = all_geo_stages[0]
+
+        initial_tasks = compile_initial_tasks(plan)
+        matching_tasks = [
+            item for item in initial_tasks
+            if str(item.get("stage_id") or "") == str(selected_geo_stage.get("id") or "")
+            and item.get("spin_branch_id") == selected_geo_stage.get("spin_branch_id")
+        ]
+        if len(matching_tasks) != 1:
+            raise ValueError("selected frozen CalculationPlan branch does not resolve to exactly one initial CP2K task")
+        task = matching_tasks[0]
         # The WorkflowController invokes the same-project reuse coordinator
         # before backend preflight and any scheduler submission.
         project_info = self.lifecycle.run_info(run_id)
@@ -10835,7 +10863,7 @@ class ProjectPipeline:
         }
         from .prepared_input import validate_prepared_input_handoff
         handoff = validate_prepared_input_handoff(handoff)
-        requested_outputs = list(stages[0].get("output_files") or [])
+        requested_outputs = list(selected_geo_stage.get("output_files") or [])
         if "cp2k_output" not in requested_outputs:
             requested_outputs.insert(0, "cp2k_output")
         if "optimized_structure" not in requested_outputs:
