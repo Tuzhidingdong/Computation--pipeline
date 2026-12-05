@@ -1423,7 +1423,7 @@
                   "edge_id": "sncu20-gallate-di-1-metal-a",
                   "metal_vertex_id": 10,
                   "ligand_vertex_id": 22,
-                  "donor_atom_local_id": 0
+                  "donor_atom_local_id": 2
                 },
                 {
                   "edge_id": "sncu20-gallate-di-1-metal-b",
@@ -1435,7 +1435,7 @@
                   "edge_id": "sncu20-gallate-di-2-metal-a",
                   "metal_vertex_id": 10,
                   "ligand_vertex_id": 23,
-                  "donor_atom_local_id": 0
+                  "donor_atom_local_id": 2
                 },
                 {
                   "edge_id": "sncu20-gallate-di-2-metal-b",
