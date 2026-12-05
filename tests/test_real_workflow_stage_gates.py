@@ -72,6 +72,59 @@ class _CstMustNotRun:
         raise AssertionError("collect-only must never invoke RealCSTAdapter")
 
 
+def test_real_adapter_status_sync_attaches_and_polls_without_submit_or_retrieve(tmp_path):
+    adapter = RealCP2KWorkflowAdapter.__new__(RealCP2KWorkflowAdapter)
+
+    class StatusOnlyHpc:
+        def __init__(self):
+            self.attach_calls = []
+            self.status_calls = 0
+            self.submit_calls = 0
+            self.retrieve_calls = 0
+
+        def attach_task(self, manifest, **kwargs):
+            self.attach_calls.append((manifest, kwargs))
+
+        def get_status(self, job):
+            self.status_calls += 1
+            return SimpleNamespace(
+                state=SimpleNamespace(value="RUNNING"),
+                scheduler_state="RUNNING",
+                diagnostics=(),
+            )
+
+        def execution_state(self, task_id):
+            return {"task_id": task_id, "opaque_id": "persisted-job-9"}
+
+        def submit(self, *args, **kwargs):
+            self.submit_calls += 1
+            raise AssertionError("status synchronization must never submit")
+
+        def retrieve_selected_outputs(self, *args, **kwargs):
+            self.retrieve_calls += 1
+            raise AssertionError("status synchronization must never retrieve outputs")
+
+    adapter.backend_id = "synthetic"
+    adapter.hpc = StatusOnlyHpc()
+    adapter._prepare_task = lambda task, runtime: {
+        "pipeline_reference": {"task_id": task["task_id"]},
+    }
+    adapter._hpc_manifest = lambda task, prepared: SimpleNamespace(task_id=task["task_id"])
+
+    result = adapter.synchronize_job_status(
+        {"task_id": "task-status-sync", "stage_id": "stage-status-sync"},
+        "persisted-job-9",
+    )
+
+    assert result["status"] == "RUNNING"
+    assert result["job_id"] == "persisted-job-9"
+    assert result["scheduler_state"] == "RUNNING"
+    assert adapter.hpc.status_calls == 1
+    assert len(adapter.hpc.attach_calls) == 1
+    assert adapter.hpc.submit_calls == 0
+    assert adapter.hpc.retrieve_calls == 0
+
+
 def test_real_adapter_collect_only_registers_every_bounded_output_without_qc(tmp_path):
     adapter = RealCP2KWorkflowAdapter.__new__(RealCP2KWorkflowAdapter)
     adapter.backend_id = "synthetic"
