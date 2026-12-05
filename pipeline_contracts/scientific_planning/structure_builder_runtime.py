@@ -412,7 +412,11 @@ def invoke_registered_structure_builder(
         recipe, parameters, step.get("parameter_sources"),
     )
     builder_recipe["construction_parameter_sources"] = validated_parameter_sources
-    builder_recipe["model_recipe_sha256"] = str(step.get("recipe_sha256") or _canonical_sha(dict(recipe)))
+    canonical_recipe_sha = _canonical_sha(dict(recipe))
+    declared_recipe_sha = str(step.get("recipe_sha256") or canonical_recipe_sha).lower()
+    if declared_recipe_sha != canonical_recipe_sha:
+        raise ValueError("construction-step recipe SHA-256 does not match the exact ModelRecipe mapping")
+    builder_recipe["model_recipe_sha256"] = canonical_recipe_sha
     builder_recipe["construction_parameters_sha256"] = _canonical_sha(dict(parameters))
     builder_recipe["construction_parameter_sources_sha256"] = _canonical_sha(validated_parameter_sources)
     builder_recipe["construction_step_id"] = str(step.get("step_id") or "")
@@ -500,7 +504,7 @@ def invoke_registered_structure_builder(
     finite_cluster_validation = validate_finite_cluster_build_readback(
         {
             "model_recipe": dict(recipe),
-            "model_recipe_sha256": builder_recipe["model_recipe_sha256"],
+            "model_recipe_sha256": canonical_recipe_sha,
             "construction_parameters": dict(parameters),
             "construction_parameter_sources": validated_parameter_sources,
             "shape": parameters.get("shape", parameters.get("geometry", parameters.get("geometry_type"))),
