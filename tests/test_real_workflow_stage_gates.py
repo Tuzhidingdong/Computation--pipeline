@@ -4,7 +4,8 @@ import hashlib
 from pathlib import Path
 from types import SimpleNamespace
 
-from pipeline_contracts.models import ArtifactRef, JobReference
+from pipeline_contracts.hpc_callable import file_uri_to_path
+from pipeline_contracts.models import ArtifactRef
 from pipeline_contracts.real_workflow import RealCP2KWorkflowAdapter
 
 
@@ -56,7 +57,7 @@ class _CollectOnlyHpc:
     def verify_hashes(self, refs):
         self.verify_calls += 1
         for ref in refs:
-            path = Path(ref.uri.removeprefix("file://"))
+            path = file_uri_to_path(ref.uri).resolve(strict=True)
             if hashlib.sha256(path.read_bytes()).hexdigest() != ref.sha256:
                 return SimpleNamespace(verified=False, failures=("hash mismatch",))
         return SimpleNamespace(verified=True, failures=())
