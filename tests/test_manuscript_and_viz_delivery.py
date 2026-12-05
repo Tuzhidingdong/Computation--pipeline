@@ -730,6 +730,27 @@ def _add_verified_dft_source(api: SyntheticDataAnalysisAPI, request: dict[str, A
     request["subtasks"][0]["result_artifact_ids"].append(artifact_id)
 
 
+def test_report_stage_does_not_auto_discover_or_render_plots(tmp_path: Path):
+    root, api, request = _fixture(tmp_path)
+    _enable_synthetic_dft_visualizations(api)
+    _add_verified_dft_source(api, request, "SOURCE-SCF-REPORT-ONLY", "cp2k_output")
+    _add_verified_dft_source(api, request, "SOURCE-PDOS-REPORT-ONLY", "cp2k_pdos")
+    executor = DefaultDataAnalysisVisualizationExecutor(api)
+
+    result = build_manuscript_grade_deliverables(
+        request,
+        data_analysis_api=api,
+        project_root=root,
+        visualization_executor=executor,
+        auto_discover_visualizations=False,
+    )
+
+    assert result.status == "COMPLETED"
+    assert result.visualization_bundle["status"] == "NOT_REQUESTED"
+    assert result.visualization_bundle["requests"] == []
+    assert api.dft_operation_calls == []
+
+
 def test_default_executor_auto_discovers_dft_plots_and_preserves_registered_lineage(
     tmp_path: Path,
 ):
