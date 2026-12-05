@@ -685,8 +685,7 @@
                   "corr-dft-v4-1-owner-input"
                 ],
                 "decision_record_ids": []
-              },
-              "coordinate_origin_policy": "EXPLICIT_CARTESIAN_COORDINATES_CENTERED_IN_30_ANGSTROM_CELL"
+              }
             },
             "atom_inventory": {
               "atom_count": 70,
@@ -1465,8 +1464,7 @@
                   "corr-dft-v4-1-owner-input"
                 ],
                 "decision_record_ids": []
-              },
-              "coordinate_origin_policy": "EXPLICIT_CARTESIAN_COORDINATES_CENTERED_IN_30_ANGSTROM_CELL"
+              }
             },
             "atom_inventory": {
               "atom_count": 71,

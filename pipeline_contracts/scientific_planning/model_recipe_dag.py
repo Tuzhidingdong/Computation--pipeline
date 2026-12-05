@@ -766,7 +766,27 @@ def validate_model_recipe_dag(
             supplied_names = [
                 str(item.get("input_name")) for item in inputs if isinstance(item, Mapping)
             ]
-            missing_inputs = sorted(set(declared_names) - set(supplied_names))
+            parameter_values = step.get("parameters") or {}
+            parameter_sources = step.get("parameter_sources") or []
+            directly_sourced_parameters = {
+                str(item.get("parameter_path"))
+                for item in parameter_sources
+                if isinstance(item, Mapping)
+                and isinstance(item.get("parameter_path"), str)
+                and item.get("source_kind") in {
+                    "MANIFEST_EVIDENCE", "APPROVED_DECISION", "APPROVED_POLICY",
+                    "ARTIFACT_METADATA", "STRUCTURE_REFERENCE", "OPERATION_DEFAULT",
+                }
+            } if isinstance(parameter_sources, list) else set()
+            direct_parameter_names = {
+                name for name in declared_names
+                if isinstance(parameter_values, Mapping)
+                and name in parameter_values
+                and name in directly_sourced_parameters
+            }
+            missing_inputs = sorted(
+                set(declared_names) - set(supplied_names) - direct_parameter_names
+            )
             if missing_inputs and step.get("execution_status") == "EXECUTABLE":
                 raise ValueError(f"{step_id} is missing registered required input bindings: {missing_inputs}")
         for binding in inputs:

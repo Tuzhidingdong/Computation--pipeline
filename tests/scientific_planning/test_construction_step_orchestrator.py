@@ -77,7 +77,7 @@ def _descriptor(step, input_bindings, output_binding, *, calculator=False):
         "license_status": "VERIFIED",
         "source_evidence_status": "VERIFIED",
         "platform_applicability_status": "VERIFIED",
-        "platforms": ["linux"],
+        "platforms": ["linux", "win32", "darwin"],
         "model_families": ["COORDINATION_COMPLEX"],
         "supported_elements": {"status": "VERIFIED", "elements": ["Cu", "Sn", "C", "H", "N", "O"]},
         "geometry_applicability_status": "VERIFIED",

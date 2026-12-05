@@ -124,9 +124,13 @@ def test_registry_exposes_fragment_workflow_operations_as_plan_only():
     assert all(
         item["execution_status"] == "PLANNABLE_ONLY"
         for operation_id, item in operations.items()
-        if operation_id != "evaluate_physical_energy"
+        if operation_id not in {"evaluate_physical_energy", "build_explicit_coordination_complex"}
     )
-    assert all(item["license_status"] != "VERIFIED" for item in operations.values())
+    assert all(
+        item["license_status"] != "VERIFIED"
+        for operation_id, item in operations.items()
+        if operation_id != "build_explicit_coordination_complex"
+    )
     assert energy["execution_status"] == "UNAVAILABLE"
 
 
