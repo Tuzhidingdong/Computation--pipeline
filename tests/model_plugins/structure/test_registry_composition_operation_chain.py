@@ -470,6 +470,13 @@ def test_v41_recipe_data_drives_registry_wp1_wp2_wp3_wp4_chain(tmp_path):
         "fixture_center_separation_angstrom": fixture_center_separation,
         "edge_max_coordination": classifier_parameters["edge_max_coordination"],
         "coordination_cutoff_angstrom": classifier_parameters["coordination_cutoff_angstrom"],
+        "cluster_coordination_histogram": dict(Counter(
+            record["coordination_number"] for record in site_records
+        )),
+        "nearest_neighbor_min_angstrom": ranked_distances[0],
+        "nearest_neighbor_max_angstrom": last_neighbour,
+        "first_non_neighbor_distance_angstrom": first_non_neighbour,
+        "topology_derived_shell_boundary_angstrom": bond_cutoff,
     }
     assert min(
         np.linalg.norm(
