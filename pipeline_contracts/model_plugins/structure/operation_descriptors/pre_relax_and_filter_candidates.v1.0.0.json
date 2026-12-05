@@ -109,12 +109,37 @@
       "output_adapter_id": "json_operation_result.v1"
     }
   ],
-  "integration_status": "NOT_REGISTERED",
-  "execution_status": "AVAILABLE",
-  "reason": "ASE and MACE are imported only when relaxation is requested. Explicit topology changes are rejected or retained as downgraded diagnostics; selected candidates must pass topology and fmax gates.",
+  "integration_status": "VERIFIED",
+  "execution_status": "VERIFIED",
+  "reason": "The generic Python operation contract is executable through StructurePluginRegistry and ModelPluginRegistry on the declared platforms. Inputs remain caller-supplied and SHA-bound; runtime scientific validation, Calculator assessment and approval gates remain independent and mandatory.",
   "platforms": [
     "linux",
     "win32",
     "darwin"
-  ]
+  ],
+  "applicability_status": "VERIFIED",
+  "license_status": "VERIFIED",
+  "source_evidence_status": "RUNTIME_TYPED_EVIDENCE_REFS_REQUIRED",
+  "platform_applicability_status": "VERIFIED",
+  "geometry_applicability_status": "VERIFIED",
+  "geometry_types": [
+    "DISCRETE_MOLECULAR",
+    "NON_PERIODIC_SUPPORTED_CLUSTER",
+    "ROLE_TAGGED_ATOMISTIC_FRAGMENTS"
+  ],
+  "supported_elements": {
+    "status": "VERIFIED",
+    "elements": [
+      "*"
+    ]
+  },
+  "dependencies": [
+    {
+      "dependency_id": "pipeline-runtime",
+      "status": "VERIFIED"
+    }
+  ],
+  "required_limit_fields": [],
+  "limits": {},
+  "requires_calculator_forces": true
 }
