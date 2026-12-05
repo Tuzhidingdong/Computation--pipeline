@@ -110,6 +110,14 @@
         "object"
       ],
       "required": false
+    },
+    {
+      "input_name": "minimum_selected_candidates",
+      "data_type": "positive_integer",
+      "accepted_data_types": [
+        "positive_integer"
+      ],
+      "required": false
     }
   ],
   "output_contract": [
