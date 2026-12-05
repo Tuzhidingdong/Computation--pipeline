@@ -397,7 +397,10 @@ class ModelPluginRegistry:
             supported = descriptor.get("supported_elements") or {}
             if elements:
                 declared = set(supported.get("elements") or [])
-                if supported.get("status") != "VERIFIED" or not set(elements).issubset(declared):
+                if (
+                    supported.get("status") != "VERIFIED"
+                    or ("*" not in declared and not set(elements).issubset(declared))
+                ):
                     reasons.append("element applicability is not verified for the requested elements")
             geometries = descriptor.get("geometry_types") or []
             if geometry and geometry not in geometries:
