@@ -96,6 +96,14 @@ def test_wp2_wp3_wp4_recipes_preserve_requested_model_contracts():
     assert wp1["supported_cluster_docking"]["cluster"]["atom_count"] == 13
     assert len(wp1["supported_cluster_docking"]["cluster"]["positions_angstrom"]) == 13
     assert len(wp1["supported_cluster_docking"]["cluster"]["bonds"]) == 30
+    construction = wp1["supported_cluster_docking"]["cluster_construction"]
+    assert construction["operation_id"] == "build_finite_metal_cluster"
+    assert construction["provider_id"] == "ase_finite_metal_cluster"
+    assert construction["parameters"]["shape"] == "icosahedron"
+    assert construction["parameters"]["number_of_shells"] == 2
+    assert construction["parameters"]["expected_composition"] == {"Cu": 13}
+    assert "build_source_backed_cu13_icosahedron" not in json.dumps(construction)
+    assert not ({"geometry_candidate_set", "construction_parameters"} & set(construction["parameters"]))
     dock = wp1["supported_cluster_docking"]["operation_chain"][0]["parameters"]
     assert dock["n_candidates"] == 4
     assert dock["forbidden_pair_min_distance"][0]["group_a"] == "role:cluster"
@@ -123,41 +131,64 @@ def test_wp2_wp3_wp4_recipes_preserve_requested_model_contracts():
         "HCCOH_O_terminal_hydrogenation",
     }
     assert {item["formula"] for item in wp34["gas_phase_systems"]} == {"H2", "H2CCO"}
+    cp2k_common = wp34["cp2k_handoff_templates"]["common"]
+    assert cp2k_common["basis_set_file_name"] == ["BASIS_MOLOPT", "BASIS_MOLOPT_UCL"]
+    assert cp2k_common["potential_file_name"] == "GTH_POTENTIALS"
+    assert "BASIS_SET_FILE_NAME BASIS_MOLOPT BASIS_MOLOPT_UCL" in wp34["cp2k_handoff_templates"]["template_text"]
+    assert wp34["cp2k_handoff_templates"]["kind_potentials"][1]["potential"] == "GTH-PBE-q14"
 
 
-def test_recipe_electron_accounting_uses_external_map_and_rejects_owner_inconsistency():
+def test_recipe_electron_accounting_checks_all_three_declared_layers():
     wp1 = _read("wp1_coordination_and_docking.json")
     electron_data = wp1["electronic_accounting"]
     assert electron_data["valence_electron_map"] == VALENCE
     assert electron_data["required_pseudopotential_labels"] == {"Sn": "GTH-PBE-q14"}
 
-    for system_id, expected_electrons, multiplicity in (
-        ("cu20", 274, 1),
-        ("sncu20", 283, 2),
-    ):
-        system = electron_data["systems"][system_id]
-        composition_elements = set(system["composition"])
-        pseudo_labels = {
-            element: label
-            for element, label in electron_data["pseudopotential_labels"].items()
-            if element in composition_elements
-        }
-        required_labels = (
-            dict(electron_data["required_pseudopotential_labels"])
-            if "Sn" in composition_elements else {}
-        )
-        report = validate_valence_electron_spin_parity({
-            "composition": system["composition"],
-            "valence_electron_map": electron_data["valence_electron_map"],
-            "charge": system["charge"],
-            "multiplicity": multiplicity,
-            "pseudopotential_labels": pseudo_labels,
-            "required_pseudopotential_labels": required_labels,
-        })
-        assert report["status"] == "PASS"
-        assert report["electronic_accounting"]["electrons_after_charge"] == expected_electrons
+    expected = {
+        "support": {
+            "cu20": ({"Cu": 2, "C": 28, "H": 20, "O": 20}, 274, [1, 3]),
+            "sncu20": ({"Cu": 1, "Sn": 1, "C": 28, "H": 20, "O": 21}, 283, [2]),
+        },
+        "cluster": {"cu13": ({"Cu": 13}, 143, [2, 4, 6])},
+        "complete_model": {
+            "cu20": ({"Cu": 15, "C": 28, "H": 20, "O": 20}, 417, [2, 4]),
+            "sncu20": ({"Cu": 14, "Sn": 1, "C": 28, "H": 20, "O": 21}, 426, [1, 3]),
+        },
+    }
+    assert set(electron_data["layers"]) == set(expected)
+    for layer_name, systems in expected.items():
+        declared = electron_data["layers"][layer_name]["systems"]
+        assert set(declared) == set(systems)
+        for system_id, (composition, electron_count, multiplicities) in systems.items():
+            state = declared[system_id]
+            assert state["composition"] == composition
+            assert state["charge"] == 0
+            assert state["electron_count_by_map"] == electron_count
+            assert state["allowed_multiplicities"] == multiplicities
+            for multiplicity in multiplicities:
+                elements = set(composition)
+                pseudo_labels = {
+                    element: label
+                    for element, label in electron_data["pseudopotential_labels"].items()
+                    if element in elements
+                }
+                required_labels = (
+                    dict(electron_data["required_pseudopotential_labels"])
+                    if "Sn" in elements else {}
+                )
+                report = validate_valence_electron_spin_parity({
+                    "composition": composition,
+                    "valence_electron_map": electron_data["valence_electron_map"],
+                    "charge": state["charge"],
+                    "multiplicity": multiplicity,
+                    "pseudopotential_labels": pseudo_labels,
+                    "required_pseudopotential_labels": required_labels,
+                })
+                assert report["status"] == "PASS", report["violations"]
+                assert report["electronic_accounting"]["electrons_after_charge"] == electron_count
 
-    assert electron_data["systems"]["cu20"]["owner_requested_electron_count"] == 417
-    assert electron_data["systems"]["sncu20"]["owner_requested_electron_count"] == 426
-    assert electron_data["reconciliation"]["status"] == "OWNER_VALUES_REJECTED_BY_FORMULA_AND_PARITY"
+    assert electron_data["systems"]["cu20"]["electron_count_by_map"] == 274
+    assert electron_data["systems"]["sncu20"]["electron_count_by_map"] == 283
+    assert electron_data["systems"]["cu20"]["allowed_multiplicities"] == [1, 3]
+    assert electron_data["systems"]["sncu20"]["allowed_multiplicities"] == [2]
     assert electron_data["potential_asset"]["status"] == "REQUIRED_CUSTOM_ASSET_NOT_BUNDLED"

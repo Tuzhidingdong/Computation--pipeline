@@ -286,7 +286,30 @@ def test_v41_recipe_data_drives_registry_wp1_wp2_wp3_wp4_chain(tmp_path):
     support.new_array("role", np.asarray(["support"] * len(support), dtype="U16"))
 
     cluster_recipe = wp1["supported_cluster_docking"]["cluster"]
-    cluster_mapping = cluster_recipe["structure_mapping"]
+    cluster_construction = wp1["supported_cluster_docking"]["cluster_construction"]
+    assert cluster_construction["operation_id"] == "build_finite_metal_cluster"
+    assert "build_source_backed_cu13_icosahedron" not in json.dumps(cluster_construction)
+    builder_parameters = dict(cluster_construction["parameters"])
+    assert "geometry_candidate_set" not in builder_parameters
+    assert "construction_parameters" not in builder_parameters
+    cluster_build = MODEL_PLUGIN_REGISTRY.invoke(
+        "build_finite_metal_cluster",
+        builder_parameters,
+        output_dir=tmp_path / "generic-finite-cluster-builder",
+    )
+    assert cluster_build["status"] == "STRUCTURE_BUILT_FOR_REVIEW", cluster_build.get("errors")
+    assert cluster_build["validation"]["status"] == "PASS"
+    assert cluster_build["validation"]["readback"] == "PASS"
+    assert cluster_build["provenance"]["builder_api"] == "ase.cluster.Icosahedron"
+    cluster_mapping = deepcopy(cluster_build["structure"])
+    cluster_mapping["arrays"] = dict(cluster_mapping.get("arrays") or {})
+    atom_ids = list(cluster_recipe["structure_mapping"]["arrays"]["atom_id"])
+    assert len(atom_ids) == len(cluster_mapping["species"]) == 13
+    cluster_mapping["arrays"].update({
+        "atom_id": atom_ids,
+        "role": ["cluster"] * len(atom_ids),
+        "fragment_id": ["cu13_cluster"] * len(atom_ids),
+    })
     dock_parameters = dict(wp1["supported_cluster_docking"]["operation_chain"][0]["parameters"])
     docked = _invoke_structure_operation(
         "dock_finite_cluster_on_support",
