@@ -262,6 +262,7 @@ class BackendCallableClient:
         authorization: Mapping[str, Any] | None = None,
         prepared_reference: str | None = None,
         backend_job_reference: Mapping[str, Any] | None = None,
+        resource_overrides: Mapping[str, Any] | None = None,
     ) -> BackendResponse:
         operation = str(operation)
         if operation not in OPERATIONS:
@@ -286,6 +287,23 @@ class BackendCallableClient:
             "prepared_reference": prepared_reference,
             "backend_job_reference": dict(backend_job_reference) if backend_job_reference is not None else None,
         }
+        if resource_overrides is not None and self.protocol == "beilong_hpc_cli_v1" and operation == "submit":
+            if not isinstance(resource_overrides, Mapping):
+                raise BackendCallableBlocked("BeiLong resource_overrides must be an object")
+            overrides = dict(resource_overrides)
+            if set(overrides) - {"ntasks", "cpus_per_task", "memory"}:
+                raise BackendCallableBlocked("BeiLong resource_overrides contains unsupported fields")
+            for key in ("ntasks", "cpus_per_task"):
+                if key in overrides and (isinstance(overrides[key], bool) or not isinstance(overrides[key], int) or overrides[key] <= 0):
+                    raise BackendCallableBlocked(f"BeiLong resource_overrides.{key} must be a positive integer")
+            if "memory" in overrides and (
+                isinstance(overrides["memory"], bool)
+                or not isinstance(overrides["memory"], (int, float, str))
+                or (not isinstance(overrides["memory"], str) and overrides["memory"] <= 0)
+                or (isinstance(overrides["memory"], str) and not overrides["memory"].strip())
+            ):
+                raise BackendCallableBlocked("BeiLong resource_overrides.memory must be positive")
+            body["resource_overrides"] = overrides
         if self.protocol == "beilong_hpc_cli_v1" and backend_job_reference is not None:
             if not isinstance(backend_job_reference, Mapping):
                 raise BackendCallableBlocked("BeiLong backend_job_reference must be an opaque reference object")
@@ -725,7 +743,9 @@ class BackendCallableHpcAdapter:
         if not context:
             raise BackendCallableError("backend prepare must complete before submit")
         package = context["package"]
-        auth = dict(dict(task_manifest.payload).get("authorization") or {})
+        payload = dict(task_manifest.payload)
+        auth = dict(payload.get("authorization") or {})
+        resource_overrides = payload.get("resource_overrides") or None
         if not auth:
             raise BackendCallableBlocked("no explicit backend authorization reference was supplied; submission is blocked")
         if package.get("source_kind") == "USER_SUPPLIED":
@@ -756,6 +776,7 @@ class BackendCallableHpcAdapter:
             pipeline_reference=context["pipeline_reference"], package=package,
             package_sha256=package["package_sha256"], authorization=auth,
             prepared_reference=context["prepared_reference"],
+            resource_overrides=resource_overrides,
         )
         if response.state == "SUBMISSION_UNKNOWN":
             raise BackendSubmissionUnknown(
