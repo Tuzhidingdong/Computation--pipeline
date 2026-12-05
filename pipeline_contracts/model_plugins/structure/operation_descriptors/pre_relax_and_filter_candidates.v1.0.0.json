@@ -22,6 +22,16 @@
       "builder_parameter": "topology",
       "unit": "graph",
       "semantics": "Explicit baseline bonds, scope selectors, and pair-distance cutoffs for unexpected new-bond and transfer detection."
+    },
+    "calculator_name": {
+      "builder_parameter": "calculator_name",
+      "unit": "identifier",
+      "semantics": "Optional lazily loaded ASE Calculator adapter name, resolved only when supplied by the caller."
+    },
+    "calculator_options": {
+      "builder_parameter": "calculator_options",
+      "unit": "mapping",
+      "semantics": "Optional adapter-specific Calculator construction options, preserved from the caller recipe."
     }
   },
   "default_parameters": {},
@@ -77,6 +87,22 @@
       "accepted_data_types": [
         "ase_calculator",
         "optional_mlip_adapter"
+      ],
+      "required": false
+    },
+    {
+      "input_name": "calculator_name",
+      "data_type": "string",
+      "accepted_data_types": [
+        "string"
+      ],
+      "required": false
+    },
+    {
+      "input_name": "calculator_options",
+      "data_type": "calculator_options",
+      "accepted_data_types": [
+        "object"
       ],
       "required": false
     }
