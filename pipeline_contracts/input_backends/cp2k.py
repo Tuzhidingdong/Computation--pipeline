@@ -1059,7 +1059,7 @@ class CP2KCalculationInputBackend:
                 "builder_arguments overrides are disabled; deck parameters must come from CalculationPlan",
                 code="CP2K_BUILDER_OPTIONS_UNSAFE",
             )
-        method = dict(getattr(plan, "method", {}) or {})
+        method = self._effective_method(plan, stage)
         run_type = self._stage_run_type(stage)
         # The pinned chem-scitoolkit Builder deliberately supports only
         # ENERGY/ENERGY_FORCE/GEO_OPT. Build a stationary ENERGY base deck for
@@ -1186,6 +1186,8 @@ class CP2KCalculationInputBackend:
                 "charge": method.get("charge", 0),
                 "multiplicity": method.get("multiplicity", 1),
                 "is_metallic": method.get("is_metal"),
+                "open_shell": method.get("open_shell", method.get("uks")),
+                "band_gap_ev": method.get("band_gap_ev", method.get("band_gap")),
                 "psolver": method.get("poisson_solver"),
             }
         policy = context.get("advisor_group_policy", context.get("group_policy"))
