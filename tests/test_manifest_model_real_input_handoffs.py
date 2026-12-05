@@ -1031,6 +1031,8 @@ def test_vibrational_analysis_plan_tiers_preparation_and_prepared_execution_hand
         assert "THERMOCHEMISTRY T" in deck
         assert "TC_TEMPERATURE 298.15 [K]" in deck
         assert "TC_PRESSURE 101325 [Pa]" in deck
+        assert "&PROGRAM_RUN_INFO ON" in deck
+        assert "FILENAME =vibrations" in deck
         assert "&CENTER_COORDINATES" in deck
         assert "&MOTION" not in deck
         assert "&GEO_OPT" not in deck
