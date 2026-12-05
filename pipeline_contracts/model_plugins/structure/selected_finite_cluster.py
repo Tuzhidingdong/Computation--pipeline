@@ -410,7 +410,7 @@ def _normalise_parameter_request(request: Mapping[str, Any]) -> dict[str, Any]:
         isinstance(vacuum, bool) or not isinstance(vacuum, (int, float))
         or not math.isfinite(float(vacuum)) or float(vacuum) < 0
         or len(vacuum_sources) != 1 or vacuum_sources[0].get("source_kind") != "OPERATION_DEFAULT"
-        or vacuum_ref.get("descriptor_version") != "1.0.1"
+        or vacuum_ref.get("descriptor_version") != "1.0.2"
     ):
         raise SelectedFiniteClusterBuildError("per-side vacuum default lacks pinned descriptor provenance")
 
@@ -547,19 +547,27 @@ def _normalise_request(request: Mapping[str, Any]) -> dict[str, Any]:
         raise SelectedFiniteClusterBuildError("resolver provenance candidate hash does not match the selected candidate")
 
     composition = candidate.get("composition")
-    if not isinstance(composition, Mapping) or len(composition) != 1:
-        raise SelectedFiniteClusterBuildError("only explicitly unary finite-cluster candidates are accepted")
-    element, count = next(iter(composition.items()))
-    if isinstance(count, bool) or not isinstance(count, int) or count < 1:
-        raise SelectedFiniteClusterBuildError("candidate composition must contain a positive integer atom count")
+    if not isinstance(composition, Mapping) or not composition:
+        raise SelectedFiniteClusterBuildError("candidate requires an explicit element-count composition mapping")
+    normalized_composition: dict[str, int] = {}
+    for symbol, amount in composition.items():
+        if (
+            not isinstance(symbol, str) or not symbol.strip()
+            or isinstance(amount, bool) or not isinstance(amount, int) or amount < 1
+        ):
+            raise SelectedFiniteClusterBuildError("candidate composition requires valid symbols and positive integer counts")
+        normalized_composition[symbol] = amount
+    count = sum(normalized_composition.values())
+    element = str(candidate.get("element") or sorted(normalized_composition)[0])
+    if element not in normalized_composition:
+        raise SelectedFiniteClusterBuildError("candidate constructor seed element must be part of its explicit composition")
     if (
         candidate.get("actual_atom_count") != count
         or candidate.get("requested_atom_count") != count
         or candidate_set.get("requested_atom_count") != count
-        or candidate_set.get("composition") != dict(composition)
-        or candidate_set.get("is_alloy") is not False
+        or candidate_set.get("composition") != dict(normalized_composition)
     ):
-        raise SelectedFiniteClusterBuildError("candidate count/composition does not match its source-bound candidate set")
+        raise SelectedFiniteClusterBuildError("candidate atom count/composition does not match its exact source-bound candidate set")
 
     geometry = candidate.get("geometry_family")
     constructor = candidate.get("constructor")
@@ -1014,7 +1022,7 @@ def validate_selected_finite_cluster_candidate_readback(
                normalised["scale_parameter"].get("unit") == "angstrom"
                and all(row.get("unit") == "1" for row in normalised["constructor_parameter_sources"].values())
                and normalised["vacuum_parameter_source"].get("source_kind") == "OPERATION_DEFAULT"
-               and normalised["operation_descriptor_ref"].get("descriptor_version") == "1.0.1",
+               and normalised["operation_descriptor_ref"].get("descriptor_version") == "1.0.2",
                "Scale, constructor fields and per-side vacuum retain exact units and candidate/descriptor provenance.",
                {
                    "scale_unit": normalised["scale_parameter"].get("unit"),
