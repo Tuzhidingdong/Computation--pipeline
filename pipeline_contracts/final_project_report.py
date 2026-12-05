@@ -1075,6 +1075,19 @@ def generate_final_project_report(
         "sha256": item["sha256"],
         "parent_artifact_ids": item["parent_artifact_ids"],
     } for item in visual_artifacts)
+    source_data_artifacts = [
+        dict(source_item)
+        for visual_record in visual_records
+        for source_item in (visual_record.get("source_data_artifacts") or ())
+        if isinstance(source_item, Mapping)
+    ]
+    provenance_rows.extend({
+        "artifact_id": item["source_data_artifact_id"],
+        "role": "plot_source_data",
+        "format_id": item["source_data_format"],
+        "sha256": item["source_data_sha256"],
+        "parent_artifact_ids": list(item.get("readback", {}).get("parent_artifact_ids") or ()),
+    } for item in source_data_artifacts)
     conclusions_markdown = _build_conclusions(
         report_mode=str(gate.report_mode),
         rows=task_rows,
@@ -1090,6 +1103,7 @@ def generate_final_project_report(
         "status": visual_status,
         "requests": visual_records,
         "registered_visualization_artifacts": visual_artifacts,
+        "registered_source_data_artifacts": source_data_artifacts,
         "unavailable_status": "VISUALIZATION_CAPABILITY_UNAVAILABLE",
         "note": "No chart is represented as generated unless a registered renderer produced and registered its output.",
     }
@@ -1156,6 +1170,12 @@ def generate_final_project_report(
         visualization_artifacts=tuple(visual_artifacts),
         visualization_bundle=visualization_manifest,
         warnings=tuple(
-            item["reason"] for item in visual_records if item.get("status") != "COMPLETED"
+            str(item.get("reason") or "; ".join(
+                str(warning.get("message") or warning.get("code") or warning)
+                if isinstance(warning, Mapping) else str(warning)
+                for warning in (item.get("warnings") or ())
+            ) or item.get("status"))
+            for item in visual_records
+            if item.get("status") != "COMPLETED"
         ),
     )
