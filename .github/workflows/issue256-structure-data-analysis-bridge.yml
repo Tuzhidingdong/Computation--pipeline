@@ -4,6 +4,10 @@ on:
   pull_request:
     paths:
       - "pipeline_contracts/model_plugins/structure/data_analysis_artifact_bridge.py"
+      - "pipeline_contracts/calculation_input.py"
+      - "pipeline_contracts/calculation_input_artifact_bridge.py"
+      - "tests/projects/test_calculation_input_artifact_bridge.py"
+      - "docs/architecture/CALCULATION_INPUT_ARTIFACT_BRIDGE_1_0.md"
       - "pipeline_contracts/model_plugins/structure/__init__.py"
       - "tests/model_plugins/structure/test_data_analysis_artifact_bridge.py"
       - "docs/architecture/STRUCTURE_TO_DATA_ANALYSIS_ARTIFACT_BRIDGE_1_0.md"
@@ -26,7 +30,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: Tuzhidingdong/Data_analysis
-          ref: 1edf2d28ee7d16df02ebceeeaae53d3c43c8cc11
+          ref: 6a970132ae2c64e5d939970b5bd49bfb1af5480d
           path: external/Data_analysis
       - uses: actions/setup-python@v5
         with:
@@ -40,11 +44,11 @@ jobs:
           PIPELINE_DATA_ANALYSIS_SOURCE_ROOT: ${{ github.workspace }}/external/Data_analysis
         run: |
           mkdir -p artifacts
-          python -m pytest -q tests/model_plugins/structure/test_data_analysis_artifact_bridge.py --junitxml=artifacts/issue256-linux.xml
+          python -m pytest -q tests/model_plugins/structure/test_data_analysis_artifact_bridge.py tests/projects/test_calculation_input_artifact_bridge.py --junitxml=artifacts/issue256-linux.xml
       - name: Compile affected modules
         if: always()
         run: |
-          python -m compileall -q pipeline_contracts/model_plugins/structure tests/model_plugins/structure/test_data_analysis_artifact_bridge.py
+          python -m compileall -q pipeline_contracts/model_plugins/structure pipeline_contracts/calculation_input.py pipeline_contracts/calculation_input_artifact_bridge.py tests/model_plugins/structure/test_data_analysis_artifact_bridge.py tests/projects/test_calculation_input_artifact_bridge.py
       - name: Upload diagnostics
         if: always()
         uses: actions/upload-artifact@v4
@@ -64,7 +68,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: Tuzhidingdong/Data_analysis
-          ref: 1edf2d28ee7d16df02ebceeeaae53d3c43c8cc11
+          ref: 6a970132ae2c64e5d939970b5bd49bfb1af5480d
           path: external/Data_analysis
       - uses: actions/setup-python@v5
         with:
@@ -80,12 +84,12 @@ jobs:
           PIPELINE_DATA_ANALYSIS_SOURCE_ROOT: ${{ github.workspace }}/external/Data_analysis
         run: |
           New-Item -ItemType Directory -Force -Path artifacts | Out-Null
-          python -X utf8=0 -m pytest -q tests/model_plugins/structure/test_data_analysis_artifact_bridge.py --junitxml=artifacts/issue256-windows.xml
+          python -X utf8=0 -m pytest -q tests/model_plugins/structure/test_data_analysis_artifact_bridge.py tests/projects/test_calculation_input_artifact_bridge.py --junitxml=artifacts/issue256-windows.xml
       - name: Compile affected modules
         if: always()
         shell: pwsh
         run: |
-          python -X utf8=0 -m compileall -q pipeline_contracts/model_plugins/structure tests/model_plugins/structure/test_data_analysis_artifact_bridge.py
+          python -X utf8=0 -m compileall -q pipeline_contracts/model_plugins/structure pipeline_contracts/calculation_input.py pipeline_contracts/calculation_input_artifact_bridge.py tests/model_plugins/structure/test_data_analysis_artifact_bridge.py tests/projects/test_calculation_input_artifact_bridge.py
       - name: Upload diagnostics
         if: always()
         uses: actions/upload-artifact@v4

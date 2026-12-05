@@ -40,8 +40,9 @@ connectivity, certify adsorption chemistry, or grant scientific approval.
 A passed topology report means only that the declared topology/distance and
 technical convergence gates were satisfied.
 
-The operation descriptor remains `integration_status=NOT_REGISTERED` and its
-output validator stays `NOT_VERIFIED` until the dedicated CI acceptance suite
-passes. Even after output-validator verification, provider integration,
-source evidence, license, applicability, dependency and approval gates remain
-separate prerequisites for any executable DAG stage.
+The dedicated Linux/Windows acceptance suite now verifies this output
+validator contract. The operation descriptor deliberately remains
+`integration_status=NOT_REGISTERED`. Provider integration, source evidence,
+license, applicability, dependency and approval gates remain separate
+prerequisites for any executable DAG stage; validator verification alone does
+not make the operation executable.
