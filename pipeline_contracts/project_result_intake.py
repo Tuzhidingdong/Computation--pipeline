@@ -23,7 +23,8 @@ from .runner import PipelineRunner, PipelineTaskManifest
 
 RESULT_INTAKE_CONTRACT_ID = "pipeline-project-result-intake"
 RESULT_INTAKE_CONTRACT_VERSION = "1.0.0"
-EXPECTED_DATA_ANALYSIS_COMMIT = "2a167cd0a432e1925b657e34d9be0e27ad15d0f3"
+EXPECTED_DATA_ANALYSIS_COMMIT = "c04a32cc18fb1c84386a417fef45daa2376e7601"
+EXPECTED_DATA_ANALYSIS_TREE = "08587ddce39e09bc6f6559fe3b95ecd76aeaa518"
 COMPUTATIONAL_OUTPUT_SOURCE_CLASS = "computational_output"
 READ_OPERATION_ID = "dft.artifact.read"
 NORMALIZE_OPERATION_ID = "dft.normalized_result.package"
@@ -118,6 +119,12 @@ def _result_provenance_context(
         context["project_run_id"] = request.project_run_id
     if request.task_id:
         context["task_id"] = request.task_id
+    for key in ("calculation_family", "calculation_family_evidence"):
+        for source in sources:
+            candidate = source.get(key)
+            if candidate is not None:
+                context[key] = candidate
+                break
 
     input_sha: Any = None
     for source in sources:
@@ -446,7 +453,14 @@ def _provider_checkout_root(api: Any) -> Path:
     source_path = Path(source).resolve()
     for candidate in source_path.parents:
         if (candidate / ".git").exists() or (candidate / ".git").is_file():
-            return candidate
+            root = candidate.resolve()
+            try:
+                relative_source = source_path.relative_to(root)
+            except ValueError as exc:
+                raise _IntakeError("environment", "DATA_ANALYSIS_PIN_UNVERIFIABLE", "loaded Data_analysis source escapes its Git checkout") from exc
+            if relative_source.parts[:2] != ("src", "data_analysis"):
+                raise _IntakeError("environment", "DATA_ANALYSIS_PIN_UNVERIFIABLE", "loaded Data_analysis API source is not inside src/data_analysis")
+            return root
     raise _IntakeError("environment", "DATA_ANALYSIS_PIN_UNVERIFIABLE", "loaded Data_analysis source is not inside a Git checkout")
 
 
@@ -459,11 +473,35 @@ def _verify_provider_pin(api: Any) -> None:
         )
     except (OSError, subprocess.SubprocessError) as exc:
         raise _IntakeError("environment", "DATA_ANALYSIS_PIN_UNVERIFIABLE", f"cannot verify the Data_analysis checkout: {type(exc).__name__}") from exc
-    if result.stdout.strip().lower() != EXPECTED_DATA_ANALYSIS_COMMIT:
+    actual_commit = result.stdout.strip().lower()
+    try:
+        tree_result = subprocess.run(
+            ["git", "-C", str(root), "rev-parse", "HEAD^{tree}"],
+            capture_output=True, text=True, check=True, timeout=10,
+        )
+    except (OSError, subprocess.SubprocessError) as exc:
+        raise _IntakeError("environment", "DATA_ANALYSIS_PIN_UNVERIFIABLE", f"cannot verify the Data_analysis checkout tree: {type(exc).__name__}") from exc
+    actual_tree = tree_result.stdout.strip().lower()
+    if actual_commit == EXPECTED_DATA_ANALYSIS_COMMIT:
+        if actual_tree != EXPECTED_DATA_ANALYSIS_TREE:
+            raise _IntakeError(
+                "environment", "DATA_ANALYSIS_PIN_MISMATCH",
+                f"Data_analysis pinned commit has unexpected tree: expected {EXPECTED_DATA_ANALYSIS_TREE}, found {actual_tree!r}",
+            )
+    elif actual_tree != EXPECTED_DATA_ANALYSIS_TREE:
         raise _IntakeError(
             "environment", "DATA_ANALYSIS_PIN_MISMATCH",
-            f"Data_analysis checkout must be pinned to {EXPECTED_DATA_ANALYSIS_COMMIT}; found {result.stdout.strip()!r}",
+            f"Data_analysis checkout must match commit {EXPECTED_DATA_ANALYSIS_COMMIT} or exact tree {EXPECTED_DATA_ANALYSIS_TREE}; found commit {actual_commit!r} and tree {actual_tree!r}",
         )
+    try:
+        status = subprocess.run(
+            ["git", "-C", str(root), "status", "--porcelain"],
+            capture_output=True, text=True, check=True, timeout=10,
+        )
+    except (OSError, subprocess.SubprocessError) as exc:
+        raise _IntakeError("environment", "DATA_ANALYSIS_PIN_UNVERIFIABLE", f"cannot verify the Data_analysis checkout cleanliness: {type(exc).__name__}") from exc
+    if status.stdout.strip():
+        raise _IntakeError("environment", "DATA_ANALYSIS_PIN_DIRTY", "Data_analysis checkout has uncommitted files; restore the verified pinned tree before intake")
 
 
 @contextmanager
@@ -715,10 +753,24 @@ class ProjectResultIntakeService:
             artifact_id = _find_idempotent_artifact(api, root, marker)
             if artifact_id is None:
                 try:
+                    registration_provenance = _result_provenance_context(request)
                     manifest = api.register_inputs(
                         str(root), str(source),
                         source_class=request.source_type,
                         received_from=marker,
+                        format_id=request.format_id,
+                        project_id=request.project_id,
+                        project_run_id=request.project_run_id,
+                        task_id=request.task_id,
+                        calculation_family=registration_provenance.get("calculation_family"),
+                        metadata={
+                            "project_result_intake": {
+                                "contract_id": RESULT_INTAKE_CONTRACT_ID,
+                                "contract_version": RESULT_INTAKE_CONTRACT_VERSION,
+                                "source_type": request.source_type,
+                            }
+                        },
+                        provenance=registration_provenance,
                     )
                 except Exception as exc:
                     raise _IntakeError("input", "ARTIFACT_REGISTRATION_FAILED", f"official Data_analysis input registration failed: {type(exc).__name__}: {exc}") from exc
@@ -1095,6 +1147,7 @@ class ProjectResultIntakeService:
 
 __all__ = [
     "EXPECTED_DATA_ANALYSIS_COMMIT",
+    "EXPECTED_DATA_ANALYSIS_TREE",
     "RESULT_INTAKE_CONTRACT_ID",
     "RESULT_INTAKE_CONTRACT_VERSION",
     "IntakeBlocker",
