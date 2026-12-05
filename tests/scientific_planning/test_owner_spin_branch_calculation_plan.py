@@ -466,7 +466,7 @@ def test_project_pipeline_fans_out_and_aggregates_owner_spin_prepared_inputs(
         run_root.mkdir(parents=True, exist_ok=True)
         plan_path = run_root / "calculation_plan.json"
         plan_path.write_text(
-            json.dumps(plan.as_dict(), ensure_ascii=False, sort_keys=True) + "\\n",
+            json.dumps(plan.as_dict(), ensure_ascii=False, sort_keys=True) + "\n",
             encoding="utf-8",
         )
         plan_file_sha = hashlib.sha256(plan_path.read_bytes()).hexdigest()
