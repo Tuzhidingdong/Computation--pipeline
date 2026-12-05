@@ -354,13 +354,21 @@ def postprocess_project_run(
                 "verification_failures": failures,
                 "collected_jobs": collected_jobs,
             }
-        warnings = []
         if missing_outputs:
-            warnings.append("completed task records without registered output Artifacts: " + ", ".join(missing_outputs))
+            return {
+                "status": "BLOCKED_REQUIRED_OUTPUTS_NOT_COLLECTED",
+                "verified_artifact_count": len(verified),
+                "missing_output_task_ids": missing_outputs,
+                "collected_jobs": collected_jobs,
+            }
         if pending_collection and adapter is None:
-            warnings.append(
-                "live backend polling/retrieval was not attempted; supply --runtime-config to attach to persisted Job IDs"
-            )
+            return {
+                "status": "BLOCKED_COLLECTION_REQUIRES_RUNTIME_CONFIG",
+                "verified_artifact_count": len(verified),
+                "pending_collection": pending_collection,
+                "reason": "live backend polling/retrieval requires runtime_config and an existing persisted Job ID",
+            }
+        warnings = []
         return {
             "status": "COMPLETED_WITH_WARNINGS" if warnings or pending_collection or any(
                 item["status"] != "COMPLETED" for item in collected_jobs
@@ -440,7 +448,10 @@ def postprocess_project_run(
                 + ", ".join(missing_cst_qc)
             )
         return {
-            "status": "COMPLETED_WITH_WARNINGS" if failures or missing_cst_qc else "COMPLETED",
+            "status": (
+                "BLOCKED_REAL_CST_QC_UNAVAILABLE" if missing_cst_qc
+                else "COMPLETED_WITH_WARNINGS" if failures else "COMPLETED"
+            ),
             "real_cst_qc_updates": qc_updates,
             "recovery": recovery,
             "warnings": qc_warnings,
