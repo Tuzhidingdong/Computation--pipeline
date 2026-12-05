@@ -25,6 +25,8 @@ class PostprocessRequest:
 
     def __post_init__(self) -> None:
         if self.stages is not None:
+            if not self.stages:
+                raise PostprocessRequestError("at least one postprocess stage must be selected")
             invalid = [item for item in self.stages if item not in POSTPROCESS_STAGES]
             if invalid:
                 raise PostprocessRequestError(
@@ -483,6 +485,9 @@ def postprocess_project_run(
                 failures.append({"operation": requested, "reason": "operation is not uniquely registered by Data_analysis"})
                 continue
             descriptor = descriptors[operation_id]
+            if operation_id.casefold().endswith(".plot") or descriptor.get("delivery_kind") == "visualization":
+                failures.append({"operation": operation_id, "reason": "visualization operations belong to the explicit plot stage"})
+                continue
             if descriptor.get("status") != "implemented":
                 failures.append({"operation": operation_id, "reason": f"registered status is {descriptor.get('status')!r}"})
                 continue
@@ -680,6 +685,11 @@ def postprocess_project_run(
         # dispatch the same operation again during report assembly.
         if request.requested_plots and "plot" not in request.selected_stages:
             _, requested_visualizations, _, _ = _plot_requests()
+            if not requested_visualizations:
+                return {
+                    "status": "BLOCKED_NO_REQUESTED_PLOT_INPUTS",
+                    "reason": "no verified Artifacts matched the explicitly requested report plots",
+                }
         result = pipeline.deliver_final_report(
             project_run_id,
             data_analysis_api=data_analysis_api,
