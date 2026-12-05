@@ -210,6 +210,22 @@ class SyntheticDataAnalysisAPI:
                     "source_data_sha256": source_sha,
                     "source_data_format": "csv",
                 }],
+                # Matches the real Data_analysis contract: figure output rows
+                # carry both their own Artifact ID and the Source Data reference.
+                "outputs": [
+                    {
+                        "role": "figure",
+                        "artifact_id": png["artifact_id"],
+                        "source_data_artifact_id": source_id_value,
+                        "source_data_sha256": source_sha,
+                    },
+                    {
+                        "role": "figure",
+                        "artifact_id": svg["artifact_id"],
+                        "source_data_artifact_id": source_id_value,
+                        "source_data_sha256": source_sha,
+                    },
+                ],
             }
         if operation_id == "dft.cube.read":
             source_id = parameters["source_artifact_id"]
@@ -815,6 +831,9 @@ def test_default_executor_auto_discovers_dft_plots_and_preserves_registered_line
     assert records["dft.scf.convergence.plot"]["status"] == "COMPLETED"
     assert records["dft.pdos.plot"]["status"] == "COMPLETED"
     assert records["dft.cube.slice.plot"]["status"] == "COMPLETED"
+    pdos_source_data = records["dft.pdos.plot"]["source_data_artifacts"]
+    assert pdos_source_data
+    assert all(item["verified_readback"] is True for item in pdos_source_data)
     assert len(result.visualization_artifacts) == 6
     assert all(item["verified_readback"] is True for item in result.visualization_artifacts)
     assert all(item["readback"]["verified"] is True for item in result.visualization_artifacts)

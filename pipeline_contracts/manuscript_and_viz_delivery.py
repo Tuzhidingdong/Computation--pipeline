@@ -625,14 +625,23 @@ class DefaultDataAnalysisVisualizationExecutor:
             outputs = container.get("outputs") or ()
             if isinstance(outputs, (list, tuple)):
                 for item in outputs:
-                    if isinstance(item, Mapping) and (
-                        str(item.get("role") or "").casefold() == "source_data"
-                        or item.get("source_data_artifact_id")
-                    ):
+                    if not isinstance(item, Mapping):
+                        continue
+                    has_source_data_artifact_id = "source_data_artifact_id" in item
+                    is_source_data_role = str(item.get("role") or "").casefold() == "source_data"
+                    if has_source_data_artifact_id:
+                        # Real Data_analysis output entries can be figure Artifacts
+                        # that carry a pointer to their accompanying Source Data.
+                        # Never interpret the figure's own artifact_id as Source Data.
+                        source_id = item.get("source_data_artifact_id")
+                    elif is_source_data_role:
+                        # Legacy/source-only rows may identify themselves as Source Data.
                         source_id = self._artifact_id(item)
-                        source_sha = item.get("source_data_sha256") or item.get("sha256")
-                        if source_id:
-                            source_candidates[source_id] = str(source_sha) if source_sha else None
+                    else:
+                        continue
+                    source_sha = item.get("source_data_sha256") or item.get("sha256")
+                    if source_id:
+                        source_candidates[str(source_id)] = str(source_sha) if source_sha else None
 
         source_data_artifacts: list[dict[str, Any]] = []
         if source_candidates:
