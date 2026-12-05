@@ -870,7 +870,7 @@ def _rewrite_solver(text: str) -> str:
     return _ensure_ot_configuration(text)
 
 
-def _rewrite_solver_diagonalization(text: str) -> str:
+def _rewrite_solver_diagonalization(text: str, *, enable_smearing: bool = True) -> str:
     ot_pattern = re.compile(
         r"(?ims)^(?P<indent>[ \t]*)&OT\b[^\n]*\n.*?^[ \t]*&END\s+OT\b[^\n]*(?:\n|$)"
     )
@@ -904,8 +904,10 @@ def _rewrite_solver_diagonalization(text: str) -> str:
                     + body + scf.group("endindent") + "&END SCF" + scf.group("endtail")
                 )
                 text = text[:scf.start()] + updated_scf + text[scf.end():]
-    text = _ensure_smearing(text)
-    return _set_scf_integer_keyword(text, "ADDED_MOS", 100)
+    if enable_smearing:
+        text = _ensure_smearing(text)
+        return _set_scf_integer_keyword(text, "ADDED_MOS", 100)
+    return text
 
 
 def _set_scf_integer_keyword(text: str, key: str, value: int) -> str:
@@ -976,7 +978,13 @@ def _default_rewriter(
         elif field == "scf.solver" and str(target).upper() == "OT":
             revised_text = _rewrite_solver(revised_text)
         elif field == "scf.solver" and str(target).upper() == "DIAGONALIZATION":
-            revised_text = _rewrite_solver_diagonalization(revised_text)
+            enable_smearing = any(
+                item.get("field") == "scf.smearing" and str(item.get("target_value")).lower() == "enabled"
+                for item in revision_advice
+            ) or bool(re.search(r"(?im)^\\s*&SMEAR\\b", revised_text))
+            revised_text = _rewrite_solver_diagonalization(
+                revised_text, enable_smearing=enable_smearing
+            )
         elif field == "scf.smearing" and str(target).lower() == "enabled":
             revised_text = _ensure_smearing(revised_text)
         elif field == "scf.smearing" and str(target).lower() == "disabled":
