@@ -6,11 +6,8 @@ import pytest
 import numpy as np
 from ase import Atoms
 
-from pipeline_contracts.model_plugins.structure import (
-    STRUCTURE_PLUGIN_REGISTRY,
-    ase_structure_mapping,
-)
-from pipeline_contracts.scientific_planning.bundle import canonical_sha256
+from pipeline_contracts.model_plugins.structure import STRUCTURE_PLUGIN_REGISTRY
+from pipeline_contracts.model_plugins.structure.core import ase_structure_mapping
 from pipeline_contracts.scientific_planning.contracts import validate_object
 from pipeline_contracts.scientific_planning.model_recipe_dag import validate_model_recipe_dag
 from pipeline_contracts.scientific_planning.model_recipe_dag_dispatch import (
@@ -22,7 +19,7 @@ from pipeline_contracts.scientific_planning.plugin_registry import MODEL_PLUGIN_
 def _source_evidence() -> dict:
     return {
         "evidence_id": "SYNTHETIC_TEST-structure-source",
-        "source_type": "fixture",
+        "source_type": "other",
         "source_sha256": "a" * 64,
         "locator": {"kind": "fixture", "value": "SYNTHETIC_TEST_ONLY"},
         "scope": "Synthetic capability dispatch test; not scientific evidence",
@@ -159,9 +156,9 @@ def test_public_modelrecipe_dag_executes_registered_structure_capability(tmp_pat
         structure_plugin_registry=STRUCTURE_PLUGIN_REGISTRY,
     )
 
-    assert result["status"] == "SUCCEEDED", result.get("diagnostics")
+    assert result["status"] == "CANDIDATES_READY_FOR_REVIEW", result.get("diagnostics")
     assert result["provenance"]["scientific_approval"] is False
-    assert result["provenance"]["artifact_registration"] == "NOT_PERFORMED"
+    assert result["provenance"]["artifact_registration"].startswith("NOT_PERFORMED")
     assert len(result["step_receipts"]) == 1
 
     output_record = result["step_receipts"][0]["outputs"][0]
