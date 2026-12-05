@@ -9,6 +9,7 @@ from __future__ import annotations
 import importlib
 import json
 import math
+import re
 import sys
 import uuid
 from pathlib import Path
@@ -584,9 +585,84 @@ class DefaultDataAnalysisVisualizationExecutor:
             raise RuntimeError(
                 f"Data_analysis {operation_id} produced no registered image Artifacts; no placeholder was created"
             )
+
+        # The current Data_analysis Source Data contract exposes descriptors in
+        # evidence, outputs, and operation-specific result payloads. Normalize
+        # those shapes here, then independently verify the canonical record and
+        # bytes before claiming a plot is source-data complete.
+        containers: list[Mapping[str, Any]] = []
+        for candidate in (
+            result,
+            result.get("result") if isinstance(result, Mapping) else None,
+            result.get("evidence") if isinstance(result, Mapping) else None,
+            (result.get("result") or {}).get("evidence")
+            if isinstance(result, Mapping) and isinstance(result.get("result"), Mapping) else None,
+        ):
+            if isinstance(candidate, Mapping):
+                containers.append(candidate)
+        source_candidates: dict[str, str | None] = {}
+        for container in containers:
+            artifact_id = container.get("source_data_artifact_id")
+            digest = container.get("source_data_sha256")
+            if isinstance(artifact_id, str) and artifact_id:
+                source_candidates[artifact_id] = str(digest) if digest else None
+            for key in ("source_data_artifacts", "source_data_artifact_links"):
+                items = container.get(key) or ()
+                if isinstance(items, (list, tuple)):
+                    for item in items:
+                        if isinstance(item, Mapping):
+                            source_id = self._artifact_id(item)
+                            source_sha = item.get("source_data_sha256") or item.get("sha256")
+                            if source_id:
+                                source_candidates[source_id] = str(source_sha) if source_sha else None
+            output_artifacts = container.get("output_artifacts")
+            if isinstance(output_artifacts, Mapping):
+                item = output_artifacts.get("source_data")
+                if isinstance(item, Mapping):
+                    source_id = self._artifact_id(item)
+                    if source_id:
+                        source_candidates[source_id] = str(item.get("sha256")) if item.get("sha256") else None
+            outputs = container.get("outputs") or ()
+            if isinstance(outputs, (list, tuple)):
+                for item in outputs:
+                    if isinstance(item, Mapping) and (
+                        str(item.get("role") or "").casefold() == "source_data"
+                        or item.get("source_data_artifact_id")
+                    ):
+                        source_id = self._artifact_id(item)
+                        source_sha = item.get("source_data_sha256") or item.get("sha256")
+                        if source_id:
+                            source_candidates[source_id] = str(source_sha) if source_sha else None
+
+        source_data_artifacts: list[dict[str, Any]] = []
+        if source_candidates:
+            from .data_analysis_artifact_readback import read_data_analysis_artifact
+            for source_id, expected_sha in source_candidates.items():
+                readback = read_data_analysis_artifact(
+                    source_id,
+                    project_root=project_root,
+                    api=self.data_analysis_api,
+                    expected_sha256=expected_sha,
+                )
+                if not readback.verified:
+                    raise RuntimeError(f"Data_analysis Source Data Artifact failed independent read-back: {source_id}")
+                if not set(source_ids).issubset(set(readback.parent_artifact_ids)):
+                    raise RuntimeError(
+                        f"Source Data Artifact {source_id} does not retain every selected input parent"
+                    )
+                source_data_artifacts.append({
+                    "source_data_artifact_id": readback.artifact_id,
+                    "source_data_sha256": readback.sha256,
+                    "source_data_format": readback.format_id,
+                    "verified_readback": True,
+                    "readback": readback.to_receipt(),
+                })
+        group_name = str(parameters.get("plot_group") or "")
         return {
             "registered_artifacts": image_ids,
             "source_artifact_ids": list(source_ids),
+            "source_data_artifacts": source_data_artifacts,
+            "plot_group": group_name or None,
             "warnings": [str(item) for item in warnings],
             "operation_response_status": "completed",
         }
