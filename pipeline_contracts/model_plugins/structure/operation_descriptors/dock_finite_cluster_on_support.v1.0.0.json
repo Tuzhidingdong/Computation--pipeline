@@ -1,0 +1,39 @@
+{
+  "schema_version": "1.1.0",
+  "descriptor_id": "pipeline.structure.finite_cluster_support_docking",
+  "descriptor_version": "1.0.0",
+  "operation_id": "dock_finite_cluster_on_support",
+  "operation_name": "dock_finite_cluster_on_support",
+  "model_families": ["FINITE_CLUSTER"],
+  "parameter_contract": {
+    "n_candidates": {"builder_parameter": "n_candidates", "unit": "count", "semantics": "Number of distinct rigid-body candidates requested."},
+    "distance_range_angstrom": {"builder_parameter": "distance_range_angstrom", "unit": "angstrom", "semantics": "Inclusive sampling interval for support/cluster center-of-geometry separation."},
+    "forbidden_pair_min_distance": {"builder_parameter": "forbidden_pair_min_distance", "unit": "angstrom", "semantics": "Explicit atom-group pair lower-distance constraints; selectors may address role, element, fragment_id, or a named atom array."}
+  },
+  "default_parameters": {},
+  "scope": "Generic rigid-body placement of a supplied finite cluster relative to a supplied support structure.",
+  "excluded_scopes": [
+    "Chemical bond inference or automatic topology generation",
+    "Flexible internal-coordinate optimization",
+    "Scientific approval or production Artifact registration"
+  ],
+  "capability_id": "structure.supported_cluster.rigid_docking",
+  "capability_version": "1.0.0",
+  "operation_version": "1.0.0",
+  "operation_type": "structure_generation",
+  "provider_id": "numpy_rigid_body_docking",
+  "provider": "Pipeline generic NumPy rigid-body docking provider",
+  "input_contract": [
+    {"input_name": "support_structure", "data_type": "structure_mapping", "accepted_data_types": ["structure_mapping", "ase_atoms"], "required": true},
+    {"input_name": "cluster_structure", "data_type": "structure_mapping", "accepted_data_types": ["structure_mapping", "ase_atoms"], "required": true},
+    {"input_name": "n_candidates", "data_type": "integer", "accepted_data_types": ["integer"], "required": true},
+    {"input_name": "distance_range_angstrom", "data_type": "number_pair", "accepted_data_types": ["number_pair"], "required": true},
+    {"input_name": "forbidden_pair_min_distance", "data_type": "constraint_list", "accepted_data_types": ["constraint_list"], "required": false}
+  ],
+  "output_contract": [
+    {"output_name": "candidate_set", "data_type": "structure_candidate_set", "format_id": "application/vnd.pipeline.structure-candidate-set+json", "schema_version": "1.0.0", "validator_operation_id": "validate_docked_candidate_set", "validator_status": "NOT_REGISTERED", "provenance_requirements": ["support_source_mapping", "cluster_source_mapping", "fragment_id", "role", "sampling_parameters", "forbidden_pair_constraints"]}
+  ],
+  "integration_status": "NOT_REGISTERED",
+  "execution_status": "AVAILABLE",
+  "reason": "Deterministic, dependency-light rigid-body sampling with atom metadata preservation and explicit distance-constraint enforcement. Output remains unapproved and review-only."
+}

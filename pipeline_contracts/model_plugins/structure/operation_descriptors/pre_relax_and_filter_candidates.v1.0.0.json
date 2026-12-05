@@ -1,0 +1,40 @@
+{
+  "schema_version": "1.1.0",
+  "descriptor_id": "pipeline.structure.topology_guarded_pre_relaxation",
+  "descriptor_version": "1.0.0",
+  "operation_id": "pre_relax_and_filter_candidates",
+  "operation_name": "pre_relax_and_filter_candidates",
+  "model_families": ["FINITE_CLUSTER"],
+  "parameter_contract": {
+    "fmax": {"builder_parameter": "fmax", "unit": "eV/angstrom", "semantics": "Maximum force threshold passed to the ASE optimizer and enforced against its convergence receipt."},
+    "selection_policy": {"builder_parameter": "selection_policy", "unit": "dimensionless", "semantics": "Only structural_diversity is accepted; candidate selection never sorts by energy."},
+    "topology": {"builder_parameter": "topology", "unit": "graph", "semantics": "Explicit baseline bonds, scope selectors, and pair-distance cutoffs for unexpected new-bond and transfer detection."}
+  },
+  "default_parameters": {},
+  "scope": "Optional ASE Calculator pre-relaxation, topology conservation validation, and structural-diversity filtering for supplied structure candidates.",
+  "excluded_scopes": [
+    "Automatic chemical topology inference",
+    "Model-weight distribution or installation in Pipeline Core",
+    "Energy-ranked candidate selection",
+    "Scientific approval or production Artifact registration"
+  ],
+  "capability_id": "structure.candidate.topology_guarded_relaxation",
+  "capability_version": "1.0.0",
+  "operation_version": "1.0.0",
+  "operation_type": "structure_validation_and_refinement",
+  "provider_id": "ase_calculator_optional_adapter",
+  "provider": "ASE Calculator interface with lazily loaded optional MLIP adapters",
+  "input_contract": [
+    {"input_name": "candidate_set", "data_type": "structure_candidate_set", "accepted_data_types": ["structure_candidate_set"], "required": true},
+    {"input_name": "topology", "data_type": "explicit_topology_graph", "accepted_data_types": ["explicit_topology_graph"], "required": true},
+    {"input_name": "fmax", "data_type": "positive_number", "accepted_data_types": ["positive_number"], "required": true},
+    {"input_name": "selection_policy", "data_type": "string", "accepted_data_types": ["structural_diversity"], "required": true},
+    {"input_name": "calculator", "data_type": "ase_calculator", "accepted_data_types": ["ase_calculator", "optional_mlip_adapter"], "required": false}
+  ],
+  "output_contract": [
+    {"output_name": "filtered_candidate_set", "data_type": "structure_candidate_set", "format_id": "application/vnd.pipeline.structure-candidate-set+json", "schema_version": "1.0.0", "validator_operation_id": "validate_topology_preservation_report", "validator_status": "NOT_REGISTERED", "provenance_requirements": ["input_candidate_set_sha256", "calculator_identity", "fmax", "topology_before_after", "topology_preserved", "selection_policy", "coordination_fingerprint", "aligned_rmsd", "energy_not_used_for_selection"]}
+  ],
+  "integration_status": "NOT_REGISTERED",
+  "execution_status": "AVAILABLE",
+  "reason": "ASE and MACE are imported only when relaxation is requested. Explicit topology changes are rejected or retained as downgraded diagnostics; selected candidates must pass topology and fmax gates."
+}

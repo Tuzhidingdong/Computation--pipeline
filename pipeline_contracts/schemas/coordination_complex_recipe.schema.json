@@ -1,0 +1,545 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/Tuzhidingdong/Computation--pipeline/blob/main/pipeline_contracts/schemas/coordination_complex_recipe.schema.json",
+  "title": "Explicit coordination-complex Builder input",
+  "description": "A typed operation input embedded in the existing ModelRecipe construction_steps.parameters. It is not a parallel workflow or artifact contract.",
+  "type": "object",
+  "required": [
+    "schema_version",
+    "recipe_id",
+    "metals",
+    "ligands",
+    "topology",
+    "geometry",
+    "atom_inventory",
+    "electronic_state",
+    "evidence_binding"
+  ],
+  "properties": {
+    "schema_version": {
+      "const": "1.0.0"
+    },
+    "recipe_id": {
+      "type": "string",
+      "minLength": 1
+    },
+    "metals": {
+      "type": "array",
+      "minItems": 2,
+      "items": {
+        "$ref": "#/$defs/MetalPlacement"
+      }
+    },
+    "ligands": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "$ref": "#/$defs/LigandPlacement"
+      }
+    },
+    "topology": {
+      "type": "object",
+      "required": [
+        "edges",
+        "evidence_binding"
+      ],
+      "properties": {
+        "edges": {
+          "type": "array",
+          "minItems": 2,
+          "items": {
+            "$ref": "#/$defs/CoordinationEdge"
+          }
+        },
+        "evidence_binding": {
+          "$ref": "#/$defs/EvidenceBinding"
+        }
+      },
+      "additionalProperties": false
+    },
+    "geometry": {
+      "type": "object",
+      "required": [
+        "coordinate_unit",
+        "geometry_source",
+        "evidence_binding"
+      ],
+      "properties": {
+        "coordinate_unit": {
+          "const": "angstrom"
+        },
+        "geometry_source": {
+          "enum": [
+            "EXPLICIT_COORDINATES",
+            "FRAGMENT_ASSEMBLY_SEED"
+          ]
+        },
+        "seed_structure": {
+          "type": "object",
+          "required": [
+            "path",
+            "sha256"
+          ],
+          "properties": {
+            "path": {
+              "type": "string",
+              "minLength": 1
+            },
+            "sha256": {
+              "type": "string",
+              "pattern": "^[a-fA-F0-9]{64}$"
+            },
+            "artifact_id": {
+              "type": "string",
+              "minLength": 1
+            },
+            "artifact_sha256": {
+              "type": "string",
+              "pattern": "^[a-fA-F0-9]{64}$"
+            }
+          },
+          "allOf": [
+            {
+              "if": {
+                "required": [
+                  "artifact_id"
+                ]
+              },
+              "then": {
+                "required": [
+                  "artifact_sha256"
+                ]
+              }
+            },
+            {
+              "if": {
+                "required": [
+                  "artifact_sha256"
+                ]
+              },
+              "then": {
+                "required": [
+                  "artifact_id"
+                ]
+              }
+            }
+          ],
+          "additionalProperties": false
+        },
+        "evidence_binding": {
+          "$ref": "#/$defs/EvidenceBinding"
+        }
+      },
+      "additionalProperties": false
+    },
+    "atom_inventory": {
+      "type": "object",
+      "required": [
+        "atom_count",
+        "element_counts",
+        "evidence_binding"
+      ],
+      "properties": {
+        "atom_count": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "element_counts": {
+          "type": "object",
+          "minProperties": 1,
+          "additionalProperties": {
+            "type": "integer",
+            "minimum": 1
+          }
+        },
+        "evidence_binding": {
+          "$ref": "#/$defs/EvidenceBinding"
+        }
+      },
+      "additionalProperties": false
+    },
+    "electronic_state": {
+      "type": "object",
+      "required": [
+        "total_formal_charge",
+        "multiplicity",
+        "evidence_binding"
+      ],
+      "properties": {
+        "total_formal_charge": {
+          "type": "integer"
+        },
+        "multiplicity": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "evidence_binding": {
+          "$ref": "#/$defs/EvidenceBinding"
+        }
+      },
+      "additionalProperties": false
+    },
+    "evidence_binding": {
+      "$ref": "#/$defs/EvidenceBinding"
+    }
+  },
+  "$defs": {
+    "EvidenceBinding": {
+      "type": "object",
+      "properties": {
+        "evidence_ref_ids": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "decision_record_ids": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      },
+      "anyOf": [
+        {
+          "required": [
+            "evidence_ref_ids"
+          ],
+          "properties": {
+            "evidence_ref_ids": {
+              "minItems": 1
+            }
+          }
+        },
+        {
+          "required": [
+            "decision_record_ids"
+          ],
+          "properties": {
+            "decision_record_ids": {
+              "minItems": 1
+            }
+          }
+        }
+      ],
+      "additionalProperties": false
+    },
+    "AtomIdentity": {
+      "type": "object",
+      "required": [
+        "local_atom_id",
+        "source_atom_id",
+        "element",
+        "formal_charge"
+      ],
+      "properties": {
+        "local_atom_id": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "source_atom_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "element": {
+          "type": "string",
+          "minLength": 1
+        },
+        "formal_charge": {
+          "type": "integer"
+        }
+      },
+      "additionalProperties": false
+    },
+    "BuildingBlock": {
+      "type": "object",
+      "required": [
+        "building_block_id",
+        "smiles",
+        "formal_charge",
+        "atoms"
+      ],
+      "properties": {
+        "building_block_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "smiles": {
+          "type": "string",
+          "minLength": 1
+        },
+        "formal_charge": {
+          "type": "integer"
+        },
+        "atoms": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "$ref": "#/$defs/AtomIdentity"
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "Position": {
+      "type": "array",
+      "items": {
+        "type": "number"
+      },
+      "minItems": 3,
+      "maxItems": 3
+    },
+    "MetalPlacement": {
+      "type": "object",
+      "required": [
+        "placement_id",
+        "vertex_id",
+        "element",
+        "metal_atom_local_id",
+        "building_block",
+        "evidence_binding"
+      ],
+      "properties": {
+        "placement_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "vertex_id": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "element": {
+          "type": "string",
+          "minLength": 1
+        },
+        "metal_atom_local_id": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "building_block": {
+          "$ref": "#/$defs/BuildingBlock"
+        },
+        "position_angstrom": {
+          "$ref": "#/$defs/Position"
+        },
+        "seed_atom_ids": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "minItems": 1,
+          "maxItems": 1,
+          "uniqueItems": true
+        },
+        "evidence_binding": {
+          "$ref": "#/$defs/EvidenceBinding"
+        }
+      },
+      "additionalProperties": false
+    },
+    "LigandPlacement": {
+      "type": "object",
+      "required": [
+        "placement_id",
+        "vertex_id",
+        "role",
+        "denticity",
+        "building_block",
+        "donor_atom_local_ids",
+        "protonation_state",
+        "evidence_binding"
+      ],
+      "properties": {
+        "placement_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "vertex_id": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "role": {
+          "type": "string",
+          "minLength": 1
+        },
+        "denticity": {
+          "enum": [
+            1,
+            2
+          ]
+        },
+        "building_block": {
+          "$ref": "#/$defs/BuildingBlock"
+        },
+        "donor_atom_local_ids": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "minItems": 1,
+          "maxItems": 2
+        },
+        "protonation_state": {
+          "type": "string",
+          "minLength": 1
+        },
+        "position_angstrom": {
+          "$ref": "#/$defs/Position"
+        },
+        "seed_atom_ids": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "minItems": 1,
+          "uniqueItems": true
+        },
+        "target_metal_vertex_id": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "evidence_binding": {
+          "$ref": "#/$defs/EvidenceBinding"
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "denticity": {
+                "const": 1
+              }
+            },
+            "required": [
+              "denticity"
+            ]
+          },
+          "then": {
+            "required": [
+              "target_metal_vertex_id"
+            ]
+          }
+        }
+      ],
+      "additionalProperties": false
+    },
+    "CoordinationEdge": {
+      "type": "object",
+      "required": [
+        "edge_id",
+        "metal_vertex_id",
+        "ligand_vertex_id",
+        "donor_atom_local_id"
+      ],
+      "properties": {
+        "edge_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "metal_vertex_id": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "ligand_vertex_id": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "donor_atom_local_id": {
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "additionalProperties": false
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "geometry": {
+            "properties": {
+              "geometry_source": {
+                "const": "EXPLICIT_COORDINATES"
+              }
+            },
+            "required": [
+              "geometry_source"
+            ]
+          }
+        },
+        "required": [
+          "geometry"
+        ]
+      },
+      "then": {
+        "properties": {
+          "metals": {
+            "items": {
+              "required": [
+                "position_angstrom"
+              ]
+            }
+          },
+          "ligands": {
+            "items": {
+              "required": [
+                "position_angstrom"
+              ]
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "geometry": {
+            "properties": {
+              "geometry_source": {
+                "const": "FRAGMENT_ASSEMBLY_SEED"
+              }
+            },
+            "required": [
+              "geometry_source"
+            ]
+          }
+        },
+        "required": [
+          "geometry"
+        ]
+      },
+      "then": {
+        "properties": {
+          "geometry": {
+            "required": [
+              "seed_structure"
+            ]
+          },
+          "metals": {
+            "items": {
+              "required": [
+                "seed_atom_ids"
+              ]
+            }
+          },
+          "ligands": {
+            "items": {
+              "required": [
+                "seed_atom_ids"
+              ]
+            }
+          }
+        }
+      }
+    }
+  ],
+  "additionalProperties": false
+}

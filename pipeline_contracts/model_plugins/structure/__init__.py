@@ -29,6 +29,10 @@ from .fragment_search import (
     assemble_source_backed_fragments, generate_rigid_body_placement_seeds,
     run_constrained_minima_hopping,
 )
+from .controlled_docking import (
+    ControlledDockingError, OptionalCalculatorUnavailable,
+    dock_finite_cluster_on_support, pre_relax_and_filter_candidates,
+)
 from .structure_plugin_registry import StructurePluginRegistry, STRUCTURE_PLUGIN_REGISTRY
 from .user_supplied_structure import (
     StructureArtifact, StructureInput, StructureInputError,
@@ -59,4 +63,6 @@ __all__ = [
     "AdsorptionBuildResult", "AdsorptionCandidate", "AdsorbateVariantResult", "FragmentSlice",
     "adsorb_on_supported_cluster", "classify_cluster_sites", "derive_adsorbate_variant",
     "export_sub_hessian_mask", "slice_fragments_fixed_grid",
+    "ControlledDockingError", "OptionalCalculatorUnavailable",
+    "dock_finite_cluster_on_support", "pre_relax_and_filter_candidates",
 ]

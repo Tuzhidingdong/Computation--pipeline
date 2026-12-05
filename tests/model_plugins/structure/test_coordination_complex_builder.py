@@ -500,3 +500,11 @@ def test_fragment_seed_must_map_all_atoms_before_any_candidate_output(tmp_path: 
     assert result["status"] == "FAILED", result
     assert result["errors"]
     assert not output.exists()
+
+
+def test_explicit_recipe_accepts_auxiliary_monodentate_role_for_mixed_ligand_set(tmp_path: Path):
+    recipe = _coordination_recipe()
+    recipe["ligands"][-1]["role"] = "auxiliary"
+    output = _registry_build(recipe, tmp_path / "auxiliary-monodentate")
+    assert output["status"] == "STRUCTURE_BUILT_FOR_REVIEW", output
+    assert output["validation"]["coordination_graph_match"] is True

@@ -306,7 +306,7 @@ def validate_coordination_complex_recipe(
     if not isinstance(recipe, dict) and not hasattr(recipe, "items"):
         raise CoordinationComplexInputError("coordination_complex_recipe must be a mapping")
     recipe = dict(recipe)
-    schema_path = Path(__file__).resolve().parents[3] / "schemas" / "coordination_complex_recipe.schema.json"
+    schema_path = Path(__file__).resolve().parents[2] / "schemas" / "coordination_complex_recipe.schema.json"
     if not schema_path.is_file():
         raise CoordinationComplexInputError(f"coordination-complex input schema is missing: {schema_path}")
     try:
@@ -485,10 +485,10 @@ def validate_coordination_complex_recipe(
         donor_ids = ligand["donor_atom_local_ids"]
         if len(donor_ids) != ligand["denticity"] or any(identifier not in atoms for identifier in donor_ids):
             raise CoordinationComplexInputError(f"ligands[{index}] donor IDs must explicitly match the declared denticity and atom map")
-        if ligand["role"] == "equatorial" and ligand["denticity"] != 2:
-            raise CoordinationComplexInputError("equatorial ligands in this provider must be explicitly bidentate")
-        if ligand["role"] == "axial" and ligand["denticity"] != 1:
-            raise CoordinationComplexInputError("axial ligands in this provider must be explicitly monodentate")
+        if ligand["denticity"] == 1 and "target_metal_vertex_id" not in ligand:
+            raise CoordinationComplexInputError(
+                f"monodentate ligand {ligand['placement_id']} must declare target_metal_vertex_id"
+            )
         if ligand["building_block"]["formal_charge"] != sum(item["formal_charge"] for item in atoms.values()):
             raise CoordinationComplexInputError(f"ligands[{index}] BuildingBlock formal charge is inconsistent")
         position = resolve_placement_position(ligand, atoms, f"ligands[{index}]")
@@ -558,15 +558,19 @@ def validate_coordination_complex_recipe(
         mapped_donors = {donor for ligand_vertex, donor in donor_edges if ligand_vertex == vertex}
         if mapped_donors != set(ligand["donor_atom_local_ids"]):
             raise CoordinationComplexInputError(f"ligand vertex {vertex} edges do not cover its explicit donor atom IDs")
-        if ligand["role"] == "axial":
-            target = ligand.get("target_metal_vertex_id")
+        target = ligand.get("target_metal_vertex_id")
+        if target is not None:
             target_edges = [edge for edge in edges if edge["ligand_vertex_id"] == vertex]
-            if target not in metal_by_vertex or len(target_edges) != 1 or target_edges[0]["metal_vertex_id"] != target:
-                raise CoordinationComplexInputError(f"axial ligand {ligand['placement_id']} lacks an exact matching target metal vertex/edge")
-            target_position = _finite_vector(metal_by_vertex[target]["position_angstrom"], "axial target metal position")
-            ligand_position = _finite_vector(ligand["position_angstrom"], "axial ligand position")
+            if target not in metal_by_vertex or not target_edges or any(
+                edge["metal_vertex_id"] != target for edge in target_edges
+            ):
+                raise CoordinationComplexInputError(
+                    f"ligand {ligand['placement_id']} edges do not match its explicit target metal vertex"
+                )
+            target_position = _finite_vector(metal_by_vertex[target]["position_angstrom"], "target metal position")
+            ligand_position = _finite_vector(ligand["position_angstrom"], "targeted ligand position")
             if sum((ligand_position[i] - target_position[i]) ** 2 for i in range(3)) <= 1e-16:
-                raise CoordinationComplexInputError(f"axial ligand {ligand['placement_id']} is placed at its target metal coordinate")
+                raise CoordinationComplexInputError(f"ligand {ligand['placement_id']} is placed at its target metal coordinate")
 
     return {
         "recipe": recipe,
