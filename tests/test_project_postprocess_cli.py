@@ -7,12 +7,30 @@ import pipeline_contracts.cli as cli
 import pipeline_contracts.project_pipeline as project_pipeline
 import pipeline_contracts.postprocess as postprocess
 import pipeline_contracts.integrations.data_analysis as data_analysis_integration
-from tests import test_project_cli_task_wiring as wiring
+
+
+class FakeProjectPipeline:
+    def __init__(self, state_db, output_root):
+        self.state_db = state_db
+        self.output_root = Path(output_root)
+
+    def _run_root(self, project_run_id):
+        return self.output_root / project_run_id
+
+    def close(self):
+        pass
+
+
+def _fake_data_analysis(**kwargs):
+    return {
+        "data_analysis_api": object(),
+        "data_analysis_project_root": Path(kwargs["data_analysis_project_root"]),
+    }
 
 
 def test_project_postprocess_cli_wires_only_explicit_stages_and_plots(tmp_path, monkeypatch, capsys):
-    monkeypatch.setattr(project_pipeline, "ProjectPipeline", wiring.FakeProjectPipeline)
-    monkeypatch.setattr(data_analysis_integration, "build_data_analysis_integration", wiring._fake_data_analysis)
+    monkeypatch.setattr(project_pipeline, "ProjectPipeline", FakeProjectPipeline)
+    monkeypatch.setattr(data_analysis_integration, "build_data_analysis_integration", _fake_data_analysis)
     calls = []
 
     def fake_postprocess(pipeline, project_run_id, **kwargs):
