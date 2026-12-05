@@ -585,7 +585,7 @@ def _preflight(
                 from .structure_builder_runtime import select_structure_builder
                 registry = structure_plugin_registry or STRUCTURE_PLUGIN_REGISTRY
                 expected_composition = _expected_composition(recipe)
-                geometry = raw_parameters.get("geometry_type", raw_parameters.get("geometry"))
+                geometry = raw_parameters.get("geometry_type", raw_parameters.get("geometry", raw_parameters.get("shape")))
                 descriptor, verified_ref = select_structure_builder(
                     registry,
                     model_type=model_type,
@@ -601,6 +601,7 @@ def _preflight(
                     "capability": str(descriptor["capability_id"]),
                     "builder_id": str(descriptor["plugin_id"]),
                     "arguments": dict(raw_parameters),
+                    "parameter_sources": _jsonable(raw_step.get("parameter_sources") or []),
                     "builder_capability_ref": verified_ref,
                     "descriptor": descriptor,
                     "inputs": list(raw_step.get("inputs") or []),
@@ -1215,6 +1216,7 @@ def execute_model_recipe(
                     {
                         "step_id": step["step_id"],
                         "parameters": step["arguments"],
+                        "parameter_sources": step.get("parameter_sources") or [],
                         "builder_capability_ref": step["builder_capability_ref"],
                     },
                     output_dir=step_dir,
