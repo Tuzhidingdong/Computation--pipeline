@@ -14,6 +14,7 @@ _SHA256 = re.compile(r"^[0-9a-f]{64}$")
 _ALLOWED_INVENTORY_BLOCKERS = {
     "SOURCE_EVIDENCE_NOT_VERIFIABLE",
     "REQUIRED_BUILDER_PARAMETERS_MISSING",
+    "SOURCE_EVIDENCE_MISSING",
 }
 _EVIDENCE_SOURCE_KINDS = {"MANIFEST_EVIDENCE", "PROJECT_PROFILE", "ARTIFACT_METADATA"}
 
@@ -24,6 +25,55 @@ def _sha(value: Any) -> bool:
 
 def _same(left: Any, right: Any) -> bool:
     return canonical_sha256(left) == canonical_sha256(right)
+
+
+def _owner_construction_decision(recipe: Mapping[str, Any]) -> Mapping[str, Any] | None:
+    rows = [
+        row for row in recipe.get("decision_records", [])
+        if isinstance(row, Mapping)
+        and row.get("subject") == "model_recipe.construction_mode"
+    ]
+    if len(rows) != 1:
+        return None
+    decision = rows[0]
+    approval = decision.get("approval_ref")
+    sha = str(approval.get("sha256") or "").lower() if isinstance(approval, Mapping) else ""
+    if not (
+        decision.get("status") == "APPROVED_BY_USER"
+        and decision.get("selected_value") == "OWNER_APPROVED_BUILDER_GENERATION"
+        and decision.get("target_id") == recipe.get("target_id")
+        and decision.get("project_id") == recipe.get("project_id")
+        and decision.get("project_run_id") == recipe.get("project_run_id")
+        and str(decision.get("owner_identity") or "").strip()
+        and decision.get("owner_authority") in {"PROJECT_OWNER", "AUTHORIZED_DELEGATE"}
+        and isinstance(approval, Mapping)
+        and approval.get("object_type") == "LifecycleOwnerDecisionRecord"
+        and str(approval.get("object_id") or "").strip()
+        and str(approval.get("schema_version") or "").strip()
+        and _sha(sha)
+    ):
+        return None
+    return decision
+
+
+def _coordinate_only_source_gaps(inventory_target: Mapping[str, Any]) -> tuple[bool, list[dict[str, Any]]]:
+    claims = inventory_target.get("source_evidence_missing_claims")
+    if not isinstance(claims, list) or not claims:
+        return False, []
+    allowed_coordinate_leaves = {
+        "coordinates", "cartesian_coordinates", "cartesian_positions",
+        "positions", "xyz", "structure_coordinates",
+    }
+    normalized = []
+    for claim in claims:
+        if not isinstance(claim, Mapping) or str(claim.get("status") or "").upper() != "MISSING":
+            return False, []
+        field_path = str(claim.get("field_path") or "")
+        leaf = field_path.rsplit(".", 1)[-1].casefold()
+        if leaf not in allowed_coordinate_leaves:
+            return False, []
+        normalized.append({"field_path": field_path, "status": "MISSING"})
+    return True, normalized
 
 
 def _decision_for_parameter(
@@ -183,6 +233,23 @@ def evaluate_target_runtime_readiness(
             unexpected_blocking_reasons=unexpected,
         )
 
+    coordinate_only_missing, missing_coordinate_claims = _coordinate_only_source_gaps(inventory_target)
+    if "SOURCE_EVIDENCE_MISSING" in {str(item) for item in reasons}:
+        construction_decision = _owner_construction_decision(model_recipe)
+        if not coordinate_only_missing:
+            return blocked(
+                "TARGET_READINESS_SOURCE_EVIDENCE_NOT_COORDINATE_ONLY",
+                "Only missing Cartesian coordinates may be supplied by an explicit Builder decision; missing chemistry, identity or topology evidence remains blocking.",
+                source_evidence_missing_claims=deepcopy(inventory_target.get("source_evidence_missing_claims") or []),
+            )
+        if construction_decision is None:
+            return blocked(
+                "TARGET_READINESS_OWNER_CONSTRUCTION_DECISION_REQUIRED",
+                "Missing source coordinates cannot be replaced by generated geometry without an exact Project/Run/target-bound Owner DecisionRecord.",
+            )
+    else:
+        construction_decision = _owner_construction_decision(model_recipe)
+
     steps = model_recipe.get("construction_steps")
     if not isinstance(steps, list) or len(steps) != 1 or not isinstance(steps[0], Mapping):
         return blocked("TARGET_READINESS_BUILDER_STEP_AMBIGUOUS", "Exactly one Builder construction step is required.")
@@ -273,6 +340,19 @@ def evaluate_target_runtime_readiness(
         "model_recipe_sha256": (model_recipe.get("planning_metadata") or {}).get("object_sha256"),
         "resolved_parameter_names": sorted(str(item) for item in parameters),
         "parameter_sources": effective_sources,
+        "owner_construction_decision": (
+            {
+                "decision_id": construction_decision.get("decision_id"),
+                "approval_ref": deepcopy(dict(construction_decision.get("approval_ref") or {})),
+                "selected_value": construction_decision.get("selected_value"),
+            }
+            if isinstance(construction_decision, Mapping) else None
+        ),
+        "coordinate_only_source_evidence_release": bool(
+            "SOURCE_EVIDENCE_MISSING" in {str(item) for item in reasons}
+            and coordinate_only_missing
+        ),
+        "missing_coordinate_claims": deepcopy(missing_coordinate_claims),
         "inventory_mutated": False,
         "source_evidence_status_preserved": True,
         "user_answers_are_not_evidence": True,
