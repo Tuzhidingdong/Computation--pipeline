@@ -520,13 +520,17 @@ def build_input_generation_tiers(
                 parameters, base_solver, source, comparison,
                 boundary_conditions=boundary,
             )
-        geometry = _advisor_geometry(system_context)
+        advisor_geometry_context = _advisor_geometry(system_context)
         advisor = refine_cp2k_draft_once(
-            draft, geometry, resource_context,
+            draft, advisor_geometry_context, resource_context,
             group_policy=comparison["advisor_group_policy"],
         )
         effective_draft = advisor.get("draft", draft)
-        effective_geometry = advisor.get("geometry") if isinstance(advisor.get("geometry"), Mapping) else geometry
+        effective_geometry = (
+            advisor.get("geometry")
+            if isinstance(advisor.get("geometry"), Mapping)
+            else advisor_geometry_context
+        )
         effective_cell = effective_geometry.get("cell")
         if isinstance(effective_cell, Mapping) and isinstance(parameters.get("cell"), Mapping):
             parameters["cell"] = {**dict(parameters["cell"]), **{
