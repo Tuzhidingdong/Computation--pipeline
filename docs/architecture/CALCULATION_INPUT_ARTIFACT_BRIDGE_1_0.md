@@ -72,3 +72,15 @@ Registration proves technical byte custody only. It does not:
 The returned projection always keeps `execution_authorized=false`,
 `scientifically_approved=false` and `owner_approval_status=NOT_REQUESTED`.
 Submission remains with the existing authorized execution lifecycle.
+
+## Live upstream acceptance
+
+The dedicated Issue 256 Linux/Windows workflow checks out the exact pinned
+Data_analysis commit `6a970132ae2c64e5d939970b5bd49bfb1af5480d` and runs both the
+existing Structure Artifact bridge tests and the CalculationInput handoff
+tests against that real public API. Because Data_analysis is a separate
+private repository, the Pipeline repository must provide a read-only Actions
+secret named `DATA_ANALYSIS_READ_TOKEN` with contents-read access to
+`Tuzhidingdong/Data_analysis`. The workflow fails explicitly when this
+credential is absent; it does not silently replace the live integration with
+the directory-capable test double.

@@ -26,12 +26,22 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
+      - name: Require read-only access to private Data_analysis
+        env:
+          DATA_ANALYSIS_READ_TOKEN: ${{ secrets.DATA_ANALYSIS_READ_TOKEN }}
+        run: |
+          if [ -z "$DATA_ANALYSIS_READ_TOKEN" ]; then
+            echo "::error::Configure repository secret DATA_ANALYSIS_READ_TOKEN with read-only access to Tuzhidingdong/Data_analysis."
+            exit 1
+          fi
       - name: Checkout pinned Data_analysis API
         uses: actions/checkout@v4
         with:
           repository: Tuzhidingdong/Data_analysis
           ref: 6a970132ae2c64e5d939970b5bd49bfb1af5480d
           path: external/Data_analysis
+          token: ${{ secrets.DATA_ANALYSIS_READ_TOKEN }}
+          persist-credentials: false
       - uses: actions/setup-python@v5
         with:
           python-version: "3.11"
@@ -64,12 +74,23 @@ jobs:
       PYTHONUTF8: "0"
     steps:
       - uses: actions/checkout@v4
+      - name: Require read-only access to private Data_analysis
+        shell: pwsh
+        env:
+          DATA_ANALYSIS_READ_TOKEN: ${{ secrets.DATA_ANALYSIS_READ_TOKEN }}
+        run: |
+          if ([string]::IsNullOrWhiteSpace($env:DATA_ANALYSIS_READ_TOKEN)) {
+            Write-Error "Configure repository secret DATA_ANALYSIS_READ_TOKEN with read-only access to Tuzhidingdong/Data_analysis."
+            exit 1
+          }
       - name: Checkout pinned Data_analysis API
         uses: actions/checkout@v4
         with:
           repository: Tuzhidingdong/Data_analysis
           ref: 6a970132ae2c64e5d939970b5bd49bfb1af5480d
           path: external/Data_analysis
+          token: ${{ secrets.DATA_ANALYSIS_READ_TOKEN }}
+          persist-credentials: false
       - uses: actions/setup-python@v5
         with:
           python-version: "3.11"
