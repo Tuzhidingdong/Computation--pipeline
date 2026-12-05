@@ -919,7 +919,7 @@ def generate_final_project_report(
     data_analysis_api: Any,
     project_root: str | Path,
     visualization_executor: RegisteredVisualizationExecutor | None = None,
-    auto_discover_visualizations: bool = True,
+    auto_discover_visualizations: bool = False,
 ) -> FinalProjectReportResult:
     """Generate and register the four-piece final or explicitly interim report.
 
