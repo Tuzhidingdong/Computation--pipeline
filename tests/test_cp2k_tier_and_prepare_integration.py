@@ -81,7 +81,7 @@ def _geometry(context):
 def _assert_independent_tier_advice(catalog):
     assert list(catalog["tiers"]) == ["Fast", "Balanced", "High-Accuracy"]
     for tier_name, tier in catalog["tiers"].items():
-        assert tier["advisor"]["status"] == "PASS_AFTER_REWRITE", tier_name
+        assert tier["advisor"]["status"] == "PASS_AFTER_REWRITE", (tier_name, tier["advisor"])
         assert tier["advisor"]["revision_count"] == 1
         assert tier["scf_method"] == "OT"
         assert "&OT" in tier["advisor"]["draft"]
