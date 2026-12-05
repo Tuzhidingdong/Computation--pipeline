@@ -463,6 +463,34 @@
     },
     "requires_convergence": {
       "type": "boolean"
+    },
+    "validation_receipt_contract": {
+      "type": "object",
+      "required": [
+        "operation_id",
+        "data_type",
+        "format_id",
+        "schema_version"
+      ],
+      "properties": {
+        "operation_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "data_type": {
+          "type": "string",
+          "minLength": 1
+        },
+        "format_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "schema_version": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "additionalProperties": false
     }
   },
   "additionalProperties": false,

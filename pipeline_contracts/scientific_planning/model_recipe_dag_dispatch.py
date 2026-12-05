@@ -441,16 +441,39 @@ def _registry_operation_runner(
                     calculator_payload.get("name")
                     if isinstance(calculator_payload, Mapping) else None
                 )
+                source_input_sha256s = {
+                    name: value.get("sha256")
+                    for name, value in sorted(resolved_inputs.items())
+                    if value.get("sha256")
+                }
+                if not source_input_sha256s:
+                    # Some registered operations (for example, a typed
+                    # StructureMapping parameter) are supplied inline in the
+                    # frozen ModelRecipe rather than as an external file.
+                    # Retain only canonical digests backed by the Recipe's
+                    # explicit parameter-source evidence; never invent a
+                    # digest for an unreferenced/unprovenanced value.
+                    for source in step.get("parameter_sources") or []:
+                        if not isinstance(source, Mapping):
+                            continue
+                        digest = source.get("value_sha256")
+                        evidence_ids = source.get("evidence_ids")
+                        parameter_path = str(source.get("parameter_path") or "").strip()
+                        if (
+                            parameter_path
+                            and isinstance(digest, str)
+                            and len(digest) == 64
+                            and all(character in "0123456789abcdefABCDEF" for character in digest)
+                            and isinstance(evidence_ids, list)
+                            and any(isinstance(item, str) and item.strip() for item in evidence_ids)
+                        ):
+                            source_input_sha256s[f"parameter:{parameter_path}"] = digest.lower()
                 provenance = {
                     "output_adapter_id": "json_operation_result.v1",
                     "operation_id": operation_id,
                     "provider_operation_status": str(result.get("status") or ""),
                     "operation_result_sha256": provider_digest,
-                    "source_input_sha256s": {
-                        name: value.get("sha256")
-                        for name, value in sorted(resolved_inputs.items())
-                        if value.get("sha256")
-                    },
+                    "source_input_sha256s": source_input_sha256s,
                     "verification_parameters_sha256": canonical_sha256(expected_parameters),
                     "calculator_identity": calculator_identity,
                     "scientific_approval": False,
