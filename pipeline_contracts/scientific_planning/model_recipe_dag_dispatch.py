@@ -364,7 +364,9 @@ def _registry_operation_runner(
         if (
             callable(supports_registered_capability)
             and callable(invoke_registered_capability)
-            and supports_registered_capability(operation_id)
+            and supports_registered_capability(
+                operation_id, capability_ref=step.get("capability_ref")
+            )
         ):
             result = invoke_registered_capability(
                 operation_id,
