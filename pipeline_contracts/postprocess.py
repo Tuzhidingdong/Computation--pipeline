@@ -481,6 +481,12 @@ def postprocess_project_run(
             for item in executor.list_registered_operations()
             if isinstance(item, Mapping) and item.get("operation_id")
         }
+        if not requests:
+            return {
+                "status": "BLOCKED_NO_REQUESTED_PLOT_INPUTS",
+                "requests": [],
+                "warnings": ["no verified Artifacts matched the explicitly requested plot kinds"],
+            }
         output_root = root / "data" / "derived" / "pipeline-postprocess" / str(project_run_id)
         output_root.mkdir(parents=True, exist_ok=True)
         figure_root = output_root / "visualizations"
@@ -619,7 +625,9 @@ def postprocess_project_run(
 
     def report_handler(**_kwargs):
         requested_visualizations = ()
-        if request.requested_plots:
+        # When the plot stage already ran in this same invocation, do not
+        # dispatch the same operation again during report assembly.
+        if request.requested_plots and "plot" not in request.selected_stages:
             _, requested_visualizations, _, _ = _plot_requests()
         result = pipeline.deliver_final_report(
             project_run_id,
