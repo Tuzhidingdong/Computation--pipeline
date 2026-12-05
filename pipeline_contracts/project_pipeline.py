@@ -10077,7 +10077,7 @@ class ProjectPipeline:
                     or method.get("is_metal") is not branch.get("is_metal")
                     or method.get("strict_diagonalization") is not branch.get("strict_diagonalization")
                     or scf_method != expected_method
-                    or bool(method.get("smearing")) is not bool(branch.get("smearing"))
+                    or method.get("smearing_enabled") is not branch.get("smearing")
                     or (
                         expected_method == "DIAGONALIZATION"
                         and (
