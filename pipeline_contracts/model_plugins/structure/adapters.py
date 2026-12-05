@@ -569,22 +569,36 @@ def plugin_routes() -> dict[str, dict[str, Any]]:
         "finite metal cluster": {
             "status": "SUPPORTED" if ase_available else "UNSUPPORTED",
             "plugin_id": "ase_finite_metal_cluster",
-            "provider": "ASE native ase.cluster constructors (unary isolated clusters only)",
+            "provider": "ASE native parameterized finite-cluster constructors",
             "entrypoint": "build_finite_metal_cluster",
             "builder_operation_id": "build_finite_metal_cluster",
             "parameter_fields": [
-                "shape", "element", "lattice_constant_angstrom", "vacuum_angstrom",
-                "number_of_shells", "p", "q", "r", "length", "cutoff",
-                "surfaces", "surface_energies_ev_angstrom2", "target_atom_count",
-                "lattice_structure", "rounding",
+                "shape", "composition", "expected_composition", "element",
+                "lattice_constant_angstrom", "nearest_neighbor_distance_angstrom",
+                "lattice_structure", "vacuum_padding_per_side_angstrom", "vacuum_angstrom",
+                "number_of_shells", "noshells", "layers", "p", "q", "r", "length", "cutoff",
+                "surfaces", "surface_energies_ev_angstrom2", "target_atom_count", "rounding",
+                "alloy_site_ordering", "alloy_ordering_method", "random_seed",
             ],
-            "required_parameters": ["shape", "lattice_constant_angstrom", "vacuum_angstrom"],
+            "required_parameters": ["shape", "composition", "vacuum_padding_per_side_angstrom"],
             "conditional_required_parameters": {
                 "shape": {
                     "icosahedron": ["number_of_shells"],
                     "decahedron": ["p", "q", "r"],
                     "octahedron": ["length", "cutoff"],
                     "wulff": ["surfaces", "surface_energies_ev_angstrom2", "target_atom_count", "lattice_structure", "rounding"],
+                },
+                "lattice_scale": {
+                    "any_of": [
+                        ["lattice_constant_angstrom"],
+                        ["nearest_neighbor_distance_angstrom", "lattice_structure"],
+                    ],
+                },
+                "alloy_occupancy": {
+                    "any_of": [
+                        ["alloy_site_ordering"],
+                        ["alloy_ordering_method", "random_seed"],
+                    ],
                 },
             },
             "structure_import": dict(structure_import),
