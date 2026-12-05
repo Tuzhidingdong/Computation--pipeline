@@ -92,8 +92,9 @@ def run_structure_plugin(operation: str, arguments: Mapping[str, Any],
         arrays = dict(mapping.get("arrays") or {})
         total = len(atoms)
         roles = [str(value) for value in atoms.get_array("role")] if "role" in atoms.arrays else []
-        if len(roles) != total:
-            raise ValueError("adsorbate structure must preserve a complete per-atom role array")
+        if len(roles) < source_count:
+            raise ValueError("adsorbate structure must preserve source atom roles")
+        roles = roles[:source_count] + ["adsorbate"] * (total - source_count)
         arrays["role"] = roles
 
         fragment_ids = [str(value) for value in arrays.get("fragment_id", [])]
@@ -110,7 +111,7 @@ def run_structure_plugin(operation: str, arguments: Mapping[str, Any],
         arrays["fragment_id"] = fragment_ids
 
         atom_ids = [str(value) for value in arrays.get("atom_id", [])]
-        if len(atom_ids) < source_count:
+        if len(atom_ids) < source_count or any(not item.strip() for item in atom_ids[:source_count]) or len(set(atom_ids[:source_count])) != source_count:
             atom_ids = [f"{prefix}:source:{index:06d}" for index in range(source_count)]
         else:
             atom_ids = atom_ids[:source_count]
@@ -121,6 +122,13 @@ def run_structure_plugin(operation: str, arguments: Mapping[str, Any],
         if len(atom_ids) != total or len(set(atom_ids)) != total:
             raise ValueError("adsorbate structure atom_id values must be complete and unique")
         arrays["atom_id"] = atom_ids
+        prior_mask = list(arrays.get("adsorbate_mask") or [])
+        if len(prior_mask) < source_count:
+            prior_mask = [False] * source_count
+        else:
+            prior_mask = [bool(value) for value in prior_mask[:source_count]]
+        prior_mask.extend([True] * (total - source_count))
+        arrays["adsorbate_mask"] = prior_mask
         mapping["arrays"] = arrays
         return mapping
 
