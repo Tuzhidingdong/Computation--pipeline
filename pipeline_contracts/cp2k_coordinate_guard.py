@@ -224,6 +224,23 @@ def center_geometry_coordinates(geometry: Any, cell: Sequence[float]) -> Any:
     return updated
 
 
+def has_topology_center_coordinates(text: str) -> bool:
+    subsys = re.search(
+        r"(?ims)^[ \t]*&SUBSYS\b[^\n]*\n(?P<body>.*?)^[ \t]*&END\s+SUBSYS\b",
+        text,
+    )
+    if not subsys:
+        return False
+    topology = re.search(
+        r"(?ims)^[ \t]*&TOPOLOGY\b[^\n]*\n(?P<body>.*?)^[ \t]*&END\s+TOPOLOGY\b",
+        subsys.group("body"),
+    )
+    return bool(
+        topology
+        and re.search(r"(?im)^[ \t]*&CENTER_COORDINATES\b", topology.group("body"))
+    )
+
+
 def ensure_center_coordinates(text: str) -> str:
     """Add the CP2K topology centering subsection under &SUBSYS, idempotently."""
     subsys = re.search(
@@ -295,6 +312,7 @@ __all__ = [
     "center_geometry_coordinates",
     "coordinate_bounds",
     "ensure_center_coordinates",
+    "has_topology_center_coordinates",
     "parse_cp2k_cell",
     "parse_cp2k_coordinates",
     "validate_cp2k_coordinate_bounds",
