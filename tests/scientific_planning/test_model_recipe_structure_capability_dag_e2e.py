@@ -8,6 +8,7 @@ from ase import Atoms
 
 from pipeline_contracts.model_plugins.structure import STRUCTURE_PLUGIN_REGISTRY
 from pipeline_contracts.model_plugins.structure.core import ase_structure_mapping
+from pipeline_contracts.scientific_planning.bundle import canonical_sha256
 from pipeline_contracts.scientific_planning.contracts import validate_object
 from pipeline_contracts.scientific_planning.model_recipe_dag import validate_model_recipe_dag
 from pipeline_contracts.scientific_planning.model_recipe_dag_dispatch import (
@@ -50,6 +51,7 @@ def _model_recipe() -> dict:
         "scientific_approval",
         "artifact_registration",
     ]
+    structure = _recipe_structure()
     output = {
         "output_name": "mask",
         "artifact_role": "sub_hessian_mask",
@@ -75,10 +77,23 @@ def _model_recipe() -> dict:
         "inputs": [],
         "input_bindings": [],
         "parameters": {
-            "structure": _recipe_structure(),
+            "structure": structure,
             "adsorbate_role": "adsorbate",
         },
-        "parameter_sources": [],
+        "parameter_sources": [
+            {
+                "parameter_path": "structure",
+                "source_kind": "MANIFEST_EVIDENCE",
+                "evidence_ids": [evidence["evidence_id"]],
+                "value_sha256": canonical_sha256(structure),
+            },
+            {
+                "parameter_path": "adsorbate_role",
+                "source_kind": "MANIFEST_EVIDENCE",
+                "evidence_ids": [evidence["evidence_id"]],
+                "value_sha256": canonical_sha256("adsorbate"),
+            },
+        ],
         "expected_artifacts": ["mask"],
         "output_bindings": [output],
         "validators": [{
