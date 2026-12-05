@@ -1833,6 +1833,7 @@ def plan_model_recipe_from_context(
                         "composition", requested_composition, composition_source_refs,
                     )]
 
+    finite_cluster_operation_descriptor_ref: dict[str, str] | None = None
     if (
         model_type == "FINITE_CLUSTER" and not existing_structure_input
         and owner_approved_builder_generation
@@ -1892,6 +1893,49 @@ def plan_model_recipe_from_context(
                     "Submit a shape/geometry Owner decision or source-backed shape value.",
                     evidence_refs,
                 ))
+        # Operational vacuum padding is a versioned OperationDescriptor
+        # default, not an Owner scientific choice or source-document claim.
+        if (
+            "vacuum_padding_per_side_angstrom" in parameter_fields
+            and "vacuum_padding_per_side_angstrom" not in params
+        ):
+            from pipeline_contracts.model_plugins.structure.operation_policy import (
+                materialize_operation_parameters,
+            )
+            materialized = materialize_operation_parameters(
+                "build_finite_metal_cluster", {}, {},
+            )
+            if materialized.get("status") != "READY":
+                evidence_gaps.append(evidence_gap(
+                    "FINITE_CLUSTER_OPERATION_DEFAULT_UNAVAILABLE",
+                    "model_recipe.construction_steps.parameters.vacuum_padding_per_side_angstrom",
+                    "The pinned finite-cluster OperationDescriptor did not materialize its operational vacuum default.",
+                    "Restore the versioned operation descriptor; do not silently invent or substitute a padding value.",
+                    evidence_refs,
+                ))
+            else:
+                params["vacuum_padding_per_side_angstrom"] = deepcopy(
+                    materialized["parameters"]["vacuum_padding_per_side_angstrom"]
+                )
+                default_rows = materialized["parameter_sources"].get(
+                    "vacuum_padding_per_side_angstrom", []
+                )
+                if len(default_rows) != 1:
+                    evidence_gaps.append(evidence_gap(
+                        "FINITE_CLUSTER_OPERATION_DEFAULT_PROVENANCE_INVALID",
+                        "model_recipe.construction_steps.parameters.vacuum_padding_per_side_angstrom",
+                        "The operational vacuum default lacks one exact descriptor provenance row.",
+                        "Restore the canonical OperationDescriptor provenance; do not infer this value from the source plan.",
+                        evidence_refs,
+                    ))
+                else:
+                    parameter_source_rows["vacuum_padding_per_side_angstrom"] = [
+                        deepcopy(default_rows[0])
+                    ]
+                    parameter_sources["vacuum_padding_per_side_angstrom"] = []
+                    finite_cluster_operation_descriptor_ref = deepcopy(
+                        materialized["operation_descriptor_ref"]
+                    )
         # Every parameter which reaches the registered capability must have a
         # source row. User-answer and unverified values remain non-executable.
         for parameter_name, parameter_value in params.items():
@@ -2965,6 +3009,10 @@ def plan_model_recipe_from_context(
                     for row in parameter_source_rows[name]
                 ],
                 "builder_capability_ref": deepcopy(structure_builder_capability_ref),
+                **(
+                    {"operation_descriptor_ref": deepcopy(finite_cluster_operation_descriptor_ref)}
+                    if isinstance(finite_cluster_operation_descriptor_ref, Mapping) else {}
+                ),
                 "expected_artifacts": ["candidate_structure", "builder_provenance", "readback_validation"],
             })
         elif (
