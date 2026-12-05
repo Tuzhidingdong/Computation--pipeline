@@ -14,6 +14,11 @@ from .operation_policy import (
     materialize_operation_parameters, operation_descriptor_ref, validate_operation_descriptor_provenance,
 )
 from .neb import build_neb_initial_path
+from .supported_cluster import (
+    AdsorptionBuildResult, AdsorptionCandidate, AdsorbateVariantResult, FragmentSlice,
+    adsorb_on_supported_cluster, classify_cluster_sites, derive_adsorbate_variant,
+    export_sub_hessian_mask, slice_fragments_fixed_grid,
+)
 from .solvent import build_explicit_solvent_box
 from .coordination_complex import (
     CoordinationComplexBuildResult, CoordinationComplexInputError,
@@ -51,4 +56,7 @@ __all__ = [
     "find_adsorption_sites", "generate_rigid_body_placement_seeds", "get_model_plugin_route",
     "load_structure_model", "plugin_routes", "pymatgen_to_ase", "run_constrained_minima_hopping",
     "structure_operation_descriptors", "validate_coordination_complex_recipe",
+    "AdsorptionBuildResult", "AdsorptionCandidate", "AdsorbateVariantResult", "FragmentSlice",
+    "adsorb_on_supported_cluster", "classify_cluster_sites", "derive_adsorbate_variant",
+    "export_sub_hessian_mask", "slice_fragments_fixed_grid",
 ]

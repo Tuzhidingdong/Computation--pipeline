@@ -86,12 +86,15 @@ class StructurePluginRegistry:
         selected, rejected = [], []
         for row in self.descriptors("BUILDER"):
             reasons = []
-            if model_type not in row["model_types"]:
-                reasons.append("model type outside declared Builder scope")
-            if not wanted_elements.issubset(set(row["supported_elements"])):
-                reasons.append("elements outside declared Builder scope")
-            if wanted_composition not in row["supported_compositions"]:
-                reasons.append("composition outside declared supported set")
+            if row["model_type_scope"] == "MODEL_SCOPED":
+                if model_type not in row["model_types"]:
+                    reasons.append("model type outside declared Builder scope")
+                if not wanted_elements.issubset(set(row["supported_elements"])):
+                    reasons.append("elements outside declared Builder scope")
+                if wanted_composition not in row["supported_compositions"]:
+                    reasons.append("composition outside declared supported set")
+            # MODEL_NEUTRAL Builders are geometry transforms whose input scope is
+            # expressed by role/fragment contracts, not an element list or formula.
             if geometry not in row["geometry_types"]:
                 reasons.append("geometry outside declared Builder scope")
             if host not in row["platforms"]:
@@ -116,6 +119,45 @@ class StructurePluginRegistry:
                 row["reason"] for row in result["rejected"]
             ))
         return result["selected"][0]
+
+    def resolve_capability(
+        self, capability_id: str, *, parameters: Mapping[str, Any] | None = None,
+        platform: str | None = None,
+    ) -> dict[str, Any]:
+        """Resolve one registered capability by plugin_id or capability_id.
+
+        This direct path is intended for model-neutral structure transforms,
+        where callers provide their own role-tagged geometry and no chemical
+        composition or project-specific model type is inferred by the registry.
+        """
+        if not isinstance(capability_id, str) or not capability_id.strip():
+            raise ValueError("capability_id must be explicit")
+        matches = [
+            row for row in self.descriptors()
+            if capability_id in {row["plugin_id"], row["capability_id"]}
+        ]
+        if len(matches) != 1:
+            raise LookupError(f"no unique Structure capability registered for {capability_id!r}")
+        row = matches[0]
+        host = platform or _host_platform()
+        if host not in row["platforms"]:
+            raise LookupError(f"capability {capability_id!r} is not available on {host!r}")
+        if row["execution_status"] != "AVAILABLE":
+            raise LookupError(f"capability {capability_id!r} is not executable")
+        if row["applicability_status"] != "VERIFIED_FOR_SCOPE":
+            raise LookupError(f"capability {capability_id!r} is not verified for its declared scope")
+        if parameters is not None:
+            if not isinstance(parameters, Mapping):
+                raise TypeError("capability parameters must be a mapping")
+            try:
+                import jsonschema
+            except ImportError as exc:
+                raise RuntimeError("jsonschema is required for capability parameter validation") from exc
+            errors = list(jsonschema.Draft202012Validator(row["parameter_schema"]).iter_errors(dict(parameters)))
+            if errors:
+                details = "; ".join(item.message for item in errors[:6])
+                raise ValueError(f"invalid parameters for {capability_id!r}: {details}")
+        return row
 
 
 STRUCTURE_PLUGIN_REGISTRY = StructurePluginRegistry()

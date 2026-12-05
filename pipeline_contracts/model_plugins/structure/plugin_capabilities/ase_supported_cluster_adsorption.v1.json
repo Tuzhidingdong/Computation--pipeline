@@ -1,0 +1,74 @@
+{
+  "schema_version": "structure_plugin_capability/1.0.0",
+  "plugin_id": "ase_supported_cluster_adsorption",
+  "plugin_type": "BUILDER",
+  "capability_id": "structure.supported_cluster.adsorption",
+  "capability_version": "1.0.0",
+  "model_type_scope": "MODEL_NEUTRAL",
+  "model_types": [],
+  "supported_elements": [],
+  "supported_compositions": [],
+  "geometry_types": [
+    "non_periodic_supported_cluster"
+  ],
+  "supported_formats": [],
+  "parameter_schema": {
+    "type": "object",
+    "properties": {
+      "required_site_classes": {
+        "type": "object",
+        "additionalProperties": {
+          "type": "integer",
+          "minimum": 1
+        }
+      },
+      "max_candidates": {
+        "type": "integer",
+        "minimum": 1
+      },
+      "bond_length_angstrom": {
+        "type": "number",
+        "exclusiveMinimum": 0
+      },
+      "coordination_cutoff_angstrom": {
+        "type": "number",
+        "exclusiveMinimum": 0
+      },
+      "interface_height_angstrom": {
+        "type": "number",
+        "exclusiveMinimum": 0
+      },
+      "interface_contact_angstrom": {
+        "type": "number",
+        "exclusiveMinimum": 0
+      },
+      "top_height_tolerance_angstrom": {
+        "type": "number",
+        "exclusiveMinimum": 0
+      },
+      "edge_max_coordination": {
+        "type": "integer",
+        "minimum": 0
+      },
+      "collision_scale": {
+        "type": "number",
+        "exclusiveMinimum": 0,
+        "maximum": 2
+      },
+      "minimum_separation_angstrom": {
+        "type": "number",
+        "exclusiveMinimum": 0
+      }
+    },
+    "additionalProperties": false
+  },
+  "platforms": [
+    "linux",
+    "win32",
+    "darwin"
+  ],
+  "applicability_status": "VERIFIED_FOR_SCOPE",
+  "execution_status": "AVAILABLE",
+  "entrypoint": "pipeline_contracts.model_plugins.structure.supported_cluster:adsorb_on_supported_cluster",
+  "description": "Model-neutral geometric adsorption candidate builder for role-tagged non-periodic supported clusters; template geometry and anchor are supplied by the caller."
+}

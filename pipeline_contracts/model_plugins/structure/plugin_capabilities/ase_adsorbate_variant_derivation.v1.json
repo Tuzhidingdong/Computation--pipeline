@@ -1,0 +1,60 @@
+{
+  "schema_version": "structure_plugin_capability/1.0.0",
+  "plugin_id": "ase_adsorbate_variant_derivation",
+  "plugin_type": "BUILDER",
+  "capability_id": "structure.adsorbate.variant_derivation",
+  "capability_version": "1.0.0",
+  "model_type_scope": "MODEL_NEUTRAL",
+  "model_types": [],
+  "supported_elements": [],
+  "supported_compositions": [],
+  "geometry_types": [
+    "optimized_adsorbate_complex"
+  ],
+  "supported_formats": [],
+  "parameter_schema": {
+    "type": "object",
+    "properties": {
+      "bond_length_angstrom": {
+        "type": "number",
+        "exclusiveMinimum": 0
+      },
+      "bond_angle_degrees": {
+        "type": "number",
+        "minimum": 0,
+        "maximum": 180
+      },
+      "reference_atom_index": {
+        "type": "integer",
+        "minimum": 0
+      },
+      "local_environment_cutoff_angstrom": {
+        "type": "number",
+        "exclusiveMinimum": 0
+      },
+      "direction_samples": {
+        "type": "integer",
+        "minimum": 12
+      },
+      "collision_scale": {
+        "type": "number",
+        "exclusiveMinimum": 0,
+        "maximum": 2
+      },
+      "minimum_separation_angstrom": {
+        "type": "number",
+        "exclusiveMinimum": 0
+      }
+    },
+    "additionalProperties": false
+  },
+  "platforms": [
+    "linux",
+    "win32",
+    "darwin"
+  ],
+  "applicability_status": "VERIFIED_FOR_SCOPE",
+  "execution_status": "AVAILABLE",
+  "entrypoint": "pipeline_contracts.model_plugins.structure.supported_cluster:derive_adsorbate_variant",
+  "description": "Model-neutral localized adsorbate derivation that preserves all optimized parent coordinates and adds a caller-supplied group."
+}

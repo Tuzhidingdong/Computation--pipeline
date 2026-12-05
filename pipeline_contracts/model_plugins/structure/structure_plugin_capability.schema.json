@@ -1,31 +1,249 @@
 {
-  "$schema":"https://json-schema.org/draft/2020-12/schema",
-  "title":"Structure plugin capability 1.0.0",
-  "type":"object",
-  "required":["schema_version","plugin_id","plugin_type","capability_id","capability_version","model_type_scope","model_types","supported_elements","supported_compositions","geometry_types","supported_formats","parameter_schema","platforms","applicability_status","execution_status","entrypoint","description"],
-  "properties":{
-    "schema_version":{"const":"structure_plugin_capability/1.0.0"},
-    "plugin_id":{"type":"string","minLength":1},
-    "plugin_type":{"enum":["IMPORTER","BUILDER"]},
-    "capability_id":{"type":"string","minLength":1},
-    "capability_version":{"type":"string","pattern":"^[0-9]+\\.[0-9]+\\.[0-9]+$"},
-    "model_type_scope":{"enum":["MODEL_NEUTRAL","MODEL_SCOPED"]},
-    "model_types":{"type":"array","uniqueItems":true,"items":{"type":"string","minLength":1}},
-    "supported_elements":{"type":"array","uniqueItems":true,"items":{"type":"string","minLength":1}},
-    "supported_compositions":{"type":"array","items":{"type":"object","minProperties":1,"additionalProperties":{"type":"integer","minimum":1}}},
-    "geometry_types":{"type":"array","uniqueItems":true,"items":{"type":"string","minLength":1}},
-    "supported_formats":{"type":"array","uniqueItems":true,"items":{"enum":["xyz","extxyz","cif","poscar"]}},
-    "output_format":{"enum":["xyz","extxyz","cif","poscar"]},
-    "parameter_schema":{"type":"object"},
-    "platforms":{"type":"array","minItems":1,"uniqueItems":true,"items":{"type":"string","minLength":1}},
-    "applicability_status":{"enum":["MODEL_NEUTRAL_FORMAT_PARSING","VERIFIED_FOR_SCOPE","NOT_ASSESSED"]},
-    "execution_status":{"enum":["AVAILABLE","PLANNABLE_ONLY","UNAVAILABLE"]},
-    "entrypoint":{"type":"string","minLength":1},
-    "description":{"type":"string","minLength":1}
-  },
-  "allOf":[
-    {"if":{"properties":{"plugin_type":{"const":"IMPORTER"}},"required":["plugin_type"]},"then":{"properties":{"model_type_scope":{"const":"MODEL_NEUTRAL"},"model_types":{"maxItems":0},"supported_elements":{"maxItems":0},"supported_compositions":{"maxItems":0},"geometry_types":{"maxItems":0},"supported_formats":{"minItems":1},"applicability_status":{"const":"MODEL_NEUTRAL_FORMAT_PARSING"}}}},
-    {"if":{"properties":{"plugin_type":{"const":"BUILDER"}},"required":["plugin_type"]},"then":{"properties":{"model_type_scope":{"const":"MODEL_SCOPED"},"model_types":{"minItems":1},"supported_elements":{"minItems":1},"geometry_types":{"minItems":1},"supported_formats":{"maxItems":0}}}}
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Structure plugin capability 1.0.0",
+  "type": "object",
+  "required": [
+    "schema_version",
+    "plugin_id",
+    "plugin_type",
+    "capability_id",
+    "capability_version",
+    "model_type_scope",
+    "model_types",
+    "supported_elements",
+    "supported_compositions",
+    "geometry_types",
+    "supported_formats",
+    "parameter_schema",
+    "platforms",
+    "applicability_status",
+    "execution_status",
+    "entrypoint",
+    "description"
   ],
-  "additionalProperties":false
+  "properties": {
+    "schema_version": {
+      "const": "structure_plugin_capability/1.0.0"
+    },
+    "plugin_id": {
+      "type": "string",
+      "minLength": 1
+    },
+    "plugin_type": {
+      "enum": [
+        "IMPORTER",
+        "BUILDER"
+      ]
+    },
+    "capability_id": {
+      "type": "string",
+      "minLength": 1
+    },
+    "capability_version": {
+      "type": "string",
+      "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+$"
+    },
+    "model_type_scope": {
+      "enum": [
+        "MODEL_NEUTRAL",
+        "MODEL_SCOPED"
+      ]
+    },
+    "model_types": {
+      "type": "array",
+      "uniqueItems": true,
+      "items": {
+        "type": "string",
+        "minLength": 1
+      }
+    },
+    "supported_elements": {
+      "type": "array",
+      "uniqueItems": true,
+      "items": {
+        "type": "string",
+        "minLength": 1
+      }
+    },
+    "supported_compositions": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "minProperties": 1,
+        "additionalProperties": {
+          "type": "integer",
+          "minimum": 1
+        }
+      }
+    },
+    "geometry_types": {
+      "type": "array",
+      "uniqueItems": true,
+      "items": {
+        "type": "string",
+        "minLength": 1
+      }
+    },
+    "supported_formats": {
+      "type": "array",
+      "uniqueItems": true,
+      "items": {
+        "enum": [
+          "xyz",
+          "extxyz",
+          "cif",
+          "poscar"
+        ]
+      }
+    },
+    "output_format": {
+      "enum": [
+        "xyz",
+        "extxyz",
+        "cif",
+        "poscar"
+      ]
+    },
+    "parameter_schema": {
+      "type": "object"
+    },
+    "platforms": {
+      "type": "array",
+      "minItems": 1,
+      "uniqueItems": true,
+      "items": {
+        "type": "string",
+        "minLength": 1
+      }
+    },
+    "applicability_status": {
+      "enum": [
+        "MODEL_NEUTRAL_FORMAT_PARSING",
+        "VERIFIED_FOR_SCOPE",
+        "NOT_ASSESSED"
+      ]
+    },
+    "execution_status": {
+      "enum": [
+        "AVAILABLE",
+        "PLANNABLE_ONLY",
+        "UNAVAILABLE"
+      ]
+    },
+    "entrypoint": {
+      "type": "string",
+      "minLength": 1
+    },
+    "description": {
+      "type": "string",
+      "minLength": 1
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "plugin_type": {
+            "const": "IMPORTER"
+          }
+        },
+        "required": [
+          "plugin_type"
+        ]
+      },
+      "then": {
+        "properties": {
+          "model_type_scope": {
+            "const": "MODEL_NEUTRAL"
+          },
+          "model_types": {
+            "maxItems": 0
+          },
+          "supported_elements": {
+            "maxItems": 0
+          },
+          "supported_compositions": {
+            "maxItems": 0
+          },
+          "geometry_types": {
+            "maxItems": 0
+          },
+          "supported_formats": {
+            "minItems": 1
+          },
+          "applicability_status": {
+            "const": "MODEL_NEUTRAL_FORMAT_PARSING"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "plugin_type": {
+            "const": "BUILDER"
+          },
+          "model_type_scope": {
+            "const": "MODEL_SCOPED"
+          }
+        },
+        "required": [
+          "plugin_type",
+          "model_type_scope"
+        ]
+      },
+      "then": {
+        "properties": {
+          "model_types": {
+            "minItems": 1
+          },
+          "supported_elements": {
+            "minItems": 1
+          },
+          "geometry_types": {
+            "minItems": 1
+          },
+          "supported_formats": {
+            "maxItems": 0
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "plugin_type": {
+            "const": "BUILDER"
+          },
+          "model_type_scope": {
+            "const": "MODEL_NEUTRAL"
+          }
+        },
+        "required": [
+          "plugin_type",
+          "model_type_scope"
+        ]
+      },
+      "then": {
+        "properties": {
+          "model_types": {
+            "maxItems": 0
+          },
+          "supported_elements": {
+            "maxItems": 0
+          },
+          "supported_compositions": {
+            "maxItems": 0
+          },
+          "geometry_types": {
+            "minItems": 1
+          },
+          "supported_formats": {
+            "maxItems": 0
+          }
+        }
+      }
+    }
+  ],
+  "additionalProperties": false
 }
