@@ -1500,17 +1500,36 @@ def build_finite_metal_cluster(
         output_size = target.stat().st_size
         record = {
             **artifact_record(target, target.parent),
+            "path": str(target.resolve()),
             "format": "extxyz",
+            "format_id": "extxyz",
             "sha256": output_sha256,
             "size_bytes": output_size,
         }
+        owner_decision = values.get("owner_construction_decision")
+        if not isinstance(owner_decision, Mapping):
+            return decision_result("exact Owner construction DecisionRecord provenance is required", plugin=plugin)
+        approval_ref = owner_decision.get("approval_ref")
+        owner_sha = str(owner_decision.get("decision_sha256") or "").lower()
+        if (
+            owner_decision.get("subject") != "model_recipe.construction_mode"
+            or not isinstance(approval_ref, Mapping)
+            or approval_ref.get("object_type") != "LifecycleOwnerDecisionRecord"
+            or not isinstance(approval_ref.get("sha256"), str)
+            or approval_ref.get("sha256").lower() != owner_sha
+            or len(owner_sha) != 64
+            or any(char not in "0123456789abcdef" for char in owner_sha)
+        ):
+            temporary.unlink(missing_ok=True)
+            return decision_result("Owner construction receipt is invalid or does not match its audited SHA-256", plugin=plugin)
         metadata = {
             "builder_api": api,
             "shape": shape,
             "composition": composition_readback,
             "vacuum_padding_per_side_angstrom": float(vacuum),
             "vacuum_padding_semantics": "Equal Cartesian padding on both faces of every axis via ASE Atoms.center(vacuum=value).",
-            "explicit_parameters": {key: value for key, value in values.items()},
+            "explicit_parameters": {key: value for key, value in values.items() if key not in {"model_recipe"}},
+            "owner_construction_decision": deepcopy(dict(owner_decision)),
             "topology_status": "NOT_EVALUATED_BY_BUILDER",
             "relaxation_status": "NOT_PERFORMED",
             "scientific_approval": False,
