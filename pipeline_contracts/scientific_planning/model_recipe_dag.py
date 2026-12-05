@@ -1343,6 +1343,10 @@ def build_fragment_first_steps(
             "validator_operation_id": validator_operation,
             "candidate_state": "CANDIDATE" if operation_id == "package_review_candidates" else "INTERMEDIATE",
             "provenance_requirements": provenance_requirements,
+            **(
+                {"output_adapter_id": str(contract_output["output_adapter_id"])}
+                if contract_output.get("output_adapter_id") else {}
+            ),
         }
         outputs[f"{spec['step_id']}.{out_name}"] = output_binding
         selected_capabilities.append({

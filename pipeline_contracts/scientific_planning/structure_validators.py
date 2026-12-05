@@ -2095,11 +2095,521 @@ def validate_structure_operation_output(
     return _persist(report, output_dir)
 
 
+def _docking_input_json_record(record: Mapping[str, Any], label: str) -> tuple[dict[str, Any], str]:
+    path_value = record.get("path")
+    expected_sha = _sha(record.get("sha256"))
+    path = Path(str(path_value or "")).expanduser()
+    if not path_value or path.is_symlink() or not path.is_file():
+        raise ValueError(f"{label} input must resolve to an existing regular non-symlink file")
+    raw = path.read_bytes()
+    observed_sha = hashlib.sha256(raw).hexdigest()
+    if expected_sha is None or observed_sha != expected_sha:
+        raise ValueError(f"{label} input bytes do not match their SHA-256 receipt")
+    if record.get("format_id") not in {"json", "application/json", "application/vnd.pipeline.structure+json"}:
+        raise ValueError(f"{label} input format must be a registered JSON structure mapping")
+    value = json.loads(raw.decode("utf-8"))
+    pointer = record.get("value_path", "")
+    if not isinstance(pointer, str):
+        raise ValueError(f"{label} input value_path must be an RFC 6901 JSON Pointer")
+    if pointer:
+        if not pointer.startswith("/"):
+            raise ValueError(f"{label} input value_path must begin with '/'")
+        for raw_part in pointer[1:].split("/"):
+            part = raw_part.replace("~1", "/").replace("~0", "~")
+            if isinstance(value, Mapping) and part in value:
+                value = value[part]
+            elif isinstance(value, list) and part.isdigit() and int(part) < len(value):
+                value = value[int(part)]
+            else:
+                raise ValueError(f"{label} input JSON Pointer segment {part!r} is absent")
+    if not isinstance(value, Mapping):
+        raise ValueError(f"{label} JSON Pointer must resolve to a StructureMapping object")
+    return dict(value), observed_sha
+
+
+def _docking_normalize_source(value: Mapping[str, Any], label: str) -> dict[str, Any]:
+    import numpy as np
+
+    species = value.get("species")
+    if not isinstance(species, list) or not species or any(not isinstance(item, str) or not item.strip() for item in species):
+        raise ValueError(f"{label}.species must be a non-empty string list")
+    positions = np.asarray(value.get("positions_angstrom"), dtype=float)
+    if positions.shape != (len(species), 3) or not np.isfinite(positions).all():
+        raise ValueError(f"{label}.positions_angstrom must be a finite N x 3 array")
+    arrays = value.get("arrays") or {}
+    if not isinstance(arrays, Mapping):
+        raise ValueError(f"{label}.arrays must be an object")
+    normalized_arrays: dict[str, list[Any]] = {}
+    for name, items in arrays.items():
+        if not isinstance(items, list) or len(items) != len(species):
+            raise ValueError(f"{label}.arrays.{name} must be atom-aligned")
+        normalized_arrays[str(name)] = list(items)
+    fragment_ids = normalized_arrays.get("fragment_id")
+    if fragment_ids is None or any(not isinstance(item, str) or not item.strip() for item in fragment_ids):
+        raise ValueError(f"{label} requires explicit non-empty fragment_id values")
+    atom_ids = normalized_arrays.get("atom_id")
+    if atom_ids is None:
+        atom_ids = [f"{label}:atom-{index:06d}" for index in range(len(species))]
+    if (
+        not isinstance(atom_ids, list)
+        or len(atom_ids) != len(species)
+        or any(not isinstance(item, str) or not item.strip() for item in atom_ids)
+        or len(set(atom_ids)) != len(atom_ids)
+    ):
+        raise ValueError(f"{label}.arrays.atom_id must contain unique non-empty strings")
+    normalized_arrays["atom_id"] = list(atom_ids)
+    return {
+        "species": list(species),
+        "positions": positions,
+        "arrays": normalized_arrays,
+        "cell_angstrom": value.get("cell_angstrom"),
+        "periodic_boundary_conditions": value.get("periodic_boundary_conditions"),
+    }
+
+
+def _docking_expected_arrays(
+    support: Mapping[str, Any], cluster: Mapping[str, Any]
+) -> dict[str, list[Any]]:
+    left_count = len(support["species"])
+    right_count = len(cluster["species"])
+    left_arrays = support["arrays"]
+    right_arrays = cluster["arrays"]
+    combined: dict[str, list[Any]] = {}
+    for name in sorted(set(left_arrays) | set(right_arrays)):
+        left = left_arrays.get(name, [None] * left_count)
+        right = right_arrays.get(name, [None] * right_count)
+        combined[name] = list(left) + list(right)
+    original_roles = combined.get("role")
+    if original_roles is not None and any(item is not None for item in original_roles):
+        combined["source_role"] = list(original_roles)
+    combined["role"] = ["support"] * left_count + ["cluster"] * right_count
+    atom_ids = combined["atom_id"]
+    if any(item is None or not str(item).strip() for item in atom_ids) or len(set(map(str, atom_ids))) != len(atom_ids):
+        raise ValueError("source atom_id values are missing or not globally unique")
+    combined["atom_id"] = [str(item) for item in atom_ids]
+    return combined
+
+
+def _docking_selector_matches(
+    selector: str, source: Mapping[str, Any], index: int, role: str
+) -> bool:
+    species = source["species"][index]
+    arrays = source["arrays"]
+    raw = selector.strip()
+    if ":" in raw:
+        field, expected = raw.split(":", 1)
+    elif "=" in raw:
+        field, expected = raw.split("=", 1)
+    else:
+        field, expected = "any", raw
+    if field == "role":
+        return role == expected
+    if field in {"element", "species"}:
+        return species == expected
+    if field == "fragment_id":
+        values = arrays.get("fragment_id", [])
+        return index < len(values) and str(values[index]) == expected
+    if field == "any":
+        fragment = arrays.get("fragment_id", [])
+        return expected in {species, role, str(fragment[index]) if index < len(fragment) else ""}
+    values = arrays.get(field)
+    if isinstance(values, list) and len(values) > index:
+        return str(values[index]) == expected
+    raise ValueError(f"unsupported atom-pair selector {selector!r}")
+
+
+def validate_docked_candidate_set(
+    request: Mapping[str, Any],
+    *,
+    output_dir: str | Path | None = None,
+) -> dict[str, Any]:
+    """Recompute rigid-docking output geometry against SHA-pinned source structures.
+
+    This verifies rigid-body and explicit distance constraints only. It does not
+    infer chemical bonds, assess adsorption chemistry, optimize structures or
+    approve candidates.
+    """
+    import numpy as np
+
+    if not isinstance(request, Mapping):
+        raise TypeError("request must be a Mapping")
+    output_record = request.get("output_record")
+    output_record = output_record if isinstance(output_record, Mapping) else {}
+    input_records = request.get("input_records")
+    input_records = input_records if isinstance(input_records, Mapping) else {}
+    checks: list[dict[str, Any]] = []
+    violations: list[dict[str, Any]] = []
+    blockers: list[dict[str, Any]] = []
+    warnings: list[str] = []
+    input_sha256s: dict[str, str] = {}
+    output_sha256s: dict[str, str] = {}
+
+    output_path_value = request.get("structure_path") or output_record.get("path")
+    output_path = Path(str(output_path_value or "")).expanduser()
+    expected_output_sha = _sha(
+        request.get("expected_structure_sha256") or output_record.get("sha256")
+    )
+    output_payload: Mapping[str, Any] = {}
+    actual_output_sha = None
+    output_valid = bool(output_path_value) and not output_path.is_symlink() and output_path.is_file()
+    _check(
+        checks, violations, "docked_candidate_output_file",
+        output_valid,
+        "docked candidate set must be an existing regular non-symlink file",
+    )
+    if output_valid:
+        raw = output_path.read_bytes()
+        actual_output_sha = hashlib.sha256(raw).hexdigest()
+        output_sha_ok = expected_output_sha is not None and actual_output_sha == expected_output_sha
+        _check(
+            checks, violations, "docked_candidate_output_sha256",
+            output_sha_ok,
+            "docked candidate output bytes must match the typed-output SHA receipt",
+            observed=actual_output_sha,
+            expected=expected_output_sha,
+        )
+        output_sha256s["docked_candidate_set"] = actual_output_sha
+        try:
+            decoded = json.loads(raw.decode("utf-8"))
+            if isinstance(decoded, Mapping):
+                output_payload = decoded
+            else:
+                raise ValueError("output envelope must be a JSON object")
+        except (UnicodeError, json.JSONDecodeError, ValueError) as exc:
+            _check(
+                checks, violations, "docked_candidate_output_json",
+                False,
+                f"docked candidate output is not a valid JSON object: {type(exc).__name__}",
+            )
+    else:
+        _check(checks, violations, "docked_candidate_output_json", False, "docked candidate output cannot be reopened")
+
+    provenance = output_record.get("provenance")
+    provenance = provenance if isinstance(provenance, Mapping) else {}
+    expected_adapter = provenance.get("output_adapter_id")
+    _check(
+        checks, violations, "docked_candidate_output_adapter",
+        expected_adapter == "json_operation_result.v1"
+        and output_payload.get("schema_version") == "1.0.0",
+        "docked candidate output must use the versioned generic JSON output adapter",
+    )
+    _check(
+        checks, violations, "docked_candidate_operation_identity",
+        output_payload.get("operation_id") == "dock_finite_cluster_on_support"
+        and provenance.get("operation_id") == "dock_finite_cluster_on_support",
+        "output and runtime receipt must identify dock_finite_cluster_on_support",
+        observed=output_payload.get("operation_id"),
+        expected="dock_finite_cluster_on_support",
+    )
+    _check(
+        checks, violations, "docked_candidate_operation_status",
+        output_payload.get("operation_status") in {
+            "CANDIDATES_READY_FOR_REVIEW", "PARTIAL_CANDIDATES",
+        },
+        "docking provider status must indicate a non-failed candidate set",
+        observed=output_payload.get("operation_status"),
+    )
+    _check(
+        checks, violations, "docked_candidate_not_approved",
+        output_payload.get("scientific_approval") is False,
+        "rigid docking output must remain explicitly unapproved",
+    )
+    nested_approval = (
+        output_payload.get("payload", {}).get("approval")
+        if isinstance(output_payload.get("payload"), Mapping) else None
+    )
+    _check(
+        checks, violations, "docked_candidate_payload_not_approved",
+        isinstance(nested_approval, Mapping)
+        and nested_approval.get("scientific_approval") is False
+        and nested_approval.get("production_ready") is False,
+        "provider payload must retain the explicit review-only and no-approval state",
+    )
+    payload = output_payload.get("payload")
+    if not isinstance(payload, Mapping):
+        payload = {}
+    _check(
+        checks, violations, "docked_candidate_payload_mapping",
+        isinstance(output_payload.get("payload"), Mapping),
+        "docked candidate payload must be an object",
+    )
+
+    source_values: dict[str, dict[str, Any]] = {}
+    for input_name in ("support_structure", "cluster_structure"):
+        record = input_records.get(input_name)
+        if not isinstance(record, Mapping):
+            _check(
+                checks, violations, f"docked_candidate_{input_name}_receipt",
+                False,
+                f"{input_name} must be supplied as a SHA-bound DAG input record",
+            )
+            continue
+        try:
+            mapping, digest = _docking_input_json_record(record, input_name)
+            source_values[input_name] = _docking_normalize_source(mapping, input_name)
+            input_sha256s[input_name] = digest
+            _check(
+                checks, violations, f"docked_candidate_{input_name}_sha256",
+                True,
+                f"{input_name} was reopened and matched its exact DAG input SHA",
+                observed=digest,
+            )
+        except (OSError, UnicodeError, json.JSONDecodeError, ValueError, TypeError) as exc:
+            _check(
+                checks, violations, f"docked_candidate_{input_name}_readback",
+                False,
+                f"{input_name} could not be independently reopened: {type(exc).__name__}: {exc}",
+            )
+
+    source_input_sha_receipt = provenance.get("source_input_sha256s")
+    source_input_sha_receipt = source_input_sha_receipt if isinstance(source_input_sha_receipt, Mapping) else {}
+    for source_name in ("support_structure", "cluster_structure"):
+        _check(
+            checks, violations, f"docked_candidate_{source_name}_runtime_sha256",
+            source_input_sha_receipt.get(source_name) == input_sha256s.get(source_name),
+            f"runtime output receipt must bind the exact {source_name} input SHA",
+            observed=source_input_sha_receipt.get(source_name),
+            expected=input_sha256s.get(source_name),
+        )
+
+    expected_parameters = output_payload.get("expected_parameters")
+    expected_parameters = expected_parameters if isinstance(expected_parameters, Mapping) else {}
+    parameter_sha = _sha(provenance.get("verification_parameters_sha256"))
+    expected_parameter_sha = hashlib.sha256(
+        canonical_json(dict(expected_parameters)).encode("utf-8")
+    ).hexdigest()
+    _check(
+        checks, violations, "docked_candidate_verification_parameters_sha256",
+        parameter_sha is not None and parameter_sha == expected_parameter_sha,
+        "operation verification parameters must match their runtime-owned SHA-256 receipt",
+        observed=parameter_sha,
+        expected=expected_parameter_sha,
+    )
+    expected_range = expected_parameters.get("distance_range_angstrom")
+    rules = expected_parameters.get("forbidden_pair_min_distance") or []
+    global_minimum = expected_parameters.get("minimum_interfragment_distance_angstrom", 0.8)
+    requested_count = expected_parameters.get("n_candidates")
+    payload_parameters = payload.get("parameters")
+    payload_parameters = payload_parameters if isinstance(payload_parameters, Mapping) else {}
+
+    for name in ("distance_range_angstrom", "forbidden_pair_min_distance", "minimum_interfragment_distance_angstrom", "random_seed"):
+        if name in expected_parameters:
+            _check(
+                checks, violations, f"docked_candidate_parameter_{name}",
+                payload_parameters.get(name) == expected_parameters[name],
+                f"provider-reported {name} must equal the operation parameters dispatched by the DAG",
+                observed=payload_parameters.get(name),
+                expected=expected_parameters[name],
+            )
+    if "distance_range_angstrom" not in expected_parameters:
+        expected_range = payload_parameters.get("distance_range_angstrom")
+    if "forbidden_pair_min_distance" not in expected_parameters:
+        rules = payload_parameters.get("forbidden_pair_min_distance") or []
+    if "minimum_interfragment_distance_angstrom" not in expected_parameters:
+        global_minimum = payload_parameters.get("minimum_interfragment_distance_angstrom", 0.8)
+    if requested_count is None:
+        requested_count = payload.get("requested_candidate_count")
+
+    candidates = payload.get("candidates")
+    if not isinstance(candidates, list):
+        candidates = []
+    candidate_ids = [
+        item.get("candidate_id") for item in candidates if isinstance(item, Mapping)
+    ]
+    count_ok = (
+        isinstance(payload.get("candidate_count"), int)
+        and not isinstance(payload.get("candidate_count"), bool)
+        and payload.get("candidate_count") == len(candidates)
+        and len(candidate_ids) == len(candidates)
+        and all(isinstance(item, str) and bool(item) for item in candidate_ids)
+        and len(set(candidate_ids)) == len(candidate_ids)
+    )
+    _check(
+        checks, violations, "docked_candidate_count_and_ids",
+        count_ok,
+        "candidate_count and unique candidate identifiers must match the candidates array",
+    )
+    if requested_count is not None:
+        _check(
+            checks, violations, "docked_candidate_requested_count",
+            isinstance(requested_count, int)
+            and not isinstance(requested_count, bool)
+            and requested_count >= len(candidates)
+            and len(candidates) > 0
+            and payload.get("requested_candidate_count") == requested_count,
+            "provider requested/accepted candidate counts must match the DAG parameters",
+            observed={
+                "requested": payload.get("requested_candidate_count"),
+                "accepted": len(candidates),
+            },
+            expected={"requested": requested_count, "accepted_max": requested_count},
+        )
+
+    if set(source_values) == {"support_structure", "cluster_structure"}:
+        support = source_values["support_structure"]
+        cluster = source_values["cluster_structure"]
+        expected_arrays = _docking_expected_arrays(support, cluster)
+        support_count = len(support["species"])
+        cluster_count = len(cluster["species"])
+        expected_species = support["species"] + cluster["species"]
+        support_positions = support["positions"]
+        cluster_positions = cluster["positions"]
+        source_internal = np.linalg.norm(
+            cluster_positions[:, None, :] - cluster_positions[None, :, :], axis=2
+        )
+        candidate_checks = []
+        for index, candidate in enumerate(candidates):
+            valid_candidate = isinstance(candidate, Mapping) and isinstance(candidate.get("structure"), Mapping)
+            if not valid_candidate:
+                candidate_checks.append(False)
+                continue
+            structure = candidate["structure"]
+            species = structure.get("species")
+            arrays = structure.get("arrays")
+            positions = np.asarray(structure.get("positions_angstrom"), dtype=float)
+            expected_cell = support.get("cell_angstrom")
+            if expected_cell is None:
+                expected_cell = [[0.0, 0.0, 0.0] for _ in range(3)]
+            observed_cell = structure.get("cell_angstrom")
+            cell_ok = (
+                observed_cell is not None
+                and np.asarray(expected_cell, dtype=float).shape == (3, 3)
+                and np.asarray(observed_cell, dtype=float).shape == (3, 3)
+                and bool(np.allclose(
+                    np.asarray(observed_cell, dtype=float),
+                    np.asarray(expected_cell, dtype=float),
+                    rtol=0.0, atol=1.0e-10,
+                ))
+            )
+            pbc_ok = structure.get("periodic_boundary_conditions", [False, False, False]) == (
+                support.get("periodic_boundary_conditions") or [False, False, False]
+            )
+            shape_ok = (
+                isinstance(species, list)
+                and species == expected_species
+                and isinstance(arrays, Mapping)
+                and structure.get("atom_count") == support_count + cluster_count
+                and positions.shape == (support_count + cluster_count, 3)
+                and bool(np.isfinite(positions).all())
+                and cell_ok and pbc_ok
+            )
+            if not shape_ok:
+                candidate_checks.append(False)
+                continue
+            arrays_ok = dict(arrays) == expected_arrays
+            support_ok = bool(np.allclose(
+                positions[:support_count], support_positions, rtol=0.0, atol=1.0e-8
+            ))
+            candidate_cluster = positions[support_count:]
+            candidate_internal = np.linalg.norm(
+                candidate_cluster[:, None, :] - candidate_cluster[None, :, :], axis=2
+            )
+            rigid_ok = bool(np.allclose(
+                candidate_internal, source_internal, rtol=0.0, atol=1.0e-6
+            ))
+            separation = float(np.linalg.norm(
+                positions[:support_count].mean(axis=0)
+                - candidate_cluster.mean(axis=0)
+            ))
+            reported_separation = candidate.get("center_separation_angstrom")
+            range_ok = (
+                isinstance(expected_range, (list, tuple))
+                and len(expected_range) == 2
+                and all(isinstance(item, (int, float)) and not isinstance(item, bool) for item in expected_range)
+                and float(expected_range[0]) < separation < float(expected_range[1]) + 1.0e-10
+            )
+            reported_ok = (
+                isinstance(reported_separation, (int, float))
+                and not isinstance(reported_separation, bool)
+                and math.isfinite(float(reported_separation))
+                and math.isclose(float(reported_separation), separation, rel_tol=0.0, abs_tol=1.0e-8)
+            )
+            pair_rules_ok = True
+            try:
+                global_threshold = float(global_minimum) if global_minimum is not None else None
+                if global_threshold is not None and (
+                    not math.isfinite(global_threshold) or global_threshold <= 0
+                ):
+                    raise ValueError("minimum interfragment distance must be finite and positive")
+                support_roles = ["support"] * support_count
+                cluster_roles = ["cluster"] * cluster_count
+                for i in range(support_count):
+                    for j in range(cluster_count):
+                        distance = float(np.linalg.norm(support_positions[i] - candidate_cluster[j]))
+                        if global_threshold is not None and distance < global_threshold - 1.0e-10:
+                            pair_rules_ok = False
+                        for rule in rules:
+                            if not isinstance(rule, Mapping):
+                                raise ValueError("forbidden pair rules must be objects")
+                            group_a, group_b = rule.get("group_a"), rule.get("group_b")
+                            minimum = rule.get("min_angstrom")
+                            if (
+                                not isinstance(group_a, str) or not isinstance(group_b, str)
+                                or isinstance(minimum, bool) or not isinstance(minimum, (int, float))
+                                or not math.isfinite(float(minimum)) or float(minimum) <= 0
+                            ):
+                                raise ValueError("forbidden pair rule is missing selectors or a positive minimum")
+                            direct = (
+                                _docking_selector_matches(group_a, support, i, "support")
+                                and _docking_selector_matches(group_b, cluster, j, "cluster")
+                            )
+                            reverse = (
+                                _docking_selector_matches(group_b, support, i, "support")
+                                and _docking_selector_matches(group_a, cluster, j, "cluster")
+                            )
+                            if (direct or reverse) and distance < float(minimum) - 1.0e-10:
+                                pair_rules_ok = False
+            except (TypeError, ValueError):
+                pair_rules_ok = False
+            candidate_passes = (
+                arrays_ok and support_ok and rigid_ok and range_ok
+                and reported_ok and pair_rules_ok
+                and candidate.get("forbidden_pair_constraints_passed") is True
+                and candidate.get("energy_ev") is None
+                and candidate.get("topology_preserved") is None
+                and candidate.get("status") == "UNAPPROVED_REVIEW_ONLY"
+            )
+            candidate_checks.append(candidate_passes)
+        _check(
+            checks, violations, "docked_candidate_independent_geometry",
+            len(candidate_checks) == len(candidates) and all(candidate_checks) and bool(candidates),
+            "every candidate must preserve exact support bytes, source atom identity, rigid cluster geometry, requested separation and all forbidden-pair distances",
+            observed=candidate_checks,
+            expected=True,
+        )
+    else:
+        _check(
+            checks, violations, "docked_candidate_sources_available",
+            False,
+            "both source StructureMappings must be independently resolved before candidate geometry can be assessed",
+        )
+
+    report = _report(
+        "validate_docked_candidate_set",
+        request,
+        checks,
+        violations,
+        blockers,
+        warnings,
+        input_sha256s=input_sha256s,
+        output_sha256s=output_sha256s,
+        policy={
+            "validator_scope": "rigid-body placement, source identity, center separation and explicit interfragment distance constraints only",
+            "bond_inference": "NOT_PERFORMED",
+            "chemical_adsorption_validation": "NOT_PERFORMED",
+            "scientific_approval": False,
+        },
+    )
+    report["verified_candidate_count"] = len(candidates)
+    report["scientific_approval"] = False
+    return _persist(report, output_dir)
+
+
 __all__ = [
     "VALIDATION_SCHEMA_VERSION", "VALIDATOR_VERSION", "canonical_json", "canonical_sha256",
     "validate_source_structure_provenance", "validate_fragment_atom_provenance",
     "validate_coordination_topology", "validate_candidate_geometry", "validate_candidate_topology",
     "validate_geometry_report_lineage", "validate_topology_report_lineage",
     "validate_finite_cluster_build_readback", "validate_valence_electron_spin_parity",
-    "validate_structure_operation_output",
+    "validate_structure_operation_output", "validate_docked_candidate_set",
 ]

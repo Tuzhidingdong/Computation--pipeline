@@ -54,6 +54,7 @@ def run_structure_plugin(operation: str, arguments: Mapping[str, Any],
         "validate_finite_cluster_build_readback",
         "validate_valence_electron_spin_parity",
         "validate_structure_operation_output",
+        "validate_docked_candidate_set",
     }
     if operation in validator_operations:
         # Dispatch validators lazily through this same registry. They reopen

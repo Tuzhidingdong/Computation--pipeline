@@ -30,6 +30,7 @@ _VALIDATOR_EXPORTS = (
     "validate_topology_report_lineage",
     "validate_valence_electron_spin_parity",
     "validate_structure_operation_output",
+    "validate_docked_candidate_set",
 )
 
 
@@ -368,11 +369,24 @@ def _registry_operation_runner(
                 payload = dict(result)
                 payload.setdefault("schema_version", output_binding.get("schema_version") or "1.0.0")
                 payload.setdefault("operation_id", operation_id)
+                verification_parameter_names = (
+                    "n_candidates", "distance_range_angstrom",
+                    "forbidden_pair_min_distance",
+                    "minimum_interfragment_distance_angstrom",
+                    "random_seed", "max_attempts_per_candidate",
+                    "duplicate_rmsd_tolerance_angstrom",
+                )
+                expected_parameters = {
+                    name: arguments[name]
+                    for name in verification_parameter_names
+                    if name in arguments
+                }
                 envelope = {
                     "schema_version": "1.0.0",
                     "operation_id": operation_id,
                     "operation_status": str(result.get("status") or ""),
                     "scientific_approval": False,
+                    "expected_parameters": expected_parameters,
                     "payload": payload,
                 }
                 from pipeline_contracts.model_plugins.structure.core import jsonable
@@ -387,6 +401,12 @@ def _registry_operation_runner(
                     "operation_id": operation_id,
                     "provider_operation_status": str(result.get("status") or ""),
                     "operation_result_sha256": provider_digest,
+                    "source_input_sha256s": {
+                        name: value.get("sha256")
+                        for name, value in sorted(resolved_inputs.items())
+                        if value.get("sha256")
+                    },
+                    "verification_parameters_sha256": canonical_sha256(expected_parameters),
                     "scientific_approval": False,
                     "artifact_registration": "NOT_PERFORMED",
                     "data_classification": model_recipe.get("data_classification", "UNSPECIFIED"),
@@ -454,6 +474,7 @@ def _public_validator_runner(
             request["expected_report_file_sha256"] = primary.get("report_file_sha256")
         else:
             request["output_record"] = dict(output_record)
+            request["input_records"] = dict(output_record.get("input_records") or {})
             request.setdefault("structure_path", output_record.get("path"))
             request.setdefault("expected_structure_sha256", output_record.get("sha256"))
         validation = validator(request, output_dir=attempt_root)
