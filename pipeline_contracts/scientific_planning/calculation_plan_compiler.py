@@ -750,11 +750,16 @@ def expand_owner_approved_spin_branches(
             or (band_gap_value is not None and band_gap_value <= 0.5)
         )
         open_shell = bool(multiplicity > 1 or electronic_context.get("open_shell") is True)
+        if not is_metal and not open_shell and (band_gap_value is None or band_gap_value <= 0.5):
+            raise PlanValidationError([
+                "closed-shell nonmetal spin branch requires explicit band_gap_ev > 0.5 eV before OT routing"
+            ])
         strict_diagonalization = bool(is_metal or open_shell or electronic_context.get("strict_diagonalization") is True)
         geo["method_overrides"] = {
             "charge": charge,
             "multiplicity": multiplicity,
             "uks": open_shell,
+            "open_shell": open_shell,
             "is_metal": is_metal,
             "strict_diagonalization": strict_diagonalization,
         }
