@@ -195,6 +195,27 @@ def test_owner_multiplicity_decision_expands_one_plan_into_three_same_cycle_bran
     }) == 6
 
 
+def test_unbranched_legacy_plan_defers_energy_until_geo_opt_converges():
+    raw = _raw_plan()
+    # Older single-spin plans may rely on the implicit GEO_OPT -> unique ENERGY
+    # transition instead of carrying an explicit depends_on edge.
+    raw["calculations"][1].pop("depends_on", None)
+    raw["calculations"][1].pop("dependencies", None)
+    plan = CalculationPlan.from_mapping(raw)
+    plan.require_valid()
+
+    backend = get_calculation_input_backend("cp2k")
+    initial = backend.compile_initial_tasks(plan)
+    assert [item["operation"] for item in initial] == ["cp2k.geo_opt"]
+    dependent = backend.compile_dependent_task(
+        plan,
+        initial[0],
+        {"artifact_id": "OPTIMIZED-STRUCTURE", "sha256": STRUCTURE_SHA},
+    )
+    assert dependent["operation"] == "cp2k.energy"
+    assert dependent["stage_id"] == "energy"
+
+
 def test_spin_expansion_fails_closed_without_exact_owner_decision_records():
     base = CalculationPlan.from_mapping(_raw_plan())
     recipe = _model_recipe()

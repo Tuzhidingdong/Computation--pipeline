@@ -9533,7 +9533,10 @@ class ProjectPipeline:
         )
         target_id = str(candidate.get("target_id") or "").strip() or None
         stages = [item for item in plan.calculations if item.get("operation") == "cp2k.geo_opt"]
-        spin_contract = plan.metadata.get("spin_branch_contract")
+        plan_metadata = getattr(plan, "metadata", {}) or {}
+        if not isinstance(plan_metadata, Mapping):
+            plan_metadata = {}
+        spin_contract = plan_metadata.get("spin_branch_contract")
         if spin_branch_id is None and len(stages) > 1:
             if not isinstance(spin_contract, Mapping):
                 raise ValueError("multiple cp2k.geo_opt stages require the frozen Owner spin_branch_contract")
@@ -9613,8 +9616,6 @@ class ProjectPipeline:
                 ),
             },
         }
-        plan_metadata = getattr(plan, "metadata", {})
-        plan_metadata = plan_metadata if isinstance(plan_metadata, Mapping) else {}
         comparison_group = comparison_group or plan_metadata.get("comparison_group")
         group_policy = group_policy or plan_metadata.get("cp2k_comparison_group_policy")
         if spin_branch_id is not None:
@@ -10076,8 +10077,13 @@ class ProjectPipeline:
             raise ValueError("an explicit input_generation_tier selection is required before CP2K input generation")
         plan_metadata = getattr(plan, "metadata", {})
         plan_metadata = plan_metadata if isinstance(plan_metadata, Mapping) else {}
+        execution_resources = (
+            plan.execution.get("resources")
+            if isinstance(getattr(plan, "execution", None), Mapping) else None
+        )
         resource_context = deepcopy(dict(
-            resources or plan_metadata.get("resources") or method.get("resources") or {}
+            resources or plan_metadata.get("resources")
+            or execution_resources or method.get("resources") or {}
         ))
         comparison_group = comparison_group or plan_metadata.get("comparison_group")
         group_policy = group_policy or plan_metadata.get("cp2k_comparison_group_policy")
@@ -10348,8 +10354,9 @@ class ProjectPipeline:
             root_ranks = int(round(mpi_ranks ** 0.5))
             if root_ranks * root_ranks != mpi_ranks:
                 raise ValueError(f"open-shell finite-cluster MPI rank count must be square; received {mpi_ranks}")
-            if requested_resource_context.get("mpi_ranks") != mpi_ranks:
-                resource_overrides["mpi_ranks"] = mpi_ranks
+            # Preserve the effective per-branch MPI choice explicitly in
+            # the prepared-input receipt even when it equals the Plan request.
+            resource_overrides["mpi_ranks"] = mpi_ranks
 
         run_root = self._run_root(run_id)
         stage_id = str(calculation["id"])

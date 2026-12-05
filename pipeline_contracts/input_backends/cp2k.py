@@ -968,11 +968,20 @@ class CP2KCalculationInputBackend:
     def compile_initial_tasks(
         self, plan: Any, input_identity: Mapping[str, Any] | None = None
     ) -> list[dict[str, Any]]:
-        stages = [
+        root_stages = [
             item for item in plan.calculations
             if item.get("operation") in self.capability.operations
             and not item.get("depends_on", item.get("dependencies", []))
         ]
+        # GEO_OPT is the initial operation when a workflow contains geometry
+        # optimization. Compile every root GEO_OPT (including spin branches),
+        # but never enqueue ENERGY before a corresponding GEO_OPT converges.
+        # ENERGY-only CP2K plans remain valid initial workflows.
+        geo_opt_roots = [
+            item for item in root_stages
+            if item.get("operation") == "cp2k.geo_opt"
+        ]
+        stages = geo_opt_roots or root_stages
         if not stages:
             raise CalculationInputError(
                 "CP2K workflow has no supported initial stage without dependencies",
@@ -1025,22 +1034,23 @@ class CP2KCalculationInputBackend:
     ) -> dict[str, Any]:
         geo_stage_id = str(geo_task.get("stage_id") or "")
         geo_branch_id = geo_task.get("spin_branch_id")
-        candidates = [
+        energy_stages = [
             item for item in plan.calculations
             if item.get("operation") == "cp2k.energy"
-            and geo_stage_id in [
-                str(value) for value in item.get("depends_on", item.get("dependencies", []))
-            ]
             and item.get("spin_branch_id") == geo_branch_id
         ]
-        if not candidates and geo_branch_id is None:
-            candidates = [
-                item for item in plan.calculations
-                if item.get("operation") == "cp2k.energy"
-                and geo_stage_id in [
-                    str(value) for value in item.get("depends_on", item.get("dependencies", []))
-                ]
+        candidates = [
+            item for item in energy_stages
+            if geo_stage_id in [
+                str(value) for value in item.get("depends_on", item.get("dependencies", []))
             ]
+        ]
+        if not candidates and geo_branch_id is None and len(energy_stages) == 1:
+            # Backward compatibility for older single-branch plans that rely
+            # on the workflow's implicit GEO_OPT -> unique ENERGY relationship.
+            # Branch plans never use this fallback: each energy stage must carry
+            # the exact matching branch ID and dependency edge.
+            candidates = energy_stages
         stage = candidates[0] if len(candidates) == 1 else None
         if stage is None:
             raise CalculationInputError(
