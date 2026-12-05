@@ -19,6 +19,10 @@ from pipeline_contracts.calculation_plan import CalculationPlan
 class _MockCP2KBuilder:
     """Test-only generator that exercises the real CP2K CalculationInput backend."""
 
+    def __init__(self, cell_size: float, mgrid: dict):
+        self.cell_size = float(cell_size)
+        self.mgrid = dict(mgrid)
+
     def build_finite_system(self, **kwargs):
         assert kwargs["run_type"] == "GEO_OPT"
         assert kwargs["cell_periodicity"] == "NONE"
@@ -37,8 +41,8 @@ class _MockCP2KBuilder:
             "  &DFT\n"
             "    BASIS_SET_FILE_NAME BASIS_MOLOPT\n"
             "    POTENTIAL_FILE_NAME GTH_POTENTIALS\n"
-            "    CUTOFF 500\n"
-            "    REL_CUTOFF 60\n"
+            f"    CUTOFF {self.mgrid['cutoff_ry']:g}\n"
+            f"    REL_CUTOFF {self.mgrid['relative_cutoff_ry']:g}\n"
             "    &SCF\n"
             "      EPS_SCF 1.0E-6\n"
             "      MAX_SCF 100\n"
@@ -62,7 +66,7 @@ class _MockCP2KBuilder:
             "      &END CENTER_COORDINATES\n"
             "    &END TOPOLOGY\n"
             "    &CELL\n"
-            "      ABC 30 30 30\n"
+            f"      ABC {self.cell_size:g} {self.cell_size:g} {self.cell_size:g}\n"
             "      PERIODIC NONE\n"
             "      CENTER_COORDINATES F\n"
             "    &END CELL\n"
@@ -79,7 +83,7 @@ class _MockCP2KBuilder:
         )
 
 
-def _plan(structure_path: Path) -> CalculationPlan:
+def _plan(structure_path: Path, cell_size: float, mgrid: dict) -> CalculationPlan:
     return CalculationPlan.from_mapping({
         "schema_version": "1.0",
         "plan_id": "corr-dft-v4-1-cp2k-handoff-test",
@@ -88,7 +92,7 @@ def _plan(structure_path: Path) -> CalculationPlan:
         "project_root": str(structure_path.parent),
         "structure": {
             "path": str(structure_path),
-            "cell": {"a": 30.0, "b": 30.0, "c": 30.0,
+            "cell": {"a": cell_size, "b": cell_size, "c": cell_size,
                      "alpha": 90.0, "beta": 90.0, "gamma": 90.0},
             "system_type": "finite_cluster",
         },
@@ -96,8 +100,8 @@ def _plan(structure_path: Path) -> CalculationPlan:
             "xc": "PBE",
             "basis_set": "DZVP-MOLOPT-SR-GTH",
             "pseudopotential": "GTH-PBE-q4",
-            "cutoff_ry": 500,
-            "rel_cutoff_ry": 60,
+            "cutoff_ry": int(mgrid["cutoff_ry"]),
+            "rel_cutoff_ry": int(mgrid["relative_cutoff_ry"]),
             "scf": {"method": "OT", "eps_scf": 1.0e-6, "max_scf": 100},
             "charge": 0,
             "multiplicity": 1,
@@ -145,11 +149,19 @@ def _sha(path: Path) -> str:
 
 def test_v41_cp2k_input_generation_and_immutable_handoff_package(tmp_path: Path):
     pytest.importorskip("ase")
+    recipe_root = Path(__file__).resolve().parents[2] / "projects" / "corr_dft_v4_1" / "recipes"
+    wp2 = json.loads((recipe_root / "wp2_fixed_grid_slicing.json").read_text(encoding="utf-8"))
+    cell_size = float(wp2["slicing"]["default_cell_angstrom"])
+    mgrid = dict(wp2["slicing"]["mgrid_parameters"])
     positions = [
-        [8.0 + 3.0 * ix, 9.0 + 3.0 * iy, 10.0 + 3.0 * iz]
+        [
+            cell_size * (0.25 + 0.10 * ix),
+            cell_size * (0.30 + 0.10 * iy),
+            cell_size * (0.30 + 0.10 * iz),
+        ]
         for ix in range(5) for iy in range(5) for iz in range(3)
     ][:70]
-    atoms = Atoms("C70", positions=positions, cell=[30.0, 30.0, 30.0], pbc=False)
+    atoms = Atoms("C70", positions=positions, cell=[cell_size] * 3, pbc=False)
     structure_path = tmp_path / "v41-cp2k-mapped-structure.extxyz"
     atoms.new_array(
         "atom_id",
@@ -161,12 +173,15 @@ def test_v41_cp2k_input_generation_and_immutable_handoff_package(tmp_path: Path)
     write(structure_path, atoms, format="extxyz")
 
     structure_sha = _sha(structure_path)
-    plan = _plan(structure_path)
+    plan = _plan(structure_path, cell_size, mgrid)
 
     def fake_linter(input_path):
         deck = Path(input_path).read_text(encoding="utf-8")
         assert "RUN_TYPE GEO_OPT" in deck
         assert "PERIODIC NONE" in deck
+        assert f"CUTOFF {mgrid['cutoff_ry']:g}" in deck
+        assert f"REL_CUTOFF {mgrid['relative_cutoff_ry']:g}" in deck
+        assert f"ABC {cell_size:g} {cell_size:g} {cell_size:g}" in deck
         return {"status": "PASS", "passed": True, "diagnostics": []}
 
     prepared = prepare_calculation_input(
@@ -181,7 +196,7 @@ def test_v41_cp2k_input_generation_and_immutable_handoff_package(tmp_path: Path)
         output_path=tmp_path / "generated" / "cu20_geo_opt.inp",
         context={
             "atoms": atoms,
-            "cp2k_builder": _MockCP2KBuilder(),
+            "cp2k_builder": _MockCP2KBuilder(cell_size, mgrid),
             "cp2k_validator": fake_linter,
             "resources": {"total_mem_gb": 16.0, "mpi_ranks": 4},
             "project_name": "v41_cu20",
