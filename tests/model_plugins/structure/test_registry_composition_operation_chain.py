@@ -463,21 +463,15 @@ def test_v41_recipe_data_drives_registry_wp1_wp2_wp3_wp4_chain(tmp_path):
     site_records = classify_cluster_sites(adsorption_atoms, **classifier_parameters)
     site_classes = {record["site_class"] for record in site_records}
     required_site_classes = set(adsorption_parameters["required_site_classes"])
-    assert required_site_classes.issubset(site_classes), {
-        "required_site_classes": sorted(required_site_classes),
-        "classified_site_counts": dict(Counter(record["site_class"] for record in site_records)),
-        "site_records": site_records,
-        "fixture_center_separation_angstrom": fixture_center_separation,
-        "edge_max_coordination": classifier_parameters["edge_max_coordination"],
-        "coordination_cutoff_angstrom": classifier_parameters["coordination_cutoff_angstrom"],
-        "cluster_coordination_histogram": dict(Counter(
-            record["coordination_number"] for record in site_records
-        )),
-        "nearest_neighbor_min_angstrom": ranked_distances[0],
-        "nearest_neighbor_max_angstrom": last_neighbour,
-        "first_non_neighbor_distance_angstrom": first_non_neighbour,
-        "topology_derived_shell_boundary_angstrom": bond_cutoff,
-    }
+    assert required_site_classes.issubset(site_classes), (
+        f"required={sorted(required_site_classes)}, classes={dict(Counter(record['site_class'] for record in site_records))}, "
+        f"coordination_histogram={dict(Counter(record['coordination_number'] for record in site_records))}, "
+        f"recipe_coordination_cutoff={classifier_parameters['coordination_cutoff_angstrom']:.6f}, "
+        f"edge_max_coordination={classifier_parameters['edge_max_coordination']}, "
+        f"first_shell=[{ranked_distances[0]:.6f}, {last_neighbour:.6f}], "
+        f"next_shell_min={first_non_neighbour:.6f}, shell_boundary={bond_cutoff:.6f}, "
+        f"fixture_center_separation={fixture_center_separation:.6f}"
+    )
     assert min(
         np.linalg.norm(
             fixture_cluster_positions[:, None, :] - support_positions[None, :, :],
