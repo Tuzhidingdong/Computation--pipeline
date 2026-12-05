@@ -268,6 +268,50 @@ class BackendCallableContractTests(unittest.TestCase):
                 )
             self.assertIsNone(runner.requests[0][1]["authorization"])
 
+            # The USER_SUPPLIED handoff carries provenance in its own source marker.
+            user_package = base_package()
+            user_package.update({
+                "source_kind": "USER_SUPPLIED",
+                "parent_package_sha256": "d" * 64,
+            })
+            user_auth = {
+                "authorization_ref": "USER-SUPPLIED-AUTH",
+                "package_sha256": "d" * 64,
+                "calculation_operation": "cp2k.geo_opt",
+                "receipt": {
+                    "package_digest": "d" * 64,
+                    "case_id": "case-two-phase",
+                    "deck_sha256": "a" * 64,
+                },
+            }
+            user_manifest = SimpleNamespace(
+                task_id="task-user-supplied-two-phase",
+                input_artifacts=(),
+                payload={
+                    "backend_package": user_package,
+                    "pipeline_reference": {
+                        "task_id": "task-user-supplied-two-phase",
+                        "stage_id": "geo-opt",
+                    },
+                    "source_kind": "USER_SUPPLIED",
+                    "user_supplied_input_handoff": {
+                        "source_kind": "USER_SUPPLIED",
+                        "authorization_source": "USER_SUPPLIED",
+                    },
+                    "resource_overrides": overrides,
+                    "authorization": user_auth,
+                },
+            )
+            adapter.stage_inputs(user_manifest)
+            adapter.submit(user_manifest)
+            self.assertEqual(
+                [request["authorization_source"] for _, request in runner.requests[2:]],
+                ["USER_SUPPLIED", "USER_SUPPLIED"],
+            )
+            for _operation, request in runner.requests[2:]:
+                self.assertEqual(request["resource_overrides"], overrides)
+                self.assertEqual(request["package"]["resource_overrides"], overrides)
+
     def test_beilong_prepare_resource_overrides_fail_closed_for_invalid_fields(self):
         package = base_package()
         digest = package_identity(package)[1]
@@ -275,6 +319,7 @@ class BackendCallableContractTests(unittest.TestCase):
             {"ntasks": True},
             {"cpus_per_task": 0},
             {"memory": "not-a-memory-value"},
+            {"memory": "0G"},
             {"memory": float("nan")},
             {"unsupported": 1},
         )

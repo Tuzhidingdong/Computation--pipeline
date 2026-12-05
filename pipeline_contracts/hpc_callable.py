@@ -325,15 +325,20 @@ class BackendCallableClient:
                     if isinstance(memory_value, bool):
                         raise BackendCallableBlocked("BeiLong resource_overrides.memory must be positive")
                     if isinstance(memory_value, str):
-                        if not re.fullmatch(
-                            r"[0-9]+(?:\.[0-9]+)?\s*[KMGTP]?(?:B)?",
-                            memory_value.strip(),
+                        memory_text = memory_value.strip()
+                        memory_match = re.fullmatch(
+                            r"([0-9]+(?:\.[0-9]+)?)\s*[KMGTP]?(?:B)?",
+                            memory_text,
                             re.IGNORECASE,
-                        ):
+                        )
+                        if memory_match is None:
                             raise BackendCallableBlocked(
                                 "BeiLong resource_overrides.memory has an invalid format"
                             )
-                        overrides["memory"] = memory_value.strip()
+                        memory_amount = float(memory_match.group(1))
+                        if not math.isfinite(memory_amount) or memory_amount <= 0:
+                            raise BackendCallableBlocked("BeiLong resource_overrides.memory must be positive")
+                        overrides["memory"] = memory_text
                     elif (
                         not isinstance(memory_value, (int, float))
                         or (isinstance(memory_value, float) and not math.isfinite(memory_value))
@@ -817,7 +822,7 @@ class BackendCallableHpcAdapter:
         package = context["package"]
         payload = dict(task_manifest.payload)
         auth = dict(payload.get("authorization") or {})
-        resource_overrides = payload.get("resource_overrides") or None
+        resource_overrides = payload.get("resource_overrides")
         if not auth:
             raise BackendCallableBlocked("no explicit backend authorization reference was supplied; submission is blocked")
         if package.get("source_kind") == "USER_SUPPLIED":

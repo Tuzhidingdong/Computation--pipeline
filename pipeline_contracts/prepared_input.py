@@ -1,6 +1,6 @@
 """Typed, fail-closed handoff for an already registered CP2K input Artifact."""
 from __future__ import annotations
-import hashlib, json, re
+import hashlib, json, math, re
 from typing import Any, Mapping, TypedDict, cast
 
 _SHA256 = re.compile(r"^[0-9a-f]{64}$")
@@ -109,11 +109,23 @@ def validate_prepared_input_handoff(value: Mapping[str, Any]) -> PreparedInputHa
                 if isinstance(raw_value, bool) or not isinstance(raw_value, (int, float, str)):
                     raise PreparedInputHandoffError("resource_overrides.memory must be a positive number or unit-bearing string")
                 if isinstance(raw_value, str):
-                    if not raw_value.strip() or not re.fullmatch(r"[0-9]+(?:\.[0-9]+)?\s*[KMGTP]?(?:B)?", raw_value.strip(), re.IGNORECASE):
+                    memory_text = raw_value.strip()
+                    memory_match = re.fullmatch(
+                        r"([0-9]+(?:\.[0-9]+)?)\s*[KMGTP]?(?:B)?",
+                        memory_text,
+                        re.IGNORECASE,
+                    )
+                    if memory_match is None:
                         raise PreparedInputHandoffError("resource_overrides.memory has an invalid format")
-                    normalized_overrides[key] = raw_value.strip()
+                    memory_amount = float(memory_match.group(1))
+                    if not math.isfinite(memory_amount) or memory_amount <= 0:
+                        raise PreparedInputHandoffError("resource_overrides.memory must be positive")
+                    normalized_overrides[key] = memory_text
                 else:
-                    if raw_value <= 0:
+                    if (
+                        (isinstance(raw_value, float) and not math.isfinite(raw_value))
+                        or raw_value <= 0
+                    ):
                         raise PreparedInputHandoffError("resource_overrides.memory must be positive")
                     normalized_overrides[key] = raw_value
         item["resource_overrides"] = normalized_overrides
