@@ -347,6 +347,11 @@ class _RecordingBuilder:
             "    &END KIND\n"
             "  &END SUBSYS\n"
             "&END FORCE_EVAL\n"
+            "&MOTION\n"
+            "  &GEO_OPT\n"
+            "    MAX_ITER 200\n"
+            "  &END GEO_OPT\n"
+            "&END MOTION\n"
         )
 
 

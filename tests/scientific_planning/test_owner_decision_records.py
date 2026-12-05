@@ -662,10 +662,14 @@ def test_owner_approved_cu13_construction_parameters_and_spin_set_enter_model_re
         decisions = [
             submit("model_recipe.model_type", "FINITE_CLUSTER", [evidence["evidence_id"]]),
             submit("model_recipe.construction_mode", "OWNER_APPROVED_BUILDER_GENERATION"),
+            submit("model_recipe.topology", {
+                "type": "icosahedron",
+                "connectivity": "ASE_NEAREST_NEIGHBOR_TEMPLATE_V1",
+            }),
             submit("model_recipe.construction_steps.parameters.shape", "icosahedron"),
             submit("model_recipe.construction_steps.parameters.element", "Cu"),
             submit("model_recipe.construction_steps.parameters.lattice_constant_angstrom", 3.615),
-            submit("model_recipe.construction_steps.parameters.vacuum_angstrom", 5.0),
+            submit("model_recipe.construction_steps.parameters.vacuum_padding_per_side_angstrom", 5.0),
             submit("model_recipe.construction_steps.parameters.number_of_shells", 2),
             submit("model_recipe.electronic_state.charge", 0),
             submit("model_recipe.electronic_state.multiplicity", 2),
@@ -736,6 +740,10 @@ def test_owner_approved_cu13_construction_parameters_and_spin_set_enter_model_re
         validate_operation_descriptor_provenance(recipe)
         assert recipe["status"] == "READY_FOR_REVIEW"
         assert recipe["composition"] == {"Cu": 13}
+        assert recipe["topology"] == {
+            "type": "icosahedron",
+            "connectivity": "ASE_NEAREST_NEIGHBOR_TEMPLATE_V1",
+        }
         assert recipe["electronic_state"]["charge"] == 0
         assert recipe["electronic_state"]["multiplicity"] == 2
         assert recipe["electronic_state"]["multiplicities"] == [2, 4, 6]
@@ -763,7 +771,7 @@ def test_owner_approved_cu13_construction_parameters_and_spin_set_enter_model_re
             assert source_by_path[field]["source_kind"] == "APPROVED_DECISION"
             assert source_by_path[field]["decision_id"]
         assert source_by_path["vacuum_padding_per_side_angstrom"]["decision_subject"] == (
-            "model_recipe.construction_steps.parameters.vacuum_angstrom"
+            "model_recipe.construction_steps.parameters.vacuum_padding_per_side_angstrom"
         )
         assert all(
             record["approval_ref"]["object_type"] == "LifecycleOwnerDecisionRecord"
@@ -802,6 +810,14 @@ def test_owner_approved_cu13_construction_parameters_and_spin_set_enter_model_re
         assert hashlib.sha256(candidate_path.read_bytes()).hexdigest() == candidate["sha256"]
         assert candidate["composition"] == {"Cu": 13}
         assert candidate["atom_count"] == 13
+        assert candidate.get("topology_path") and Path(candidate["topology_path"]).is_file()
+        topology = json.loads(Path(candidate["topology_path"]).read_text(encoding="utf-8"))
+        assert topology["type"] == "icosahedron"
+        assert len(topology["atom_ids"]) == 13
+        assert len(topology["bonds"]) == 42
+        from ase.io import read as ase_read
+        built_atoms = ase_read(str(candidate_path), index=0)
+        assert [str(item) for item in built_atoms.arrays["atom_id"].tolist()] == topology["atom_ids"]
         assert candidate["validation"]["status"] == "PASS"
         assert candidate["validation"]["readback"] == "PASS"
         assert candidate["validation"]["independent_report"]["validator_id"] == (

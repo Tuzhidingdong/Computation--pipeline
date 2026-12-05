@@ -57,6 +57,6 @@
   "applicability_status": "VERIFIED_FOR_SCOPE",
   "execution_status": "AVAILABLE",
   "entrypoint": "pipeline_contracts.model_plugins.structure.adapters:build_owner_approved_finite_metal_cluster",
-  "description": "Owner-authorized Cu13 icosahedron Builder. Requires same-Run LifecycleOwnerDecisionRecord approvals for construction mode and every constructor parameter; does not require or fabricate source Cartesian coordinates.",
+  "description": "Owner-authorized Cu13 icosahedron Builder. Requires same-Run LifecycleOwnerDecisionRecord approvals for construction mode, every constructor parameter and the icosahedron topology template; emits stable builder-local atom IDs plus an explicit topology.json for downstream MODEL_VALIDATE and does not require or fabricate source Cartesian coordinates.",
   "output_format": "extxyz"
 }

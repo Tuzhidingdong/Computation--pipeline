@@ -356,6 +356,10 @@ def invoke_registered_structure_builder(
     return {
         **handoff,
         "builder_output_path": str(actual_path),
+        "topology_path": (
+            str(Path(str(result["topology_path"])).expanduser().resolve())
+            if isinstance(result.get("topology_path"), str) else None
+        ),
         "builder_result": dict(result),
         "builder_capability_ref": pin,
         "descriptor": dict(descriptor),

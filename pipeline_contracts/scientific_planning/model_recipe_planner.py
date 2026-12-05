@@ -1190,6 +1190,19 @@ def plan_model_recipe_from_context(
     selected, topology_options = apply_approval("model_recipe.topology", topology_options)
     if selected is not None:
         topology = selected
+    if owner_approved_builder_generation and model_type == "FINITE_CLUSTER":
+        if not (
+            isinstance(topology, Mapping)
+            and topology.get("type") == "icosahedron"
+            and topology.get("connectivity") == "ASE_NEAREST_NEIGHBOR_TEMPLATE_V1"
+        ):
+            evidence_gaps.append(evidence_gap(
+                "OWNER_FINITE_CLUSTER_TOPOLOGY_DECISION_REQUIRED",
+                "model_recipe.topology",
+                "The Owner-authorized Cu13 Builder requires a same-Run Owner DecisionRecord selecting the verified icosahedron topology connectivity template.",
+                "Submit model_recipe.topology={type: icosahedron, connectivity: ASE_NEAREST_NEIGHBOR_TEMPLATE_V1}; no topology is inferred from missing source-document evidence.",
+                evidence_refs,
+            ))
     selected, charge_options = apply_approval("model_recipe.electronic_state.charge", charge_options)
     if selected is not None:
         charge = selected

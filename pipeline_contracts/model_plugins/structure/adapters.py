@@ -1515,6 +1515,19 @@ def build_owner_approved_finite_metal_cluster(
     if mode is None:
         return decision_result("a valid exact-scope Owner construction-mode DecisionRecord is required", plugin=plugin)
 
+    owner_topology = recipe.get("topology")
+    topology_decision = verified_decision("model_recipe.topology", owner_topology)
+    if (
+        topology_decision is None
+        or not isinstance(owner_topology, Mapping)
+        or owner_topology.get("type") != "icosahedron"
+        or owner_topology.get("connectivity") != "ASE_NEAREST_NEIGHBOR_TEMPLATE_V1"
+    ):
+        return decision_result(
+            "an exact same-Run Owner topology DecisionRecord selecting the verified Cu13 icosahedron connectivity template is required",
+            plugin=plugin,
+        )
+
     expected_parameters = {
         "shape": ("model_recipe.construction_steps.parameters.shape", "icosahedron"),
         "element": ("model_recipe.construction_steps.parameters.element", "Cu"),
@@ -1596,6 +1609,112 @@ def build_owner_approved_finite_metal_cluster(
     )
     if str(result.get("status") or "").upper() != "STRUCTURE_BUILT_FOR_REVIEW":
         return result
+
+    # The Owner decision selects the icosahedral topology template. The Builder
+    # deterministically materializes the corresponding nearest-neighbour graph
+    # from this exact registered ASE icosahedron (rather than guessing topology
+    # from the missing source document). The output atom IDs are builder-local,
+    # stable indices, not source atom identities.
+    import numpy as np
+    from ase.io import read as ase_read, write as ase_write
+
+    target = Path(output_path).expanduser().resolve()
+    if target.is_symlink() or not target.is_file():
+        return decision_result("Owner Builder output must be a regular extxyz file", plugin=plugin)
+    original_output = result.get("output_record")
+    if not isinstance(original_output, Mapping) or str(original_output.get("sha256") or "").lower() != sha256_file(target).lower():
+        return decision_result("Owner Builder source output SHA-256 changed before topology materialization", plugin=plugin)
+    atoms = ase_read(str(target), format="extxyz")
+    if len(atoms) != 13 or atoms.get_chemical_symbols().count("Cu") != 13:
+        return decision_result("Owner topology template requires exact read-back composition Cu13", plugin=plugin)
+    if atoms.pbc.tolist() != [False, False, False]:
+        return decision_result("Owner topology template requires a non-periodic Cu13 structure", plugin=plugin)
+
+    positions = np.asarray(atoms.get_positions(), dtype=float)
+    distance_matrix = np.linalg.norm(positions[:, None, :] - positions[None, :, :], axis=2)
+    positive_distances = sorted(
+        float(distance_matrix[i, j])
+        for i in range(len(atoms))
+        for j in range(i + 1, len(atoms))
+        if float(distance_matrix[i, j]) > 1e-8
+    )
+    if not positive_distances:
+        return decision_result("Owner topology template cannot resolve finite positive interatomic distances", plugin=plugin)
+    nearest_distance = positive_distances[0]
+    cutoff = nearest_distance * 1.10
+    atom_ids = [f"Cu13-{index + 1:03d}" for index in range(len(atoms))]
+    bonds = []
+    degrees = [0 for _ in atom_ids]
+    for i in range(len(atoms)):
+        for j in range(i + 1, len(atoms)):
+            distance = float(distance_matrix[i, j])
+            if distance <= cutoff:
+                bonds.append({
+                    "atom1": atom_ids[i],
+                    "atom2": atom_ids[j],
+                    "kind": "metallic",
+                    "distance_angstrom": distance,
+                })
+                degrees[i] += 1
+                degrees[j] += 1
+    if len(bonds) != 42 or sorted(degrees) != [6] * 12 + [12]:
+        return decision_result(
+            "ASE Cu13 two-shell geometry does not satisfy the registered icosahedral nearest-neighbour topology template",
+            plugin=plugin,
+        )
+
+    if "atom_id" in atoms.arrays:
+        return decision_result("ASE Builder unexpectedly supplied an atom_id array; refusing to replace atom identity", plugin=plugin)
+    atoms.new_array("atom_id", np.asarray(atom_ids, dtype="U16"))
+    temporary = target.with_name(f".{target.name}.owner-topology")
+    topology_path = target.parent / "topology.json"
+    if temporary.exists() or topology_path.exists() or topology_path.is_symlink():
+        return decision_result("Owner topology materialization output already exists; refusing to overwrite", plugin=plugin)
+    try:
+        ase_write(str(temporary), atoms, format="extxyz")
+        readback = ase_read(str(temporary), format="extxyz")
+        readback_ids = [str(value) for value in readback.arrays.get("atom_id", np.asarray([])).tolist()]
+        if (
+            len(readback) != 13
+            or readback.get_chemical_symbols() != atoms.get_chemical_symbols()
+            or readback.pbc.tolist() != [False, False, False]
+            or readback_ids != atom_ids
+            or not all(math.isfinite(float(value)) for row in readback.get_positions() for value in row)
+        ):
+            raise ValueError("Owner Builder extxyz read-back failed atom identity, composition, PBC or coordinate validation")
+        temporary.replace(target)
+        topology_body = {
+            "schema_version": "owner_cu13_icosahedron_topology/1.0.0",
+            "type": "icosahedron",
+            "connectivity": "ASE_NEAREST_NEIGHBOR_TEMPLATE_V1",
+            "topology_decision_id": str(topology_decision.get("decision_id")),
+            "topology_decision_record_id": str((topology_decision.get("approval_ref") or {}).get("object_id")),
+            "topology_decision_record_sha256": str((topology_decision.get("approval_ref") or {}).get("sha256")),
+            "atom_ids": atom_ids,
+            "bonds": bonds,
+            "nearest_neighbour_distance_angstrom": nearest_distance,
+            "cutoff_angstrom": cutoff,
+            "degree_sequence": sorted(degrees),
+            "builder_scope": {"element": "Cu", "composition": {"Cu": 13}, "number_of_shells": 2},
+            "scientific_boundary": "Explicit Owner-selected icosahedron topology template materialized from the registered ASE Cu13 constructor; this is not source-document evidence or scientific approval.",
+        }
+        topology_payload = {
+            **topology_body,
+            "topology_sha256": canonical_sha256(topology_body),
+        }
+        topology_path.write_text(
+            json.dumps(topology_payload, ensure_ascii=False, sort_keys=True, indent=2) + "\n",
+            encoding="utf-8",
+        )
+    except Exception as exc:
+        temporary.unlink(missing_ok=True)
+        target.unlink(missing_ok=True)
+        topology_path.unlink(missing_ok=True)
+        return decision_result(
+            f"Owner-approved Cu13 topology/atom-identity materialization failed: {type(exc).__name__}: {exc}",
+            plugin=plugin,
+        )
+
     provenance = dict(result.get("provenance") or {})
     provenance["owner_decision_records"] = [
         {
@@ -1605,14 +1724,36 @@ def build_owner_approved_finite_metal_cluster(
             "subject": str(item.get("subject")),
             "selected_value_sha256": canonical_sha256(item.get("selected_value")),
         }
-        for item in [mode, *decision_index.values()]
+        for item in [mode, topology_decision, *decision_index.values()]
     ]
     provenance["construction_mode"] = "OWNER_APPROVED_BUILDER_GENERATION"
     provenance["source_evidence_fabricated"] = False
-    target = Path(output_path).expanduser().resolve()
+    provenance["topology_sha256"] = topology_payload["topology_sha256"]
+    provenance["topology_rule"] = "ASE_NEAREST_NEIGHBOR_TEMPLATE_V1"
+    provenance["atom_ids"] = atom_ids
     actual_sha = sha256_file(target)
     actual_size = target.stat().st_size
     provenance["output_sha256"] = actual_sha
+    metadata = {
+        "builder_api": "ase.cluster.Icosahedron",
+        "topology_status": "OWNER_APPROVED_TEMPLATE_MATERIALIZED",
+        "topology_sha256": topology_payload["topology_sha256"],
+        "atom_id_semantics": "Cu13-001..Cu13-013 are deterministic builder-local indices; not source atom identities.",
+        "scientific_approval": False,
+    }
+    result["structure"] = ase_structure_mapping(
+        readback, structure_type="finite_metal_cluster", metadata=metadata,
+    )
+    result["topology_path"] = str(topology_path)
+    result["validation"] = {
+        **dict(result.get("validation") or {}),
+        "status": "PASS",
+        "readback": "PASS",
+        "atom_id_readback": "PASS",
+        "topology_status": "PASS",
+        "topology_bond_count": len(bonds),
+        "topology_sha256": topology_payload["topology_sha256"],
+    }
     result["provenance"] = provenance
     result["output_record"] = {
         "path": str(target),
@@ -1620,6 +1761,10 @@ def build_owner_approved_finite_metal_cluster(
         "size_bytes": actual_size,
         "format_id": "extxyz",
     }
+    for artifact in result.get("artifacts") or []:
+        if isinstance(artifact, dict) and str(artifact.get("path") or "") == str(original_output.get("path") or target):
+            artifact["sha256"] = actual_sha
+            artifact["size_bytes"] = actual_size
     return result
 
 
