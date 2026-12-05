@@ -600,3 +600,46 @@ def test_mace_mp_0_recipe_configuration_reaches_optional_calculator_factory(monk
         **relax_parameters["calculator_options"],
         "default_dtype": "float32",
     }
+
+
+
+def test_pre_relax_enforces_minimum_selected_candidate_count():
+    from pipeline_contracts.model_plugins.structure.controlled_docking import ControlledDockingError
+
+    atoms = Atoms(
+        symbols=["C", "C", "C", "C"],
+        positions=[
+            [0.0, 0.0, 0.0],
+            [2.0, 0.0, 0.0],
+            [0.0, 0.0, 3.0],
+            [2.0, 0.0, 3.0],
+        ],
+        cell=[12.0, 12.0, 12.0],
+        pbc=False,
+    )
+    atoms.set_array("atom_id", np.asarray(["s0", "s1", "c0", "c1"], dtype="U8"))
+    atoms.set_array("fragment_id", np.asarray(["support", "support", "cluster", "cluster"], dtype="U16"))
+    atoms.set_array("role", np.asarray(["support", "support", "cluster", "cluster"], dtype="U16"))
+    one_candidate = {
+        "schema_version": "1.0.0",
+        "candidates": [{
+            "candidate_id": "only-candidate",
+            "structure": ase_structure_mapping(atoms),
+        }],
+    }
+    with pytest.raises(ControlledDockingError, match="below minimum_selected_candidates"):
+        _invoke_structure_operation(
+            "pre_relax_and_filter_candidates",
+            {
+                "candidate_set": one_candidate,
+                "topology": {
+                    "scope": {"role": ["support", "cluster"]},
+                    "bonds": [],
+                    "new_bond_cutoffs_angstrom": {"default": 0.5},
+                },
+                "fmax": 0.05,
+                "n_keep": 4,
+                "minimum_selected_candidates": 3,
+                "selection_policy": "structural_diversity",
+            },
+        )
