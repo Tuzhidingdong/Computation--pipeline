@@ -692,6 +692,12 @@ def test_registered_validator_contracts_are_verified_without_promoting_providers
     descriptors = structure_operation_descriptors("COORDINATION_COMPLEX")
     assert descriptors
     for descriptor in descriptors:
+        if descriptor["operation_id"] == "build_explicit_coordination_complex":
+            # This new operation is independently registered as a generic STK
+            # Structure capability; it does not promote the legacy route providers.
+            assert descriptor["execution_status"] == "VERIFIED"
+            assert descriptor["integration_status"] == "VERIFIED"
+            continue
         if descriptor["operation_id"] == "evaluate_physical_energy":
             assert descriptor["execution_status"] == "UNAVAILABLE"
             assert descriptor["integration_status"] == "NOT_REGISTERED"
