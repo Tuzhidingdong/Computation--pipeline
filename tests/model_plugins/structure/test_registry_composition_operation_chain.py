@@ -426,6 +426,7 @@ def test_v41_recipe_data_drives_registry_wp1_wp2_wp3_wp4_chain(tmp_path):
     # relaxed representative that exposes the recipe's required site classes,
     # instead of assuming the first diversity representative does so on every
     # platform.
+    from pipeline_contracts.model_plugins.structure.core import atoms_from_mapping
     from pipeline_contracts.model_plugins.structure.supported_cluster import classify_cluster_sites
 
     classifier_parameters = {
@@ -447,7 +448,7 @@ def test_v41_recipe_data_drives_registry_wp1_wp2_wp3_wp4_chain(tmp_path):
             if required_site_classes.issubset({
                 record["site_class"]
                 for record in classify_cluster_sites(
-                    candidate["structure"], **classifier_parameters
+                    atoms_from_mapping(candidate["structure"]), **classifier_parameters
                 )
             })
         ),
