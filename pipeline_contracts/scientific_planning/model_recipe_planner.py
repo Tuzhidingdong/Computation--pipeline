@@ -730,7 +730,11 @@ def _parameter_source_row(
     """Retain source category without fabricating Literature Evidence for Owner values."""
     row: dict[str, Any] = {"parameter_path": name, "value_sha256": canonical_sha256(value)}
     if isinstance(decision, Mapping) and decision.get("status") == "APPROVED_BY_USER":
-        row.update({"source_kind": "APPROVED_DECISION", "decision_id": str(decision.get("decision_id") or "")})
+        row.update({
+            "source_kind": "APPROVED_DECISION",
+            "decision_id": str(decision.get("decision_id") or ""),
+            "decision_subject": str(decision.get("subject") or ""),
+        })
         return row
     safe_refs = [dict(item) for item in refs if isinstance(item, Mapping) and item.get("evidence_id")]
     kinds = {str(item.get("source_type") or "").casefold() for item in safe_refs}
