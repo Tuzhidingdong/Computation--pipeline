@@ -9,9 +9,9 @@ from pipeline_contracts.postprocess import PostprocessRequest, run_postprocess
 
 def _handlers(calls):
     return {
-        name: lambda *, context, requested_operations, request: (
-            calls.append((name, tuple(requested_operations))) or {"status": "COMPLETED"}
-        )
+        name: (lambda *, context, requested_operations, request, stage=name: (
+            calls.append((stage, tuple(requested_operations))) or {"status": "COMPLETED"}
+        ))
         for name in ("collect", "qc", "analyze", "plot", "report")
     }
 
