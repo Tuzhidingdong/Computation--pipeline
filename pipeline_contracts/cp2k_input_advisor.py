@@ -16,6 +16,7 @@ from .cp2k_coordinate_guard import (
     center_geometry_coordinates,
     coordinate_bounds,
     ensure_center_coordinates,
+    has_topology_center_coordinates,
     parse_cp2k_coordinates,
 )
 
@@ -496,7 +497,7 @@ def audit_cp2k_draft(
     if coordinate_margin is None:
         coordinate_margin = 2.0 if psolver in {"MT", "WAVELET"} and periodic_none else 0.0
 
-    if periodic_none and not re.search(r"(?im)^[ \t]*&CENTER_COORDINATES\b", text):
+    if periodic_none and not has_topology_center_coordinates(text):
         diagnostics.append({
             "code": "NONPERIODIC_TOPOLOGY_CENTERING_MISSING",
             "severity": "warning",
