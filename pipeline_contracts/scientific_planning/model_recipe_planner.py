@@ -1166,6 +1166,26 @@ def plan_model_recipe_from_context(
     charge, charge_options, _ = _unique_confirmed(fields, "charge")
     multiplicity, multiplicity_options, _ = _unique_confirmed(fields, "multiplicity")
     spin_label, spin_options, _ = _unique_confirmed(fields, "spin_label")
+    selected_multiplicities, _ = apply_approval(
+        "model_recipe.electronic_state.multiplicities", [],
+    )
+    if selected_multiplicities is not None and (
+        not isinstance(selected_multiplicities, list)
+        or len(selected_multiplicities) < 2
+        or any(
+            isinstance(value, bool) or not isinstance(value, int) or value < 1
+            for value in selected_multiplicities
+        )
+        or len(set(selected_multiplicities)) != len(selected_multiplicities)
+    ):
+        evidence_gaps.append(evidence_gap(
+            "OWNER_MULTIPLICITY_SET_INVALID",
+            "model_recipe.electronic_state.multiplicities",
+            "The approved multiplicity branch list must contain unique positive integers.",
+            "Submit one explicit same-Run Owner decision containing at least two unique integer multiplicities.",
+            evidence_refs,
+        ))
+        selected_multiplicities = None
     selected, composition_options = apply_approval("model_recipe.composition", composition_options)
     if selected is not None:
         composition = selected
@@ -2938,6 +2958,7 @@ def plan_model_recipe_from_context(
             "electronic_state": {
                 "charge": charge if isinstance(charge, int) and not isinstance(charge, bool) else None,
                 "multiplicity": multiplicity if isinstance(multiplicity, int) and not isinstance(multiplicity, bool) else None,
+                "multiplicities": deepcopy(selected_multiplicities) if selected_multiplicities is not None else None,
                 "spin_label": str(spin_label) if isinstance(spin_label, str) else None,
                 "source_evidence_refs": electronic_refs,
             },
