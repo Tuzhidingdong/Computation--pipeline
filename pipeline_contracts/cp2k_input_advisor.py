@@ -752,72 +752,156 @@ def _rewrite_cell(text: str, target: Sequence[float]) -> str:
     return text
 
 
-def _rewrite_solver(text: str) -> str:
-    diagonal_pattern = re.compile(
-        r"(?ims)^(?P<indent>[ \t]*)&DIAGONALIZATION\b[^\n]*\n.*?^[ \t]*&END\s+DIAGONALIZATION\b[^\n]*(?:\n|$)"
-    )
-    replacement = (
-        "{indent}&OT\n"
-        "{indent}  MINIMIZER DIIS\n"
-        "{indent}  PRECONDITIONER FULL_ALL\n"
-        "{indent}&END OT\n"
-    )
-    text, count = diagonal_pattern.subn(
-        lambda match: replacement.format(indent=match.group("indent")),
+def _ensure_ot_configuration(text: str) -> str:
+    scf = re.search(
+        r"(?ims)^(?P<indent>[ \t]*)&SCF\b(?P<header>[^\n]*)\n(?P<body>.*?)^(?P<endindent>[ \t]*)&END\s+SCF\b(?P<endtail>[^\n]*)(?:\n|$)",
         text,
-        count=1,
     )
-    if not count:
-        text, method_count = re.subn(
-            r"(?im)^(?P<indent>[ \t]*)(?:SCF_)?METHOD\s+DIAGONALIZATION\b",
-            r"\g<indent>METHOD OT",
-            text,
-            count=1,
+    if not scf:
+        return text
+    body = scf.group("body")
+    ot = re.search(
+        r"(?ims)^(?P<indent>[ \t]*)&OT\b(?P<header>[^\n]*)\n(?P<otbody>.*?)^(?P<endindent>[ \t]*)&END\s+OT\b(?P<endtail>[^\n]*)(?:\n|$)",
+        body,
+    )
+    if ot:
+        otbody = ot.group("otbody")
+        if re.search(r"(?im)^[ \t]*MINIMIZER\s+\S+", otbody):
+            otbody = re.sub(r"(?im)^([ \t]*)MINIMIZER\s+\S+.*$", r"\1MINIMIZER DIIS", otbody, count=1)
+        else:
+            otbody += ot.group("indent") + "  MINIMIZER DIIS\n"
+        if re.search(r"(?im)^[ \t]*PRECONDITIONER\s+\S+", otbody):
+            otbody = re.sub(r"(?im)^([ \t]*)PRECONDITIONER\s+\S+.*$", r"\1PRECONDITIONER FULL_ALL", otbody, count=1)
+        else:
+            otbody += ot.group("indent") + "  PRECONDITIONER FULL_ALL\n"
+        revised_ot = (
+            ot.group("indent") + "&OT" + ot.group("header") + "\n"
+            + otbody + ot.group("endindent") + "&END OT" + ot.group("endtail")
         )
-        if method_count:
-            scf = re.search(
-                r"(?ims)^(?P<indent>[ \t]*)&SCF\b(?P<header>[^\n]*)\n(?P<body>.*?)^(?P<endindent>[ \t]*)&END\s+SCF\b(?P<endtail>[^\n]*)(?:\n|$)",
-                text,
-            )
-            if scf and not re.search(r"(?im)^[ \t]*&OT\b", scf.group("body")):
-                indent = scf.group("indent") + "  "
-                ot = (
-                    indent + "&OT\n"
-                    + indent + "  MINIMIZER DIIS\n"
-                    + indent + "  PRECONDITIONER FULL_ALL\n"
-                    + indent + "&END OT\n"
-                )
-                updated_body = scf.group("body") + ot
-                updated_scf = (
-                    scf.group("indent") + "&SCF" + scf.group("header") + "\n"
-                    + updated_body + scf.group("endindent") + "&END SCF" + scf.group("endtail")
-                )
-                text = text[:scf.start()] + updated_scf + text[scf.end():]
+        body = body[:ot.start()] + revised_ot + body[ot.end():]
+    else:
+        indent = scf.group("indent") + "  "
+        body += (
+            indent + "&OT\n"
+            + indent + "  MINIMIZER DIIS\n"
+            + indent + "  PRECONDITIONER FULL_ALL\n"
+            + indent + "&END OT\n"
+        )
+    if not re.search(r"(?im)^[ \t]*&OUTER_SCF\b", body):
+        indent = scf.group("indent") + "  "
+        body += (
+            indent + "&OUTER_SCF\n"
+            + indent + "  EPS_SCF 1.0E-6\n"
+            + indent + "  MAX_SCF 20\n"
+            + indent + "&END OUTER_SCF\n"
+        )
+    updated_scf = (
+        scf.group("indent") + "&SCF" + scf.group("header") + "\n"
+        + body + scf.group("endindent") + "&END SCF" + scf.group("endtail")
+    )
+    return text[:scf.start()] + updated_scf + text[scf.end():]
+
+
+def _remove_smearing(text: str) -> str:
     text = re.sub(
         r"(?ims)^[ \t]*&SMEAR\b[^\n]*\n.*?^[ \t]*&END\s+SMEAR\b[^\n]*(?:\n|$)",
         "",
         text,
     )
     text = re.sub(r"(?im)^[ \t]*SMEAR\s+ON\s*(?:\n|$)", "", text)
-    text = re.sub(r"(?im)^[ \t]*ADDED_MOS\s+[-+]?\d+\s*(?:\n|$)", "", text)
+    return re.sub(r"(?im)^[ \t]*ADDED_MOS\s+[-+]?\d+\s*(?:\n|$)", "", text)
+
+
+def _ensure_smearing(text: str) -> str:
+    smear = re.search(
+        r"(?ims)^[ \t]*(?P<indent>[ \t]*)&SMEAR\b(?P<header>[^\n]*)\n.*?^[ \t]*&END\s+SMEAR\b[^\n]*(?:\n|$)",
+        text,
+    )
+    if smear:
+        if re.search(r"(?i)\bON\b", smear.group("header")):
+            return text
+        start = smear.start()
+        prefix = smear.group(0)
+        prefix = re.sub(r"(?i)^([ \t]*&SMEAR)\b", r"\1 ON", prefix, count=1)
+        return text[:start] + prefix + text[smear.end():]
     scf = re.search(
         r"(?ims)^(?P<indent>[ \t]*)&SCF\b(?P<header>[^\n]*)\n(?P<body>.*?)^(?P<endindent>[ \t]*)&END\s+SCF\b(?P<endtail>[^\n]*)(?:\n|$)",
         text,
     )
-    if scf and not re.search(r"(?im)^[ \t]*&OUTER_SCF\b", scf.group("body")):
-        indent = scf.group("indent") + "  "
-        body = scf.group("body") + (
-            indent + "&OUTER_SCF\n"
-            + indent + "  EPS_SCF 1.0E-6\n"
-            + indent + "  MAX_SCF 20\n"
-            + indent + "&END OUTER_SCF\n"
+    if not scf:
+        return text
+    indent = scf.group("indent") + "  "
+    smear_block = (
+        indent + "&SMEAR ON\n"
+        + indent + "  METHOD FERMI_DIRAC\n"
+        + indent + "  ELECTRONIC_TEMPERATURE 300\n"
+        + indent + "&END SMEAR\n"
+    )
+    body = scf.group("body") + smear_block
+    updated_scf = (
+        scf.group("indent") + "&SCF" + scf.group("header") + "\n"
+        + body + scf.group("endindent") + "&END SCF" + scf.group("endtail")
+    )
+    return text[:scf.start()] + updated_scf + text[scf.end():]
+
+
+def _rewrite_solver(text: str) -> str:
+    diagonal_pattern = re.compile(
+        r"(?ims)^(?P<indent>[ \t]*)&DIAGONALIZATION\b[^\n]*\n.*?^[ \t]*&END\s+DIAGONALIZATION\b[^\n]*(?:\n|$)"
+    )
+    replacement = "{indent}&OT\n{indent}  MINIMIZER DIIS\n{indent}  PRECONDITIONER FULL_ALL\n{indent}&END OT\n"
+    text, count = diagonal_pattern.subn(
+        lambda match: replacement.format(indent=match.group("indent")),
+        text,
+        count=1,
+    )
+    if not count:
+        text = re.sub(
+            r"(?im)^(?P<indent>[ \t]*)(?:SCF_)?METHOD\s+DIAGONALIZATION\b",
+            r"\g<indent>METHOD OT",
+            text,
+            count=1,
         )
-        updated_scf = (
-            scf.group("indent") + "&SCF" + scf.group("header") + "\n"
-            + body + scf.group("endindent") + "&END SCF" + scf.group("endtail")
+    text = _remove_smearing(text)
+    return _ensure_ot_configuration(text)
+
+
+def _rewrite_solver_diagonalization(text: str) -> str:
+    ot_pattern = re.compile(
+        r"(?ims)^(?P<indent>[ \t]*)&OT\b[^\n]*\n.*?^[ \t]*&END\s+OT\b[^\n]*(?:\n|$)"
+    )
+    replacement = "{indent}&DIAGONALIZATION\n{indent}  ALGORITHM STANDARD\n{indent}&END DIAGONALIZATION\n"
+    text, count = ot_pattern.subn(
+        lambda match: replacement.format(indent=match.group("indent")),
+        text,
+        count=1,
+    )
+    if not count:
+        text = re.sub(
+            r"(?im)^(?P<indent>[ \t]*)(?:SCF_)?METHOD\s+OT\b",
+            r"\g<indent>METHOD DIAGONALIZATION",
+            text,
+            count=1,
         )
-        text = text[:scf.start()] + updated_scf + text[scf.end():]
-    return text
+        if not re.search(r"(?im)^[ \t]*&DIAGONALIZATION\b", text):
+            scf = re.search(
+                r"(?ims)^(?P<indent>[ \t]*)&SCF\b(?P<header>[^\n]*)\n(?P<body>.*?)^(?P<endindent>[ \t]*)&END\s+SCF\b(?P<endtail>[^\n]*)(?:\n|$)",
+                text,
+            )
+            if scf:
+                indent = scf.group("indent") + "  "
+                body = scf.group("body") + (
+                    indent + "&DIAGONALIZATION\n"
+                    + indent + "  ALGORITHM STANDARD\n"
+                    + indent + "&END DIAGONALIZATION\n"
+                )
+                updated_scf = (
+                    scf.group("indent") + "&SCF" + scf.group("header") + "\n"
+                    + body + scf.group("endindent") + "&END SCF" + scf.group("endtail")
+                )
+                text = text[:scf.start()] + updated_scf + text[scf.end():]
+    text = _ensure_smearing(text)
+    return _set_scf_integer_keyword(text, "ADDED_MOS", 100)
 
 
 def _set_scf_integer_keyword(text: str, key: str, value: int) -> str:
@@ -839,7 +923,6 @@ def _set_scf_integer_keyword(text: str, key: str, value: int) -> str:
         + body + scf.group("endindent") + "&END SCF" + scf.group("endtail")
     )
     return text[:scf.start()] + updated_scf + text[scf.end():]
-
 
 def _update_geometry_cell(geometry: Any, target: Sequence[float]) -> Any:
     if not isinstance(geometry, Mapping):
@@ -888,6 +971,12 @@ def _default_rewriter(
             revised_resources[key] = int(target)
         elif field == "scf.solver" and str(target).upper() == "OT":
             revised_text = _rewrite_solver(revised_text)
+        elif field == "scf.solver" and str(target).upper() == "DIAGONALIZATION":
+            revised_text = _rewrite_solver_diagonalization(revised_text)
+        elif field == "scf.smearing" and str(target).lower() == "enabled":
+            revised_text = _ensure_smearing(revised_text)
+        elif field == "scf.smearing" and str(target).lower() == "disabled":
+            revised_text = _remove_smearing(revised_text)
         elif field == "scf.added_mos":
             revised_text = _set_scf_integer_keyword(
                 revised_text, "ADDED_MOS", _positive_int(target, 100) or 100
