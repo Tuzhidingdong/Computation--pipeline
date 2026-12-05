@@ -7,9 +7,21 @@ on:
     paths:
       - "pipeline_contracts/scientific_planning/construction_step_orchestrator.py"
       - "pipeline_contracts/scientific_planning/model_recipe_dag_dispatch.py"
+      - "pipeline_contracts/scientific_planning/model_recipe_dag.py"
+      - "pipeline_contracts/scientific_planning/plugin_registry.py"
+      - "pipeline_contracts/scientific_planning/structure_validators.py"
+      - "pipeline_contracts/model_plugins/structure/**"
+      - "projects/corr_dft_v4_1/recipes/**"
+      - ".gitattributes"
       - "tests/scientific_planning/test_construction_step_orchestrator.py"
+      - "tests/scientific_planning/test_model_recipe_structure_capability_dag_e2e.py"
+      - "tests/scientific_planning/test_valence_electron_spin_gate.py"
+      - "tests/model_plugins/structure/test_registry_composition_operation_chain.py"
+      - "tests/projects/test_corr_dft_v4_1_recipe_data.py"
+      - "tests/projects/test_corr_dft_v4_1_cp2k_input_handoff.py"
       - "requirements-finite-cluster-modelrecipe.txt"
       - "docs/architecture/MODELRECIPE_CONSTRUCTION_STEP_DAG_RUNTIME_ISSUE_170.md"
+      - ".github/workflows/modelrecipe-construction-dag-issue170.yml"
       - ".github/workflows/modelrecipe-construction-dag-issue170.yml"
   pull_request:
     paths:
