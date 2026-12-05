@@ -8,6 +8,10 @@ from pipeline_contracts.cp2k_input_advisor import (
     audit_cp2k_draft,
     refine_cp2k_draft_once,
 )
+from pipeline_contracts.cp2k_coordinate_guard import (
+    parse_cp2k_coordinates,
+    validate_cp2k_coordinate_bounds,
+)
 
 
 def _geometry(symbols, positions):
@@ -124,7 +128,7 @@ def test_h2cco_independent_small_molecule_single_rewrite_switches_to_ot():
     assert "&DIAGONALIZATION" not in result["draft"]
 
 
-def test_h2cco_single_rewrite_respects_comparison_group_solver_and_smearing_lock():
+def test_h2cco_in_locked_comparison_group_uses_variational_equivalent_ot():
     # A compact, representative H2CCO geometry with a 4.3 Å effective molecular extent.
     positions = [
         [-1.9, 0.0, 0.0],
@@ -152,10 +156,14 @@ def test_h2cco_single_rewrite_respects_comparison_group_solver_and_smearing_lock
     cell = _cell_from_deck(result["draft"])
     assert all(12.0 <= value <= 15.0 for value in cell)
     assert 8 <= result["resources"]["mpi_ranks"] <= 16
-    assert "&DIAGONALIZATION" in result["draft"]
-    assert "&OT" not in result["draft"]
-    assert "&SMEAR ON" in result["draft"]
-    assert any(item["code"] == "GROUP_POLICY_SOLVER_PRESERVED" for item in result["audit_before"]["diagnostics"])
+    assert "&OT" in result["draft"]
+    assert "MINIMIZER DIIS" in result["draft"]
+    assert "PRECONDITIONER FULL_ALL" in result["draft"]
+    assert "&OUTER_SCF" in result["draft"]
+    assert "&DIAGONALIZATION" not in result["draft"]
+    assert "&SMEAR" not in result["draft"]
+    assert "ADDED_MOS" not in result["draft"]
+    assert any(item["code"] == "VARIATIONAL_EQUIVALENT_CLOSED_SHELL_OT" for item in result["audit_before"]["diagnostics"])
 
 
 def test_grid_audit_reports_exact_mt_x8_complex_fft_memory_and_rank_headroom():
@@ -175,7 +183,7 @@ def test_grid_audit_reports_exact_mt_x8_complex_fft_memory_and_rank_headroom():
     assert any(item["code"] == "LOW_MEMORY_PER_MPI_RANK" for item in audit["diagnostics"])
 
 
-def test_locked_group_does_not_offer_ot_even_for_closed_shell_isolated_geometry():
+def test_solver_lock_alone_does_not_disable_closed_shell_molecular_ot():
     policy = {"locked": {"scf_solver": "DIAGONALIZATION", "smearing": True}}
     audit = audit_cp2k_draft(
         _deck(include_smearing=True),
@@ -183,8 +191,8 @@ def test_locked_group_does_not_offer_ot_even_for_closed_shell_isolated_geometry(
         _resources(),
         group_policy=policy,
     )
-    assert not any(item["field"] == "scf.solver" for item in audit["revision_advice"])
-    assert any(item["code"] == "GROUP_POLICY_SOLVER_PRESERVED" for item in audit["diagnostics"])
+    assert any(item["field"] == "scf.solver" and item["target_value"] == "OT" for item in audit["revision_advice"])
+    assert any(item["code"] == "VARIATIONAL_EQUIVALENT_CLOSED_SHELL_OT" for item in audit["diagnostics"])
 
 
 def test_rewriter_is_invoked_at_most_once_and_failure_becomes_owner_decision():
@@ -233,13 +241,17 @@ def test_custom_rewriter_can_return_revised_deck_and_resources():
 def test_already_clean_input_passes_without_calling_rewriter():
     clean_deck = _deck().replace("ABC 30 30 30", "ABC 12 12 12")
     clean_deck = clean_deck.replace("&DIAGONALIZATION", "&OT").replace("&END DIAGONALIZATION", "&END OT")
+    clean_deck = clean_deck.replace(
+        "  &SUBSYS\\n",
+        "  &SUBSYS\\n    &TOPOLOGY\\n      &CENTER_COORDINATES\\n      &END CENTER_COORDINATES\\n    &END TOPOLOGY\\n",
+    )
     calls = []
 
     def rewriter(**kwargs):
         calls.append(kwargs)
         return kwargs["draft"]
 
-    clean_geometry = _geometry(["H", "H"], [[-0.37, 0, 0], [0.37, 0, 0]])
+    clean_geometry = _geometry(["H", "H"], [[5.63, 6.0, 6.0], [6.37, 6.0, 6.0]])
     clean_geometry["cell"] = {"a": 12.0, "b": 12.0, "c": 12.0}
     result = refine_cp2k_draft_once(
         clean_deck,
@@ -279,3 +291,73 @@ def test_geometry_mapping_draft_is_preserved_and_revised_copy_is_returned():
     assert result["draft"]["metadata"] == {"source": "builder"}
     assert "ABC 30 30 30" in original["input_text"]
     assert original == original_copy
+
+
+def test_strict_diagonalization_opt_in_preserves_smearing_and_adds_added_mos():
+    policy = {
+        "locked": {"scf_solver": "DIAGONALIZATION", "smearing": True},
+        "strict_diagonalization": True,
+    }
+    result = _run_case(
+        ["H", "H"],
+        [[-0.37, 0, 0], [0.37, 0, 0]],
+        group_policy=policy,
+        include_smearing=True,
+    )
+    assert result["status"] == "PASS_AFTER_REWRITE"
+    assert "&DIAGONALIZATION" in result["draft"]
+    assert "&OT" not in result["draft"]
+    assert "&SMEAR ON" in result["draft"]
+    assert "ADDED_MOS 100" in result["draft"]
+
+
+def test_shrinking_30_angstrom_cell_centers_real_coord_block_and_adds_topology():
+    deck = _deck().replace(
+        "  &END SUBSYS\\n",
+        "    &COORD\\n"
+        "      H 15.35 15.0 15.0\\n"
+        "      H 15.65 15.0 15.0\\n"
+        "    &END COORD\\n"
+        "  &END SUBSYS\\n",
+    )
+    geometry = _geometry(["H", "H"], [[15.35, 15.0, 15.0], [15.65, 15.0, 15.0]])
+    result = refine_cp2k_draft_once(deck, geometry, {"total_mem_gb": 128, "mpi_ranks": 8})
+    assert result["status"] == "PASS_AFTER_REWRITE"
+    assert "ABC 12 12 12" in result["draft"]
+    assert "&TOPOLOGY" in result["draft"]
+    assert "&CENTER_COORDINATES" in result["draft"]
+    coords = parse_cp2k_coordinates(result["draft"])
+    assert len(coords) == 2
+    assert [sum(point[axis] for point in coords) / len(coords) for axis in range(3)] == pytest.approx([6.0, 6.0, 6.0])
+    receipt = validate_cp2k_coordinate_bounds(result["draft"])
+    assert receipt["status"] == "PASS", receipt
+
+
+def test_12_angstrom_cell_out_of_bounds_atom_is_detected_and_recentered():
+    deck = _deck().replace("ABC 30 30 30", "ABC 12 12 12").replace(
+        "  &END SUBSYS\\n",
+        "    &COORD\\n      H 15.35 15.0 15.0\\n      H 15.65 15.0 15.0\\n    &END COORD\\n  &END SUBSYS\\n",
+    )
+    before = validate_cp2k_coordinate_bounds(deck)
+    assert before["status"] == "FAIL"
+    result = refine_cp2k_draft_once(
+        deck,
+        _geometry(["H", "H"], [[15.35, 15.0, 15.0], [15.65, 15.0, 15.0]]),
+        {"total_mem_gb": 128, "mpi_ranks": 8},
+    )
+    assert result["status"] == "PASS_AFTER_REWRITE"
+    assert validate_cp2k_coordinate_bounds(result["draft"])["status"] == "PASS"
+
+
+def test_metallic_smearing_without_added_mos_is_rewritten_with_safe_default():
+    geometry = _geometry(["Cu"] * 13, [[float(i), 0.0, 0.0] for i in range(13)])
+    geometry["system_type"] = "finite_cluster"
+    result = refine_cp2k_draft_once(
+        _deck(include_smearing=True),
+        geometry,
+        {"total_mem_gb": 128, "mpi_ranks": 16},
+    )
+    assert result["status"] == "PASS_AFTER_REWRITE"
+    assert "&DIAGONALIZATION" in result["draft"]
+    assert "&SMEAR ON" in result["draft"]
+    assert "ADDED_MOS 100" in result["draft"]
