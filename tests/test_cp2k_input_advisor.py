@@ -311,6 +311,20 @@ def test_strict_diagonalization_opt_in_preserves_smearing_and_adds_added_mos():
     assert "ADDED_MOS 100" in result["draft"]
 
 
+def test_strict_diagonalization_without_smearing_does_not_add_metallic_occupations():
+    result = _run_case(
+        ["H", "H"],
+        [[-0.37, 0, 0], [0.37, 0, 0]],
+        group_policy={"strict_diagonalization": True},
+        include_smearing=False,
+    )
+    assert result["status"] == "PASS_AFTER_REWRITE"
+    assert "&DIAGONALIZATION" in result["draft"]
+    assert "&OT" not in result["draft"]
+    assert "&SMEAR" not in result["draft"]
+    assert "ADDED_MOS" not in result["draft"]
+
+
 def test_shrinking_30_angstrom_cell_centers_real_coord_block_and_adds_topology():
     deck = _deck().replace(
         "  &END SUBSYS\\n",
