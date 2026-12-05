@@ -1,0 +1,691 @@
+{
+  "schema_version": "1.0.0",
+  "ruleset_id": "cp2k-physics-hpc-and-energy-comparability",
+  "ruleset_version": "2026.12.05",
+  "status": "REFERENCE_POLICY",
+  "description": "Declarative CP2K physical-model, cross-task energy-comparability and HPC tuning rules. These rules guide planning and validation; they do not silently rewrite a user's scientific model or CP2K input.",
+  "system_classification": {
+    "isolated_molecule_closed_shell": {
+      "description": "Finite isolated molecule with a closed-shell electronic state.",
+      "scf": {
+        "method": "OT",
+        "smearing": {
+          "enabled": false,
+          "method": "NONE"
+        },
+        "spin_treatment": "RKS_OR_EXPLICIT_CLOSED_SHELL"
+      },
+      "electrostatics": {
+        "periodic": "NONE",
+        "psolver_candidates": [
+          "MT",
+          "WAVELET",
+          "MULTIPOLE"
+        ],
+        "dipole_correction": "OFF",
+        "kpoints_mesh": [
+          1,
+          1,
+          1
+        ]
+      },
+      "notes": [
+        "Direct SCF%OT is the default starting recommendation for a small, well-behaved closed-shell molecule.",
+        "Verify the OT preconditioner and convergence; this is not a universal guarantee of convergence."
+      ]
+    },
+    "isolated_molecule_open_shell": {
+      "description": "Finite isolated molecule with an explicitly open-shell or spin-polarized electronic state.",
+      "scf": {
+        "method": "DIAGONALIZATION",
+        "smearing": {
+          "enabled": false,
+          "method": "NONE"
+        },
+        "spin_treatment": "UKS_OR_EXPLICIT_SPIN_POLARIZED"
+      },
+      "electrostatics": {
+        "periodic": "NONE",
+        "psolver_candidates": [
+          "MT",
+          "WAVELET",
+          "MULTIPOLE"
+        ],
+        "dipole_correction": "OFF",
+        "kpoints_mesh": [
+          1,
+          1,
+          1
+        ]
+      },
+      "notes": [
+        "Declare charge, multiplicity and spin treatment explicitly; multiplicity is target-specific, while the group-level spin treatment is locked."
+      ]
+    },
+    "isolated_cluster_metal": {
+      "description": "Finite, non-periodic metal cluster, including supported metal nanoparticles and finite metal aggregates.",
+      "scf": {
+        "method": "DIAGONALIZATION",
+        "smearing": {
+          "enabled": true,
+          "method": "FERMI_DIRAC",
+          "temperature_k": 300.0
+        },
+        "spin_treatment": "EXPLICIT_SPIN_POLICY"
+      },
+      "electrostatics": {
+        "periodic": "NONE",
+        "psolver_candidates": [
+          "MT",
+          "WAVELET",
+          "MULTIPOLE"
+        ],
+        "dipole_correction": "OFF",
+        "kpoints_mesh": [
+          1,
+          1,
+          1
+        ]
+      },
+      "vacuum_box_rule": {
+        "applicable_psolvers": [
+          "MT",
+          "WAVELET"
+        ],
+        "minimum_length_angstrom": 12.0,
+        "formula": "L >= max(12.0, 2 * D_eff + margin)",
+        "default_margin_angstrom": 6.0,
+        "measure_extent": "electronic_density_extent_not_only_nuclear_extent",
+        "adaptive_by_target": true
+      },
+      "notes": [
+        "For a metal-containing comparability group, use one common DIAGONALIZATION plus SMEAR policy for every member unless a controlled-OT equivalence study is explicitly authorized."
+      ]
+    },
+    "periodic_slab_metal": {
+      "description": "Metallic surface/slab with periodicity in two dimensions and a non-periodic surface-normal direction.",
+      "scf": {
+        "method": "DIAGONALIZATION",
+        "smearing": {
+          "enabled": true,
+          "method": "FERMI_DIRAC",
+          "temperature_k": 300.0
+        },
+        "spin_treatment": "EXPLICIT_SPIN_POLICY"
+      },
+      "electrostatics": {
+        "periodic": "XY_OR_EQUIVALENT_2D",
+        "psolver_candidates": [
+          "MT",
+          "WAVELET",
+          "ANALYTIC"
+        ],
+        "dipole_correction": "LOCK_AND_DECLARE_FOR_ASYMMETRIC_SLABS",
+        "kpoints_mesh": "CONVERGED_2D_MESH"
+      },
+      "notes": [
+        "Use the same slab cell, surface-normal treatment, dipole convention and in-plane k mesh across adsorption/pathway members."
+      ]
+    },
+    "periodic_bulk_insulator": {
+      "description": "Fully periodic bulk material with an insulating or well-gapped electronic structure.",
+      "scf": {
+        "method": "OT",
+        "smearing": {
+          "enabled": false,
+          "method": "NONE"
+        },
+        "spin_treatment": "RKS_OR_EXPLICIT_SPIN_POLICY"
+      },
+      "electrostatics": {
+        "periodic": "XYZ",
+        "psolver_candidates": [
+          "PERIODIC"
+        ],
+        "dipole_correction": "OFF",
+        "kpoints_mesh": "CONVERGED_3D_MESH"
+      },
+      "notes": [
+        "Use explicit k-point convergence and verify that the system remains insulating for the chosen composition and charge state."
+      ]
+    },
+    "periodic_bulk_metal": {
+      "description": "Fully periodic metallic bulk material.",
+      "scf": {
+        "method": "DIAGONALIZATION",
+        "smearing": {
+          "enabled": true,
+          "method": "FERMI_DIRAC",
+          "temperature_k": 300.0
+        },
+        "spin_treatment": "EXPLICIT_SPIN_POLICY"
+      },
+      "electrostatics": {
+        "periodic": "XYZ",
+        "psolver_candidates": [
+          "PERIODIC"
+        ],
+        "dipole_correction": "OFF",
+        "kpoints_mesh": "CONVERGED_3D_MESH"
+      },
+      "notes": [
+        "Converge k points, smearing and the energy quantity used for comparisons (free energy versus extrapolated energy)."
+      ]
+    }
+  },
+  "parameter_boundaries": {
+    "group_locked_fields": [
+      {
+        "path": "xc.functional",
+        "reason": "The exchange-correlation approximation must be identical within an energy-difference group.",
+        "required": true
+      },
+      {
+        "path": "dispersion.model",
+        "reason": "Dispersion model and damping convention must be identical.",
+        "required": true
+      },
+      {
+        "path": "potential.by_element",
+        "reason": "Use identical pseudopotential files/variants for every occurrence of each element.",
+        "required": true
+      },
+      {
+        "path": "basis.by_element",
+        "reason": "Use identical basis sets for every occurrence of each element.",
+        "required": true
+      },
+      {
+        "path": "numerics.cutoff_ry",
+        "reason": "Plane-wave/grid CUTOFF is energy-sensitive.",
+        "required": true
+      },
+      {
+        "path": "numerics.rel_cutoff_ry",
+        "reason": "REL_CUTOFF is energy-sensitive.",
+        "required": true
+      },
+      {
+        "path": "numerics.ngrids",
+        "reason": "Multigrid count must match.",
+        "required": true
+      },
+      {
+        "path": "numerics.eps_default",
+        "reason": "EPS_DEFAULT must match.",
+        "required": true
+      },
+      {
+        "path": "scf.eps_scf",
+        "reason": "SCF energy/density convergence tolerance must match; choose a sufficiently tight value for the target property.",
+        "required": true
+      },
+      {
+        "path": "energy.quantity",
+        "reason": "Lock the exact CP2K energy quantity/convention used by downstream comparisons (for example, total versus free-energy reporting).",
+        "required": true
+      },
+      {
+        "path": "scf.method",
+        "reason": "Do not mix direct OT and DIAGONALIZATION SCF routes inside a group without a separate controlled equivalence study.",
+        "required": true,
+        "conflict_class": "SCIENTIFIC_TRADEOFF_CONFLICT"
+      },
+      {
+        "path": "scf.smearing.enabled",
+        "reason": "Occupation/smearing treatment must be consistent.",
+        "required": true
+      },
+      {
+        "path": "scf.smearing.method",
+        "reason": "Smearing distribution must match.",
+        "required": true
+      },
+      {
+        "path": "scf.smearing.temperature_k",
+        "reason": "Electronic temperature/smearing width must match.",
+        "required": true
+      },
+      {
+        "path": "electronic_state.spin_treatment",
+        "reason": "Lock the spin-polarization treatment; species-specific multiplicity and total magnetic moment remain target-specific and must be explicitly declared.",
+        "required": true
+      },
+      {
+        "path": "electrostatics.periodic",
+        "reason": "The electrostatic periodicity convention must match.",
+        "required": true
+      },
+      {
+        "path": "electrostatics.psolver",
+        "reason": "Poisson solver/boundary convention must match.",
+        "required": true
+      },
+      {
+        "path": "electrostatics.dipole_correction",
+        "reason": "Dipole correction direction and convention must match.",
+        "required": true
+      },
+      {
+        "path": "geometry.periodic_supercell_lattice_angstrom",
+        "reason": "Lock the periodic supercell lattice for periodic energy comparisons; isolated finite-box lengths are target-adaptive subject to the density-boundary rule.",
+        "required": false
+      },
+      {
+        "path": "kpoints.mesh",
+        "reason": "The k-point mesh and centering/shift convention must match.",
+        "required": true
+      }
+    ],
+    "target_adaptive_fields": [
+      {
+        "path": "resources.mpi_ranks",
+        "reason": "Execution parallelism may be tuned per target without changing the electronic Hamiltonian."
+      },
+      {
+        "path": "resources.nodes",
+        "reason": "Node count may be tuned per target."
+      },
+      {
+        "path": "resources.memory_per_rank_mb",
+        "reason": "Memory allocation may be tuned per target."
+      },
+      {
+        "path": "resources.memory_ratio",
+        "reason": "Memory ratio may be tuned per target."
+      },
+      {
+        "path": "cell.box_lengths_angstrom",
+        "reason": "A compact finite box may be selected independently per isolated target if the selected Poisson solver's density-boundary convergence rule is met."
+      },
+      {
+        "path": "scf.preconditioner",
+        "reason": "A numerical preconditioner may be tuned after convergence checks."
+      },
+      {
+        "path": "scf.mixing",
+        "reason": "Density-mixing parameters may be tuned within a stable and converged SCF solution."
+      },
+      {
+        "path": "scf.initial_guess",
+        "reason": "Initial guess/restart strategy is an execution aid and may differ per target."
+      },
+      {
+        "path": "scf.max_scf",
+        "reason": "Iteration budget may differ; it is not permission to accept unconverged results."
+      },
+      {
+        "path": "sccs.mixing",
+        "reason": "SCCS iteration mixing/damping may be tuned per target when the same converged model is recovered."
+      },
+      {
+        "path": "sccs.max_iter",
+        "reason": "SCCS iteration budget may be tuned per target; incomplete convergence is never accepted."
+      }
+    ],
+    "tradeoff_fields": [
+      "scf.method",
+      "scf.smearing.enabled",
+      "scf.smearing.method",
+      "scf.smearing.temperature_k"
+    ],
+    "numeric_acceleration_fields": [
+      "scf.preconditioner",
+      "scf.mixing",
+      "scf.initial_guess",
+      "scf.max_scf"
+    ],
+    "vacuum_box_rule": {
+      "applicable_psolvers": [
+        "MT",
+        "WAVELET"
+      ],
+      "minimum_length_angstrom": 12.0,
+      "formula": "L >= max(12.0, 2 * D_eff + margin)",
+      "default_margin_angstrom": 6.0,
+      "measure_extent": "electronic_density_extent_not_only_nuclear_extent",
+      "failure_status": "SCIENTIFIC_TRADEOFF_CONFLICT"
+    }
+  },
+  "comparison_groups": {
+    "adsorption_cycle": {
+      "description": "Energy-consistent substrate/cluster + gas-phase adsorbate + adsorbed-complex cycle.",
+      "required_roles": [
+        "substrate",
+        "gas_adsorbate",
+        "adsorbed_complex"
+      ],
+      "role_aliases": {
+        "substrate": [
+          "substrate",
+          "base",
+          "surface",
+          "cluster",
+          "slab"
+        ],
+        "gas_adsorbate": [
+          "gas_adsorbate",
+          "adsorbate_gas",
+          "gas_phase_adsorbate",
+          "adsorbate"
+        ],
+        "adsorbed_complex": [
+          "adsorbed_complex",
+          "adsorption_complex",
+          "complex",
+          "combined_system"
+        ]
+      },
+      "locked_fields": [],
+      "required_by_role": {},
+      "scf_policy": {
+        "closed_shell_isolated_small_molecule_default": "OT",
+        "metal_or_open_shell_group_default": "DIAGONALIZATION_WITH_UNIFORM_SMEAR",
+        "never_mix_direct_ot_and_diagonalization": true,
+        "controlled_ot_requires_single_point_equivalence": true
+      },
+      "notes": [
+        "Keep the gas adsorbate reference on the same declared method, basis/potential, grid, SCF, spin-treatment, electrostatic and cell/k-point convention as the substrate/complex energy cycle."
+      ]
+    },
+    "transition_state_pathway": {
+      "description": "Initial state (IS), final state (FS), one chosen CI-NEB or DIMER pathway and its transition-state (TS) result.",
+      "required_roles": [
+        "initial_state",
+        "final_state",
+        "path_method",
+        "transition_state"
+      ],
+      "role_aliases": {
+        "initial_state": [
+          "initial_state",
+          "is",
+          "reactant",
+          "initial_minimum"
+        ],
+        "final_state": [
+          "final_state",
+          "fs",
+          "product",
+          "final_minimum"
+        ],
+        "path_method": [
+          "path_method",
+          "ci-neb",
+          "cineb",
+          "ci_neb",
+          "neb",
+          "dimer"
+        ],
+        "transition_state": [
+          "transition_state",
+          "ts",
+          "saddle_point",
+          "ts_candidate"
+        ]
+      },
+      "locked_fields": [
+        {
+          "path": "transition_state.path_method",
+          "reason": "Use one declared pathway algorithm (CI-NEB or DIMER) for a given pathway comparison."
+        },
+        {
+          "path": "transition_state.image_count",
+          "reason": "Image count is part of the defined pathway discretization and must not drift between pathway replicas."
+        },
+        {
+          "path": "transition_state.spring_constant",
+          "reason": "Spring convention must match across the pathway."
+        },
+        {
+          "path": "transition_state.endpoint_constraints",
+          "reason": "Endpoint constraints/relaxation policy must match."
+        },
+        {
+          "path": "transition_state.path_parameters",
+          "reason": "Declared algorithm-specific CI-NEB/DIMER controls must be identical across pathway replicas without imposing NEB-only settings on DIMER."
+        }
+      ],
+      "required_by_role": {
+        "path_method": [
+          "transition_state.path_method"
+        ]
+      },
+      "notes": [
+        "IS, FS, every path image and TS must share the same electronic/grid/cell/k-point baseline. The TS geometry must be independently verified as a first-order saddle; an NEB maximum alone is not a TS proof."
+      ]
+    },
+    "implicit_solvation": {
+      "description": "Gas-phase reference versus SCCS-activated solvated target, retaining the same underlying electronic-structure baseline.",
+      "required_roles": [
+        "gas_reference",
+        "solvated_target"
+      ],
+      "role_aliases": {
+        "gas_reference": [
+          "gas_reference",
+          "gas_phase",
+          "vacuum_reference",
+          "gas"
+        ],
+        "solvated_target": [
+          "solvated_target",
+          "solvated",
+          "solution",
+          "sccs_target"
+        ]
+      },
+      "locked_fields": [
+        {
+          "path": "energy.reference_electronic_method",
+          "reason": "Gas/solvated energies must use the same reference electronic-energy definition."
+        },
+        {
+          "path": "sccs.relative_permittivity",
+          "reason": "The solvent dielectric/relative permittivity must be explicitly fixed for all solvated members."
+        },
+        {
+          "path": "sccs.method",
+          "reason": "SCCS smoothing/model variant must match."
+        },
+        {
+          "path": "sccs.alpha",
+          "reason": "SCCS cavity repulsion parameter must match."
+        },
+        {
+          "path": "sccs.beta",
+          "reason": "SCCS cavity dispersion parameter must match."
+        },
+        {
+          "path": "sccs.gamma",
+          "reason": "SCCS cavitation/surface-tension parameter must match."
+        },
+        {
+          "path": "sccs.delta_rho",
+          "reason": "SCCS cavity surface-density increment must match."
+        },
+        {
+          "path": "sccs.derivative_method",
+          "reason": "SCCS cavity derivative method must match."
+        },
+        {
+          "path": "sccs.core_fill",
+          "reason": "SCCS pseudopotential-core fill treatment must match."
+        },
+        {
+          "path": "sccs.core_fill_spread",
+          "reason": "The Gaussian core-fill width changes the dielectric cavity near pseudopotential cores."
+        },
+        {
+          "path": "sccs.eps_sccs",
+          "reason": "Polarization-density convergence tolerance must be fixed for a comparable solvent correction."
+        },
+        {
+          "path": "sccs.eps_scf",
+          "reason": "The SCF threshold that activates/constrains the SCCS iteration cycle must be explicit and fixed."
+        },
+        {
+          "path": "sccs.method_parameters",
+          "reason": "Method-specific SCCS cavity/dielectric subsection parameters (for example SAA_ANDREUSSI RHO_MIN/RHO_MAX) must use one declared parameterization."
+        },
+        {
+          "path": "sccs.core_fill_kind",
+          "reason": "Per-kind overrides to the SCCS core-fill model must be identical for each shared kind."
+        }
+      ],
+      "required_by_role": {
+        "gas_reference": [
+          "energy.reference_electronic_method"
+        ],
+        "solvated_target": [
+          "energy.reference_electronic_method",
+          "sccs.relative_permittivity",
+          "sccs.method",
+          "sccs.alpha",
+          "sccs.beta",
+          "sccs.gamma",
+          "sccs.delta_rho",
+          "sccs.derivative_method",
+          "sccs.core_fill",
+          "sccs.core_fill_spread",
+          "sccs.eps_sccs",
+          "sccs.eps_scf",
+          "sccs.method_parameters",
+          "sccs.core_fill_kind"
+        ]
+      },
+      "role_switches": {
+        "gas_reference": {
+          "sccs.enabled": false
+        },
+        "solvated_target": {
+          "sccs.enabled": true
+        }
+      },
+      "notes": [
+        "SCCS activation is intentionally role-specific (OFF for the gas reference, ON for the solvated target); do not compare the activation flag as though it must be identical. Lock the dielectric and complete cavity/model parameterization on every solvated member."
+      ]
+    },
+    "thermochemistry_vib": {
+      "description": "Comparable vibrational frequencies, zero-point energy (ZPE) and Gibbs/thermochemical corrections tied to the exact reference electronic energies.",
+      "required_roles": [
+        "optimized_structure",
+        "vibrational_analysis",
+        "electronic_reference"
+      ],
+      "role_aliases": {
+        "optimized_structure": [
+          "optimized_structure",
+          "geometry",
+          "minimum",
+          "ts_geometry"
+        ],
+        "vibrational_analysis": [
+          "vibrational_analysis",
+          "vibrations",
+          "frequency",
+          "frequencies",
+          "hessian"
+        ],
+        "electronic_reference": [
+          "electronic_reference",
+          "reference_energy",
+          "single_point",
+          "energy_reference"
+        ]
+      },
+      "locked_fields": [
+        {
+          "path": "vib.displacement_angstrom",
+          "reason": "Finite-difference displacement must be identical, with its unit explicitly recorded."
+        },
+        {
+          "path": "thermochemistry.temperature_k",
+          "reason": "Thermochemistry temperature must match."
+        },
+        {
+          "path": "thermochemistry.pressure_pa",
+          "reason": "Thermochemistry pressure/standard-state convention must match."
+        },
+        {
+          "path": "vib.frozen_atom_policy",
+          "reason": "Frozen-atom policy must be the same; atom indices may differ by target but the physical policy must match."
+        },
+        {
+          "path": "energy.reference_electronic_method",
+          "reason": "ZPE/Gibbs corrections must use the declared reference electronic-energy level."
+        },
+        {
+          "path": "energy.reference_geometry_policy",
+          "reason": "Reference energies and frequencies must be tied to the same optimized geometry policy."
+        }
+      ],
+      "required_by_role": {
+        "vibrational_analysis": [
+          "vib.displacement_angstrom",
+          "thermochemistry.temperature_k",
+          "thermochemistry.pressure_pa",
+          "vib.frozen_atom_policy",
+          "energy.reference_electronic_method",
+          "energy.reference_geometry_policy"
+        ],
+        "electronic_reference": [
+          "energy.reference_electronic_method",
+          "energy.reference_geometry_policy"
+        ]
+      },
+      "notes": [
+        "Record DX in a canonical length unit and convert explicitly to CP2K's input unit. CP2K's frequency analysis assumes a stationary minimum or TS; converge geometry and SCF tightly. Freeze-policy identity is locked, not literal atom-index identity."
+      ]
+    },
+    "standalone_single_target": {
+      "description": "One independent calculation with no cross-target energy-difference constraint.",
+      "required_roles": [
+        "target"
+      ],
+      "role_aliases": {
+        "target": [
+          "target",
+          "standalone",
+          "single_target",
+          "calculation"
+        ]
+      },
+      "locked_fields": [],
+      "required_by_role": {},
+      "scf_policy": {
+        "group_comparison": false
+      },
+      "notes": [
+        "No cross-task energy-difference contract is imposed; system classification and per-target convergence checks still apply."
+      ]
+    }
+  },
+  "status_codes": [
+    "PASS",
+    "SCIENTIFIC_TRADEOFF_CONFLICT",
+    "LOCKED_FIELD_MISMATCH"
+  ],
+  "references": [
+    {
+      "topic": "OT and metallic occupations",
+      "url": "https://manual.cp2k.org/trunk/methods/dft/orbital_transformation.html"
+    },
+    {
+      "topic": "Poisson solver domains and finite-density boundary requirements",
+      "url": "https://manual.cp2k.org/trunk/methods/dft/electrostatics/index.html"
+    },
+    {
+      "topic": "CP2K SCCS dielectric/cavity parameters",
+      "url": "https://manual.cp2k.org/trunk/CP2K_INPUT/FORCE_EVAL/DFT/SCCS.html"
+    },
+    {
+      "topic": "CP2K vibrational finite-difference and thermochemistry parameters",
+      "url": "https://manual.cp2k.org/trunk/CP2K_INPUT/VIBRATIONAL_ANALYSIS.html"
+    },
+    {
+      "topic": "CP2K Poisson input reference",
+      "url": "https://manual.cp2k.org/trunk/CP2K_INPUT/FORCE_EVAL/DFT/POISSON.html"
+    }
+  ]
+}
