@@ -10,7 +10,19 @@ from pipeline_contracts.scientific_planning.plugin_registry import MODEL_PLUGIN_
 
 
 def _invoke_structure_operation(operation_id, arguments, *, output_dir=None, capability_ref=None):
-    if STRUCTURE_PLUGIN_REGISTRY.supports_operation(operation_id):
+    registered = [
+        row for row in STRUCTURE_PLUGIN_REGISTRY.descriptors("BUILDER", include_model_neutral=True)
+        if str(row.get("entrypoint") or "").rsplit(":", 1)[-1] == operation_id
+    ]
+    if registered:
+        if len(registered) != 1:
+            raise LookupError(f"ambiguous Structure capability for {operation_id!r}")
+        if capability_ref is None:
+            capability_ref = {
+                "capability_id": registered[0]["capability_id"],
+                "capability_version": registered[0]["capability_version"],
+                "operation_id": operation_id,
+            }
         return STRUCTURE_PLUGIN_REGISTRY.invoke_operation(
             operation_id,
             arguments,
