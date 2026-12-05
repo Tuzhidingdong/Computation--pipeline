@@ -108,7 +108,7 @@ def test_registry_invokes_rigid_docking_then_mock_mace_relaxation():
     )
     assert docked["candidate_count"] == 2
 
-    relaxed = MODEL_PLUGIN_REGISTRY.invoke(
+    relaxed = _invoke_structure_operation(
         "pre_relax_and_filter_candidates",
         {
             "candidate_set": docked,
@@ -130,7 +130,7 @@ def test_registry_invokes_rigid_docking_then_mock_mace_relaxation():
 
 def test_registry_invokes_site_adsorption_derivation_fixed_grid_and_hessian_mask():
     parent = _supported_cluster()
-    adsorbed = MODEL_PLUGIN_REGISTRY.invoke(
+    adsorbed = _invoke_structure_operation(
         "adsorb_on_supported_cluster",
         {
             "structure": ase_structure_mapping(parent),
@@ -154,7 +154,7 @@ def test_registry_invokes_site_adsorption_derivation_fixed_grid_and_hessian_mask
     adsorbate_indices = [
         index for index, role in enumerate(arrays["role"]) if role == "adsorbate"
     ]
-    derived = MODEL_PLUGIN_REGISTRY.invoke(
+    derived = _invoke_structure_operation(
         "derive_adsorbate_variant",
         {
             "optimized_structure": structure,
@@ -182,7 +182,7 @@ def test_registry_invokes_site_adsorption_derivation_fixed_grid_and_hessian_mask
         [coordinate + 15.0 for coordinate in position]
         for position in final_structure["positions_angstrom"]
     ]
-    fragments = MODEL_PLUGIN_REGISTRY.invoke(
+    fragments = _invoke_structure_operation(
         "slice_fragments_fixed_grid",
         {
             "structure": final_structure,
@@ -209,7 +209,7 @@ def test_registry_invokes_site_adsorption_derivation_fixed_grid_and_hessian_mask
     )
 
     # The alternate declared cell can be selected without moving any atoms.
-    fragments_34 = MODEL_PLUGIN_REGISTRY.invoke(
+    fragments_34 = _invoke_structure_operation(
         "slice_fragments_fixed_grid",
         {
             "structure": final_structure,
@@ -228,7 +228,7 @@ def test_registry_invokes_site_adsorption_derivation_fixed_grid_and_hessian_mask
             final_structure["positions_angstrom"][index] for index in expected_indices
         ]
 
-    mask = MODEL_PLUGIN_REGISTRY.invoke(
+    mask = _invoke_structure_operation(
         "export_sub_hessian_mask",
         {"structure": final_structure, "adsorbate_role": "adsorbate"},
     )
@@ -263,7 +263,7 @@ def test_v41_recipe_data_drives_registry_wp1_wp2_wp3_wp4_chain(tmp_path):
     cluster_recipe = wp1["supported_cluster_docking"]["cluster"]
     cluster_mapping = cluster_recipe["structure_mapping"]
     dock_parameters = dict(wp1["supported_cluster_docking"]["operation_chain"][0]["parameters"])
-    docked = MODEL_PLUGIN_REGISTRY.invoke(
+    docked = _invoke_structure_operation(
         "dock_finite_cluster_on_support",
         {
             "support_structure": support,
@@ -312,7 +312,7 @@ def test_v41_recipe_data_drives_registry_wp1_wp2_wp3_wp4_chain(tmp_path):
         }
 
     relax_parameters = dict(wp1["supported_cluster_docking"]["operation_chain"][1]["parameters"])
-    relaxed = MODEL_PLUGIN_REGISTRY.invoke(
+    relaxed = _invoke_structure_operation(
         "pre_relax_and_filter_candidates",
         {
             "candidate_set": docked,
@@ -333,7 +333,7 @@ def test_v41_recipe_data_drives_registry_wp1_wp2_wp3_wp4_chain(tmp_path):
 
     adsorption_template = wp34["adsorbate_template"]
     adsorption_parameters = dict(wp34["adsorption"]["parameters"])
-    adsorbed = MODEL_PLUGIN_REGISTRY.invoke(
+    adsorbed = _invoke_structure_operation(
         "adsorb_on_supported_cluster",
         {
             "structure": relaxed["selected_candidates"][0]["structure"],
@@ -358,7 +358,7 @@ def test_v41_recipe_data_drives_registry_wp1_wp2_wp3_wp4_chain(tmp_path):
     derived_results = {}
     for derivation in wp34["derivations"]:
         parameters = dict(derivation["parameters"])
-        derived = MODEL_PLUGIN_REGISTRY.invoke(
+        derived = _invoke_structure_operation(
             "derive_adsorbate_variant",
             {
                 "optimized_structure": parent_structure,
@@ -378,7 +378,7 @@ def test_v41_recipe_data_drives_registry_wp1_wp2_wp3_wp4_chain(tmp_path):
     # Slice the HCCOH branch into the three fragments on the chosen WP2 cell.
     hccoh = derived_results["HCCOH_O_terminal_hydrogenation"]["structure"]
     slice_parameters = dict(wp2["slicing"]["operations"][0]["parameters"])
-    sliced = MODEL_PLUGIN_REGISTRY.invoke(
+    sliced = _invoke_structure_operation(
         "slice_fragments_fixed_grid",
         {
             "structure": hccoh,
@@ -398,7 +398,7 @@ def test_v41_recipe_data_drives_registry_wp1_wp2_wp3_wp4_chain(tmp_path):
         for row in sliced["fragments"].values()
     )
 
-    mask = MODEL_PLUGIN_REGISTRY.invoke(
+    mask = _invoke_structure_operation(
         "export_sub_hessian_mask",
         {
             "structure": hccoh,
@@ -412,7 +412,7 @@ def test_v41_recipe_data_drives_registry_wp1_wp2_wp3_wp4_chain(tmp_path):
     # RDKit+ASE operation, not reconstructed from formulas in the test.
     for gas in wp34["gas_phase_systems"]:
         output_dir = tmp_path / "gas" / gas["system_id"]
-        built = MODEL_PLUGIN_REGISTRY.invoke(
+        built = _invoke_structure_operation(
             "build_molecule_conformer_from_smiles",
             {
                 "smiles": gas["smiles"],
