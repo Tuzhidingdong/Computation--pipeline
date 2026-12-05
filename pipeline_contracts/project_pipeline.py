@@ -10643,6 +10643,39 @@ class ProjectPipeline:
                 raise ValueError("branch-specific input receipt is not bound to the selected frozen cycle/Plan")
         elif spin_branch_id is not None:
             raise ValueError("spin_branch_id may only be supplied for a multi-branch preparation report")
+        if aggregate_report is not None and authorize_submission:
+            # One authorization_ref is bound to one immutable backend package.
+            # A spin-cycle aggregate contains multiple independently prepared
+            # packages. Do not let selecting one branch accidentally start the
+            # WorkflowController for all roots with only one branch's handoff.
+            # Per-branch package authorization/dispatch must be explicit before
+            # real multi-branch submission can be enabled.
+            return {
+                "status": "BLOCKED",
+                "project_run_id": run_id,
+                "target_id": report.get("target_id"),
+                "calculation_plan_id": plan.plan_id,
+                "calculation_plan_sha256": plan.sha256,
+                "spin_branch_id": spin_branch_id,
+                "spin_multiplicity": report.get("spin_multiplicity"),
+                "adsorption_cycle_id": report.get("adsorption_cycle_id"),
+                "input_artifact_id": report.get("input_artifact_id"),
+                "input_sha256": report.get("input_sha256"),
+                "workflow_run_created": False,
+                "submission_authorized": False,
+                "scheduler_submission": "NOT_REQUESTED",
+                "execution_started": False,
+                "diagnostics": [{
+                    "code": "SPIN_BRANCH_PACKAGE_AUTHORIZATION_REQUIRED",
+                    "message": (
+                        "A multi-branch spin cycle contains independent CP2K input packages. "
+                        "The single-package authorization_ref cannot authorize the full cycle; "
+                        "no Workflow Run or scheduler submission was created."
+                    ),
+                    "blocks_execution": True,
+                }],
+            }
+
         input_generation = report.get("input_generation")
         if (
             isinstance(input_generation, Mapping)
