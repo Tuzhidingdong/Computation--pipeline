@@ -195,9 +195,13 @@ def run_selected_finite_cluster_builder_dag(
     registered = descriptor_reader("FINITE_CLUSTER")
     if not isinstance(registered, list):
         raise RuntimeError("FINITE_CLUSTER operation descriptor query did not return a list")
+    # The selected-candidate typed Builder is a different operation from
+    # build_finite_metal_cluster. Keep resolving its own exact operation ID;
+    # the Owner-authorized high-level Builder is never substituted here.
     builder_descriptors = [
         item for item in registered
-        if isinstance(item, Mapping) and item.get("operation_id") == BUILDER_OPERATION
+        if isinstance(item, Mapping)
+        and item.get("operation_id") == BUILDER_OPERATION
     ]
     if len(builder_descriptors) != 1:
         raise RuntimeError("the registered selected-candidate Builder descriptor did not resolve exactly once")

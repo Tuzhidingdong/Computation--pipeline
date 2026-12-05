@@ -119,8 +119,20 @@ def test_existing_structure_never_calls_builder_and_importer_is_model_neutral(tm
 
 def test_cu13_builder_scope_is_explicit_and_does_not_claim_generic_cluster_support():
     rows = STRUCTURE_PLUGIN_REGISTRY.descriptors("BUILDER")
-    assert [row["plugin_id"] for row in rows] == ["cu13_icosahedron_cartesian_seed"]
-    cu13 = rows[0]
+    assert {row["plugin_id"] for row in rows} == {
+        "cu13_icosahedron_cartesian_seed",
+        "owner_approved_cu13_icosahedron",
+    }
+    # Distinct contracts coexist: the legacy seed Builder requires source-backed
+    # Cartesian distances; the Owner Builder requires explicit Owner decisions.
+    cu13 = next(
+        row for row in rows if row["plugin_id"] == "cu13_icosahedron_cartesian_seed"
+    )
+    owner = next(
+        row for row in rows if row["plugin_id"] == "owner_approved_cu13_icosahedron"
+    )
+    assert "distance_evidence_refs" in cu13["parameter_schema"]["required"]
+    assert "distance_evidence_refs" not in owner["parameter_schema"]["required"]
     assert cu13["model_types"] == ["FINITE_CLUSTER"]
     assert cu13["supported_elements"] == ["Cu"]
     assert cu13["supported_compositions"] == [{"Cu": 13}]

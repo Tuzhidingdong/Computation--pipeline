@@ -190,6 +190,7 @@ class ModelPluginRegistry:
         self, model_type: str, *, elements: list[str] | None = None,
         geometry: str | None = None, platform: str | None = None,
         composition: Mapping[str, int] | None = None,
+        decision_basis: str | None = None,
     ) -> dict:
         """Return applicable declarations and explicit rejection reasons.
 
@@ -204,6 +205,26 @@ class ModelPluginRegistry:
             if descriptor.get("operation_type") == "independent_validation":
                 continue
             reasons = []
+            input_names = {
+                str(item.get("input_name") or "")
+                for item in (descriptor.get("input_contract") or [])
+                if isinstance(item, Mapping)
+            }
+            owner_generation_descriptor = {
+                "owner_approved_builder_parameters", "owner_decision_records",
+                "project_run_binding",
+            }.issubset(input_names)
+            if decision_basis == "OWNER_APPROVED_BUILDER_GENERATION":
+                if not owner_generation_descriptor:
+                    reasons.append(
+                        "descriptor does not declare the Owner-approved builder-generation input contract"
+                    )
+            elif decision_basis is None and owner_generation_descriptor:
+                reasons.append(
+                    "Owner-approved builder-generation descriptor requires an explicit decision_basis"
+                )
+            elif decision_basis not in {None, "OWNER_APPROVED_BUILDER_GENERATION"}:
+                reasons.append(f"unsupported decision basis {decision_basis!r}")
             families = descriptor.get("model_families") or []
             if model_type not in families:
                 reasons.append("model family is not declared")

@@ -375,7 +375,16 @@ class ProjectLifecycle:
         if decision_value is None:
             raise ValueError("Owner decision value must be explicit and non-null")
         parameter_decision = decision_key.startswith("model_recipe.construction_steps.parameters.")
-        if not source_refs and not parameter_decision:
+        explicitly_owner_decidable = {
+            "model_recipe.composition",
+            "model_recipe.topology",
+            "model_recipe.electronic_state.charge",
+            "model_recipe.electronic_state.multiplicity",
+            "model_recipe.electronic_state.spin_label",
+            "model_recipe.electronic_state.multiplicities",
+            "model_recipe.construction_mode",
+        }
+        if not source_refs and not parameter_decision and decision_key not in explicitly_owner_decidable:
             raise ValueError("Owner model-type/role decisions require at least one same-Run source EvidenceRef")
         if not context_refs:
             raise ValueError("Owner DecisionRecord requires same-Run context references")

@@ -966,6 +966,22 @@
                 }
               ]
             },
+            "multiplicities": {
+              "anyOf": [
+                {
+                  "type": "array",
+                  "minItems": 2,
+                  "uniqueItems": true,
+                  "items": {
+                    "type": "integer",
+                    "minimum": 2
+                  }
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
             "source_evidence_refs": {
               "type": "array",
               "items": {

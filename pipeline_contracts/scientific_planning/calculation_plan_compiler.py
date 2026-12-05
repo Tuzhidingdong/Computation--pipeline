@@ -381,6 +381,294 @@ def compile_runtime_calculation_plan(
 
 
 
+def expand_owner_approved_spin_branches(
+    plan: CalculationPlan,
+    model_recipe: Mapping[str, Any],
+    *,
+    project_id: str,
+    project_run_id: str,
+    target_id: str,
+    approved_artifact: Mapping[str, Any],
+) -> CalculationPlan:
+    """Expand one Owner-approved finite-cluster CP2K plan into one shared cycle.
+
+    All branches retain the same frozen structure Artifact ID/SHA, upstream
+    Recipe identity and Project Run. Each branch receives a distinct GEO_OPT
+    and ENERGY stage with an explicit electronic-state override. No Owner
+    decision is inferred from a scalar multiplicity or source-document text.
+    """
+    if not isinstance(model_recipe, Mapping):
+        raise PlanValidationError(["Owner spin branching requires the exact frozen ModelRecipe mapping"])
+    if str(model_recipe.get("model_type") or "") != "FINITE_CLUSTER":
+        return plan
+    electronic = model_recipe.get("electronic_state")
+    if not isinstance(electronic, Mapping):
+        return plan
+    multiplicities = electronic.get("multiplicities")
+    if multiplicities is None:
+        return plan
+    if (
+        not isinstance(multiplicities, list)
+        or len(multiplicities) < 2
+        or any(isinstance(value, bool) or not isinstance(value, int) or value < 2 for value in multiplicities)
+        or len(set(multiplicities)) != len(multiplicities)
+    ):
+        raise PlanValidationError([
+            "ModelRecipe electronic_state.multiplicities must be a unique Owner-approved list of integers >= 2"
+        ])
+    if not project_id or not project_run_id or not target_id:
+        raise PlanValidationError(["Owner spin branches require exact Project, Run and target identities"])
+    if (
+        str(model_recipe.get("project_id") or "") != str(project_id)
+        or str(model_recipe.get("project_run_id") or "") != str(project_run_id)
+        or str(model_recipe.get("target_id") or "") != str(target_id)
+    ):
+        raise PlanValidationError(["ModelRecipe Project/Run/target binding does not match the approved branch scope"])
+
+    artifact_id = str(approved_artifact.get("artifact_id") or "")
+    artifact_sha = str(
+        approved_artifact.get("structure_sha256") or approved_artifact.get("sha256") or ""
+    ).lower()
+    if (
+        not artifact_id
+        or len(artifact_sha) != 64
+        or any(char not in "0123456789abcdef" for char in artifact_sha)
+        or str(plan.structure.get("artifact_id") or "") != artifact_id
+        or str(plan.structure.get("sha256") or "").lower() != artifact_sha
+    ):
+        raise PlanValidationError([
+            "Owner spin branches must retain the exact approved structure Artifact ID/SHA-256"
+        ])
+
+    records = [
+        item for item in (model_recipe.get("decision_records") or [])
+        if isinstance(item, Mapping)
+    ]
+    by_subject: dict[str, list[Mapping[str, Any]]] = {}
+    for record in records:
+        by_subject.setdefault(str(record.get("subject") or ""), []).append(record)
+
+    def require_owner_decision(subject: str, expected_value: Any) -> Mapping[str, Any]:
+        matches = by_subject.get(subject) or []
+        if len(matches) != 1:
+            raise PlanValidationError([
+                f"exactly one active Owner DecisionRecord is required for {subject}"
+            ])
+        record = matches[0]
+        approval_ref = record.get("approval_ref")
+        digest = str(approval_ref.get("sha256") or "").lower() if isinstance(approval_ref, Mapping) else ""
+        if (
+            record.get("status") != "APPROVED_BY_USER"
+            or record.get("selected_value") != expected_value
+            or str(record.get("project_id") or "") != str(project_id)
+            or str(record.get("project_run_id") or "") != str(project_run_id)
+            or str(record.get("target_id") or "") != str(target_id)
+            or not str(record.get("decision_id") or "").strip()
+            or not str(record.get("owner_identity") or "").strip()
+            or record.get("owner_authority") not in {"PROJECT_OWNER", "AUTHORIZED_DELEGATE"}
+            or not isinstance(approval_ref, Mapping)
+            or approval_ref.get("object_type") != "LifecycleOwnerDecisionRecord"
+            or not str(approval_ref.get("object_id") or "").strip()
+            or len(digest) != 64
+            or any(char not in "0123456789abcdef" for char in digest)
+            or record.get("requires_user_approval") is not False
+        ):
+            raise PlanValidationError([
+                f"{subject} is not bound to one valid same-Run, target-scoped Lifecycle Owner DecisionRecord"
+            ])
+        return record
+
+    construction_mode = require_owner_decision(
+        "model_recipe.construction_mode", "OWNER_APPROVED_BUILDER_GENERATION",
+    )
+    multiplicity_decision = require_owner_decision(
+        "model_recipe.electronic_state.multiplicities", multiplicities,
+    )
+    charge = electronic.get("charge")
+    if isinstance(charge, bool) or not isinstance(charge, int):
+        raise PlanValidationError(["Owner-approved finite-cluster charge must be an explicit integer"])
+    charge_decision = require_owner_decision(
+        "model_recipe.electronic_state.charge", charge,
+    )
+    if (
+        isinstance(plan.method.get("charge"), bool)
+        or plan.method.get("charge") != charge
+    ):
+        raise PlanValidationError(["CalculationPlan method.charge must equal the Owner-approved ModelRecipe charge"])
+    if (
+        not isinstance(plan.method.get("multiplicity"), int)
+        or isinstance(plan.method.get("multiplicity"), bool)
+        or plan.method.get("multiplicity") != multiplicities[0]
+    ):
+        raise PlanValidationError([
+            "base CalculationPlan method.multiplicity must equal the first Owner-approved branch value"
+        ])
+    if plan.metadata.get("spin_branch_contract") is not None:
+        existing = plan.metadata.get("spin_branch_contract")
+        if (
+            isinstance(existing, Mapping)
+            and existing.get("multiplicities") == multiplicities
+            and existing.get("project_run_id") == project_run_id
+            and existing.get("target_id") == target_id
+            and existing.get("structure_artifact_id") == artifact_id
+            and existing.get("structure_sha256") == artifact_sha
+        ):
+            return plan
+        raise PlanValidationError(["CalculationPlan already carries a different spin-branch contract"])
+
+    geo_stages = [
+        dict(item) for item in plan.calculations
+        if item.get("operation") == "cp2k.geo_opt"
+        and not item.get("depends_on", item.get("dependencies", []))
+    ]
+    energy_stages = [
+        dict(item) for item in plan.calculations
+        if item.get("operation") == "cp2k.energy"
+    ]
+    if len(geo_stages) != 1 or len(energy_stages) != 1 or len(plan.calculations) != 2:
+        raise PlanValidationError([
+            "Owner spin expansion currently requires exactly one initial cp2k.geo_opt and one dependent cp2k.energy stage"
+        ])
+    base_geo, base_energy = geo_stages[0], energy_stages[0]
+    base_geo_id = str(base_geo.get("id") or "")
+    if not base_geo_id:
+        raise PlanValidationError(["base cp2k.geo_opt stage requires an explicit id"])
+    base_energy_deps = base_energy.get("depends_on", base_energy.get("dependencies", []))
+    if not isinstance(base_energy_deps, (list, tuple)) or base_geo_id not in [str(value) for value in base_energy_deps]:
+        raise PlanValidationError(["base cp2k.energy stage must explicitly depend on the base cp2k.geo_opt stage"])
+
+    owner_refs = {
+        "construction_mode": {
+            "decision_id": str(construction_mode["decision_id"]),
+            "decision_record_id": str(construction_mode["approval_ref"]["object_id"]),
+            "record_sha256": str(construction_mode["approval_ref"]["sha256"]).lower(),
+        },
+        "multiplicities": {
+            "decision_id": str(multiplicity_decision["decision_id"]),
+            "decision_record_id": str(multiplicity_decision["approval_ref"]["object_id"]),
+            "record_sha256": str(multiplicity_decision["approval_ref"]["sha256"]).lower(),
+        },
+        "charge": {
+            "decision_id": str(charge_decision["decision_id"]),
+            "decision_record_id": str(charge_decision["approval_ref"]["object_id"]),
+            "record_sha256": str(charge_decision["approval_ref"]["sha256"]).lower(),
+        },
+    }
+    cycle_id = "adsorption-cycle-" + canonical_sha256({
+        "project_id": project_id,
+        "project_run_id": project_run_id,
+        "target_id": target_id,
+        "structure_artifact_id": artifact_id,
+        "structure_sha256": artifact_sha,
+        "owner_decision_record_sha256": owner_refs["multiplicities"]["record_sha256"],
+    })[:20]
+
+    def _branch_filename(value: Any, suffix: str) -> Any:
+        if not isinstance(value, str) or not value.strip():
+            return value
+        from pathlib import PurePosixPath
+        name = PurePosixPath(value)
+        return name.stem + suffix + name.suffix
+
+    expanded: list[dict[str, Any]] = []
+    branch_rows: list[dict[str, Any]] = []
+    for multiplicity in multiplicities:
+        branch_id = f"multiplicity-{multiplicity}"
+        suffix = f"-m{multiplicity}"
+        geo = deepcopy(base_geo)
+        geo["id"] = str(base_geo["id"]) + suffix
+        geo["depends_on"] = []
+        if "dependencies" in geo:
+            geo["dependencies"] = []
+        geo["adsorption_cycle_id"] = cycle_id
+        geo["spin_branch_id"] = branch_id
+        geo["spin_multiplicity"] = multiplicity
+        geo["method_overrides"] = {
+            "charge": charge,
+            "multiplicity": multiplicity,
+            "uks": True,
+            "is_metal": True,
+            "strict_diagonalization": True,
+            "scf": {"method": "DIAGONALIZATION"},
+        }
+        if isinstance(geo.get("output_files"), Mapping):
+            geo["output_files"] = {
+                key: _branch_filename(value, suffix)
+                for key, value in geo["output_files"].items()
+            }
+        outputs = geo.get("outputs")
+        if isinstance(outputs, list):
+            geo["outputs"] = [_branch_filename(value, suffix) for value in outputs]
+        expanded.append(geo)
+
+        energy = deepcopy(base_energy)
+        energy["id"] = str(base_energy["id"]) + suffix
+        energy["depends_on"] = [geo["id"]]
+        if "dependencies" in energy:
+            energy["dependencies"] = [geo["id"]]
+        energy["adsorption_cycle_id"] = cycle_id
+        energy["spin_branch_id"] = branch_id
+        energy["spin_multiplicity"] = multiplicity
+        energy["method_overrides"] = deepcopy(geo["method_overrides"])
+        if isinstance(energy.get("output_files"), Mapping):
+            energy["output_files"] = {
+                key: _branch_filename(value, suffix)
+                for key, value in energy["output_files"].items()
+            }
+        outputs = energy.get("outputs")
+        if isinstance(outputs, list):
+            energy["outputs"] = [_branch_filename(value, suffix) for value in outputs]
+        expanded.append(energy)
+        branch_rows.append({
+            "spin_branch_id": branch_id,
+            "multiplicity": multiplicity,
+            "geo_opt_stage_id": geo["id"],
+            "energy_stage_id": energy["id"],
+            "method_overrides_sha256": canonical_sha256(geo["method_overrides"]),
+        })
+
+    metadata = dict(plan.metadata or {})
+    metadata["adsorption_cycle"] = {
+        "schema_version": "adsorption-cycle/1.0.0",
+        "cycle_id": cycle_id,
+        "project_id": project_id,
+        "project_run_id": project_run_id,
+        "target_id": target_id,
+        "structure_artifact_id": artifact_id,
+        "structure_sha256": artifact_sha,
+        "charge": charge,
+        "multiplicities": list(multiplicities),
+        "branch_ids": [item["spin_branch_id"] for item in branch_rows],
+        "owner_decision_records": owner_refs,
+        "scientific_approval": "STRUCTURE_APPROVED_ONLY",
+        "workflow_run_created": False,
+    }
+    metadata["spin_branch_contract"] = {
+        "schema_version": "owner-spin-branches/1.0.0",
+        "cycle_id": cycle_id,
+        "project_run_id": project_run_id,
+        "target_id": target_id,
+        "structure_artifact_id": artifact_id,
+        "structure_sha256": artifact_sha,
+        "charge": charge,
+        "multiplicities": list(multiplicities),
+        "branches": branch_rows,
+        "owner_decision_records": owner_refs,
+        "required_route": {
+            "uks": True,
+            "scf_method": "DIAGONALIZATION",
+            "metallic_smearing": True,
+            "added_mos": "CP2K_ADVISOR",
+        },
+    }
+    raw = plan.as_dict()
+    raw["calculations"] = expanded
+    raw["metadata"] = metadata
+    result = CalculationPlan.from_mapping(raw)
+    result.require_valid()
+    return result
+
+
 def build_frozen_calculation_plan_object(
     *, bundle: Mapping[str, Any], runtime_plan: CalculationPlan,
     approval_ref: Mapping[str, Any], frozen_at: str | None = None,

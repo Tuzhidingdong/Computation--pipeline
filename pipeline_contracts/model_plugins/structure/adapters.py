@@ -454,6 +454,87 @@ def _finite_cluster_operation_descriptors() -> list[dict[str, Any]]:
         },
         {
             "schema_version": "1.0.0",
+            "capability_id": "structure.finite_cluster.owner_approved_builder_generation",
+            "capability_version": "1.0.0",
+            "operation_id": "build_finite_metal_cluster",
+            "operation_version": "1.0.0",
+            "operation_type": "structure_construction",
+            "provider_id": "ase_finite_metal_cluster",
+            "provider": "ASE native Icosahedron constructor with explicit Owner-approved construction parameters",
+            "model_families": ["FINITE_CLUSTER"],
+            "supported_elements": {"status": "VERIFIED", "elements": ["Cu"]},
+            "supported_compositions": [{"Cu": 13}],
+            "composition_applicability_status": "VERIFIED_FOR_SCOPE",
+            "geometry_types": ["icosahedron"],
+            "geometry_applicability_status": "VERIFIED_FOR_SCOPE",
+            "platform_applicability_status": "NOT_ASSESSED",
+            "input_contract": [
+                {
+                    "input_name": "owner_approved_builder_parameters",
+                    "data_type": "owner_approved_builder_parameters",
+                    "accepted_data_types": ["owner_approved_builder_parameters"],
+                    "required": True
+                },
+                {
+                    "input_name": "owner_decision_records",
+                    "data_type": "owner_decision_record_collection",
+                    "accepted_data_types": ["owner_decision_record_collection"],
+                    "required": True
+                },
+                {
+                    "input_name": "project_run_binding",
+                    "data_type": "project_run_binding",
+                    "accepted_data_types": ["project_run_binding"],
+                    "required": True
+                }
+            ],
+            "output_contract": [
+                {
+                    "output_name": "candidate_structure",
+                    "data_type": "structure_candidate",
+                    "format_id": "application/vnd.pipeline.structure-candidate+extxyz",
+                    "schema_version": "1.0.0",
+                    "validator_operation_id": "structure_generation_adapter.ase_exact_byte_readback",
+                    "validator_status": "VERIFIED",
+                    "provenance_requirements": [
+                        "project_id", "project_run_id", "target_id",
+                        "owner_decision_record_ids", "owner_decision_record_sha256s",
+                        "construction_parameter_value_sha256s",
+                        "output_structure_sha256", "actual_atom_count",
+                        "composition_readback", "pbc_false", "independent_readback_report"
+                    ]
+                }
+            ],
+            "dependencies": [
+                {"name": "ASE", "version": "runtime", "required": True, "status": "VERIFIED"}
+            ],
+            "source_evidence_refs": [],
+            "source_evidence_status": "NOT_REQUIRED_WHEN_EXPLICIT_OWNER_DECISIONS_ARE_VERIFIED",
+            "license_status": "VERIFIED",
+            "applicability_status": "VERIFIED_FOR_SCOPE",
+            "platforms": ["NOT_ASSESSED"],
+            "invariants": [
+                "EXACT_CU13", "EXACT_ICOSAHEDRON", "OWNER_DECISION_RECORD_SHA256_REQUIRED",
+                "OWNER_DECISION_TARGET_AND_RUN_BOUND", "EXPLICIT_CONSTRUCTION_PARAMETERS",
+                "NO_SOURCE_EVIDENCE_FABRICATION", "EXACT_OUTPUT_BYTE_READBACK",
+                "FINITE_COORDINATES", "PBC_FALSE", "IDEALIZED_UNRELAXED_NOT_APPROVED",
+                "NO_SCIENTIFIC_APPROVAL"
+            ],
+            "limits": {"max_atoms": 13, "geometry": "icosahedron"},
+            "required_limit_fields": [
+                "lattice_constant_angstrom", "number_of_shells", "vacuum_padding_per_side_angstrom"
+            ],
+            "known_failure_modes": [
+                "OWNER_DECISION_MISSING", "OWNER_DECISION_SCOPE_MISMATCH",
+                "UNSUPPORTED_SCOPE", "COMPOSITION_MISMATCH", "OUTPUT_SHA_MISMATCH",
+                "NON_PERIODIC_VALIDATION_FAILED"
+            ],
+            "integration_status": "VERIFIED_FOR_SCOPE",
+            "execution_status": "AVAILABLE",
+            "reason": "This separate route permits only explicit Owner-approved Cu13 icosahedron construction parameters; it does not reinterpret or relax the source-EvidenceRef contract of the legacy source-backed Cartesian seed route."
+        },
+        {
+            "schema_version": "1.0.0",
             "capability_id": "structure.finite_cluster.cu13_build_readback_validator",
             "capability_version": "1.0.0",
             "operation_id": "validate_finite_cluster_build_readback",
@@ -1357,6 +1438,338 @@ def build_adsorbate_candidates(
             "status": "FAILED",
             "errors": [f"{type(exc).__name__}: {exc}"],
         }
+
+
+def build_owner_approved_finite_metal_cluster(
+    recipe: Mapping[str, Any],
+    *,
+    output_path: str | Path,
+) -> dict[str, Any]:
+    """Build the verified Cu13 icosahedron only from immutable Owner approvals."""
+    plugin = "owner_approved_cu13_icosahedron"
+    if not isinstance(recipe, Mapping):
+        return decision_result("ModelRecipe must be a Mapping", plugin=plugin)
+    project_id = str(recipe.get("project_id") or "")
+    project_run_id = str(recipe.get("project_run_id") or "")
+    target_id = str(recipe.get("target_id") or "")
+    if not project_id or not project_run_id or not target_id:
+        return decision_result(
+            "project_id, project_run_id and target_id are required for Owner-authorized construction",
+            plugin=plugin,
+        )
+    if recipe.get("model_type") != "FINITE_CLUSTER" or dict(recipe.get("composition") or {}) != {"Cu": 13}:
+        return decision_result("Owner-authorized Builder scope is exactly unary Cu13 FINITE_CLUSTER", plugin=plugin)
+    steps = [
+        item for item in (recipe.get("construction_steps") or [])
+        if isinstance(item, Mapping)
+        and isinstance(item.get("builder_capability_ref"), Mapping)
+        and item["builder_capability_ref"].get("capability_id")
+        == "structure.builder.owner_approved_cu13_icosahedron"
+    ]
+    if len(steps) != 1:
+        return decision_result("exactly one pinned Owner-authorized Cu13 Builder step is required", plugin=plugin)
+    step = steps[0]
+    parameters = step.get("parameters")
+    parameter_sources = step.get("parameter_sources")
+    if not isinstance(parameters, Mapping) or not isinstance(parameter_sources, list):
+        return decision_result("Builder parameters and parameter-source rows are required", plugin=plugin)
+
+    from pipeline_contracts.scientific_planning.bundle import canonical_sha256
+    decision_rows = [
+        item for item in (recipe.get("decision_records") or [])
+        if isinstance(item, Mapping)
+    ]
+    by_subject: dict[str, list[Mapping[str, Any]]] = {}
+    for item in decision_rows:
+        by_subject.setdefault(str(item.get("subject") or ""), []).append(item)
+
+    def verified_decision(subject: str, expected_value: Any) -> Mapping[str, Any] | None:
+        matches = by_subject.get(subject) or []
+        if len(matches) != 1:
+            return None
+        item = matches[0]
+        approval = item.get("approval_ref")
+        digest = str(approval.get("sha256") or "").lower() if isinstance(approval, Mapping) else ""
+        if (
+            item.get("status") != "APPROVED_BY_USER"
+            or item.get("selected_value") != expected_value
+            or str(item.get("project_id") or "") != project_id
+            or str(item.get("project_run_id") or "") != project_run_id
+            or str(item.get("target_id") or "") != target_id
+            or not str(item.get("decision_id") or "").strip()
+            or not str(item.get("owner_identity") or "").strip()
+            or item.get("owner_authority") not in {"PROJECT_OWNER", "AUTHORIZED_DELEGATE"}
+            or not isinstance(approval, Mapping)
+            or approval.get("object_type") != "LifecycleOwnerDecisionRecord"
+            or not str(approval.get("object_id") or "").strip()
+            or len(digest) != 64
+            or any(character not in "0123456789abcdef" for character in digest)
+            or item.get("requires_user_approval") is not False
+        ):
+            return None
+        return item
+
+    mode = verified_decision(
+        "model_recipe.construction_mode", "OWNER_APPROVED_BUILDER_GENERATION",
+    )
+    if mode is None:
+        return decision_result("a valid exact-scope Owner construction-mode DecisionRecord is required", plugin=plugin)
+
+    owner_topology = recipe.get("topology")
+    topology_decision = verified_decision("model_recipe.topology", owner_topology)
+    if (
+        topology_decision is None
+        or not isinstance(owner_topology, Mapping)
+        or owner_topology.get("type") != "icosahedron"
+        or owner_topology.get("connectivity") != "ASE_NEAREST_NEIGHBOR_TEMPLATE_V1"
+    ):
+        return decision_result(
+            "an exact same-Run Owner topology DecisionRecord selecting the verified Cu13 icosahedron connectivity template is required",
+            plugin=plugin,
+        )
+
+    expected_parameters = {
+        "shape": ("model_recipe.construction_steps.parameters.shape", "icosahedron"),
+        "element": ("model_recipe.construction_steps.parameters.element", "Cu"),
+        "lattice_constant_angstrom": (
+            "model_recipe.construction_steps.parameters.lattice_constant_angstrom",
+            parameters.get("lattice_constant_angstrom"),
+        ),
+        "number_of_shells": (
+            "model_recipe.construction_steps.parameters.number_of_shells", 2,
+        ),
+        "vacuum_padding_per_side_angstrom": (
+            "model_recipe.construction_steps.parameters.vacuum_angstrom",
+            parameters.get("vacuum_padding_per_side_angstrom"),
+        ),
+    }
+    decision_index: dict[str, Mapping[str, Any]] = {}
+    for key, (subject, value) in expected_parameters.items():
+        decision = verified_decision(subject, value)
+        if decision is None:
+            return decision_result(
+                f"missing or mismatched Owner DecisionRecord for {key}", plugin=plugin,
+            )
+        decision_index[str(decision.get("decision_id"))] = decision
+
+    provenance_rows: dict[str, list[Mapping[str, Any]]] = {}
+    for row in parameter_sources:
+        if not isinstance(row, Mapping):
+            return decision_result("parameter_sources contains a malformed row", plugin=plugin)
+        parameter_path = str(row.get("parameter_path") or "")
+        provenance_rows.setdefault(parameter_path, []).append(row)
+    for key in expected_parameters:
+        rows = provenance_rows.get(key) or []
+        if len(rows) != 1:
+            return decision_result(f"{key} requires exactly one DecisionRecord provenance row", plugin=plugin)
+        row = rows[0]
+        decision = decision_index.get(str(row.get("decision_id") or ""))
+        expected_subject = expected_parameters[key][0]
+        if key == "vacuum_padding_per_side_angstrom":
+            row_subject = row.get("decision_subject") or (
+                "model_recipe.construction_steps.parameters." + key
+            )
+        else:
+            row_subject = row.get("decision_subject") or (
+                "model_recipe.construction_steps.parameters." + key
+            )
+        if (
+            row.get("source_kind") != "APPROVED_DECISION"
+            or decision is None
+            or row_subject != expected_subject
+            or row.get("value_sha256") != canonical_sha256(parameters.get(key))
+            or decision.get("selected_value") != parameters.get(key)
+        ):
+            return decision_result(
+                f"{key} parameter provenance is not bound to the exact Owner DecisionRecord",
+                plugin=plugin,
+            )
+
+    if (
+        parameters.get("shape") != "icosahedron"
+        or parameters.get("element") != "Cu"
+        or parameters.get("number_of_shells") != 2
+        or isinstance(parameters.get("lattice_constant_angstrom"), bool)
+        or not isinstance(parameters.get("lattice_constant_angstrom"), (int, float))
+        or not math.isfinite(float(parameters["lattice_constant_angstrom"]))
+        or float(parameters["lattice_constant_angstrom"]) <= 0
+        or isinstance(parameters.get("vacuum_padding_per_side_angstrom"), bool)
+        or not isinstance(parameters.get("vacuum_padding_per_side_angstrom"), (int, float))
+        or not math.isfinite(float(parameters["vacuum_padding_per_side_angstrom"]))
+        or float(parameters["vacuum_padding_per_side_angstrom"]) < 0
+    ):
+        return decision_result("Owner-approved Cu13 icosahedron construction parameters are invalid", plugin=plugin)
+
+    result = build_finite_metal_cluster(
+        {
+            **dict(parameters),
+            "expected_composition": {"Cu": 13},
+        },
+        output_path=output_path,
+    )
+    if str(result.get("status") or "").upper() != "STRUCTURE_BUILT_FOR_REVIEW":
+        return result
+
+    # The Owner decision selects the icosahedral topology template. The Builder
+    # deterministically materializes the corresponding nearest-neighbour graph
+    # from this exact registered ASE icosahedron (rather than guessing topology
+    # from the missing source document). The output atom IDs are builder-local,
+    # stable indices, not source atom identities.
+    import numpy as np
+    from ase.io import read as ase_read, write as ase_write
+
+    target = Path(output_path).expanduser().resolve()
+    if target.is_symlink() or not target.is_file():
+        return decision_result("Owner Builder output must be a regular extxyz file", plugin=plugin)
+    original_output = result.get("output_record")
+    if not isinstance(original_output, Mapping) or str(original_output.get("sha256") or "").lower() != sha256_file(target).lower():
+        return decision_result("Owner Builder source output SHA-256 changed before topology materialization", plugin=plugin)
+    atoms = ase_read(str(target), format="extxyz")
+    if len(atoms) != 13 or atoms.get_chemical_symbols().count("Cu") != 13:
+        return decision_result("Owner topology template requires exact read-back composition Cu13", plugin=plugin)
+    if atoms.pbc.tolist() != [False, False, False]:
+        return decision_result("Owner topology template requires a non-periodic Cu13 structure", plugin=plugin)
+
+    positions = np.asarray(atoms.get_positions(), dtype=float)
+    distance_matrix = np.linalg.norm(positions[:, None, :] - positions[None, :, :], axis=2)
+    positive_distances = sorted(
+        float(distance_matrix[i, j])
+        for i in range(len(atoms))
+        for j in range(i + 1, len(atoms))
+        if float(distance_matrix[i, j]) > 1e-8
+    )
+    if not positive_distances:
+        return decision_result("Owner topology template cannot resolve finite positive interatomic distances", plugin=plugin)
+    nearest_distance = positive_distances[0]
+    cutoff = nearest_distance * 1.10
+    atom_ids = [f"Cu13-{index + 1:03d}" for index in range(len(atoms))]
+    bonds = []
+    degrees = [0 for _ in atom_ids]
+    for i in range(len(atoms)):
+        for j in range(i + 1, len(atoms)):
+            distance = float(distance_matrix[i, j])
+            if distance <= cutoff:
+                bonds.append({
+                    "atom1": atom_ids[i],
+                    "atom2": atom_ids[j],
+                    "kind": "metallic",
+                    "distance_angstrom": distance,
+                })
+                degrees[i] += 1
+                degrees[j] += 1
+    if len(bonds) != 42 or sorted(degrees) != [6] * 12 + [12]:
+        return decision_result(
+            "ASE Cu13 two-shell geometry does not satisfy the registered icosahedral nearest-neighbour topology template",
+            plugin=plugin,
+        )
+
+    if "atom_id" in atoms.arrays:
+        return decision_result("ASE Builder unexpectedly supplied an atom_id array; refusing to replace atom identity", plugin=plugin)
+    atoms.new_array("atom_id", np.asarray(atom_ids, dtype="U16"))
+    temporary = target.with_name(f".{target.name}.owner-topology")
+    topology_path = target.parent / "topology.json"
+    if temporary.exists() or topology_path.exists() or topology_path.is_symlink():
+        return decision_result("Owner topology materialization output already exists; refusing to overwrite", plugin=plugin)
+    try:
+        ase_write(str(temporary), atoms, format="extxyz")
+        readback = ase_read(str(temporary), format="extxyz")
+        readback_ids = [str(value) for value in readback.arrays.get("atom_id", np.asarray([])).tolist()]
+        if (
+            len(readback) != 13
+            or readback.get_chemical_symbols() != atoms.get_chemical_symbols()
+            or readback.pbc.tolist() != [False, False, False]
+            or readback_ids != atom_ids
+            or not all(math.isfinite(float(value)) for row in readback.get_positions() for value in row)
+        ):
+            raise ValueError("Owner Builder extxyz read-back failed atom identity, composition, PBC or coordinate validation")
+        temporary.replace(target)
+        topology_body = {
+            "schema_version": "owner_cu13_icosahedron_topology/1.0.0",
+            "type": "icosahedron",
+            "connectivity": "ASE_NEAREST_NEIGHBOR_TEMPLATE_V1",
+            "topology_decision_id": str(topology_decision.get("decision_id")),
+            "topology_decision_record_id": str((topology_decision.get("approval_ref") or {}).get("object_id")),
+            "topology_decision_record_sha256": str((topology_decision.get("approval_ref") or {}).get("sha256")),
+            "atom_ids": atom_ids,
+            "bonds": bonds,
+            "nearest_neighbour_distance_angstrom": nearest_distance,
+            "cutoff_angstrom": cutoff,
+            "degree_sequence": sorted(degrees),
+            "builder_scope": {"element": "Cu", "composition": {"Cu": 13}, "number_of_shells": 2},
+            "scientific_boundary": "Explicit Owner-selected icosahedron topology template materialized from the registered ASE Cu13 constructor; this is not source-document evidence or scientific approval.",
+        }
+        topology_payload = {
+            **topology_body,
+            "topology_sha256": canonical_sha256(topology_body),
+        }
+        topology_path.write_text(
+            json.dumps(topology_payload, ensure_ascii=False, sort_keys=True, indent=2) + "\n",
+            encoding="utf-8",
+        )
+    except Exception as exc:
+        temporary.unlink(missing_ok=True)
+        target.unlink(missing_ok=True)
+        topology_path.unlink(missing_ok=True)
+        return decision_result(
+            f"Owner-approved Cu13 topology/atom-identity materialization failed: {type(exc).__name__}: {exc}",
+            plugin=plugin,
+        )
+
+    provenance = dict(result.get("provenance") or {})
+    provenance["owner_decision_records"] = [
+        {
+            "decision_id": str(item.get("decision_id")),
+            "decision_record_id": str((item.get("approval_ref") or {}).get("object_id")),
+            "decision_record_sha256": str((item.get("approval_ref") or {}).get("sha256")),
+            "subject": str(item.get("subject")),
+            "selected_value_sha256": canonical_sha256(item.get("selected_value")),
+        }
+        for item in [mode, topology_decision, *decision_index.values()]
+    ]
+    provenance["construction_mode"] = "OWNER_APPROVED_BUILDER_GENERATION"
+    provenance["source_evidence_fabricated"] = False
+    provenance["topology_sha256"] = topology_payload["topology_sha256"]
+    provenance["topology_rule"] = "ASE_NEAREST_NEIGHBOR_TEMPLATE_V1"
+    provenance["topology_owner_decision_id"] = str(topology_decision.get("decision_id"))
+    provenance["topology_owner_decision_record_sha256"] = str(
+        (topology_decision.get("approval_ref") or {}).get("sha256") or ""
+    )
+    provenance["atom_ids"] = atom_ids
+    actual_sha = sha256_file(target)
+    actual_size = target.stat().st_size
+    provenance["output_sha256"] = actual_sha
+    metadata = {
+        "builder_api": "ase.cluster.Icosahedron",
+        "topology_status": "OWNER_APPROVED_TEMPLATE_MATERIALIZED",
+        "topology_sha256": topology_payload["topology_sha256"],
+        "atom_id_semantics": "Cu13-001..Cu13-013 are deterministic builder-local indices; not source atom identities.",
+        "scientific_approval": False,
+    }
+    result["structure"] = ase_structure_mapping(
+        readback, structure_type="finite_metal_cluster", metadata=metadata,
+    )
+    result["topology_path"] = str(topology_path)
+    result["validation"] = {
+        **dict(result.get("validation") or {}),
+        "status": "PASS",
+        "readback": "PASS",
+        "atom_id_readback": "PASS",
+        "topology_status": "PASS",
+        "topology_bond_count": len(bonds),
+        "topology_sha256": topology_payload["topology_sha256"],
+    }
+    result["provenance"] = provenance
+    result["output_record"] = {
+        "path": str(target),
+        "sha256": actual_sha,
+        "size_bytes": actual_size,
+        "format_id": "extxyz",
+    }
+    for artifact in result.get("artifacts") or []:
+        if isinstance(artifact, dict) and str(artifact.get("path") or "") == str(original_output.get("path") or target):
+            artifact["sha256"] = actual_sha
+            artifact["size_bytes"] = actual_size
+    return result
 
 
 def build_finite_metal_cluster(

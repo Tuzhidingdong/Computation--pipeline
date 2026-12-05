@@ -69,9 +69,15 @@ def normalize_finite_cluster_vacuum(parameters: Mapping[str,Any],
         raise ValueError(f"{legacy} conflicts with {canonical}")
     if legacy in values:
         values.setdefault(canonical,values[legacy]); del values[legacy]
-        old_rows=sources.pop(legacy,[])
-        for row in old_rows: row["parameter_path"]=canonical
-        if old_rows: sources[canonical]=sources.get(canonical,[])+old_rows
+        old_rows = sources.pop(legacy, [])
+        for row in old_rows:
+            row["parameter_path"] = canonical
+            if row.get("source_kind") == "APPROVED_DECISION":
+                row["decision_subject"] = (
+                    "model_recipe.construction_steps.parameters." + legacy
+                )
+        if old_rows:
+            sources[canonical] = sources.get(canonical, []) + old_rows
     return values,sources
 
 def materialize_operation_parameters(operation_id: str, parameters: Mapping[str,Any],
@@ -164,8 +170,19 @@ def validate_operation_descriptor_provenance(recipe: Mapping[str,Any]) -> None:
                     raise ValueError(f"{path} OPERATION_DEFAULT does not match descriptor value/provenance class")
             elif kind=="APPROVED_DECISION":
                 decision=decisions.get(str(row.get("decision_id") or ""))
-                expected_subject=f"model_recipe.construction_steps.parameters.{path}"
+                expected_subject = str(
+                    row.get("decision_subject")
+                    or f"model_recipe.construction_steps.parameters.{path}"
+                )
+                allowed_subjects = {
+                    f"model_recipe.construction_steps.parameters.{path}",
+                    (
+                        "model_recipe.construction_steps.parameters.vacuum_angstrom"
+                        if path == VACUUM_PADDING_PARAMETER else ""
+                    ),
+                }
                 if (decision is None or decision.get("status")!="APPROVED_BY_USER"
+                    or expected_subject not in allowed_subjects
                     or decision.get("subject")!=expected_subject or decision.get("selected_value")!=value):
                     raise ValueError(f"{path} does not resolve to a matching approved DecisionRecord subject/value")
             elif kind == "USER_ANSWER":

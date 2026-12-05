@@ -261,7 +261,9 @@ def invoke_registered_structure_builder(
     parameters = step.get("parameters")
     if not isinstance(parameters, Mapping):
         raise ValueError("construction step parameters must be an object")
-    geometry = parameters.get("geometry_type", parameters.get("geometry"))
+    geometry = parameters.get(
+        "geometry_type", parameters.get("geometry", parameters.get("shape"))
+    )
     if not isinstance(geometry, str) or not geometry.strip():
         raise ValueError("Builder parameters must include the source-backed geometry selector (geometry_type or geometry)")
     descriptor, pin = select_structure_builder(
@@ -354,6 +356,10 @@ def invoke_registered_structure_builder(
     return {
         **handoff,
         "builder_output_path": str(actual_path),
+        "topology_path": (
+            str(Path(str(result["topology_path"])).expanduser().resolve())
+            if isinstance(result.get("topology_path"), str) else None
+        ),
         "builder_result": dict(result),
         "builder_capability_ref": pin,
         "descriptor": dict(descriptor),

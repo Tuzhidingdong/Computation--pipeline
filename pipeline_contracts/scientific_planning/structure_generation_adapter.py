@@ -533,7 +533,10 @@ def _preflight(
                 from .structure_builder_runtime import select_structure_builder
                 registry = structure_plugin_registry or STRUCTURE_PLUGIN_REGISTRY
                 expected_composition = _expected_composition(recipe)
-                geometry = raw_parameters.get("geometry_type", raw_parameters.get("geometry"))
+                geometry = raw_parameters.get(
+                    "geometry_type",
+                    raw_parameters.get("geometry", raw_parameters.get("shape")),
+                )
                 descriptor, verified_ref = select_structure_builder(
                     registry,
                     model_type=model_type,
@@ -1195,6 +1198,7 @@ def execute_model_recipe(
                     "expected_artifacts": _jsonable(step.get("expected_artifacts", [])),
                     "recipe_sha256": recipe_sha256,
                     "path": outcome["builder_output_path"],
+                    "topology_path": outcome.get("topology_path"),
                     "format_id": artifact["format"],
                     "sha256": artifact["sha256"],
                     "size_bytes": artifact["size_bytes"],
