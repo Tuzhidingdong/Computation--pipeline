@@ -471,6 +471,8 @@ class CP2KCalculationInputBackend:
                 method["scf"] = {**dict(method.get("scf") or {}), **dict(value)}
             elif key == "smearing":
                 method["smearing_enabled"] = bool(value)
+            elif key == "smearing":
+                method["smearing_enabled"] = bool(value)
             else:
                 method[key] = value
         return method
