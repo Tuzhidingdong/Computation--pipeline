@@ -42,14 +42,30 @@ class StructurePluginRegistry:
     def __init__(self, descriptor_dir: str | Path | None = None) -> None:
         self.descriptor_dir = Path(descriptor_dir) if descriptor_dir else _DESCRIPTORS
 
-    def descriptors(self, plugin_type: str | None = None) -> list[dict[str, Any]]:
+    def descriptors(
+        self, plugin_type: str | None = None, *, include_model_neutral: bool = False,
+    ) -> list[dict[str, Any]]:
+        """List registered capabilities.
+
+        For backwards compatibility, a BUILDER-only listing includes only
+        model-scoped Builders by default. Model-neutral transforms remain fully
+        registered and can be listed with include_model_neutral=True.
+        Calling without plugin_type returns the complete registry.
+        """
         rows = []
         if not self.descriptor_dir.is_dir():
             return rows
         for path in sorted(self.descriptor_dir.glob("*.json")):
             row = _validate(json.loads(path.read_text(encoding="utf-8")))
-            if plugin_type is None or row["plugin_type"] == plugin_type:
-                rows.append(row)
+            if plugin_type is not None and row["plugin_type"] != plugin_type:
+                continue
+            if (
+                plugin_type == "BUILDER"
+                and row["model_type_scope"] == "MODEL_NEUTRAL"
+                and not include_model_neutral
+            ):
+                continue
+            rows.append(row)
         return rows
 
     def importer_for(self, structure_format: str, *, platform: str | None = None) -> dict[str, Any]:
@@ -86,6 +102,11 @@ class StructurePluginRegistry:
         selected, rejected = [], []
         for row in self.descriptors("BUILDER"):
             reasons = []
+            if row["model_type_scope"] != "MODEL_SCOPED":
+                # Preserve the legacy model/composition query semantics. Model-neutral
+                # transforms are resolved through query_geometry_builders() or
+                # resolve_capability(), not injected into every model-specific result.
+                continue
             if model_type not in row["model_types"]:
                 reasons.append("model type outside declared Builder scope")
             if not wanted_elements.issubset(set(row["supported_elements"])):
@@ -116,6 +137,88 @@ class StructurePluginRegistry:
                 row["reason"] for row in result["rejected"]
             ))
         return result["selected"][0]
+
+    def query_geometry_builders(
+        self, geometry: str, *, parameters: Mapping[str, Any],
+        platform: str | None = None,
+    ) -> dict[str, list[dict[str, Any]]]:
+        """Query model-neutral geometry transforms without chemical scope assumptions."""
+        if not isinstance(geometry, str) or not geometry.strip():
+            raise ValueError("geometry must be explicit")
+        if not isinstance(parameters, Mapping):
+            raise TypeError("Builder parameters must be a mapping")
+        try:
+            import jsonschema
+        except ImportError as exc:
+            raise RuntimeError("jsonschema is required for Builder resolution") from exc
+        host = platform or _host_platform()
+        selected, rejected = [], []
+        for row in self.descriptors("BUILDER", include_model_neutral=True):
+            if row["model_type_scope"] != "MODEL_NEUTRAL":
+                continue
+            reasons = []
+            if geometry not in row["geometry_types"]:
+                reasons.append("geometry outside declared Builder scope")
+            if host not in row["platforms"]:
+                reasons.append(f"platform {host!r} not declared")
+            errors = list(jsonschema.Draft202012Validator(row["parameter_schema"]).iter_errors(dict(parameters)))
+            if errors:
+                reasons.append("parameters do not satisfy plugin schema")
+            if row["applicability_status"] != "VERIFIED_FOR_SCOPE":
+                reasons.append("Builder applicability not verified")
+            if row["execution_status"] != "AVAILABLE":
+                reasons.append("Builder not available")
+            if reasons:
+                rejected.append({"plugin_id": row["plugin_id"], "reason": "; ".join(reasons)})
+            else:
+                selected.append(row)
+        return {"selected": selected, "rejected": rejected}
+
+    def resolve_geometry_builder(self, geometry: str, **kwargs: Any) -> dict[str, Any]:
+        result = self.query_geometry_builders(geometry, **kwargs)
+        if len(result["selected"]) != 1:
+            reasons = "; ".join(row["reason"] for row in result["rejected"])
+            raise LookupError("no unique model-neutral Structure Builder: " + reasons)
+        return result["selected"][0]
+
+    def resolve_capability(
+        self, capability_id: str, *, parameters: Mapping[str, Any] | None = None,
+        platform: str | None = None,
+    ) -> dict[str, Any]:
+        """Resolve one registered capability by plugin_id or capability_id.
+
+        This direct path is intended for model-neutral structure transforms,
+        where callers provide their own role-tagged geometry and no chemical
+        composition or project-specific model type is inferred by the registry.
+        """
+        if not isinstance(capability_id, str) or not capability_id.strip():
+            raise ValueError("capability_id must be explicit")
+        matches = [
+            row for row in self.descriptors()
+            if capability_id in {row["plugin_id"], row["capability_id"]}
+        ]
+        if len(matches) != 1:
+            raise LookupError(f"no unique Structure capability registered for {capability_id!r}")
+        row = matches[0]
+        host = platform or _host_platform()
+        if host not in row["platforms"]:
+            raise LookupError(f"capability {capability_id!r} is not available on {host!r}")
+        if row["execution_status"] != "AVAILABLE":
+            raise LookupError(f"capability {capability_id!r} is not executable")
+        if row["applicability_status"] != "VERIFIED_FOR_SCOPE":
+            raise LookupError(f"capability {capability_id!r} is not verified for its declared scope")
+        if parameters is not None:
+            if not isinstance(parameters, Mapping):
+                raise TypeError("capability parameters must be a mapping")
+            try:
+                import jsonschema
+            except ImportError as exc:
+                raise RuntimeError("jsonschema is required for capability parameter validation") from exc
+            errors = list(jsonschema.Draft202012Validator(row["parameter_schema"]).iter_errors(dict(parameters)))
+            if errors:
+                details = "; ".join(item.message for item in errors[:6])
+                raise ValueError(f"invalid parameters for {capability_id!r}: {details}")
+        return row
 
 
 STRUCTURE_PLUGIN_REGISTRY = StructurePluginRegistry()

@@ -338,3 +338,26 @@ python -m compileall -q pipeline_contracts tests examples
 ~~~
 
 The Packmol test may be skipped in an offline local environment without Packmol installed. For a local real run, install requirements.txt first. The pymatgen and RDKit routes are optional dependencies and return explicit UNSUPPORTED status when unavailable.
+
+
+## Model-neutral supported-cluster and fragment geometry transforms
+
+The following builders are implemented in `supported_cluster.py` and registered
+as model-neutral `BUILDER` capabilities. They operate on role-tagged ASE
+`Atoms` structures and caller-supplied templates/configuration; they do not
+select elements, adsorbates, molecular identities, or project-specific models.
+
+- `classify_cluster_sites(structure, *, coordination_cutoff_angstrom=3.2, interface_height_angstrom=2.6, interface_contact_angstrom=2.8, top_height_tolerance_angstrom=1.0, edge_max_coordination=5) -> list[dict]`
+- `adsorb_on_supported_cluster(structure, adsorbate_template, *, anchor_index=None, orientation_vector=None, required_site_classes=None, max_candidates=None, bond_length_angstrom=1.8, ...) -> AdsorptionBuildResult`
+- `derive_adsorbate_variant(optimized_structure, adsorbate_indices, target_atom, functional_group, *, anchor_index=None, orientation_vector=None, bond_length_angstrom=1.1, bond_angle_degrees=109.5, reference_atom_index=None, ...) -> AdsorbateVariantResult`
+- `slice_fragments_fixed_grid(structure, *, group_by=None, grid_parameters, include_groups=None) -> dict[str, FragmentSlice]`
+- `export_sub_hessian_mask(structure, *, adsorbate_role="adsorbate", output_path=None) -> dict`
+
+For adsorption, `role` must identify `support` and `cluster`; the template
+supplies coordinates and an anchor atom. Required site-class counts are checked
+before and after collision filtering. Derivation accepts an integer atom index
+or a unique `atom_label`, `label`, or `atom_id` string and never moves the
+optimized parent coordinates. Fragment slices preserve source coordinates and
+carry `center_coordinates: false`, the exact source cell, the caller's CP2K
+MGRID parameters, and a common grid-lock digest. The Sub-Hessian export uses
+zero-based atom indices and a `true`-means-frozen mask.

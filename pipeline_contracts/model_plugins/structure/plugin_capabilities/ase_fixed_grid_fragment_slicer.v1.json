@@ -1,0 +1,63 @@
+{
+  "schema_version": "structure_plugin_capability/1.0.0",
+  "plugin_id": "ase_fixed_grid_fragment_slicer",
+  "plugin_type": "BUILDER",
+  "capability_id": "structure.fragments.fixed_grid_slice",
+  "capability_version": "1.0.0",
+  "model_type_scope": "MODEL_NEUTRAL",
+  "model_types": [],
+  "supported_elements": [],
+  "supported_compositions": [],
+  "geometry_types": [
+    "role_tagged_atomistic_fragments"
+  ],
+  "supported_formats": [],
+  "parameter_schema": {
+    "type": "object",
+    "required": [
+      "grid_parameters"
+    ],
+    "properties": {
+      "group_by": {
+        "enum": [
+          "fragment_id",
+          "role"
+        ]
+      },
+      "include_groups": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        }
+      },
+      "grid_parameters": {
+        "type": "object",
+        "required": [
+          "cutoff_ry",
+          "relative_cutoff_ry"
+        ],
+        "properties": {
+          "cutoff_ry": {
+            "type": "number",
+            "exclusiveMinimum": 0
+          },
+          "relative_cutoff_ry": {
+            "type": "number",
+            "exclusiveMinimum": 0
+          }
+        },
+        "additionalProperties": true
+      }
+    },
+    "additionalProperties": false
+  },
+  "platforms": [
+    "linux",
+    "win32",
+    "darwin"
+  ],
+  "applicability_status": "VERIFIED_FOR_SCOPE",
+  "execution_status": "AVAILABLE",
+  "entrypoint": "pipeline_contracts.model_plugins.structure.supported_cluster:slice_fragments_fixed_grid",
+  "description": "Model-neutral Cartesian-exact fragment slicing with a shared cell and CP2K MGRID contract."
+}
