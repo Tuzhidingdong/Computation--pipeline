@@ -550,6 +550,11 @@ def postprocess_project_run(
         records = []
         registered = []
         warnings = []
+        plot_group_counts: dict[str, int] = {}
+        for plot_request in requests:
+            if plot_request.operation_id == "dft.pdos.plot":
+                group = str(plot_request.parameters.get("plot_group") or "pdos")
+                plot_group_counts[group] = plot_group_counts.get(group, 0) + 1
         for plot_request in requests:
             descriptor = catalog.get(plot_request.operation_id)
             if not descriptor or descriptor.get("status") != "implemented":
@@ -622,7 +627,11 @@ def postprocess_project_run(
                     suffix = Path(str(image_readback.record.get("original_name") or "")).suffix.lower()
                     if not suffix:
                         suffix = ".svg" if "svg" in image_readback.format_id.lower() else ".png"
-                    alias_path = figure_root / f"{group_name}{suffix}"
+                    alias_stem = group_name
+                    if plot_group_counts.get(group_name, 0) > 1:
+                        task_group = str(plot_request.parameters.get("subtask_group") or "")
+                        alias_stem += "__" + hashlib.sha256(task_group.encode("utf-8")).hexdigest()[:8]
+                    alias_path = figure_root / f"{alias_stem}{suffix}"
                     if image_readback.resolved_path.resolve() != alias_path.resolve():
                         shutil.copyfile(image_readback.resolved_path, alias_path)
                     aliases.append({
