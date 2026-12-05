@@ -612,6 +612,7 @@ def pre_relax_and_filter_candidates(
     fmax: float = 0.05,
     max_steps: int = 200,
     n_keep: int = 10,
+    minimum_selected_candidates: int = 1,
     selection_policy: str = "structural_diversity",
     rmsd_threshold_angstrom: float = 0.15,
     coordination_fingerprint_cutoff_angstrom: float = 3.0,
@@ -636,6 +637,15 @@ def pre_relax_and_filter_candidates(
         raise ControlledDockingError("max_steps must be a positive integer")
     if isinstance(n_keep, bool) or not isinstance(n_keep, int) or n_keep < 1:
         raise ControlledDockingError("n_keep must be a positive integer")
+    if (
+        isinstance(minimum_selected_candidates, bool)
+        or not isinstance(minimum_selected_candidates, int)
+        or minimum_selected_candidates < 1
+        or minimum_selected_candidates > n_keep
+    ):
+        raise ControlledDockingError(
+            "minimum_selected_candidates must be a positive integer no greater than n_keep"
+        )
     if selection_policy != "structural_diversity":
         raise ControlledDockingError("selection_policy must be 'structural_diversity'; energy ranking is not supported")
     if topology_failure_policy not in {"reject", "retain_diagnostic"}:
@@ -718,6 +728,12 @@ def pre_relax_and_filter_candidates(
         processed, min(n_keep, len(processed)), rmsd_threshold=rmsd_threshold,
         coordination_cutoff=coordination_cutoff,
     )
+    if len(selected) < minimum_selected_candidates:
+        raise ControlledDockingError(
+            "structural-diversity/topology/force gates retained "
+            f"{len(selected)} candidates, below minimum_selected_candidates="
+            f"{minimum_selected_candidates}"
+        )
     selected_ids = {item["candidate_id"] for item in selected}
     nonselected = [item for item in processed if item["candidate_id"] not in selected_ids]
     status = "CANDIDATES_FILTERED_REVIEW_ONLY" if selected else (
@@ -737,6 +753,7 @@ def pre_relax_and_filter_candidates(
             "max_steps": max_steps,
             "selection_policy": selection_policy,
             "n_keep": n_keep,
+            "minimum_selected_candidates": minimum_selected_candidates,
             "rmsd_threshold_angstrom": rmsd_threshold,
             "coordination_fingerprint_cutoff_angstrom": coordination_cutoff,
             "bond_stretch_factor": stretch,
