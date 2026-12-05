@@ -4445,6 +4445,13 @@ class ProjectPipeline:
         allowed_keys = {
             "model_recipe.model_type",
             "model_recipe.target_definition.scientific_role",
+            "model_recipe.composition",
+            "model_recipe.topology",
+            "model_recipe.electronic_state.charge",
+            "model_recipe.electronic_state.multiplicity",
+            "model_recipe.electronic_state.spin_label",
+            "model_recipe.electronic_state.multiplicities",
+            "model_recipe.construction_mode",
         }
         parameter_prefix = "model_recipe.construction_steps.parameters."
         parameter_name = (
@@ -4481,6 +4488,55 @@ class ProjectPipeline:
             if not isinstance(decision_value, str) or not decision_value.strip():
                 raise ValueError("model_recipe.target_definition.scientific_role must be explicit non-empty text")
             decision_value = decision_value.strip()
+        elif decision_key == "model_recipe.composition":
+            if (
+                not isinstance(decision_value, Mapping) or not decision_value
+                or any(
+                    not isinstance(symbol, str) or not symbol.strip()
+                    or isinstance(count, bool) or not isinstance(count, int) or count < 1
+                    for symbol, count in decision_value.items()
+                )
+            ):
+                raise ValueError(
+                    "model_recipe.composition must be an explicit element -> positive-integer count mapping"
+                )
+            decision_value = dict(decision_value)
+        elif decision_key == "model_recipe.topology":
+            if not isinstance(decision_value, Mapping) or not decision_value:
+                raise ValueError("model_recipe.topology must be an explicit non-empty object")
+            decision_value = dict(decision_value)
+        elif decision_key == "model_recipe.electronic_state.charge":
+            if isinstance(decision_value, bool) or not isinstance(decision_value, int):
+                raise ValueError("model_recipe.electronic_state.charge must be an explicit integer")
+        elif decision_key == "model_recipe.electronic_state.multiplicity":
+            if (
+                isinstance(decision_value, bool) or not isinstance(decision_value, int)
+                or decision_value < 1
+            ):
+                raise ValueError("model_recipe.electronic_state.multiplicity must be an integer >= 1")
+        elif decision_key == "model_recipe.electronic_state.spin_label":
+            if not isinstance(decision_value, str) or not decision_value.strip():
+                raise ValueError("model_recipe.electronic_state.spin_label must be non-empty text")
+            decision_value = decision_value.strip()
+        elif decision_key == "model_recipe.electronic_state.multiplicities":
+            if (
+                not isinstance(decision_value, (list, tuple))
+                or len(decision_value) < 2
+                or any(
+                    isinstance(value, bool) or not isinstance(value, int) or value < 2
+                    for value in decision_value
+                )
+                or len(set(decision_value)) != len(decision_value)
+            ):
+                raise ValueError(
+                    "model_recipe.electronic_state.multiplicities must be a unique list of at least two integers >= 2"
+                )
+            decision_value = list(decision_value)
+        elif decision_key == "model_recipe.construction_mode":
+            if decision_value != "OWNER_APPROVED_BUILDER_GENERATION":
+                raise ValueError(
+                    "model_recipe.construction_mode must explicitly be OWNER_APPROVED_BUILDER_GENERATION"
+                )
         elif decision_value is None:
             raise ValueError("Owner model parameters must be explicit and non-null")
 
@@ -4586,8 +4642,23 @@ class ProjectPipeline:
                             f"Owner parameter {parameter_name!r} violates the registered capability schema: {exc.message}"
                         ) from exc
         requested_ids = sorted(set(str(item) for item in source_evidence_ids))
-        if (not requested_ids and parameter_name is None) or any(not item for item in requested_ids):
-            raise ValueError("Owner model-type/role decisions must cite an exact same-Run source EvidenceRef")
+        source_optional_owner_keys = {
+            "model_recipe.composition",
+            "model_recipe.topology",
+            "model_recipe.electronic_state.charge",
+            "model_recipe.electronic_state.multiplicity",
+            "model_recipe.electronic_state.spin_label",
+            "model_recipe.electronic_state.multiplicities",
+            "model_recipe.construction_mode",
+        }
+        if (
+            not requested_ids
+            and parameter_name is None
+            and decision_key not in source_optional_owner_keys
+        ) or any(not item for item in requested_ids):
+            raise ValueError(
+                "Owner model-type/role decisions must cite an exact same-Run source EvidenceRef"
+            )
         if not set(requested_ids).issubset(available_refs):
             raise ValueError("Owner DecisionRecord source EvidenceRefs must all resolve in the same Project Run")
         source_refs = [available_refs[item] for item in requested_ids]

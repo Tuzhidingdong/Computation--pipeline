@@ -622,3 +622,232 @@ def test_planner_blocks_when_manifest_inventory_or_selection_context_changed(tmp
         assert result["no_artifact_registered"] is True
     finally:
         pipeline.close()
+
+
+def test_owner_approved_cu13_construction_parameters_and_spin_set_enter_model_recipe(tmp_path, monkeypatch):
+    from copy import deepcopy
+
+    from pipeline_contracts.scientific_planning.model_recipe_planner import plan_model_recipe_from_context
+    from pipeline_contracts.scientific_planning.plugin_registry import MODEL_PLUGIN_REGISTRY
+    from pipeline_contracts.model_plugins.structure.operation_policy import (
+        validate_operation_descriptor_provenance,
+    )
+    from pipeline_contracts.scientific_planning.contracts import validate_object
+
+    pipeline = ProjectPipeline(tmp_path / "workflow.sqlite", tmp_path / "runs")
+    try:
+        run_id = _create_run(pipeline)
+        _patch_run_validation(monkeypatch, pipeline)
+        evidence = _evidence()
+
+        def submit(key, value, evidence_ids=()):
+            result = pipeline.submit_owner_scientific_decision(
+                run_id,
+                target_id=TARGET,
+                decision_key=key,
+                decision_value=value,
+                owner_identity="SYNTHETIC_TEST_OWNER",
+                owner_authority="PROJECT_OWNER",
+                authorization_ref="SYNTHETIC_TEST_AUTHORIZATION_REQUEST",
+                rationale="SYNTHETIC_TEST explicit Owner construction/electronic-state decision.",
+                source_evidence_ids=list(evidence_ids),
+                owner_authorizer=_authorized,
+            )
+            assert result["status"] == "OWNER_DECISION_RECORDED"
+            assert result["read_back_verified"] is True
+            assert result["builder_invoked"] is False
+            assert result["artifact_registered"] is False
+            return result["planner_decision_record"]
+
+        decisions = [
+            submit("model_recipe.model_type", "FINITE_CLUSTER", [evidence["evidence_id"]]),
+            submit("model_recipe.construction_mode", "OWNER_APPROVED_BUILDER_GENERATION"),
+            submit("model_recipe.construction_steps.parameters.shape", "icosahedron"),
+            submit("model_recipe.construction_steps.parameters.element", "Cu"),
+            submit("model_recipe.construction_steps.parameters.lattice_constant_angstrom", 3.615),
+            submit("model_recipe.construction_steps.parameters.vacuum_angstrom", 5.0),
+            submit("model_recipe.construction_steps.parameters.number_of_shells", 2),
+            submit("model_recipe.electronic_state.charge", 0),
+            submit("model_recipe.electronic_state.multiplicity", 2),
+            submit("model_recipe.electronic_state.multiplicities", [2, 4, 6]),
+        ]
+
+        planning_input = {
+            "schema_version": "manifest-planning-input/v1",
+            "project": {
+                "project_id": PROJECT,
+                "project_run_id": run_id,
+                "manifest_sha256": hashlib.sha256(
+                    (pipeline._run_root(run_id) / "manifest.json").read_bytes()
+                ).hexdigest(),
+                "frozen_docx_sha256": hashlib.sha256(
+                    (pipeline._run_root(run_id) / "source" / "source.docx").read_bytes()
+                ).hexdigest(),
+            },
+            "scientific_goals": [{
+                "field_path": "scientific_goals.scientific_role",
+                "value": "isolated, idealized, unrelaxed Cu13 finite metal cluster",
+                "claim_id": "SYNTHETIC_TEST_ROLE",
+                "claim_status": "CONFIRMED",
+                "evidence_ids": [evidence["evidence_id"]],
+            }],
+            "systems": [{
+                "field_path": "systems.model_type",
+                "value": "FINITE_CLUSTER",
+                "claim_id": "SYNTHETIC_TEST_FAMILY",
+                "claim_status": "CONFIRMED",
+                "evidence_ids": [evidence["evidence_id"]],
+            }],
+            "task_intents": [],
+            "model_requirements": [{
+                "field_path": "model_requirements.composition",
+                "value": {"Cu": 13},
+                "claim_id": "SYNTHETIC_TEST_COMPOSITION",
+                "claim_status": "CONFIRMED",
+                "evidence_ids": [evidence["evidence_id"]],
+            }],
+            "scientific_constraints": [],
+            "method_requirements": [],
+            "evidence_refs": [evidence],
+            "input_artifact_refs": [],
+            "source_artifact_refs": [],
+            "unresolved_or_unmapped": [],
+        }
+        route = MODEL_PLUGIN_REGISTRY.route("FINITE_CLUSTER")
+        if str(route.get("status") or "").upper() not in {
+            "SUPPORTED", "AVAILABLE", "READY", "INTEGRATED",
+        }:
+            route = MODEL_PLUGIN_REGISTRY.route("finite metal cluster")
+        capability_routes = {"FINITE_CLUSTER": {**route, "status": "SUPPORTED"}}
+        result = plan_model_recipe_from_context(
+            planning_input,
+            capability_routes=capability_routes,
+            approved_decisions=decisions,
+            target_id=TARGET,
+        )
+
+        assert result["status"] == "READY", {
+            "evidence_gaps": result.get("evidence_gaps"),
+            "implementation_gaps": result.get("implementation_gaps"),
+            "required_capabilities": result.get("required_capabilities"),
+        }
+        recipe = result["model_recipe"]
+        validate_object(recipe, "ModelRecipe")
+        validate_operation_descriptor_provenance(recipe)
+        assert recipe["status"] == "READY_FOR_REVIEW"
+        assert recipe["composition"] == {"Cu": 13}
+        assert recipe["electronic_state"]["charge"] == 0
+        assert recipe["electronic_state"]["multiplicity"] == 2
+        assert recipe["electronic_state"]["multiplicities"] == [2, 4, 6]
+        assert len(recipe["construction_steps"]) == 1
+        step = recipe["construction_steps"][0]
+        assert step["operation_id"] == "build_finite_metal_cluster"
+        assert step["parameters"] == {
+            "shape": "icosahedron",
+            "element": "Cu",
+            "lattice_constant_angstrom": 3.615,
+            "number_of_shells": 2,
+            "vacuum_padding_per_side_angstrom": 5.0,
+        }
+        source_by_path = {row["parameter_path"]: row for row in step["parameter_sources"]}
+        for field in (
+            "shape", "element", "lattice_constant_angstrom",
+            "number_of_shells", "vacuum_padding_per_side_angstrom",
+        ):
+            assert source_by_path[field]["source_kind"] == "APPROVED_DECISION"
+            assert source_by_path[field]["decision_id"]
+        assert source_by_path["vacuum_padding_per_side_angstrom"]["decision_subject"] == (
+            "model_recipe.construction_steps.parameters.vacuum_angstrom"
+        )
+        assert step["operation_descriptor_ref"]["descriptor_version"] == "1.0.1"
+        assert all(
+            record["approval_ref"]["object_type"] == "LifecycleOwnerDecisionRecord"
+            for record in recipe["decision_records"]
+        )
+
+        from pipeline_contracts.scientific_planning.runtime_target_readiness import (
+            evaluate_target_runtime_readiness,
+        )
+        inventory_target = {
+            "target_id": TARGET,
+            "model_family": "FINITE_CLUSTER",
+            "status": "MISSING_SOURCE_EVIDENCE",
+            "blocking_reasons": ["SOURCE_EVIDENCE_MISSING"],
+            "source_evidence_missing_claims": [{
+                "field_path": "systems.Cu13.cluster.cartesian_coordinates",
+                "status": "MISSING",
+            }],
+            "composition": {"Cu": 13},
+            "atom_count": 13,
+            "parameters": {},
+            "parameter_completeness": {"missing": []},
+        }
+        ready = evaluate_target_runtime_readiness(
+            inventory_target, recipe, inventory_sha256="d" * 64,
+        )
+        assert ready["status"] == "READY"
+        assert ready["runtime_readiness"]["source_evidence_status_preserved"] is True
+        assert ready["runtime_readiness"]["inventory_mutated"] is False
+
+        # The same coordinate gap remains blocking without the explicit Owner
+        # construction-mode decision, even though the parameter decisions exist.
+        unapproved_recipe = deepcopy(recipe)
+        unapproved_recipe["decision_records"] = [
+            row for row in unapproved_recipe["decision_records"]
+            if row.get("subject") != "model_recipe.construction_mode"
+        ]
+        blocked = evaluate_target_runtime_readiness(
+            inventory_target, unapproved_recipe, inventory_sha256="d" * 64,
+        )
+        assert blocked["status"] == "BLOCKED"
+        assert blocked["diagnostics"][0]["code"] == (
+            "TARGET_READINESS_INVENTORY_HAS_NON_PARAMETER_BLOCKERS"
+        )
+
+        non_coordinate_target = deepcopy(inventory_target)
+        non_coordinate_target["source_evidence_missing_claims"] = [{
+            "field_path": "systems.Cu13.cluster.oxidation_state",
+            "status": "MISSING",
+        }]
+        non_coordinate_blocked = evaluate_target_runtime_readiness(
+            non_coordinate_target, recipe, inventory_sha256="d" * 64,
+        )
+        assert non_coordinate_blocked["status"] == "BLOCKED"
+
+    finally:
+        pipeline.close()
+
+
+def test_owner_decision_api_rejects_unsupported_builder_field_and_invalid_spin_set(tmp_path, monkeypatch):
+    pipeline = ProjectPipeline(tmp_path / "workflow.sqlite", tmp_path / "runs")
+    try:
+        run_id = _create_run(pipeline)
+        _patch_run_validation(monkeypatch, pipeline)
+        _submit(pipeline, run_id)
+
+        kwargs = dict(
+            target_id=TARGET,
+            owner_identity="SYNTHETIC_TEST_OWNER",
+            owner_authority="PROJECT_OWNER",
+            authorization_ref="SYNTHETIC_TEST_AUTHORIZATION_REQUEST",
+            rationale="SYNTHETIC_TEST invalid decision must fail closed.",
+            source_evidence_ids=[],
+            owner_authorizer=_authorized,
+        )
+        with pytest.raises(ValueError, match="not declared by registered capability"):
+            pipeline.submit_owner_scientific_decision(
+                run_id,
+                decision_key="model_recipe.construction_steps.parameters.unregistered_field",
+                decision_value=1,
+                **kwargs,
+            )
+        with pytest.raises(ValueError, match="unique list"):
+            pipeline.submit_owner_scientific_decision(
+                run_id,
+                decision_key="model_recipe.electronic_state.multiplicities",
+                decision_value=[2, 2, 4],
+                **kwargs,
+            )
+        assert len(pipeline.lifecycle.owner_scientific_decision_records_for_run(run_id)) == 1
+    finally:
+        pipeline.close()

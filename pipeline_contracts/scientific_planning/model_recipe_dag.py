@@ -192,13 +192,24 @@ def build_finite_cluster_steps(
         if isinstance(item, Mapping) and isinstance(item.get("operation_id"), str):
             by_operation[item["operation_id"]].append(dict(item))
     enum_matches = by_operation.get("enumerate_ase_cluster_candidates", [])
-    build_matches = by_operation.get("build_finite_metal_cluster", [])
+    # The operation ID is shared by two deliberately distinct contracts:
+    # the legacy source-backed candidate-set Builder and the Owner-approved
+    # high-level construction route. This typed DAG accepts only the former.
+    # Never count (or silently substitute) the Owner-only route here.
+    build_matches = [
+        descriptor for descriptor in by_operation.get("build_finite_metal_cluster", [])
+        if (
+            len(descriptor.get("input_contract") or []) == 1
+            and (descriptor.get("input_contract") or [{}])[0].get("input_name")
+            == "geometry_candidate_set"
+        )
+    ]
     if len(enum_matches) != 1 or len(build_matches) != 1:
         return {
             "status": "PENDING_OPERATION_DESCRIPTORS",
             "construction_steps": [],
             "blockers": [
-                "The existing ModelPluginRegistry must provide exactly one candidate-enumerator and one finite-cluster Builder capability descriptor."
+                "The existing ModelPluginRegistry must provide exactly one candidate-enumerator and one source-backed candidate-set finite-cluster Builder capability descriptor."
             ],
         }
     enum_descriptor, build_descriptor = enum_matches[0], build_matches[0]

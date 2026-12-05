@@ -454,6 +454,87 @@ def _finite_cluster_operation_descriptors() -> list[dict[str, Any]]:
         },
         {
             "schema_version": "1.0.0",
+            "capability_id": "structure.finite_cluster.owner_approved_builder_generation",
+            "capability_version": "1.0.0",
+            "operation_id": "build_finite_metal_cluster",
+            "operation_version": "1.0.0",
+            "operation_type": "structure_construction",
+            "provider_id": "ase_finite_metal_cluster",
+            "provider": "ASE native Icosahedron constructor with explicit Owner-approved construction parameters",
+            "model_families": ["FINITE_CLUSTER"],
+            "supported_elements": {"status": "VERIFIED", "elements": ["Cu"]},
+            "supported_compositions": [{"Cu": 13}],
+            "composition_applicability_status": "VERIFIED_FOR_SCOPE",
+            "geometry_types": ["icosahedron"],
+            "geometry_applicability_status": "VERIFIED_FOR_SCOPE",
+            "platform_applicability_status": "NOT_ASSESSED",
+            "input_contract": [
+                {
+                    "input_name": "owner_approved_builder_parameters",
+                    "data_type": "owner_approved_builder_parameters",
+                    "accepted_data_types": ["owner_approved_builder_parameters"],
+                    "required": True
+                },
+                {
+                    "input_name": "owner_decision_records",
+                    "data_type": "owner_decision_record_collection",
+                    "accepted_data_types": ["owner_decision_record_collection"],
+                    "required": True
+                },
+                {
+                    "input_name": "project_run_binding",
+                    "data_type": "project_run_binding",
+                    "accepted_data_types": ["project_run_binding"],
+                    "required": True
+                }
+            ],
+            "output_contract": [
+                {
+                    "output_name": "candidate_structure",
+                    "data_type": "structure_candidate",
+                    "format_id": "application/vnd.pipeline.structure-candidate+extxyz",
+                    "schema_version": "1.0.0",
+                    "validator_operation_id": "structure_generation_adapter.ase_exact_byte_readback",
+                    "validator_status": "VERIFIED",
+                    "provenance_requirements": [
+                        "project_id", "project_run_id", "target_id",
+                        "owner_decision_record_ids", "owner_decision_record_sha256s",
+                        "construction_parameter_value_sha256s",
+                        "output_structure_sha256", "actual_atom_count",
+                        "composition_readback", "pbc_false", "independent_readback_report"
+                    ]
+                }
+            ],
+            "dependencies": [
+                {"name": "ASE", "version": "runtime", "required": True, "status": "VERIFIED"}
+            ],
+            "source_evidence_refs": [],
+            "source_evidence_status": "NOT_REQUIRED_WHEN_EXPLICIT_OWNER_DECISIONS_ARE_VERIFIED",
+            "license_status": "VERIFIED",
+            "applicability_status": "VERIFIED_FOR_SCOPE",
+            "platforms": ["NOT_ASSESSED"],
+            "invariants": [
+                "EXACT_CU13", "EXACT_ICOSAHEDRON", "OWNER_DECISION_RECORD_SHA256_REQUIRED",
+                "OWNER_DECISION_TARGET_AND_RUN_BOUND", "EXPLICIT_CONSTRUCTION_PARAMETERS",
+                "NO_SOURCE_EVIDENCE_FABRICATION", "EXACT_OUTPUT_BYTE_READBACK",
+                "FINITE_COORDINATES", "PBC_FALSE", "IDEALIZED_UNRELAXED_NOT_APPROVED",
+                "NO_SCIENTIFIC_APPROVAL"
+            ],
+            "limits": {"max_atoms": 13, "geometry": "icosahedron"},
+            "required_limit_fields": [
+                "lattice_constant_angstrom", "number_of_shells", "vacuum_padding_per_side_angstrom"
+            ],
+            "known_failure_modes": [
+                "OWNER_DECISION_MISSING", "OWNER_DECISION_SCOPE_MISMATCH",
+                "UNSUPPORTED_SCOPE", "COMPOSITION_MISMATCH", "OUTPUT_SHA_MISMATCH",
+                "NON_PERIODIC_VALIDATION_FAILED"
+            ],
+            "integration_status": "VERIFIED_FOR_SCOPE",
+            "execution_status": "AVAILABLE",
+            "reason": "This separate route permits only explicit Owner-approved Cu13 icosahedron construction parameters; it does not reinterpret or relax the source-EvidenceRef contract of the legacy source-backed Cartesian seed route."
+        },
+        {
+            "schema_version": "1.0.0",
             "capability_id": "structure.finite_cluster.cu13_build_readback_validator",
             "capability_version": "1.0.0",
             "operation_id": "validate_finite_cluster_build_readback",

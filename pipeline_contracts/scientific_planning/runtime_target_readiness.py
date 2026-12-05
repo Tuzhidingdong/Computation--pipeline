@@ -30,7 +30,17 @@ def _decision_for_parameter(
     recipe: Mapping[str, Any], parameter: str, value: Any, row: Mapping[str, Any],
 ) -> bool:
     decision_id = str(row.get("decision_id") or "")
-    subject = f"model_recipe.construction_steps.parameters.{parameter}"
+    default_subject = f"model_recipe.construction_steps.parameters.{parameter}"
+    subject = str(row.get("decision_subject") or default_subject)
+    allowed_subjects = {
+        default_subject,
+        (
+            "model_recipe.construction_steps.parameters.vacuum_angstrom"
+            if parameter == "vacuum_padding_per_side_angstrom" else ""
+        ),
+    }
+    if subject not in allowed_subjects:
+        return False
     matches = [
         item for item in recipe.get("decision_records", [])
         if isinstance(item, Mapping) and str(item.get("decision_id") or "") == decision_id
@@ -175,7 +185,55 @@ def evaluate_target_runtime_readiness(
     reasons = inventory_target.get("blocking_reasons") or []
     if not isinstance(reasons, Sequence) or isinstance(reasons, (str, bytes)):
         return blocked("TARGET_READINESS_INVENTORY_BLOCKERS_INVALID", "Inventory blocker list is malformed.")
-    unexpected = sorted({str(item) for item in reasons} - _ALLOWED_INVENTORY_BLOCKERS)
+    owner_generation_decision = next((
+        item for item in model_recipe.get("decision_records", [])
+        if isinstance(item, Mapping)
+        and item.get("subject") == "model_recipe.construction_mode"
+    ), None)
+    owner_approved_generation = bool(
+        family == "FINITE_CLUSTER"
+        and isinstance(owner_generation_decision, Mapping)
+        and owner_generation_decision.get("status") == "APPROVED_BY_USER"
+        and owner_generation_decision.get("selected_value") == "OWNER_APPROVED_BUILDER_GENERATION"
+        and str(owner_generation_decision.get("target_id") or "") == target_id
+        and str(owner_generation_decision.get("project_id") or "") == str(model_recipe.get("project_id") or "")
+        and str(owner_generation_decision.get("project_run_id") or "") == str(model_recipe.get("project_run_id") or "")
+        and str(owner_generation_decision.get("owner_identity") or "").strip()
+        and str(owner_generation_decision.get("owner_authority") or "").strip()
+        and str(owner_generation_decision.get("authorization_ref") or "").strip()
+        and str(owner_generation_decision.get("rationale") or "").strip()
+        and isinstance(owner_generation_decision.get("approval_ref"), Mapping)
+        and owner_generation_decision["approval_ref"].get("object_type") == "LifecycleOwnerDecisionRecord"
+        and str(owner_generation_decision["approval_ref"].get("object_id") or "").strip()
+        and _sha(owner_generation_decision["approval_ref"].get("sha256"))
+    )
+    missing_claims = inventory_target.get("source_evidence_missing_claims") or []
+    coordinate_only_missing_claims = bool(
+        isinstance(missing_claims, list) and missing_claims
+        and all(
+            isinstance(item, Mapping)
+            and any(
+                token in str(item.get("field_path") or "").casefold()
+                for token in (
+                    "coordinates", "cartesian_coordinates", "atomic_positions",
+                    "xyz_file", "structure_coordinates",
+                )
+            )
+            for item in missing_claims
+        )
+    )
+    reasons_set = {str(item) for item in reasons}
+    owner_coordinate_override = bool(
+        owner_approved_generation
+        and coordinate_only_missing_claims
+        and "SOURCE_EVIDENCE_MISSING" in reasons_set
+        and isinstance(inventory_target.get("composition"), Mapping)
+        and _same(inventory_target.get("composition"), model_recipe.get("composition"))
+    )
+    allowed_blockers = set(_ALLOWED_INVENTORY_BLOCKERS)
+    if owner_coordinate_override:
+        allowed_blockers.add("SOURCE_EVIDENCE_MISSING")
+    unexpected = sorted(reasons_set - allowed_blockers)
     if unexpected:
         return blocked(
             "TARGET_READINESS_INVENTORY_HAS_NON_PARAMETER_BLOCKERS",
@@ -235,9 +293,16 @@ def evaluate_target_runtime_readiness(
         effective_sources.extend(deepcopy(dict(row)) for row in valid_rows)
 
     required = tuple(_REQUIRED_PARAMETERS.get(family, ()))
+    required_aliases = {"vacuum_angstrom": "vacuum_padding_per_side_angstrom"}
     missing = [
         str(item) for item in required
-        if item not in effective_parameters or effective_parameters[item] is None
+        if (
+            item not in effective_parameters
+            and required_aliases.get(str(item)) not in effective_parameters
+        )
+        or effective_parameters.get(
+            str(item), effective_parameters.get(required_aliases.get(str(item), ""))
+        ) is None
     ]
     inventory_missing = ((inventory_target.get("parameter_completeness") or {}).get("missing") or [])
     unresolved = [

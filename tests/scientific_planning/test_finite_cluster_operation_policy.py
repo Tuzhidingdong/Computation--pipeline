@@ -24,19 +24,40 @@ def test_descriptor_is_discoverable_schema_valid_and_versioned():
 
 def test_existing_registry_query_exposes_finite_cluster_capability_contract():
  from pipeline_contracts.model_plugins.structure import structure_operation_descriptors
+ from pipeline_contracts.scientific_planning.plugin_registry import MODEL_PLUGIN_REGISTRY
  descriptors=structure_operation_descriptors("FINITE_CLUSTER")
  matches=[x for x in descriptors if x.get("operation_id")=="build_finite_metal_cluster"]
- assert len(matches)==1
- descriptor=matches[0]
- assert descriptor["descriptor_version"]=="1.0.1"
- assert descriptor["capability_id"]=="structure.finite_cluster.ase_builder"
- assert descriptor["capability_version"]=="1.0.0"
- assert descriptor["operation_version"]=="1.0.0"
- assert descriptor["model_families"]==["FINITE_CLUSTER"]
- assert descriptor["input_contract"][0]["input_name"]=="geometry_candidate_set"
- assert descriptor["output_contract"][0]["output_name"]=="candidate_structure"
- assert descriptor["default_parameters"]["vacuum_padding_per_side_angstrom"]["provenance_class"]=="OPERATION_DEFAULT"
- assert "CP2K POISSON/PERIODIC or POISSON_SOLVER settings, including MT" in descriptor["excluded_scopes"]
+ assert len(matches)==2
+ legacy=next(x for x in matches if x.get("capability_id")=="structure.finite_cluster.ase_builder")
+ owner=next(x for x in matches if x.get("capability_id")=="structure.finite_cluster.owner_approved_builder_generation")
+ assert legacy["descriptor_version"]=="1.0.1"
+ assert legacy["capability_version"]=="1.0.0"
+ assert legacy["operation_version"]=="1.0.0"
+ assert legacy["model_families"]==["FINITE_CLUSTER"]
+ assert legacy["input_contract"][0]["input_name"]=="geometry_candidate_set"
+ assert legacy["output_contract"][0]["output_name"]=="candidate_structure"
+ assert legacy["default_parameters"]["vacuum_padding_per_side_angstrom"]["provenance_class"]=="OPERATION_DEFAULT"
+ assert "CP2K POISSON/PERIODIC or POISSON_SOLVER settings, including MT" in legacy["excluded_scopes"]
+ assert owner["input_contract"][0]["input_name"]=="owner_approved_builder_parameters"
+ assert owner["source_evidence_status"]=="NOT_REQUIRED_WHEN_EXPLICIT_OWNER_DECISIONS_ARE_VERIFIED"
+ ordinary=MODEL_PLUGIN_REGISTRY.query_operations(
+  "FINITE_CLUSTER", elements=["Cu"], geometry="icosahedron", composition={"Cu":13}
+ )
+ assert not any(
+  row.get("capability_id")=="structure.finite_cluster.owner_approved_builder_generation"
+  for row in ordinary["selected"]
+ )
+ owner_query=MODEL_PLUGIN_REGISTRY.query_operations(
+  "FINITE_CLUSTER", elements=["Cu"], geometry="icosahedron",
+  composition={"Cu":13}, decision_basis="OWNER_APPROVED_BUILDER_GENERATION",
+ )
+ assert [row["capability_id"] for row in owner_query["selected"]]==[
+  "structure.finite_cluster.owner_approved_builder_generation"
+ ]
+ assert not any(
+  row.get("capability_id")=="structure.finite_cluster.ase_builder"
+  for row in owner_query["selected"]
+ )
  assert not any(x.get("operation_id")=="build_finite_metal_cluster" for x in structure_operation_descriptors("SLAB"))
 
 

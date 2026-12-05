@@ -1049,6 +1049,22 @@ def plan_model_recipe_from_context(
         approved_by_subject[subject] = dict(decision)
         approved_decision_records.append(dict(decision))
 
+    construction_mode_decision = approved_by_subject.get("model_recipe.construction_mode")
+    owner_approved_builder_generation = bool(
+        isinstance(construction_mode_decision, Mapping)
+        and construction_mode_decision.get("status") == "APPROVED_BY_USER"
+        and construction_mode_decision.get("selected_value") == "OWNER_APPROVED_BUILDER_GENERATION"
+        and isinstance(construction_mode_decision.get("approval_ref"), Mapping)
+        and construction_mode_decision["approval_ref"].get("object_type") == "LifecycleOwnerDecisionRecord"
+        and str(construction_mode_decision.get("target_id") or "") == recipe_target_id
+        and str(construction_mode_decision.get("project_id") or "") == project_id
+        and str(construction_mode_decision.get("project_run_id") or "") == project_run_id
+        and str(construction_mode_decision.get("owner_identity") or "").strip()
+        and str(construction_mode_decision.get("owner_authority") or "").strip()
+        and str(construction_mode_decision.get("authorization_ref") or "").strip()
+        and str(construction_mode_decision.get("rationale") or "").strip()
+    )
+
     def apply_approval(field_path: str, options: list[dict[str, Any]]) -> tuple[Any | None, list[dict[str, Any]]]:
         decision = approved_by_subject.get(field_path)
         if decision is None:
@@ -1181,6 +1197,26 @@ def plan_model_recipe_from_context(
     selected, spin_options = apply_approval("model_recipe.electronic_state.spin_label", spin_options)
     if selected is not None:
         spin_label = selected
+    selected_multiplicities, _ = apply_approval(
+        "model_recipe.electronic_state.multiplicities", [],
+    )
+    if selected_multiplicities is not None and (
+        not isinstance(selected_multiplicities, list)
+        or len(selected_multiplicities) < 2
+        or any(
+            isinstance(value, bool) or not isinstance(value, int) or value < 2
+            for value in selected_multiplicities
+        )
+        or len(set(selected_multiplicities)) != len(selected_multiplicities)
+    ):
+        evidence_gaps.append(evidence_gap(
+            "OWNER_MULTIPLICITY_SET_INVALID",
+            "model_recipe.electronic_state.multiplicities",
+            "The approved multiplicity branch list must contain unique integer values >= 2.",
+            "Submit an explicit Owner decision with at least two unique open-shell multiplicities.",
+            evidence_refs,
+        ))
+        selected_multiplicities = None
     composition_refs = next(
         (x["evidence_refs"] for x in composition_options if _equivalent(x["value"], composition)), []
     )
@@ -1659,6 +1695,28 @@ def plan_model_recipe_from_context(
                 decision_records.append(decision_record)
                 decision_proposals.append(proposal)
 
+    if owner_approved_builder_generation and "element" in params and not parameter_source_rows.get("element"):
+        element_decision = approved_by_subject.get(
+            "model_recipe.construction_steps.parameters.element"
+        )
+        if (
+            isinstance(element_decision, Mapping)
+            and element_decision.get("status") == "APPROVED_BY_USER"
+            and _equivalent(element_decision.get("selected_value"), params["element"])
+        ):
+            parameter_source_rows["element"] = [{
+                "parameter_path": "element",
+                "source_kind": "APPROVED_DECISION",
+                "decision_id": str(element_decision.get("decision_id") or ""),
+                "value_sha256": canonical_sha256(params["element"]),
+            }]
+    if owner_approved_builder_generation and isinstance(params.get("shape"), str):
+        structure_geometry_value = str(params["shape"])
+        structure_geometry_options = [{
+            "value": structure_geometry_value,
+            "evidence_refs": deepcopy(parameter_sources.get("shape") or []),
+        }]
+
     # RDKit ETKDG's seed is a versioned reproducibility default, not a
     # scientific identity claim. An explicit source/Owner/USER_ANSWER value wins.
     random_seed_was_declared = any(
@@ -1688,6 +1746,25 @@ def plan_model_recipe_from_context(
         model_type or "", params, evidence_refs, route,
     )
     evidence_gaps.extend(missing_parameters)
+
+    if owner_approved_builder_generation and model_type == "FINITE_CLUSTER":
+        owner_scope_ok = (
+            isinstance(composition, Mapping)
+            and dict(composition) == {"Cu": 13}
+            and params.get("shape") == "icosahedron"
+            and params.get("element") == "Cu"
+            and params.get("number_of_shells") == 2
+            and "lattice_constant_angstrom" in params
+            and "vacuum_angstrom" in params
+        )
+        if not owner_scope_ok:
+            evidence_gaps.append(evidence_gap(
+                "OWNER_FINITE_CLUSTER_SCOPE_UNSUPPORTED",
+                "model_recipe.construction_steps.parameters",
+                "The verified Owner-authorized Builder scope is unary Cu13 icosahedron (ASE two-shell constructor) with explicit element, shape, lattice constant and vacuum.",
+                "Submit matching explicit Owner decisions and required Builder parameters, or register and independently validate a broader Builder scope first.",
+                evidence_refs,
+            ))
 
     composition_source_refs = next(
         (x["evidence_refs"] for x in composition_options if _equivalent(x["value"], composition)), []
@@ -2095,7 +2172,13 @@ def plan_model_recipe_from_context(
         # operations. Missing descriptors remain an explicit integration gap.
         try:
             from .plugin_registry import MODEL_PLUGIN_REGISTRY
-            general_query = MODEL_PLUGIN_REGISTRY.query_operations("FINITE_CLUSTER")
+            decision_basis = (
+                "OWNER_APPROVED_BUILDER_GENERATION"
+                if owner_approved_builder_generation else None
+            )
+            general_query = MODEL_PLUGIN_REGISTRY.query_operations(
+                "FINITE_CLUSTER", decision_basis=decision_basis,
+            )
             scope_query = MODEL_PLUGIN_REGISTRY.query_operations(
                 "FINITE_CLUSTER",
                 elements=list(composition) if isinstance(composition, Mapping) and composition else None,
@@ -2103,6 +2186,7 @@ def plan_model_recipe_from_context(
                 platform=str(planning_input.get("execution_platform") or planning_input.get("platform"))
                 if planning_input.get("execution_platform") or planning_input.get("platform") else None,
                 composition=composition if isinstance(composition, Mapping) else None,
+                decision_basis=decision_basis,
             )
             enumerators = [
                 item for item in (general_query.get("selected") or [])
@@ -2160,7 +2244,7 @@ def plan_model_recipe_from_context(
                 })
             rejected_capabilities.extend(general_query.get("rejected") or [])
             rejected_capabilities.extend(scope_query.get("rejected") or [])
-            if not enumerators:
+            if not enumerators and not owner_approved_builder_generation:
                 implementation_gaps.append(evidence_gap(
                     "MODEL_CANDIDATE_ENUMERATOR_UNAVAILABLE",
                     "model_recipe.construction_steps",
@@ -2194,7 +2278,7 @@ def plan_model_recipe_from_context(
                 evidence_refs,
             ))
 
-    if semantic_context is not None and semantic_context.get("scope_status") == "NOT_SELECTED":
+    if semantic_context is not None and semantic_context.get("scope_status") == "NOT_SELECTED" and not owner_approved_builder_generation:
         # Preserve the established Task 1/Task 2 model-family decision path.
         # ComponentPlan is activated only after the user records an explicit
         # target scope; its lower-level compiler still fail-closes on missing
@@ -2208,7 +2292,7 @@ def plan_model_recipe_from_context(
             }],
             "provider": {"status": "NOT_CALLED"},
         }
-    elif semantic_context is not None and model_type not in {"COORDINATION_COMPLEX", "FINITE_CLUSTER"}:
+    elif semantic_context is not None and model_type not in {"COORDINATION_COMPLEX", "FINITE_CLUSTER"} and not owner_approved_builder_generation:
         # The current strict operation whitelist is the existing fragment-first
         # coordination workflow. Other model families retain their established
         # Planner/approval routes until they expose their own registered
@@ -2219,7 +2303,7 @@ def plan_model_recipe_from_context(
             "blockers": [],
             "provider": {"status": "NOT_CALLED"},
         }
-    elif semantic_context is not None:
+    elif semantic_context is not None and not owner_approved_builder_generation:
         from .semantic_component_plan import compile_component_plan
 
         semantic_component_plan_result = compile_component_plan(
@@ -2627,6 +2711,93 @@ def plan_model_recipe_from_context(
                     evidence_refs,
                 ))
 
+    if (
+        owner_approved_builder_generation
+        and model_type == "FINITE_CLUSTER"
+        and not existing_structure_input
+        and isinstance(finite_cluster_builder_descriptor, Mapping)
+    ):
+        from pipeline_contracts.model_plugins.structure.operation_policy import materialize_operation_parameters
+        owner_parameter_sources: dict[str, list[dict[str, Any]]] = {}
+        for name, value in params.items():
+            rows = parameter_source_rows.get(name) or []
+            if rows:
+                owner_parameter_sources[name] = deepcopy(rows)
+                continue
+            refs = parameter_sources.get(name) or []
+            valid_refs = [
+                item for item in refs
+                if isinstance(item, Mapping)
+                and item.get("evidence_id")
+                and str(item.get("evidence_id")) in evidence_by_id
+            ]
+            if valid_refs:
+                owner_parameter_sources[name] = [_parameter_source_row(name, value, valid_refs)]
+        required_owner_parameters = {
+            "shape", "element", "lattice_constant_angstrom",
+            "number_of_shells", "vacuum_angstrom",
+        }
+        missing_owner_parameter_sources = sorted(
+            required_owner_parameters - set(owner_parameter_sources)
+        )
+        if missing_owner_parameter_sources:
+            materialized = {
+                "status": "BLOCKED",
+                "blockers": [
+                    "Every Owner-generation construction parameter must have an explicit same-Run EvidenceRef or DecisionRecord; missing provenance for: "
+                    + ", ".join(missing_owner_parameter_sources)
+                ],
+            }
+        else:
+            materialized = materialize_operation_parameters(
+                "build_finite_metal_cluster", params, owner_parameter_sources,
+            )
+            if materialized.get("status") == "READY":
+                vacuum_rows = (
+                    materialized.get("parameter_sources") or {}
+                ).get("vacuum_padding_per_side_angstrom") or []
+                if (
+                    not vacuum_rows
+                    or any(row.get("source_kind") == "OPERATION_DEFAULT" for row in vacuum_rows)
+                ):
+                    materialized = {
+                        "status": "BLOCKED",
+                        "blockers": [
+                            "Owner-approved generation must explicitly source vacuum padding; an operation default is not an Owner construction decision."
+                        ],
+                    }
+        if materialized.get("status") == "READY":
+            params = deepcopy(materialized["parameters"])
+            finite_cluster_operation_descriptor_ref = deepcopy(
+                materialized.get("operation_descriptor_ref")
+            )
+            finite_cluster_parameter_source_rows = [
+                deepcopy(row)
+                for name in sorted(materialized.get("parameter_sources") or {})
+                for row in materialized["parameter_sources"][name]
+            ]
+            # The source-backed CandidateSet Builder contract remains unchanged.
+            candidate_pipeline_result = {
+                "status": "OWNER_APPROVED_GENERATION_READY",
+                "candidate_set": None,
+                "candidate_selection": "OWNER_APPROVED_CONSTRUCTION_PARAMETERS",
+                "execution_status": "NOT_EXECUTED",
+                "geometry_status": "NOT_GENERATED",
+                "energy_status": "NOT_SCHEDULED",
+                "scientific_approval": False,
+                "artifact_registration": "NOT_PERFORMED",
+            }
+        else:
+            implementation_gaps.append(evidence_gap(
+                "OWNER_APPROVED_FINITE_CLUSTER_PARAMETERS_INVALID",
+                "model_recipe.construction_steps.parameters",
+                "; ".join(materialized.get("blockers") or [
+                    "Owner-approved FINITE_CLUSTER parameters could not be materialized."
+                ]),
+                "Provide explicit, auditable values for every required registered Builder parameter; no operation default is substituted for an Owner decision.",
+                evidence_refs,
+            ))
+
     candidate_handoff = None
     if isinstance(candidate_pipeline_result, Mapping):
         compiled_plan = (
@@ -2745,7 +2916,7 @@ def plan_model_recipe_from_context(
     # remains authoritative and this compatibility path is not used.
     finite_cluster_direct_route_ready = (
         model_type == "FINITE_CLUSTER"
-        and semantic_context is None
+        and (semantic_context is None or owner_approved_builder_generation)
         and finite_cluster_dag_result is None
         and finite_cluster_capability_ref is not None
         and finite_cluster_capability_ref.get("operation_id") == operation
@@ -2805,11 +2976,18 @@ def plan_model_recipe_from_context(
                 "operation_id": str(operation),
                 "inputs": ["confirmed_high_level_requirements", "source_artifacts_when_required"],
                 "parameters": deepcopy(params),
-                "parameter_sources": [
-                    deepcopy(row)
-                    for name in sorted(parameter_source_rows)
-                    for row in parameter_source_rows[name]
-                ],
+                "parameter_sources": (
+                    deepcopy(finite_cluster_parameter_source_rows)
+                    if owner_approved_builder_generation
+                    else [
+                        deepcopy(row)
+                        for name in sorted(parameter_source_rows)
+                        for row in parameter_source_rows[name]
+                    ]
+                ),
+                **({
+                    "operation_descriptor_ref": deepcopy(finite_cluster_operation_descriptor_ref)
+                } if owner_approved_builder_generation and finite_cluster_operation_descriptor_ref else {}),
                 "expected_artifacts": ["candidate_structure", "builder_provenance", "readback_validation"],
             }
             construction_steps.append(step)
@@ -2852,6 +3030,7 @@ def plan_model_recipe_from_context(
                 "charge": charge if isinstance(charge, int) and not isinstance(charge, bool) else None,
                 "multiplicity": multiplicity if isinstance(multiplicity, int) and not isinstance(multiplicity, bool) else None,
                 "spin_label": str(spin_label) if isinstance(spin_label, str) else None,
+                **({"multiplicities": deepcopy(selected_multiplicities)} if selected_multiplicities is not None else {}),
                 "source_evidence_refs": electronic_refs,
             },
             "construction_steps": construction_steps,
