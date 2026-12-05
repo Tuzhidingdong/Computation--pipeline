@@ -97,7 +97,12 @@ def test_h2_single_rewrite_compacts_box_reduces_ranks_and_switches_to_ot():
         [[-0.37, 0.0, 0.0], [0.37, 0.0, 0.0]],
     )
 
-    assert result["status"] == "PASS_AFTER_REWRITE", result
+    assert result["status"] == "PASS_AFTER_REWRITE", {
+        "change_summary": result.get("change_summary"),
+        "owner_options": result.get("owner_options"),
+        "audit_before": result.get("audit_before"),
+        "audit_after": result.get("audit_after"),
+    }
     assert result["revision_count"] == 1
     assert result["audit_after"]["status"] == "PASS"
     cell = _cell_from_deck(result["draft"])
@@ -240,7 +245,19 @@ def test_custom_rewriter_can_return_revised_deck_and_resources():
 
 def test_already_clean_input_passes_without_calling_rewriter():
     clean_deck = _deck().replace("ABC 30 30 30", "ABC 12 12 12")
-    clean_deck = clean_deck.replace("&DIAGONALIZATION", "&OT").replace("&END DIAGONALIZATION", "&END OT")
+    clean_deck = clean_deck.replace(
+        "      &DIAGONALIZATION\\n"
+        "        ALGORITHM STANDARD\\n"
+        "      &END DIAGONALIZATION\\n",
+        "      &OT\\n"
+        "        MINIMIZER DIIS\\n"
+        "        PRECONDITIONER FULL_ALL\\n"
+        "      &END OT\\n"
+        "      &OUTER_SCF\\n"
+        "        EPS_SCF 1.0E-6\\n"
+        "        MAX_SCF 20\\n"
+        "      &END OUTER_SCF\\n",
+    )
     clean_deck = clean_deck.replace(
         "  &SUBSYS\n",
         "  &SUBSYS\n    &TOPOLOGY\n      &CENTER_COORDINATES\n      &END CENTER_COORDINATES\n    &END TOPOLOGY\n",
