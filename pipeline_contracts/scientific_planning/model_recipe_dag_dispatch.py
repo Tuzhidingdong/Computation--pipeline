@@ -378,7 +378,7 @@ def _registry_operation_runner(
                 from pipeline_contracts.model_plugins.structure.core import jsonable
                 output_path = attempt_root / f"{step['step_id']}.{output_binding['output_name']}.json"
                 output_path.write_text(
-                    json.dumps(jsonable(envelope), ensure_ascii=False, sort_keys=True, indent=2, allow_nan=False) + "\\n",
+                    json.dumps(jsonable(envelope), ensure_ascii=False, sort_keys=True, indent=2, allow_nan=False),
                     encoding="utf-8",
                 )
                 provider_digest = canonical_sha256(jsonable(payload))
