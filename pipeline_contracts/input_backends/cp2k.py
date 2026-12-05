@@ -469,6 +469,8 @@ class CP2KCalculationInputBackend:
                         code="CP2K_STAGE_METHOD_OVERRIDE_INVALID",
                     )
                 method["scf"] = {**dict(method.get("scf") or {}), **dict(value)}
+            elif key == "smearing":
+                method["smearing_enabled"] = bool(value)
             else:
                 method[key] = value
         return method
@@ -1188,6 +1190,7 @@ class CP2KCalculationInputBackend:
                 "is_metallic": method.get("is_metal"),
                 "open_shell": method.get("open_shell", method.get("uks")),
                 "band_gap_ev": method.get("band_gap_ev", method.get("band_gap")),
+                "smearing_requested": method.get("smearing_enabled"),
                 "psolver": method.get("poisson_solver"),
             }
         policy = context.get("advisor_group_policy", context.get("group_policy"))
