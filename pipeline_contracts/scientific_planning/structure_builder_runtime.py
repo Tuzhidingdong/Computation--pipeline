@@ -538,6 +538,7 @@ def invoke_registered_structure_builder(
             "model_recipe_sha256": canonical_recipe_sha,
             "construction_parameters": dict(parameters),
             "construction_parameter_sources": validated_parameter_sources,
+            "operation_descriptor_ref": step.get("operation_descriptor_ref"),
             "shape": parameters.get("shape", parameters.get("geometry", parameters.get("geometry_type"))),
             "project_id": recipe.get("project_id"),
             "project_run_id": recipe.get("project_run_id"),
