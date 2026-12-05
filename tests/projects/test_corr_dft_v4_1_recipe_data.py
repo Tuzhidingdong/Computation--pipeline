@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 
-from pipeline_contracts.scientific_planning.plugin_registry import MODEL_PLUGIN_REGISTRY
+from pipeline_contracts.model_plugins.structure import STRUCTURE_PLUGIN_REGISTRY
 from pipeline_contracts.scientific_planning.structure_validators import (
     validate_valence_electron_spin_parity,
 )
