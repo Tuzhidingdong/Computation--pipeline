@@ -9899,11 +9899,23 @@ class ProjectPipeline:
                 or str(plan.structure.get("sha256") or "").lower() != str(approval["structure_sha256"]).lower()):
             raise ValueError("frozen CalculationPlan does not reference the exact approved structure Artifact")
 
-        stages = [item for item in plan.calculations if item.get("operation") == "cp2k.geo_opt"]
+        supported_initial_operations = {
+            "cp2k.geo_opt", "cp2k.energy", "cp2k.vibrational_analysis",
+        }
+        root_stages = [
+            item for item in plan.calculations
+            if item.get("operation") in supported_initial_operations
+            and not item.get("depends_on", item.get("dependencies", []))
+        ]
+        geo_stages = [
+            item for item in plan.calculations
+            if item.get("operation") == "cp2k.geo_opt"
+        ]
+        stages = geo_stages or root_stages
         if not stages:
-            raise ValueError("CalculationPlan must declare at least one initial cp2k.geo_opt stage")
+            raise ValueError("CalculationPlan must declare an initial root CP2K executable stage")
         spin_contract = plan.metadata.get("spin_branch_contract")
-        if len(stages) > 1 and spin_branch_id is None:
+        if len(geo_stages) > 1 and spin_branch_id is None:
             if not isinstance(spin_contract, Mapping):
                 raise ValueError("multiple cp2k.geo_opt stages require the immutable Owner spin_branch_contract")
             cycle_id = str(spin_contract.get("cycle_id") or "")
@@ -9999,7 +10011,7 @@ class ProjectPipeline:
             if not isinstance(spin_contract, Mapping):
                 raise ValueError("spin_branch_id cannot be selected without a frozen Owner spin_branch_contract")
             selected_stages = [
-                item for item in stages
+                item for item in geo_stages
                 if str(item.get("spin_branch_id") or "") == str(spin_branch_id)
             ]
             if len(selected_stages) != 1:
@@ -10030,8 +10042,8 @@ class ProjectPipeline:
             if not isinstance(method_overrides, Mapping):
                 raise ValueError("CalculationPlan stage method_overrides must be a mapping")
             allowed_overrides = {
-                "charge", "multiplicity", "uks", "is_metal",
-                "strict_diagonalization", "scf", "smearing", "added_mos",
+                "charge", "multiplicity", "uks", "open_shell", "is_metal",
+                "band_gap_ev", "strict_diagonalization", "scf", "smearing", "added_mos",
             }
             unknown_overrides = sorted(set(method_overrides) - allowed_overrides)
             if unknown_overrides:
@@ -10043,13 +10055,36 @@ class ProjectPipeline:
                     method["scf"] = {**dict(method.get("scf") or {}), **dict(value)}
                 else:
                     method[key] = deepcopy(value)
-            if (
-                method.get("uks") is not True
-                or str((method.get("scf") or {}).get("method") or "").upper() != "DIAGONALIZATION"
-                or method.get("strict_diagonalization") is not True
-                or method.get("is_metal") is not True
-            ):
-                raise ValueError("Owner-approved open-shell branch must retain UKS, DIAGONALIZATION and metallic Advisor routing")
+            if spin_branch_id is not None:
+                branch_rows = [
+                    row for row in (spin_contract.get("branches") or [])
+                    if isinstance(row, Mapping)
+                    and str(row.get("spin_branch_id") or "") == str(spin_branch_id)
+                ]
+                if len(branch_rows) != 1:
+                    raise ValueError("selected spin_branch_id must resolve to one frozen Owner solver-route row")
+                branch = branch_rows[0]
+                scf_method = str((method.get("scf") or {}).get("method") or "").upper()
+                expected_method = str(branch.get("scf_method") or "").upper()
+                if (
+                    method.get("multiplicity") != branch.get("multiplicity")
+                    or method.get("uks") is not branch.get("open_shell")
+                    or method.get("open_shell", method.get("uks")) is not branch.get("open_shell")
+                    or method.get("is_metal") is not branch.get("is_metal")
+                    or method.get("strict_diagonalization") is not branch.get("strict_diagonalization")
+                    or scf_method != expected_method
+                    or bool(method.get("smearing")) is not bool(branch.get("smearing"))
+                    or (
+                        expected_method == "DIAGONALIZATION"
+                        and (
+                            isinstance(method.get("added_mos"), bool)
+                            or method.get("added_mos") != branch.get("added_mos")
+                            or not isinstance(method.get("added_mos"), int)
+                            or method.get("added_mos") < 1
+                        )
+                    )
+                ):
+                    raise ValueError("Owner spin branch method_overrides do not match the exact frozen electronic-state/solver route")
         cell = plan.structure.get("cell")
         if not isinstance(cell, Mapping) or any(cell.get(key) is None for key in ("a", "b", "c", "alpha", "beta", "gamma")):
             raise ValueError("CalculationPlan structure.cell must explicitly contain all six cell values")
@@ -10112,18 +10147,6 @@ class ProjectPipeline:
         ))
         comparison_group = comparison_group or plan_metadata.get("comparison_group")
         group_policy = group_policy or plan_metadata.get("cp2k_comparison_group_policy")
-        if spin_branch_id is not None:
-            policy = dict(group_policy or {})
-            locked = dict(policy.get("locked") or {})
-            locked["scf_solver"] = "DIAGONALIZATION"
-            locked["smearing"] = True
-            policy.update({
-                "locked_solver": "DIAGONALIZATION",
-                "locked_smearing": True,
-                "strict_diagonalization": True,
-                "locked": locked,
-            })
-            group_policy = policy
         tier_context = {
             "atom_count": len(symbols),
             "elements": symbols,
@@ -10137,6 +10160,7 @@ class ProjectPipeline:
             "multiplicity": method.get("multiplicity", 1),
             "is_metal": method.get("is_metal"),
             "base_parameters": {
+                "operation": str(calculation.get("operation") or "cp2k.geo_opt"),
                 "cutoff_ry": method["cutoff_ry"],
                 "rel_cutoff_ry": method["rel_cutoff_ry"],
                 "scf": dict(scf_source),
@@ -10261,10 +10285,18 @@ class ProjectPipeline:
         scf = method.get("scf")
         if not isinstance(scf, Mapping):
             raise ValueError("CalculationPlan method.scf must explicitly define method, eps_scf and max_scf")
-        run_type = "GEO_OPT"
+        operation = str(calculation.get("operation") or "")
+        run_type = {
+            "cp2k.geo_opt": "GEO_OPT",
+            "cp2k.energy": "ENERGY",
+            "cp2k.vibrational_analysis": "VIBRATIONAL_ANALYSIS",
+        }.get(operation)
+        if run_type is None:
+            raise ValueError(f"local CP2K input preparation does not support operation {operation!r}")
+        builder_run_type = "ENERGY" if operation == "cp2k.vibrational_analysis" else run_type
         builder = builder_class(
             project_name=f"{run_id}-{calculation['id']}",
-            run_type=run_type,
+            run_type=builder_run_type,
             functional=str(method["xc"]),
             cutoff_ry=float(method["cutoff_ry"]),
             rel_cutoff_ry=float(method["rel_cutoff_ry"]),
@@ -10287,7 +10319,7 @@ class ProjectPipeline:
             "xc_functional": str(method["xc"]),
             "cutoff_ry": float(method["cutoff_ry"]),
             "rel_cutoff_ry": float(method["rel_cutoff_ry"]),
-            "run_type": run_type,
+            "run_type": builder_run_type,
             "scf_method": str(scf["method"]),
             "eps_scf": float(scf["eps_scf"]),
             "max_scf": int(scf["max_scf"]),
@@ -10300,7 +10332,11 @@ class ProjectPipeline:
             "print_sections": list(method["print_sections"]) if isinstance(method.get("print_sections"), list) else None,
         }
         input_text = builder.build_finite_system(**builder_parameters)
-        input_text = apply_cp2k_optimization_parameters(input_text, effective_parameters)
+        if operation == "cp2k.geo_opt":
+            input_text = apply_cp2k_optimization_parameters(input_text, effective_parameters)
+        elif operation == "cp2k.vibrational_analysis":
+            from .input_backends.cp2k import add_cp2k_vibrational_analysis_section
+            input_text = add_cp2k_vibrational_analysis_section(input_text, plan, calculation)
         if not isinstance(input_text, str) or "&GLOBAL" not in input_text or "&COORD" not in input_text or "&KIND " not in input_text:
             raise ValueError("chem-scitoolkit Builder did not return a complete finite-system CP2K input deck")
 
@@ -10316,6 +10352,7 @@ class ProjectPipeline:
             "charge": method.get("charge", 0),
             "multiplicity": method.get("multiplicity", 1),
             "is_metallic": method.get("is_metal"),
+            "open_shell": method.get("open_shell", method.get("uks")),
             "psolver": method.get("poisson_solver"),
             "band_gap_ev": method.get("band_gap_ev", method.get("band_gap")),
             "strict_diagonalization": method.get("strict_diagonalization") is True,
