@@ -781,7 +781,7 @@ def _ensure_ot_configuration(text: str) -> str:
             otbody += ot.group("indent") + "  PRECONDITIONER FULL_ALL\n"
         revised_ot = (
             ot.group("indent") + "&OT" + ot.group("header") + "\n"
-            + otbody + ot.group("endindent") + "&END OT" + ot.group("endtail")
+            + otbody + ot.group("endindent") + "&END OT" + ot.group("endtail") + "\n"
         )
         body = body[:ot.start()] + revised_ot + body[ot.end():]
     else:
@@ -802,7 +802,7 @@ def _ensure_ot_configuration(text: str) -> str:
         )
     updated_scf = (
         scf.group("indent") + "&SCF" + scf.group("header") + "\n"
-        + body + scf.group("endindent") + "&END SCF" + scf.group("endtail")
+        + body + scf.group("endindent") + "&END SCF" + scf.group("endtail") + "\n" + "\n"
     )
     return text[:scf.start()] + updated_scf + text[scf.end():]
 
@@ -845,7 +845,7 @@ def _ensure_smearing(text: str) -> str:
     body = scf.group("body") + smear_block
     updated_scf = (
         scf.group("indent") + "&SCF" + scf.group("header") + "\n"
-        + body + scf.group("endindent") + "&END SCF" + scf.group("endtail")
+        + body + scf.group("endindent") + "&END SCF" + scf.group("endtail") + "\n" + "\n"
     )
     return text[:scf.start()] + updated_scf + text[scf.end():]
 
@@ -902,7 +902,7 @@ def _rewrite_solver_diagonalization(text: str, *, enable_smearing: bool = True) 
                 )
                 updated_scf = (
                     scf.group("indent") + "&SCF" + scf.group("header") + "\n"
-                    + body + scf.group("endindent") + "&END SCF" + scf.group("endtail")
+                    + body + scf.group("endindent") + "&END SCF" + scf.group("endtail") + "\n" + "\n"
                 )
                 text = text[:scf.start()] + updated_scf + text[scf.end():]
     if enable_smearing:
@@ -927,7 +927,7 @@ def _set_scf_integer_keyword(text: str, key: str, value: int) -> str:
         body += replacement + "\n"
     updated_scf = (
         scf.group("indent") + "&SCF" + scf.group("header") + "\n"
-        + body + scf.group("endindent") + "&END SCF" + scf.group("endtail")
+        + body + scf.group("endindent") + "&END SCF" + scf.group("endtail") + "\n" + "\n"
     )
     return text[:scf.start()] + updated_scf + text[scf.end():]
 

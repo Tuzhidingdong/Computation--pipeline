@@ -143,7 +143,7 @@ def center_cp2k_coordinates(text: str, cell: Sequence[float]) -> str:
     block = (
         section.group("indent") + "&COORD" + section.group("header") + "\n"
         + "\n".join(new_lines) + "\n"
-        + section.group("endindent") + "&END COORD" + section.group("endtail")
+        + section.group("endindent") + "&END COORD" + section.group("endtail") + "\n"
     )
     return text[:section.start()] + block + text[section.end():]
 
@@ -265,7 +265,7 @@ def ensure_center_coordinates(text: str) -> str:
         revised_topology = (
             topology.group("indent") + "&TOPOLOGY" + topology.group("header") + "\n"
             + revised_body
-            + topology.group("endindent") + "&END TOPOLOGY" + topology.group("endtail")
+            + topology.group("endindent") + "&END TOPOLOGY" + topology.group("endtail") + "\n"
         )
         body = body[:topology.start()] + revised_topology + body[topology.end():]
     else:
@@ -279,7 +279,7 @@ def ensure_center_coordinates(text: str) -> str:
         body += block
     replacement = (
         subsys.group("indent") + "&SUBSYS" + subsys.group("header") + "\n"
-        + body + subsys.group("endindent") + "&END SUBSYS" + subsys.group("endtail")
+        + body + subsys.group("endindent") + "&END SUBSYS" + subsys.group("endtail") + "\n"
     )
     return text[:subsys.start()] + replacement + text[subsys.end():]
 
