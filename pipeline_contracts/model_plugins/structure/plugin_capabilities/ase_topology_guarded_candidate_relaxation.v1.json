@@ -55,6 +55,13 @@
           "reject",
           "retain_diagnostic"
         ]
+      },
+      "calculator_name": {
+        "type": "string",
+        "minLength": 1
+      },
+      "calculator_options": {
+        "type": "object"
       }
     },
     "additionalProperties": false
