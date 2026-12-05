@@ -591,6 +591,35 @@ def check_group_comparability(
     for target in targets:
         target["role"] = _normalise_role(target["role_raw"], contract.role_aliases) if target["role_raw"] else ""
 
+    # A small, explicitly closed-shell isolated molecule can use variational-
+    # equivalent OT inside a metal-containing energy cycle when the Hamiltonian
+    # remains locked. This is target-scoped; strict_diagonalization opts out.
+    strict_group_solver = contract.scf_policy.get("strict_diagonalization") is True
+    molecular_ot_targets: set[str] = set()
+    if contract.group_type in {"adsorption_cycle", "transition_state_pathway"} and not strict_group_solver:
+        for target in targets:
+            raw = target["raw"]
+            atom_count = _count_atoms(raw)
+            pbc = raw.get("periodic", raw.get("pbc", raw.get("periodicity")))
+            if pbc is None:
+                pbc = target["fields"].get("electrostatics.periodic", "NONE")
+            periodic = _as_bool_pbc(pbc)
+            gap = raw.get("band_gap_ev", raw.get("band_gap"))
+            try:
+                gap_is_narrow = gap is not None and float(gap) <= 0.5
+            except (TypeError, ValueError):
+                gap_is_narrow = True
+            if (
+                target["system_type"] == "isolated_molecule_closed_shell"
+                and not _explicit_open_shell(raw)
+                and raw.get("is_metal") is not True
+                and periodic is not True
+                and (atom_count is None or atom_count <= 20)
+                and not gap_is_narrow
+                and raw.get("strict_diagonalization") is not True
+            ):
+                molecular_ot_targets.add(target["target_id"])
+
     conflicts: list[dict[str, Any]] = []
     tradeoffs: list[dict[str, Any]] = []
     warnings: list[dict[str, Any]] = []
@@ -665,6 +694,8 @@ def check_group_comparability(
                 item for item in targets
                 if _as_bool_pbc(item["fields"].get("electrostatics.periodic")) is True
             ]
+        if field == "scf.method" or field.startswith("scf.smearing."):
+            applicable = [item for item in applicable if item["target_id"] not in molecular_ot_targets]
         if contract.group_type == "implicit_solvation" and field.startswith("sccs."):
             applicable = [item for item in targets if item["role"] == "solvated_target"]
         elif contract.group_type == "transition_state_pathway" and field.startswith("transition_state."):
@@ -823,12 +854,13 @@ def check_group_comparability(
         for item in targets
     )
     if contract.group_type in {"adsorption_cycle", "transition_state_pathway"} and metal_or_open_shell:
-        methods = [item["fields"].get("scf.method") for item in targets]
+        scf_enforced_targets = [item for item in targets if item["target_id"] not in molecular_ot_targets]
+        methods = [item["fields"].get("scf.method") for item in scf_enforced_targets]
         normalized_methods = {str(value).strip().upper() for value in methods if value is not None}
         controlled_ot_all = all(
             str(item["fields"].get("scf.method", "")).upper() == "OT"
             and item["fields"].get("scf.controlled_ot_acceleration") is True
-            for item in targets
+            for item in scf_enforced_targets
         )
         if "OT" in normalized_methods and not controlled_ot_all:
             if not any(item.get("field") == "scf.method" for item in tradeoffs):
@@ -850,7 +882,7 @@ def check_group_comparability(
                 "message": "Controlled OT was explicitly enabled. This is not silently considered equivalent to DIAGONALIZATION+SMEAR; the single-point equivalence receipt is required.",
             })
         else:
-            not_diagonalized = [item for item in targets if str(item["fields"].get("scf.method", "")).upper() != "DIAGONALIZATION"]
+            not_diagonalized = [item for item in scf_enforced_targets if str(item["fields"].get("scf.method", "")).upper() != "DIAGONALIZATION"]
             if not_diagonalized:
                 tradeoffs.append(_field_conflict(
                     field="scf.method", kind="METAL_GROUP_REQUIRES_DIAGONALIZATION",
@@ -858,7 +890,7 @@ def check_group_comparability(
                     reason="A metal/open-shell adsorption or pathway group has not selected the group-wide default SCF route.",
                     suggestion="Set scf.method=DIAGONALIZATION for every member and provide identical SMEAR settings.",
                 ))
-            unsmeared = [item for item in targets if item["fields"].get("scf.smearing.enabled") is not True]
+            unsmeared = [item for item in scf_enforced_targets if item["fields"].get("scf.smearing.enabled") is not True]
             if unsmeared:
                 tradeoffs.append(_field_conflict(
                     field="scf.smearing.enabled", kind="METAL_GROUP_REQUIRES_SMEARING",
@@ -866,6 +898,13 @@ def check_group_comparability(
                     reason="A metal/open-shell group requires the same explicit smearing policy across all targets by default.",
                     suggestion="Enable SMEAR for every group member with the same distribution and electronic temperature, then converge the smearing width.",
                 ))
+
+    if molecular_ot_targets:
+        warnings.append({
+            "code": "VARIATIONAL_EQUIVALENT_CLOSED_SHELL_OT",
+            "target_ids": sorted(molecular_ot_targets),
+            "message": "Closed-shell large-gap isolated molecules use variational-equivalent OT (DIIS/FULL_ALL + OUTER_SCF) while the same-group Hamiltonian fields remain locked; set strict_diagonalization=true to force DIAGONALIZATION.",
+        })
 
     # Periodic cells are shared/locked. Isolated finite boxes are explicitly
     # target-adaptive but MT/WAVELET must still contain the electronic density.
