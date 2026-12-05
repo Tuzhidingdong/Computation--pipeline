@@ -1563,6 +1563,7 @@ def build_finite_metal_cluster(
             "construction_parameters_sha256": envelope.get("construction_parameters_sha256"),
             "construction_parameter_sources_sha256": envelope.get("construction_parameter_sources_sha256"),
             "construction_parameter_sources": envelope.get("construction_parameter_sources"),
+            "operation_descriptor_ref": envelope.get("operation_descriptor_ref"),
             "construction_step_id": envelope.get("construction_step_id"),
             "topology_status": "NOT_EVALUATED_BY_BUILDER",
             "relaxation_status": "NOT_PERFORMED",
