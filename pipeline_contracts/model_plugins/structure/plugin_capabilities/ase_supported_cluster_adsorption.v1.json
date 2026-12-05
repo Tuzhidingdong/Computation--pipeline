@@ -16,11 +16,25 @@
     "type": "object",
     "properties": {
       "required_site_classes": {
-        "type": "object",
-        "additionalProperties": {
-          "type": "integer",
-          "minimum": 1
-        }
+        "oneOf": [
+          {
+            "type": "array",
+            "minItems": 1,
+            "uniqueItems": true,
+            "items": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          {
+            "type": "object",
+            "minProperties": 1,
+            "additionalProperties": {
+              "type": "integer",
+              "minimum": 1
+            }
+          }
+        ]
       },
       "max_candidates": {
         "type": "integer",

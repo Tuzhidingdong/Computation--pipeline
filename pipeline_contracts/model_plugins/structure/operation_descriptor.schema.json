@@ -197,7 +197,7 @@
         "additionalProperties": false
       }
     },
-    "output_contract": {
+    "platforms": {\n      "type": "array",\n      "minItems": 1,\n      "uniqueItems": true,\n      "items": { "enum": ["linux", "win32", "darwin"] }\n    },\n    "output_contract": {
       "type": "array",
       "minItems": 1,
       "items": {

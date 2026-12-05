@@ -1,0 +1,2326 @@
+{
+  "schema_version": "corr_dft_v4_1.wp1/1.0.0",
+  "project_id": "corr_dft_v4_1",
+  "evidence_refs": [
+    {
+      "evidence_id": "corr-dft-v4-1-owner-input",
+      "source_type": "document",
+      "source_uri": "project-file://projects/corr_dft_v4_1/recipes/owner_supplied_requirements.txt",
+      "source_sha256": "050b6d3a5d146fa400a58d2ef432d512309464a90c11fc12bd34fa294ceaeca5",
+      "locator": {
+        "kind": "section",
+        "value": "Owner-supplied project requirements"
+      },
+      "scope": "Owner-supplied model identity/composition and requested workflow only; not literature evidence for optimized geometry",
+      "notes": "The coordinates in the recipe are explicit initial builder hypotheses. They must be independently geometry-validated and relaxed before scientific use."
+    }
+  ],
+  "systems": {
+    "cu20": {
+      "formula": "[Cu2(C7H5O5)4]^0",
+      "atom_count": 70,
+      "composition": {
+        "Cu": 2,
+        "C": 28,
+        "H": 20,
+        "O": 20
+      },
+      "explicit_stk_build_request": {
+        "operation_id": "build_explicit_coordination_complex",
+        "arguments": {
+          "coordination_recipe": {
+            "schema_version": "1.0.0",
+            "recipe_id": "corr-dft-v4-1-cu20",
+            "metals": [
+              {
+                "placement_id": "cu20-metal-a-placement",
+                "vertex_id": 10,
+                "element": "Cu",
+                "metal_atom_local_id": 0,
+                "building_block": {
+                  "building_block_id": "cu20-metal-a-block",
+                  "smiles": "[Cu+2]",
+                  "formal_charge": 2,
+                  "atoms": [
+                    {
+                      "local_atom_id": 0,
+                      "source_atom_id": "cu20-metal-a:atom-000",
+                      "element": "Cu",
+                      "formal_charge": 2
+                    }
+                  ]
+                },
+                "position_angstrom": [
+                  0,
+                  0,
+                  -1.3
+                ],
+                "evidence_binding": {
+                  "evidence_ref_ids": [
+                    "corr-dft-v4-1-owner-input"
+                  ],
+                  "decision_record_ids": []
+                }
+              },
+              {
+                "placement_id": "cu20-metal-b-placement",
+                "vertex_id": 11,
+                "element": "Cu",
+                "metal_atom_local_id": 0,
+                "building_block": {
+                  "building_block_id": "cu20-metal-b-block",
+                  "smiles": "[Cu+2]",
+                  "formal_charge": 2,
+                  "atoms": [
+                    {
+                      "local_atom_id": 0,
+                      "source_atom_id": "cu20-metal-b:atom-000",
+                      "element": "Cu",
+                      "formal_charge": 2
+                    }
+                  ]
+                },
+                "position_angstrom": [
+                  0,
+                  0,
+                  1.3
+                ],
+                "evidence_binding": {
+                  "evidence_ref_ids": [
+                    "corr-dft-v4-1-owner-input"
+                  ],
+                  "decision_record_ids": []
+                }
+              }
+            ],
+            "ligands": [
+              {
+                "placement_id": "cu20-gallate-1-placement",
+                "vertex_id": 20,
+                "role": "equatorial",
+                "denticity": 2,
+                "building_block": {
+                  "building_block_id": "cu20-gallate-1-block",
+                  "smiles": "O=C([O-])c1cc(O)c(O)c(O)c1",
+                  "formal_charge": -1,
+                  "atoms": [
+                    {
+                      "local_atom_id": 0,
+                      "source_atom_id": "cu20-gallate-1:atom-000",
+                      "element": "O",
+                      "formal_charge": 0
+                    },
+                    {
+                      "local_atom_id": 1,
+                      "source_atom_id": "cu20-gallate-1:atom-001",
+                      "element": "C",
+                      "formal_charge": 0
+                    },
+                    {
+                      "local_atom_id": 2,
+                      "source_atom_id": "cu20-gallate-1:atom-002",
+                      "element": "O",
+                      "formal_charge": -1
+                    },
+                    {
+                      "local_atom_id": 3,
+                      "source_atom_id": "cu20-gallate-1:atom-003",
+                      "element": "C",
+                      "formal_charge": 0
+                    },
+                    {
+                      "local_atom_id": 4,
+                      "source_atom_id": "cu20-gallate-1:atom-004",
+                      "element": "C",
+                      "formal_charge": 0
+                    },
+                    {
+                      "local_atom_id": 5,
+                      "source_atom_id": "cu20-gallate-1:atom-005",
+                      "element": "C",
+                      "formal_charge": 0
+                    },
+                    {
+                      "local_atom_id": 6,
+                      "source_atom_id": "cu20-gallate-1:atom-006",
+                      "element": "O",
+                      "formal_charge": 0
+                    },
+                    {
+                      "local_atom_id": 7,
+                      "source_atom_id": "cu20-gallate-1:atom-007",
+                      "element": "C",
+                      "formal_charge": 0
+                    },
+                    {
+                      "local_atom_id": 8,
+                      "source_atom_id": "cu20-gallate-1:atom-008",
+                      "element": "O",
+                      "formal_charge": 0
+                    },
+                    {
+                      "local_atom_id": 9,
+                      "source_atom_id": "cu20-gallate-1:atom-009",
+                      "element": "C",
+                      "formal_charge": 0
+                    },
+                    {
+                      "local_atom_id": 10,
+                      "source_atom_id": "cu20-gallate-1:atom-010",
+                      "element": "O",
+                      "formal_charge": 0
+                    },
+                    {
+                      "local_atom_id": 11,
+                      "source_atom_id": "cu20-gallate-1:atom-011",
+                      "element": "C",
+                      "formal_charge": 0
+                    },
+                    {
+                      "local_atom_id": 12,
+                      "source_atom_id": "cu20-gallate-1:atom-012",
+                      "element": "H",
+                      "formal_charge": 0
+                    },
+                    {
+                      "local_atom_id": 13,
+                      "source_atom_id": "cu20-gallate-1:atom-013",
+                      "element": "H",
+                      "formal_charge": 0
+                    },
+                    {
+                      "local_atom_id": 14,
+                      "source_atom_id": "cu20-gallate-1:atom-014",
+                      "element": "H",
+                      "formal_charge": 0
+                    },
+                    {
+                      "local_atom_id": 15,
+                      "source_atom_id": "cu20-gallate-1:atom-015",
+                      "element": "H",
+                      "formal_charge": 0
+                    },
+                    {
+                      "local_atom_id": 16,
+                      "source_atom_id": "cu20-gallate-1:atom-016",
+                      "element": "H",
+                      "formal_charge": 0
+                    }
+                  ]
+                },
+                "donor_atom_local_ids": [
+                  0,
+                  2
+                ],
+                "protonation_state": "C7H5O5 monoanion; three phenolic O-H retained; carboxylate O atoms 0 and 2 used as bidentate donors",
+                "position_angstrom": [
+                  2.15,
+                  0,
+                  0
+                ],
+                "evidence_binding": {
+                  "evidence_ref_ids": [
+                    "corr-dft-v4-1-owner-input"
+                  ],
+                  "decision_record_ids": []
+                }
+              },
+              {
+                "placement_id": "cu20-gallate-2-placement",
+                "vertex_id": 21,
+                "role": "equatorial",
+                "denticity": 2,
+                "building_block": {
+                  "building_block_id": "cu20-gallate-2-block",
+                  "smiles": "O=C([O-])c1cc(O)c(O)c(O)c1",
+                  "formal_charge": -1,
+                  "atoms": [
+                    {
+                      "local_atom_id": 0,
+                      "source_atom_id": "cu20-gallate-2:atom-000",
+                      "element": "O",
+                      "formal_charge": 0
+                    },
+                    {
+                      "local_atom_id": 1,
+                      "source_atom_id": "cu20-gallate-2:atom-001",
+                      "element": "C",
+                      "formal_charge": 0
+                    },
+                    {
+                      "local_atom_id": 2,
+                      "source_atom_id": "cu20-gallate-2:atom-002",
+                      "element": "O",
+                      "formal_charge": -1
+                    },
+                    {
+                      "local_atom_id": 3,
+                      "source_atom_id": "cu20-gallate-2:atom-003",
+                      "element": "C",
+                      "formal_charge": 0
+                    },
+                    {
+                      "local_atom_id": 4,
+                      "source_atom_id": "cu20-gallate-2:atom-004",
+                      "element": "C",
+                      "formal_charge": 0
+                    },
+                    {
+                      "local_atom_id": 5,
+                      "source_atom_id": "cu20-gallate-2:atom-005",
+                      "element": "C",
+                      "formal_charge": 0
+                    },
+                    {
+                      "local_atom_id": 6,
+                      "source_atom_id": "cu20-gallate-2:atom-006",
+                      "element": "O",
+                      "formal_charge": 0
+                    },
+                    {
+                      "local_atom_id": 7,
+                      "source_atom_id": "cu20-gallate-2:atom-007",
+                      "element": "C",
+                      "formal_charge": 0
+                    },
+                    {
+                      "local_atom_id": 8,
+                      "source_atom_id": "cu20-gallate-2:atom-008",
+                      "element": "O",
+                      "formal_charge": 0
+                    },
+                    {
+                      "local_atom_id": 9,
+                      "source_atom_id": "cu20-gallate-2:atom-009",
+                      "element": "C",
+                      "formal_charge": 0
+                    },
+                    {
+                      "local_atom_id": 10,
+                      "source_atom_id": "cu20-gallate-2:atom-010",
+                      "element": "O",
+                      "formal_charge": 0
+                    },
+                    {
+                      "local_atom_id": 11,
+                      "source_atom_id": "cu20-gallate-2:atom-011",
+                      "element": "C",
+                      "formal_charge": 0
+                    },
+                    {
+                      "local_atom_id": 12,
+                      "source_atom_id": "cu20-gallate-2:atom-012",
+                      "element": "H",
+                      "formal_charge": 0
+                    },
+                    {
+                      "local_atom_id": 13,
+                      "source_atom_id": "cu20-gallate-2:atom-013",
+                      "element": "H",
+                      "formal_charge": 0
+                    },
+                    {
+                      "local_atom_id": 14,
+                      "source_atom_id": "cu20-gallate-2:atom-014",
+                      "element": "H",
+                      "formal_charge": 0
+                    },
+                    {
+                      "local_atom_id": 15,
+                      "source_atom_id": "cu20-gallate-2:atom-015",
+                      "element": "H",
+                      "formal_charge": 0
+                    },
+                    {
+                      "local_atom_id": 16,
+                      "source_atom_id": "cu20-gallate-2:atom-016",
+                      "element": "H",
+                      "formal_charge": 0
+                    }
+                  ]
+                },
+                "donor_atom_local_ids": [
+                  0,
+                  2
+                ],
+                "protonation_state": "C7H5O5 monoanion; three phenolic O-H retained; carboxylate O atoms 0 and 2 used as bidentate donors",
+                "position_angstrom": [
+                  0,
+                  2.15,
+                  0
+                ],
+                "evidence_binding": {
+                  "evidence_ref_ids": [
+                    "corr-dft-v4-1-owner-input"
+                  ],
+                  "decision_record_ids": []
+                }
+              },
+              {
+                "placement_id": "cu20-gallate-3-placement",
+                "vertex_id": 22,
+                "role": "equatorial",
+                "denticity": 2,
+                "building_block": {
+                  "building_block_id": "cu20-gallate-3-block",
+                  "smiles": "O=C([O-])c1cc(O)c(O)c(O)c1",
+                  "formal_charge": -1,
+                  "atoms": [
+                    {
+                      "local_atom_id": 0,
+                      "source_atom_id": "cu20-gallate-3:atom-000",
+                      "element": "O",
+                      "formal_charge": 0
+                    },
+                    {
+                      "local_atom_id": 1,
+                      "source_atom_id": "cu20-gallate-3:atom-001",
+                      "element": "C",
+                      "formal_charge": 0
+                    },
+                    {
+                      "local_atom_id": 2,
+                      "source_atom_id": "cu20-gallate-3:atom-002",
+                      "element": "O",
+                      "formal_charge": -1
+                    },
+                    {
+                      "local_atom_id": 3,
+                      "source_atom_id": "cu20-gallate-3:atom-003",
+                      "element": "C",
+                      "formal_charge": 0
+                    },
+                    {
+                      "local_atom_id": 4,
+                      "source_atom_id": "cu20-gallate-3:atom-004",
+                      "element": "C",
+                      "formal_charge": 0
+                    },
+                    {
+                      "local_atom_id": 5,
+                      "source_atom_id": "cu20-gallate-3:atom-005",
+                      "element": "C",
+                      "formal_charge": 0
+                    },
+                    {
+                      "local_atom_id": 6,
+                      "source_atom_id": "cu20-gallate-3:atom-006",
+                      "element": "O",
+                      "formal_charge": 0
+                    },
+                    {
+                      "local_atom_id": 7,
+                      "source_atom_id": "cu20-gallate-3:atom-007",
+                      "element": "C",
+                      "formal_charge": 0
+                    },
+                    {
+                      "local_atom_id": 8,
+                      "source_atom_id": "cu20-gallate-3:atom-008",
+                      "element": "O",
+                      "formal_charge": 0
+                    },
+                    {
+                      "local_atom_id": 9,
+                      "source_atom_id": "cu20-gallate-3:atom-009",
+                      "element": "C",
+                      "formal_charge": 0
+                    },
+                    {
+                      "local_atom_id": 10,
+                      "source_atom_id": "cu20-gallate-3:atom-010",
+                      "element": "O",
+                      "formal_charge": 0
+                    },
+                    {
+                      "local_atom_id": 11,
+                      "source_atom_id": "cu20-gallate-3:atom-011",
+                      "element": "C",
+                      "formal_charge": 0
+                    },
+                    {
+                      "local_atom_id": 12,
+                      "source_atom_id": "cu20-gallate-3:atom-012",
+                      "element": "H",
+                      "formal_charge": 0
+                    },
+                    {
+                      "local_atom_id": 13,
+                      "source_atom_id": "cu20-gallate-3:atom-013",
+                      "element": "H",
+                      "formal_charge": 0
+                    },
+                    {
+                      "local_atom_id": 14,
+                      "source_atom_id": "cu20-gallate-3:atom-014",
+                      "element": "H",
+                      "formal_charge": 0
+                    },
+                    {
+                      "local_atom_id": 15,
+                      "source_atom_id": "cu20-gallate-3:atom-015",
+                      "element": "H",
+                      "formal_charge": 0
+                    },
+                    {
+                      "local_atom_id": 16,
+                      "source_atom_id": "cu20-gallate-3:atom-016",
+                      "element": "H",
+                      "formal_charge": 0
+                    }
+                  ]
+                },
+                "donor_atom_local_ids": [
+                  0,
+                  2
+                ],
+                "protonation_state": "C7H5O5 monoanion; three phenolic O-H retained; carboxylate O atoms 0 and 2 used as bidentate donors",
+                "position_angstrom": [
+                  -2.15,
+                  0,
+                  0
+                ],
+                "evidence_binding": {
+                  "evidence_ref_ids": [
+                    "corr-dft-v4-1-owner-input"
+                  ],
+                  "decision_record_ids": []
+                }
+              },
+              {
+                "placement_id": "cu20-gallate-4-placement",
+                "vertex_id": 23,
+                "role": "equatorial",
+                "denticity": 2,
+                "building_block": {
+                  "building_block_id": "cu20-gallate-4-block",
+                  "smiles": "O=C([O-])c1cc(O)c(O)c(O)c1",
+                  "formal_charge": -1,
+                  "atoms": [
+                    {
+                      "local_atom_id": 0,
+                      "source_atom_id": "cu20-gallate-4:atom-000",
+                      "element": "O",
+                      "formal_charge": 0
+                    },
+                    {
+                      "local_atom_id": 1,
+                      "source_atom_id": "cu20-gallate-4:atom-001",
+                      "element": "C",
+                      "formal_charge": 0
+                    },
+                    {
+                      "local_atom_id": 2,
+                      "source_atom_id": "cu20-gallate-4:atom-002",
+                      "element": "O",
+                      "formal_charge": -1
+                    },
+                    {
+                      "local_atom_id": 3,
+                      "source_atom_id": "cu20-gallate-4:atom-003",
+                      "element": "C",
+                      "formal_charge": 0
+                    },
+                    {
+                      "local_atom_id": 4,
+                      "source_atom_id": "cu20-gallate-4:atom-004",
+                      "element": "C",
+                      "formal_charge": 0
+                    },
+                    {
+                      "local_atom_id": 5,
+                      "source_atom_id": "cu20-gallate-4:atom-005",
+                      "element": "C",
+                      "formal_charge": 0
+                    },
+                    {
+                      "local_atom_id": 6,
+                      "source_atom_id": "cu20-gallate-4:atom-006",
+                      "element": "O",
+                      "formal_charge": 0
+                    },
+                    {
+                      "local_atom_id": 7,
+                      "source_atom_id": "cu20-gallate-4:atom-007",
+                      "element": "C",
+                      "formal_charge": 0
+                    },
+                    {
+                      "local_atom_id": 8,
+                      "source_atom_id": "cu20-gallate-4:atom-008",
+                      "element": "O",
+                      "formal_charge": 0
+                    },
+                    {
+                      "local_atom_id": 9,
+                      "source_atom_id": "cu20-gallate-4:atom-009",
+                      "element": "C",
+                      "formal_charge": 0
+                    },
+                    {
+                      "local_atom_id": 10,
+                      "source_atom_id": "cu20-gallate-4:atom-010",
+                      "element": "O",
+                      "formal_charge": 0
+                    },
+                    {
+                      "local_atom_id": 11,
+                      "source_atom_id": "cu20-gallate-4:atom-011",
+                      "element": "C",
+                      "formal_charge": 0
+                    },
+                    {
+                      "local_atom_id": 12,
+                      "source_atom_id": "cu20-gallate-4:atom-012",
+                      "element": "H",
+                      "formal_charge": 0
+                    },
+                    {
+                      "local_atom_id": 13,
+                      "source_atom_id": "cu20-gallate-4:atom-013",
+                      "element": "H",
+                      "formal_charge": 0
+                    },
+                    {
+                      "local_atom_id": 14,
+                      "source_atom_id": "cu20-gallate-4:atom-014",
+                      "element": "H",
+                      "formal_charge": 0
+                    },
+                    {
+                      "local_atom_id": 15,
+                      "source_atom_id": "cu20-gallate-4:atom-015",
+                      "element": "H",
+                      "formal_charge": 0
+                    },
+                    {
+                      "local_atom_id": 16,
+                      "source_atom_id": "cu20-gallate-4:atom-016",
+                      "element": "H",
+                      "formal_charge": 0
+                    }
+                  ]
+                },
+                "donor_atom_local_ids": [
+                  0,
+                  2
+                ],
+                "protonation_state": "C7H5O5 monoanion; three phenolic O-H retained; carboxylate O atoms 0 and 2 used as bidentate donors",
+                "position_angstrom": [
+                  0,
+                  -2.15,
+                  0
+                ],
+                "evidence_binding": {
+                  "evidence_ref_ids": [
+                    "corr-dft-v4-1-owner-input"
+                  ],
+                  "decision_record_ids": []
+                }
+              }
+            ],
+            "topology": {
+              "edges": [
+                {
+                  "edge_id": "cu20-gallate-1-metal-a",
+                  "metal_vertex_id": 10,
+                  "ligand_vertex_id": 20,
+                  "donor_atom_local_id": 0
+                },
+                {
+                  "edge_id": "cu20-gallate-1-metal-b",
+                  "metal_vertex_id": 11,
+                  "ligand_vertex_id": 20,
+                  "donor_atom_local_id": 2
+                },
+                {
+                  "edge_id": "cu20-gallate-2-metal-a",
+                  "metal_vertex_id": 10,
+                  "ligand_vertex_id": 21,
+                  "donor_atom_local_id": 0
+                },
+                {
+                  "edge_id": "cu20-gallate-2-metal-b",
+                  "metal_vertex_id": 11,
+                  "ligand_vertex_id": 21,
+                  "donor_atom_local_id": 2
+                },
+                {
+                  "edge_id": "cu20-gallate-3-metal-a",
+                  "metal_vertex_id": 10,
+                  "ligand_vertex_id": 22,
+                  "donor_atom_local_id": 0
+                },
+                {
+                  "edge_id": "cu20-gallate-3-metal-b",
+                  "metal_vertex_id": 11,
+                  "ligand_vertex_id": 22,
+                  "donor_atom_local_id": 2
+                },
+                {
+                  "edge_id": "cu20-gallate-4-metal-a",
+                  "metal_vertex_id": 10,
+                  "ligand_vertex_id": 23,
+                  "donor_atom_local_id": 0
+                },
+                {
+                  "edge_id": "cu20-gallate-4-metal-b",
+                  "metal_vertex_id": 11,
+                  "ligand_vertex_id": 23,
+                  "donor_atom_local_id": 2
+                }
+              ],
+              "evidence_binding": {
+                "evidence_ref_ids": [
+                  "corr-dft-v4-1-owner-input"
+                ],
+                "decision_record_ids": []
+              }
+            },
+            "geometry": {
+              "coordinate_unit": "angstrom",
+              "geometry_source": "EXPLICIT_COORDINATES",
+              "evidence_binding": {
+                "evidence_ref_ids": [
+                  "corr-dft-v4-1-owner-input"
+                ],
+                "decision_record_ids": []
+              }
+            },
+            "atom_inventory": {
+              "atom_count": 70,
+              "element_counts": {
+                "Cu": 2,
+                "C": 28,
+                "H": 20,
+                "O": 20
+              },
+              "evidence_binding": {
+                "evidence_ref_ids": [
+                  "corr-dft-v4-1-owner-input"
+                ],
+                "decision_record_ids": []
+              }
+            },
+            "electronic_state": {
+              "total_formal_charge": 0,
+              "multiplicity": 1,
+              "evidence_binding": {
+                "evidence_ref_ids": [
+                  "corr-dft-v4-1-owner-input"
+                ],
+                "decision_record_ids": []
+              }
+            },
+            "evidence_binding": {
+              "evidence_ref_ids": [
+                "corr-dft-v4-1-owner-input"
+              ],
+              "decision_record_ids": []
+            }
+          },
+          "source_evidence_refs": [
+            {
+              "evidence_id": "corr-dft-v4-1-owner-input",
+              "source_type": "document",
+              "source_uri": "project-file://projects/corr_dft_v4_1/recipes/owner_supplied_requirements.txt",
+              "source_sha256": "050b6d3a5d146fa400a58d2ef432d512309464a90c11fc12bd34fa294ceaeca5",
+              "locator": {
+                "kind": "section",
+                "value": "Owner-supplied project requirements"
+              },
+              "scope": "Owner-supplied model identity/composition and requested workflow only; not literature evidence for optimized geometry",
+              "notes": "The coordinates in the recipe are explicit initial builder hypotheses. They must be independently geometry-validated and relaxed before scientific use."
+            }
+          ],
+          "decision_records": [],
+          "model_electronic_state": {
+            "charge": 0,
+            "multiplicity": 1
+          },
+          "model_composition": {
+            "Cu": 2,
+            "C": 28,
+            "H": 20,
+            "O": 20
+          },
+          "model_recipe_context": {
+            "recipe_id": "corr-dft-v4-1-cu20",
+            "data_classification": "OWNER_SUPPLIED"
+          }
+        },
+        "initial_geometry_status": "EXPLICIT_INITIAL_COORDINATES_NOT_OPTIMIZED",
+        "geometry_interpretation": "Explicit STK vertex anchors are a deterministic initial construction hypothesis, not measured or optimized Cartesian coordinates."
+      }
+    },
+    "sncu20": {
+      "formula": "[CuSn(C7H5O5)2(C7H4O5)2(H2O)]^0",
+      "atom_count": 71,
+      "composition": {
+        "Cu": 1,
+        "Sn": 1,
+        "C": 28,
+        "H": 20,
+        "O": 21
+      },
+      "explicit_stk_build_request": {
+        "operation_id": "build_explicit_coordination_complex",
+        "arguments": {
+          "coordination_recipe": {
+            "schema_version": "1.0.0",
+            "recipe_id": "corr-dft-v4-1-sncu20",
+            "metals": [
+              {
+                "placement_id": "sncu20-cu-placement",
+                "vertex_id": 10,
+                "element": "Cu",
+                "metal_atom_local_id": 0,
+                "building_block": {
+                  "building_block_id": "sncu20-cu-block",
+                  "smiles": "[Cu+2]",
+                  "formal_charge": 2,
+                  "atoms": [
+                    {
+                      "local_atom_id": 0,
+                      "source_atom_id": "sncu20-cu:atom-000",
+                      "element": "Cu",
+                      "formal_charge": 2
+                    }
+                  ]
+                },
+                "position_angstrom": [
+                  0,
+                  0,
+                  -1.42
+                ],
+                "evidence_binding": {
+                  "evidence_ref_ids": [
+                    "corr-dft-v4-1-owner-input"
+                  ],
+                  "decision_record_ids": []
+                }
+              },
+              {
+                "placement_id": "sncu20-sn-placement",
+                "vertex_id": 11,
+                "element": "Sn",
+                "metal_atom_local_id": 0,
+                "building_block": {
+                  "building_block_id": "sncu20-sn-block",
+                  "smiles": "[Sn+4]",
+                  "formal_charge": 4,
+                  "atoms": [
+                    {
+                      "local_atom_id": 0,
+                      "source_atom_id": "sncu20-sn:atom-000",
+                      "element": "Sn",
+                      "formal_charge": 4
+                    }
+                  ]
+                },
+                "position_angstrom": [
+                  0,
+                  0,
+                  1.42
+                ],
+                "evidence_binding": {
+                  "evidence_ref_ids": [
+                    "corr-dft-v4-1-owner-input"
+                  ],
+                  "decision_record_ids": []
+                }
+              }
+            ],
+            "ligands": [
+              {
+                "placement_id": "sncu20-gallate-mono-1-placement",
+                "vertex_id": 20,
+                "role": "equatorial",
+                "denticity": 2,
+                "building_block": {
+                  "building_block_id": "sncu20-gallate-mono-1-block",
+                  "smiles": "O=C([O-])c1cc(O)c(O)c(O)c1",
+                  "formal_charge": -1,
+                  "atoms": [
+                    {
+                      "local_atom_id": 0,
+                      "source_atom_id": "sncu20-gallate-mono-1:atom-000",
+                      "element": "O",
+                      "formal_charge": 0
+                    },
+                    {
+                      "local_atom_id": 1,
+                      "source_atom_id": "sncu20-gallate-mono-1:atom-001",
+                      "element": "C",
+                      "formal_charge": 0
+                    },
+                    {
+                      "local_atom_id": 2,
+                      "source_atom_id": "sncu20-gallate-mono-1:atom-002",
+                      "element": "O",
+                      "formal_charge": -1
+                    },
+                    {
+                      "local_atom_id": 3,
+                      "source_atom_id": "sncu20-gallate-mono-1:atom-003",
+                      "element": "C",
+                      "formal_charge": 0
+                    },
+                    {
+                      "local_atom_id": 4,
+                      "source_atom_id": "sncu20-gallate-mono-1:atom-004",
+                      "element": "C",
+                      "formal_charge": 0
+                    },
+                    {
+                      "local_atom_id": 5,
+                      "source_atom_id": "sncu20-gallate-mono-1:atom-005",
+                      "element": "C",
+                      "formal_charge": 0
+                    },
+                    {
+                      "local_atom_id": 6,
+                      "source_atom_id": "sncu20-gallate-mono-1:atom-006",
+                      "element": "O",
+                      "formal_charge": 0
+                    },
+                    {
+                      "local_atom_id": 7,
+                      "source_atom_id": "sncu20-gallate-mono-1:atom-007",
+                      "element": "C",
+                      "formal_charge": 0
+                    },
+                    {
+                      "local_atom_id": 8,
+                      "source_atom_id": "sncu20-gallate-mono-1:atom-008",
+                      "element": "O",
+                      "formal_charge": 0
+                    },
+                    {
+                      "local_atom_id": 9,
+                      "source_atom_id": "sncu20-gallate-mono-1:atom-009",
+                      "element": "C",
+                      "formal_charge": 0
+                    },
+                    {
+                      "local_atom_id": 10,
+                      "source_atom_id": "sncu20-gallate-mono-1:atom-010",
+                      "element": "O",
+                      "formal_charge": 0
+                    },
+                    {
+                      "local_atom_id": 11,
+                      "source_atom_id": "sncu20-gallate-mono-1:atom-011",
+                      "element": "C",
+                      "formal_charge": 0
+                    },
+                    {
+                      "local_atom_id": 12,
+                      "source_atom_id": "sncu20-gallate-mono-1:atom-012",
+                      "element": "H",
+                      "formal_charge": 0
+                    },
+                    {
+                      "local_atom_id": 13,
+                      "source_atom_id": "sncu20-gallate-mono-1:atom-013",
+                      "element": "H",
+                      "formal_charge": 0
+                    },
+                    {
+                      "local_atom_id": 14,
+                      "source_atom_id": "sncu20-gallate-mono-1:atom-014",
+                      "element": "H",
+                      "formal_charge": 0
+                    },
+                    {
+                      "local_atom_id": 15,
+                      "source_atom_id": "sncu20-gallate-mono-1:atom-015",
+                      "element": "H",
+                      "formal_charge": 0
+                    },
+                    {
+                      "local_atom_id": 16,
+                      "source_atom_id": "sncu20-gallate-mono-1:atom-016",
+                      "element": "H",
+                      "formal_charge": 0
+                    }
+                  ]
+                },
+                "donor_atom_local_ids": [
+                  0,
+                  2
+                ],
+                "protonation_state": "C7H5O5 monoanion; carboxylate O donors",
+                "position_angstrom": [
+                  2.25,
+                  0,
+                  0
+                ],
+                "evidence_binding": {
+                  "evidence_ref_ids": [
+                    "corr-dft-v4-1-owner-input"
+                  ],
+                  "decision_record_ids": []
+                }
+              },
+              {
+                "placement_id": "sncu20-gallate-mono-2-placement",
+                "vertex_id": 21,
+                "role": "equatorial",
+                "denticity": 2,
+                "building_block": {
+                  "building_block_id": "sncu20-gallate-mono-2-block",
+                  "smiles": "O=C([O-])c1cc(O)c(O)c(O)c1",
+                  "formal_charge": -1,
+                  "atoms": [
+                    {
+                      "local_atom_id": 0,
+                      "source_atom_id": "sncu20-gallate-mono-2:atom-000",
+                      "element": "O",
+                      "formal_charge": 0
+                    },
+                    {
+                      "local_atom_id": 1,
+                      "source_atom_id": "sncu20-gallate-mono-2:atom-001",
+                      "element": "C",
+                      "formal_charge": 0
+                    },
+                    {
+                      "local_atom_id": 2,
+                      "source_atom_id": "sncu20-gallate-mono-2:atom-002",
+                      "element": "O",
+                      "formal_charge": -1
+                    },
+                    {
+                      "local_atom_id": 3,
+                      "source_atom_id": "sncu20-gallate-mono-2:atom-003",
+                      "element": "C",
+                      "formal_charge": 0
+                    },
+                    {
+                      "local_atom_id": 4,
+                      "source_atom_id": "sncu20-gallate-mono-2:atom-004",
+                      "element": "C",
+                      "formal_charge": 0
+                    },
+                    {
+                      "local_atom_id": 5,
+                      "source_atom_id": "sncu20-gallate-mono-2:atom-005",
+                      "element": "C",
+                      "formal_charge": 0
+                    },
+                    {
+                      "local_atom_id": 6,
+                      "source_atom_id": "sncu20-gallate-mono-2:atom-006",
+                      "element": "O",
+                      "formal_charge": 0
+                    },
+                    {
+                      "local_atom_id": 7,
+                      "source_atom_id": "sncu20-gallate-mono-2:atom-007",
+                      "element": "C",
+                      "formal_charge": 0
+                    },
+                    {
+                      "local_atom_id": 8,
+                      "source_atom_id": "sncu20-gallate-mono-2:atom-008",
+                      "element": "O",
+                      "formal_charge": 0
+                    },
+                    {
+                      "local_atom_id": 9,
+                      "source_atom_id": "sncu20-gallate-mono-2:atom-009",
+                      "element": "C",
+                      "formal_charge": 0
+                    },
+                    {
+                      "local_atom_id": 10,
+                      "source_atom_id": "sncu20-gallate-mono-2:atom-010",
+                      "element": "O",
+                      "formal_charge": 0
+                    },
+                    {
+                      "local_atom_id": 11,
+                      "source_atom_id": "sncu20-gallate-mono-2:atom-011",
+                      "element": "C",
+                      "formal_charge": 0
+                    },
+                    {
+                      "local_atom_id": 12,
+                      "source_atom_id": "sncu20-gallate-mono-2:atom-012",
+                      "element": "H",
+                      "formal_charge": 0
+                    },
+                    {
+                      "local_atom_id": 13,
+                      "source_atom_id": "sncu20-gallate-mono-2:atom-013",
+                      "element": "H",
+                      "formal_charge": 0
+                    },
+                    {
+                      "local_atom_id": 14,
+                      "source_atom_id": "sncu20-gallate-mono-2:atom-014",
+                      "element": "H",
+                      "formal_charge": 0
+                    },
+                    {
+                      "local_atom_id": 15,
+                      "source_atom_id": "sncu20-gallate-mono-2:atom-015",
+                      "element": "H",
+                      "formal_charge": 0
+                    },
+                    {
+                      "local_atom_id": 16,
+                      "source_atom_id": "sncu20-gallate-mono-2:atom-016",
+                      "element": "H",
+                      "formal_charge": 0
+                    }
+                  ]
+                },
+                "donor_atom_local_ids": [
+                  0,
+                  2
+                ],
+                "protonation_state": "C7H5O5 monoanion; carboxylate O donors",
+                "position_angstrom": [
+                  -2.25,
+                  0,
+                  0
+                ],
+                "evidence_binding": {
+                  "evidence_ref_ids": [
+                    "corr-dft-v4-1-owner-input"
+                  ],
+                  "decision_record_ids": []
+                }
+              },
+              {
+                "placement_id": "sncu20-gallate-di-1-placement",
+                "vertex_id": 22,
+                "role": "equatorial",
+                "denticity": 2,
+                "building_block": {
+                  "building_block_id": "sncu20-gallate-di-1-block",
+                  "smiles": "O=C([O-])c1cc([O-])c(O)c(O)c1",
+                  "formal_charge": -2,
+                  "atoms": [
+                    {
+                      "local_atom_id": 0,
+                      "source_atom_id": "sncu20-gallate-di-1:atom-000",
+                      "element": "O",
+                      "formal_charge": 0
+                    },
+                    {
+                      "local_atom_id": 1,
+                      "source_atom_id": "sncu20-gallate-di-1:atom-001",
+                      "element": "C",
+                      "formal_charge": 0
+                    },
+                    {
+                      "local_atom_id": 2,
+                      "source_atom_id": "sncu20-gallate-di-1:atom-002",
+                      "element": "O",
+                      "formal_charge": -1
+                    },
+                    {
+                      "local_atom_id": 3,
+                      "source_atom_id": "sncu20-gallate-di-1:atom-003",
+                      "element": "C",
+                      "formal_charge": 0
+                    },
+                    {
+                      "local_atom_id": 4,
+                      "source_atom_id": "sncu20-gallate-di-1:atom-004",
+                      "element": "C",
+                      "formal_charge": 0
+                    },
+                    {
+                      "local_atom_id": 5,
+                      "source_atom_id": "sncu20-gallate-di-1:atom-005",
+                      "element": "C",
+                      "formal_charge": 0
+                    },
+                    {
+                      "local_atom_id": 6,
+                      "source_atom_id": "sncu20-gallate-di-1:atom-006",
+                      "element": "O",
+                      "formal_charge": -1
+                    },
+                    {
+                      "local_atom_id": 7,
+                      "source_atom_id": "sncu20-gallate-di-1:atom-007",
+                      "element": "C",
+                      "formal_charge": 0
+                    },
+                    {
+                      "local_atom_id": 8,
+                      "source_atom_id": "sncu20-gallate-di-1:atom-008",
+                      "element": "O",
+                      "formal_charge": 0
+                    },
+                    {
+                      "local_atom_id": 9,
+                      "source_atom_id": "sncu20-gallate-di-1:atom-009",
+                      "element": "C",
+                      "formal_charge": 0
+                    },
+                    {
+                      "local_atom_id": 10,
+                      "source_atom_id": "sncu20-gallate-di-1:atom-010",
+                      "element": "O",
+                      "formal_charge": 0
+                    },
+                    {
+                      "local_atom_id": 11,
+                      "source_atom_id": "sncu20-gallate-di-1:atom-011",
+                      "element": "C",
+                      "formal_charge": 0
+                    },
+                    {
+                      "local_atom_id": 12,
+                      "source_atom_id": "sncu20-gallate-di-1:atom-012",
+                      "element": "H",
+                      "formal_charge": 0
+                    },
+                    {
+                      "local_atom_id": 13,
+                      "source_atom_id": "sncu20-gallate-di-1:atom-013",
+                      "element": "H",
+                      "formal_charge": 0
+                    },
+                    {
+                      "local_atom_id": 14,
+                      "source_atom_id": "sncu20-gallate-di-1:atom-014",
+                      "element": "H",
+                      "formal_charge": 0
+                    },
+                    {
+                      "local_atom_id": 15,
+                      "source_atom_id": "sncu20-gallate-di-1:atom-015",
+                      "element": "H",
+                      "formal_charge": 0
+                    }
+                  ]
+                },
+                "donor_atom_local_ids": [
+                  2,
+                  6
+                ],
+                "protonation_state": "C7H4O5 dianion; carboxylate and phenoxide O atom 6 deprotonated",
+                "position_angstrom": [
+                  0,
+                  2.25,
+                  0
+                ],
+                "evidence_binding": {
+                  "evidence_ref_ids": [
+                    "corr-dft-v4-1-owner-input"
+                  ],
+                  "decision_record_ids": []
+                }
+              },
+              {
+                "placement_id": "sncu20-gallate-di-2-placement",
+                "vertex_id": 23,
+                "role": "equatorial",
+                "denticity": 2,
+                "building_block": {
+                  "building_block_id": "sncu20-gallate-di-2-block",
+                  "smiles": "O=C([O-])c1cc([O-])c(O)c(O)c1",
+                  "formal_charge": -2,
+                  "atoms": [
+                    {
+                      "local_atom_id": 0,
+                      "source_atom_id": "sncu20-gallate-di-2:atom-000",
+                      "element": "O",
+                      "formal_charge": 0
+                    },
+                    {
+                      "local_atom_id": 1,
+                      "source_atom_id": "sncu20-gallate-di-2:atom-001",
+                      "element": "C",
+                      "formal_charge": 0
+                    },
+                    {
+                      "local_atom_id": 2,
+                      "source_atom_id": "sncu20-gallate-di-2:atom-002",
+                      "element": "O",
+                      "formal_charge": -1
+                    },
+                    {
+                      "local_atom_id": 3,
+                      "source_atom_id": "sncu20-gallate-di-2:atom-003",
+                      "element": "C",
+                      "formal_charge": 0
+                    },
+                    {
+                      "local_atom_id": 4,
+                      "source_atom_id": "sncu20-gallate-di-2:atom-004",
+                      "element": "C",
+                      "formal_charge": 0
+                    },
+                    {
+                      "local_atom_id": 5,
+                      "source_atom_id": "sncu20-gallate-di-2:atom-005",
+                      "element": "C",
+                      "formal_charge": 0
+                    },
+                    {
+                      "local_atom_id": 6,
+                      "source_atom_id": "sncu20-gallate-di-2:atom-006",
+                      "element": "O",
+                      "formal_charge": -1
+                    },
+                    {
+                      "local_atom_id": 7,
+                      "source_atom_id": "sncu20-gallate-di-2:atom-007",
+                      "element": "C",
+                      "formal_charge": 0
+                    },
+                    {
+                      "local_atom_id": 8,
+                      "source_atom_id": "sncu20-gallate-di-2:atom-008",
+                      "element": "O",
+                      "formal_charge": 0
+                    },
+                    {
+                      "local_atom_id": 9,
+                      "source_atom_id": "sncu20-gallate-di-2:atom-009",
+                      "element": "C",
+                      "formal_charge": 0
+                    },
+                    {
+                      "local_atom_id": 10,
+                      "source_atom_id": "sncu20-gallate-di-2:atom-010",
+                      "element": "O",
+                      "formal_charge": 0
+                    },
+                    {
+                      "local_atom_id": 11,
+                      "source_atom_id": "sncu20-gallate-di-2:atom-011",
+                      "element": "C",
+                      "formal_charge": 0
+                    },
+                    {
+                      "local_atom_id": 12,
+                      "source_atom_id": "sncu20-gallate-di-2:atom-012",
+                      "element": "H",
+                      "formal_charge": 0
+                    },
+                    {
+                      "local_atom_id": 13,
+                      "source_atom_id": "sncu20-gallate-di-2:atom-013",
+                      "element": "H",
+                      "formal_charge": 0
+                    },
+                    {
+                      "local_atom_id": 14,
+                      "source_atom_id": "sncu20-gallate-di-2:atom-014",
+                      "element": "H",
+                      "formal_charge": 0
+                    },
+                    {
+                      "local_atom_id": 15,
+                      "source_atom_id": "sncu20-gallate-di-2:atom-015",
+                      "element": "H",
+                      "formal_charge": 0
+                    }
+                  ]
+                },
+                "donor_atom_local_ids": [
+                  2,
+                  6
+                ],
+                "protonation_state": "C7H4O5 dianion; carboxylate and phenoxide O atom 6 deprotonated",
+                "position_angstrom": [
+                  0,
+                  -2.25,
+                  0
+                ],
+                "evidence_binding": {
+                  "evidence_ref_ids": [
+                    "corr-dft-v4-1-owner-input"
+                  ],
+                  "decision_record_ids": []
+                }
+              },
+              {
+                "placement_id": "sncu20-axial-water-placement",
+                "vertex_id": 24,
+                "role": "axial",
+                "denticity": 1,
+                "building_block": {
+                  "building_block_id": "sncu20-axial-water-block",
+                  "smiles": "O",
+                  "formal_charge": 0,
+                  "atoms": [
+                    {
+                      "local_atom_id": 0,
+                      "source_atom_id": "sncu20-axial-water:atom-000",
+                      "element": "O",
+                      "formal_charge": 0
+                    },
+                    {
+                      "local_atom_id": 1,
+                      "source_atom_id": "sncu20-axial-water:atom-001",
+                      "element": "H",
+                      "formal_charge": 0
+                    },
+                    {
+                      "local_atom_id": 2,
+                      "source_atom_id": "sncu20-axial-water:atom-002",
+                      "element": "H",
+                      "formal_charge": 0
+                    }
+                  ]
+                },
+                "donor_atom_local_ids": [
+                  0
+                ],
+                "protonation_state": "Neutral H2O; oxygen local atom 0 is monodentate donor to Sn",
+                "position_angstrom": [
+                  0,
+                  0,
+                  3.6
+                ],
+                "evidence_binding": {
+                  "evidence_ref_ids": [
+                    "corr-dft-v4-1-owner-input"
+                  ],
+                  "decision_record_ids": []
+                },
+                "target_metal_vertex_id": 11
+              }
+            ],
+            "topology": {
+              "edges": [
+                {
+                  "edge_id": "sncu20-gallate-mono-1-metal-a",
+                  "metal_vertex_id": 10,
+                  "ligand_vertex_id": 20,
+                  "donor_atom_local_id": 0
+                },
+                {
+                  "edge_id": "sncu20-gallate-mono-1-metal-b",
+                  "metal_vertex_id": 11,
+                  "ligand_vertex_id": 20,
+                  "donor_atom_local_id": 2
+                },
+                {
+                  "edge_id": "sncu20-gallate-mono-2-metal-a",
+                  "metal_vertex_id": 10,
+                  "ligand_vertex_id": 21,
+                  "donor_atom_local_id": 0
+                },
+                {
+                  "edge_id": "sncu20-gallate-mono-2-metal-b",
+                  "metal_vertex_id": 11,
+                  "ligand_vertex_id": 21,
+                  "donor_atom_local_id": 2
+                },
+                {
+                  "edge_id": "sncu20-gallate-di-1-metal-a",
+                  "metal_vertex_id": 10,
+                  "ligand_vertex_id": 22,
+                  "donor_atom_local_id": 0
+                },
+                {
+                  "edge_id": "sncu20-gallate-di-1-metal-b",
+                  "metal_vertex_id": 11,
+                  "ligand_vertex_id": 22,
+                  "donor_atom_local_id": 6
+                },
+                {
+                  "edge_id": "sncu20-gallate-di-2-metal-a",
+                  "metal_vertex_id": 10,
+                  "ligand_vertex_id": 23,
+                  "donor_atom_local_id": 0
+                },
+                {
+                  "edge_id": "sncu20-gallate-di-2-metal-b",
+                  "metal_vertex_id": 11,
+                  "ligand_vertex_id": 23,
+                  "donor_atom_local_id": 6
+                },
+                {
+                  "edge_id": "sncu20-axial-water-axial-metal",
+                  "metal_vertex_id": 11,
+                  "ligand_vertex_id": 24,
+                  "donor_atom_local_id": 0
+                }
+              ],
+              "evidence_binding": {
+                "evidence_ref_ids": [
+                  "corr-dft-v4-1-owner-input"
+                ],
+                "decision_record_ids": []
+              }
+            },
+            "geometry": {
+              "coordinate_unit": "angstrom",
+              "geometry_source": "EXPLICIT_COORDINATES",
+              "evidence_binding": {
+                "evidence_ref_ids": [
+                  "corr-dft-v4-1-owner-input"
+                ],
+                "decision_record_ids": []
+              }
+            },
+            "atom_inventory": {
+              "atom_count": 71,
+              "element_counts": {
+                "Cu": 1,
+                "Sn": 1,
+                "C": 28,
+                "H": 20,
+                "O": 21
+              },
+              "evidence_binding": {
+                "evidence_ref_ids": [
+                  "corr-dft-v4-1-owner-input"
+                ],
+                "decision_record_ids": []
+              }
+            },
+            "electronic_state": {
+              "total_formal_charge": 0,
+              "multiplicity": 2,
+              "evidence_binding": {
+                "evidence_ref_ids": [
+                  "corr-dft-v4-1-owner-input"
+                ],
+                "decision_record_ids": []
+              }
+            },
+            "evidence_binding": {
+              "evidence_ref_ids": [
+                "corr-dft-v4-1-owner-input"
+              ],
+              "decision_record_ids": []
+            }
+          },
+          "source_evidence_refs": [
+            {
+              "evidence_id": "corr-dft-v4-1-owner-input",
+              "source_type": "document",
+              "source_uri": "project-file://projects/corr_dft_v4_1/recipes/owner_supplied_requirements.txt",
+              "source_sha256": "050b6d3a5d146fa400a58d2ef432d512309464a90c11fc12bd34fa294ceaeca5",
+              "locator": {
+                "kind": "section",
+                "value": "Owner-supplied project requirements"
+              },
+              "scope": "Owner-supplied model identity/composition and requested workflow only; not literature evidence for optimized geometry",
+              "notes": "The coordinates in the recipe are explicit initial builder hypotheses. They must be independently geometry-validated and relaxed before scientific use."
+            }
+          ],
+          "decision_records": [],
+          "model_electronic_state": {
+            "charge": 0,
+            "multiplicity": 2
+          },
+          "model_composition": {
+            "Cu": 1,
+            "Sn": 1,
+            "C": 28,
+            "H": 20,
+            "O": 21
+          },
+          "model_recipe_context": {
+            "recipe_id": "corr-dft-v4-1-sncu20",
+            "data_classification": "OWNER_SUPPLIED"
+          }
+        },
+        "initial_geometry_status": "EXPLICIT_INITIAL_COORDINATES_NOT_OPTIMIZED",
+        "geometry_interpretation": "Explicit STK vertex anchors are a deterministic initial construction hypothesis, not measured or optimized Cartesian coordinates."
+      }
+    }
+  },
+  "supported_cluster_docking": {
+    "cluster": {
+      "element": "Cu",
+      "geometry": "icosahedron",
+      "atom_count": 13,
+      "coordinate_unit": "angstrom",
+      "nearest_neighbour_distance_angstrom": 2.56,
+      "positions_angstrom": [
+        [
+          0,
+          0,
+          0
+        ],
+        [
+          0,
+          -1.28,
+          -2.071084
+        ],
+        [
+          -1.28,
+          -2.071084,
+          0
+        ],
+        [
+          -2.071084,
+          0,
+          -1.28
+        ],
+        [
+          0,
+          -1.28,
+          2.071084
+        ],
+        [
+          -1.28,
+          2.071084,
+          0
+        ],
+        [
+          -2.071084,
+          0,
+          1.28
+        ],
+        [
+          0,
+          1.28,
+          -2.071084
+        ],
+        [
+          1.28,
+          -2.071084,
+          0
+        ],
+        [
+          2.071084,
+          0,
+          -1.28
+        ],
+        [
+          0,
+          1.28,
+          2.071084
+        ],
+        [
+          1.28,
+          2.071084,
+          0
+        ],
+        [
+          2.071084,
+          0,
+          1.28
+        ]
+      ],
+      "bonds": [
+        {
+          "atom1": 1,
+          "atom2": 2,
+          "order": 1
+        },
+        {
+          "atom1": 1,
+          "atom2": 3,
+          "order": 1
+        },
+        {
+          "atom1": 1,
+          "atom2": 7,
+          "order": 1
+        },
+        {
+          "atom1": 1,
+          "atom2": 8,
+          "order": 1
+        },
+        {
+          "atom1": 1,
+          "atom2": 9,
+          "order": 1
+        },
+        {
+          "atom1": 2,
+          "atom2": 3,
+          "order": 1
+        },
+        {
+          "atom1": 2,
+          "atom2": 4,
+          "order": 1
+        },
+        {
+          "atom1": 2,
+          "atom2": 6,
+          "order": 1
+        },
+        {
+          "atom1": 2,
+          "atom2": 8,
+          "order": 1
+        },
+        {
+          "atom1": 3,
+          "atom2": 5,
+          "order": 1
+        },
+        {
+          "atom1": 3,
+          "atom2": 6,
+          "order": 1
+        },
+        {
+          "atom1": 3,
+          "atom2": 7,
+          "order": 1
+        },
+        {
+          "atom1": 4,
+          "atom2": 6,
+          "order": 1
+        },
+        {
+          "atom1": 4,
+          "atom2": 8,
+          "order": 1
+        },
+        {
+          "atom1": 4,
+          "atom2": 10,
+          "order": 1
+        },
+        {
+          "atom1": 4,
+          "atom2": 12,
+          "order": 1
+        },
+        {
+          "atom1": 5,
+          "atom2": 6,
+          "order": 1
+        },
+        {
+          "atom1": 5,
+          "atom2": 7,
+          "order": 1
+        },
+        {
+          "atom1": 5,
+          "atom2": 10,
+          "order": 1
+        },
+        {
+          "atom1": 5,
+          "atom2": 11,
+          "order": 1
+        },
+        {
+          "atom1": 6,
+          "atom2": 10,
+          "order": 1
+        },
+        {
+          "atom1": 7,
+          "atom2": 9,
+          "order": 1
+        },
+        {
+          "atom1": 7,
+          "atom2": 11,
+          "order": 1
+        },
+        {
+          "atom1": 8,
+          "atom2": 9,
+          "order": 1
+        },
+        {
+          "atom1": 8,
+          "atom2": 12,
+          "order": 1
+        },
+        {
+          "atom1": 9,
+          "atom2": 11,
+          "order": 1
+        },
+        {
+          "atom1": 9,
+          "atom2": 12,
+          "order": 1
+        },
+        {
+          "atom1": 10,
+          "atom2": 11,
+          "order": 1
+        },
+        {
+          "atom1": 10,
+          "atom2": 12,
+          "order": 1
+        },
+        {
+          "atom1": 11,
+          "atom2": 12,
+          "order": 1
+        }
+      ],
+      "structure_mapping": {
+        "species": [
+          "Cu",
+          "Cu",
+          "Cu",
+          "Cu",
+          "Cu",
+          "Cu",
+          "Cu",
+          "Cu",
+          "Cu",
+          "Cu",
+          "Cu",
+          "Cu",
+          "Cu"
+        ],
+        "positions_angstrom": [
+          [
+            0,
+            0,
+            0
+          ],
+          [
+            0,
+            -1.28,
+            -2.071084
+          ],
+          [
+            -1.28,
+            -2.071084,
+            0
+          ],
+          [
+            -2.071084,
+            0,
+            -1.28
+          ],
+          [
+            0,
+            -1.28,
+            2.071084
+          ],
+          [
+            -1.28,
+            2.071084,
+            0
+          ],
+          [
+            -2.071084,
+            0,
+            1.28
+          ],
+          [
+            0,
+            1.28,
+            -2.071084
+          ],
+          [
+            1.28,
+            -2.071084,
+            0
+          ],
+          [
+            2.071084,
+            0,
+            -1.28
+          ],
+          [
+            0,
+            1.28,
+            2.071084
+          ],
+          [
+            1.28,
+            2.071084,
+            0
+          ],
+          [
+            2.071084,
+            0,
+            1.28
+          ]
+        ],
+        "arrays": {
+          "atom_id": [
+            "cu13:00",
+            "cu13:01",
+            "cu13:02",
+            "cu13:03",
+            "cu13:04",
+            "cu13:05",
+            "cu13:06",
+            "cu13:07",
+            "cu13:08",
+            "cu13:09",
+            "cu13:10",
+            "cu13:11",
+            "cu13:12"
+          ],
+          "role": [
+            "cluster",
+            "cluster",
+            "cluster",
+            "cluster",
+            "cluster",
+            "cluster",
+            "cluster",
+            "cluster",
+            "cluster",
+            "cluster",
+            "cluster",
+            "cluster",
+            "cluster"
+          ],
+          "fragment_id": [
+            "cu13_cluster",
+            "cu13_cluster",
+            "cu13_cluster",
+            "cu13_cluster",
+            "cu13_cluster",
+            "cu13_cluster",
+            "cu13_cluster",
+            "cu13_cluster",
+            "cu13_cluster",
+            "cu13_cluster",
+            "cu13_cluster",
+            "cu13_cluster",
+            "cu13_cluster"
+          ],
+          "source_tag": [
+            "project-corr-dft-v4-1-cu13-seed",
+            "project-corr-dft-v4-1-cu13-seed",
+            "project-corr-dft-v4-1-cu13-seed",
+            "project-corr-dft-v4-1-cu13-seed",
+            "project-corr-dft-v4-1-cu13-seed",
+            "project-corr-dft-v4-1-cu13-seed",
+            "project-corr-dft-v4-1-cu13-seed",
+            "project-corr-dft-v4-1-cu13-seed",
+            "project-corr-dft-v4-1-cu13-seed",
+            "project-corr-dft-v4-1-cu13-seed",
+            "project-corr-dft-v4-1-cu13-seed",
+            "project-corr-dft-v4-1-cu13-seed",
+            "project-corr-dft-v4-1-cu13-seed"
+          ]
+        },
+        "cell_angstrom": [
+          [
+            30,
+            0,
+            0
+          ],
+          [
+            0,
+            30,
+            0
+          ],
+          [
+            0,
+            0,
+            30
+          ]
+        ],
+        "periodic_boundary_conditions": [
+          false,
+          false,
+          false
+        ]
+      }
+    },
+    "operation_chain": [
+      {
+        "operation_id": "dock_finite_cluster_on_support",
+        "parameters": {
+          "n_candidates": 4,
+          "distance_range_angstrom": [
+            2.5,
+            5
+          ],
+          "random_seed": 4101,
+          "max_attempts_per_candidate": 800,
+          "duplicate_rmsd_tolerance_angstrom": 0.15,
+          "forbidden_pair_min_distance": [
+            {
+              "group_a": "role:cluster",
+              "group_b": "element:Sn",
+              "min_angstrom": 2.8,
+              "reason": "Prevent accidental alloy-like Cu-Sn contact during rigid docking"
+            }
+          ]
+        }
+      },
+      {
+        "operation_id": "pre_relax_and_filter_candidates",
+        "parameters": {
+          "calculator_name": "mace_mp_0",
+          "calculator_options": {
+            "model": "medium",
+            "device": "cpu"
+          },
+          "max_steps": 300,
+          "n_keep": 4,
+          "selection_policy": "structural_diversity",
+          "rmsd_threshold_angstrom": 0.15,
+          "topology_failure_policy": "reject",
+          "fmax": 0.05
+        }
+      }
+    ],
+    "topology_guard": {
+      "preserved_cluster_graph": "13-atom icosahedron edge list above",
+      "preserved_support_internal_connectivity": true,
+      "reject_unexpected_bonds": true,
+      "reject_fragment_transfer": true,
+      "reject_candidate_if_any_forbidden_pair_below_angstrom": 2.8,
+      "pre_relax_topology": {
+        "scope": {
+          "role": [
+            "support",
+            "cluster"
+          ]
+        },
+        "support_bond_source": "STK topology sidecar emitted by build_explicit_coordination_complex",
+        "cluster_bonds": [
+          {
+            "atom1_id": "cu13:00",
+            "atom2_id": "cu13:01",
+            "distance_range_angstrom": [
+              2.3,
+              2.8
+            ]
+          },
+          {
+            "atom1_id": "cu13:00",
+            "atom2_id": "cu13:02",
+            "distance_range_angstrom": [
+              2.3,
+              2.8
+            ]
+          },
+          {
+            "atom1_id": "cu13:00",
+            "atom2_id": "cu13:06",
+            "distance_range_angstrom": [
+              2.3,
+              2.8
+            ]
+          },
+          {
+            "atom1_id": "cu13:00",
+            "atom2_id": "cu13:07",
+            "distance_range_angstrom": [
+              2.3,
+              2.8
+            ]
+          },
+          {
+            "atom1_id": "cu13:00",
+            "atom2_id": "cu13:08",
+            "distance_range_angstrom": [
+              2.3,
+              2.8
+            ]
+          },
+          {
+            "atom1_id": "cu13:01",
+            "atom2_id": "cu13:02",
+            "distance_range_angstrom": [
+              2.3,
+              2.8
+            ]
+          },
+          {
+            "atom1_id": "cu13:01",
+            "atom2_id": "cu13:03",
+            "distance_range_angstrom": [
+              2.3,
+              2.8
+            ]
+          },
+          {
+            "atom1_id": "cu13:01",
+            "atom2_id": "cu13:05",
+            "distance_range_angstrom": [
+              2.3,
+              2.8
+            ]
+          },
+          {
+            "atom1_id": "cu13:01",
+            "atom2_id": "cu13:07",
+            "distance_range_angstrom": [
+              2.3,
+              2.8
+            ]
+          },
+          {
+            "atom1_id": "cu13:02",
+            "atom2_id": "cu13:04",
+            "distance_range_angstrom": [
+              2.3,
+              2.8
+            ]
+          },
+          {
+            "atom1_id": "cu13:02",
+            "atom2_id": "cu13:05",
+            "distance_range_angstrom": [
+              2.3,
+              2.8
+            ]
+          },
+          {
+            "atom1_id": "cu13:02",
+            "atom2_id": "cu13:06",
+            "distance_range_angstrom": [
+              2.3,
+              2.8
+            ]
+          },
+          {
+            "atom1_id": "cu13:03",
+            "atom2_id": "cu13:05",
+            "distance_range_angstrom": [
+              2.3,
+              2.8
+            ]
+          },
+          {
+            "atom1_id": "cu13:03",
+            "atom2_id": "cu13:07",
+            "distance_range_angstrom": [
+              2.3,
+              2.8
+            ]
+          },
+          {
+            "atom1_id": "cu13:03",
+            "atom2_id": "cu13:09",
+            "distance_range_angstrom": [
+              2.3,
+              2.8
+            ]
+          },
+          {
+            "atom1_id": "cu13:03",
+            "atom2_id": "cu13:11",
+            "distance_range_angstrom": [
+              2.3,
+              2.8
+            ]
+          },
+          {
+            "atom1_id": "cu13:04",
+            "atom2_id": "cu13:05",
+            "distance_range_angstrom": [
+              2.3,
+              2.8
+            ]
+          },
+          {
+            "atom1_id": "cu13:04",
+            "atom2_id": "cu13:06",
+            "distance_range_angstrom": [
+              2.3,
+              2.8
+            ]
+          },
+          {
+            "atom1_id": "cu13:04",
+            "atom2_id": "cu13:09",
+            "distance_range_angstrom": [
+              2.3,
+              2.8
+            ]
+          },
+          {
+            "atom1_id": "cu13:04",
+            "atom2_id": "cu13:10",
+            "distance_range_angstrom": [
+              2.3,
+              2.8
+            ]
+          },
+          {
+            "atom1_id": "cu13:05",
+            "atom2_id": "cu13:09",
+            "distance_range_angstrom": [
+              2.3,
+              2.8
+            ]
+          },
+          {
+            "atom1_id": "cu13:06",
+            "atom2_id": "cu13:08",
+            "distance_range_angstrom": [
+              2.3,
+              2.8
+            ]
+          },
+          {
+            "atom1_id": "cu13:06",
+            "atom2_id": "cu13:10",
+            "distance_range_angstrom": [
+              2.3,
+              2.8
+            ]
+          },
+          {
+            "atom1_id": "cu13:07",
+            "atom2_id": "cu13:08",
+            "distance_range_angstrom": [
+              2.3,
+              2.8
+            ]
+          },
+          {
+            "atom1_id": "cu13:07",
+            "atom2_id": "cu13:11",
+            "distance_range_angstrom": [
+              2.3,
+              2.8
+            ]
+          },
+          {
+            "atom1_id": "cu13:08",
+            "atom2_id": "cu13:10",
+            "distance_range_angstrom": [
+              2.3,
+              2.8
+            ]
+          },
+          {
+            "atom1_id": "cu13:08",
+            "atom2_id": "cu13:11",
+            "distance_range_angstrom": [
+              2.3,
+              2.8
+            ]
+          },
+          {
+            "atom1_id": "cu13:09",
+            "atom2_id": "cu13:10",
+            "distance_range_angstrom": [
+              2.3,
+              2.8
+            ]
+          },
+          {
+            "atom1_id": "cu13:09",
+            "atom2_id": "cu13:11",
+            "distance_range_angstrom": [
+              2.3,
+              2.8
+            ]
+          },
+          {
+            "atom1_id": "cu13:10",
+            "atom2_id": "cu13:11",
+            "distance_range_angstrom": [
+              2.3,
+              2.8
+            ]
+          }
+        ],
+        "new_bond_cutoffs_angstrom": {
+          "Cu-Cu": 2.1,
+          "Cu-Sn": 2.2,
+          "Cu-O": 2.1,
+          "Cu-C": 1.9,
+          "Sn-O": 2.2,
+          "Sn-C": 2.2,
+          "default": 1.5
+        },
+        "topology_source": "Support topology sidecar plus explicit Cu13 icosahedron edge list; atom_id values must be preserved by the input adapter."
+      }
+    },
+    "candidate_retention": {
+      "minimum": 3,
+      "maximum": 4,
+      "selection": "structural_diversity_not_energy_ranked"
+    },
+    "support_input_adapter": {
+      "source_operation": "build_explicit_coordination_complex",
+      "support_structure_artifact": "systems.<selected_system>.explicit_stk_build_request.outputs.structure",
+      "topology_sidecar_artifact": "systems.<selected_system>.explicit_stk_build_request.outputs.topology",
+      "role_array_fill": "support",
+      "fragment_id": "support",
+      "atom_id_source": "STK atom provenance output_atom_id",
+      "coordinate_policy": "preserve source Cartesian coordinates; do not recenter"
+    }
+  },
+  "electronic_accounting": {
+    "valence_electron_map": {
+      "Cu": 11,
+      "Sn": 14,
+      "C": 4,
+      "O": 6,
+      "H": 1
+    },
+    "pseudopotential_labels": {
+      "Cu": "GTH-PBE-q11",
+      "Sn": "GTH-PBE-q14",
+      "C": "GTH-PBE-q4",
+      "O": "GTH-PBE-q6",
+      "H": "GTH-PBE-q1"
+    },
+    "required_pseudopotential_labels": {
+      "Sn": "GTH-PBE-q14"
+    },
+    "systems": {
+      "cu20": {
+        "composition": {
+          "Cu": 2,
+          "C": 28,
+          "H": 20,
+          "O": 20
+        },
+        "charge": 0,
+        "electron_count_by_map": 274,
+        "allowed_multiplicities": [
+          1,
+          3
+        ],
+        "owner_requested_electron_count": 417,
+        "owner_requested_multiplicities": [
+          2,
+          4
+        ]
+      },
+      "sncu20": {
+        "composition": {
+          "Cu": 1,
+          "Sn": 1,
+          "C": 28,
+          "H": 20,
+          "O": 21
+        },
+        "charge": 0,
+        "electron_count_by_map": 283,
+        "allowed_multiplicities": [
+          2,
+          4
+        ],
+        "owner_requested_electron_count": 426,
+        "owner_requested_multiplicities": [
+          1,
+          3
+        ]
+      }
+    },
+    "reconciliation": {
+      "status": "OWNER_VALUES_REJECTED_BY_FORMULA_AND_PARITY",
+      "reason": "The supplied formulae combined with the externally specified valence_electron_map yield 274 and 283 electrons, not 417 and 426. Electron parity therefore requires odd multiplicity for Cu-20 and even multiplicity for SnCu-20.",
+      "formula_conservation_is_authoritative": true
+    },
+    "potential_asset": {
+      "sn_q14_label": "GTH-PBE-q14",
+      "status": "REQUIRED_CUSTOM_ASSET_NOT_BUNDLED",
+      "path": "projects/corr_dft_v4_1/potentials/GTH_PBE_Sn_q14",
+      "warning": "Do not silently substitute the CP2K library Sn-q4 potential for the required Sn-q14 label."
+    }
+  }
+}

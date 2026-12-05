@@ -38,6 +38,9 @@ def run_structure_plugin(operation: str, arguments: Mapping[str, Any],
         run_constrained_minima_hopping,
         build_selected_finite_cluster_candidate,
         validate_selected_finite_cluster_candidate_readback,
+        dock_finite_cluster_on_support, pre_relax_and_filter_candidates,
+        adsorb_on_supported_cluster, derive_adsorbate_variant,
+        slice_fragments_fixed_grid, export_sub_hessian_mask,
     )
     args = dict(arguments)
     validator_operations = {
@@ -49,6 +52,7 @@ def run_structure_plugin(operation: str, arguments: Mapping[str, Any],
         "validate_geometry_report_lineage",
         "validate_topology_report_lineage",
         "validate_finite_cluster_build_readback",
+        "validate_valence_electron_spin_parity",
     }
     if operation in validator_operations:
         # Dispatch validators lazily through this same registry. They reopen
@@ -57,6 +61,130 @@ def run_structure_plugin(operation: str, arguments: Mapping[str, Any],
         from . import structure_validators
         validator = getattr(structure_validators, operation)
         return validator(args, output_dir=output_dir)
+
+    if operation == "dock_finite_cluster_on_support":
+        return dock_finite_cluster_on_support(
+            args["support_structure"], args["cluster_structure"], args["n_candidates"],
+            distance_range_angstrom=args["distance_range_angstrom"],
+            forbidden_pair_min_distance=args.get("forbidden_pair_min_distance"),
+            minimum_interfragment_distance_angstrom=args.get("minimum_interfragment_distance_angstrom", 0.8),
+            random_seed=args.get("random_seed", 0),
+            max_attempts_per_candidate=args.get("max_attempts_per_candidate", 200),
+            duplicate_rmsd_tolerance_angstrom=args.get("duplicate_rmsd_tolerance_angstrom", 0.05),
+        )
+    if operation == "pre_relax_and_filter_candidates":
+        return pre_relax_and_filter_candidates(
+            args["candidate_set"], topology=args["topology"],
+            calculator=args.get("calculator"), calculator_name=args.get("calculator_name"),
+            calculator_options=args.get("calculator_options"),
+            calculator_factory=args.get("calculator_factory"),
+            fmax=args.get("fmax", 0.05), max_steps=args.get("max_steps", 200),
+            n_keep=args.get("n_keep", 10),
+            selection_policy=args.get("selection_policy", "structural_diversity"),
+            rmsd_threshold_angstrom=args.get("rmsd_threshold_angstrom", 0.15),
+            coordination_fingerprint_cutoff_angstrom=args.get("coordination_fingerprint_cutoff_angstrom", 3.0),
+            bond_stretch_factor=args.get("bond_stretch_factor", 1.6),
+            bond_tolerance_angstrom=args.get("bond_tolerance_angstrom", 0.35),
+            topology_failure_policy=args.get("topology_failure_policy", "reject"),
+            relaxer=args.get("relaxer"),
+        )
+    if operation in {"adsorb_on_supported_cluster", "derive_adsorbate_variant", "slice_fragments_fixed_grid"}:
+        from pipeline_contracts.model_plugins.structure.core import atoms_from_mapping, ase_structure_mapping, write_json
+        def _as_atoms(value, label):
+            if isinstance(value, Mapping):
+                return atoms_from_mapping(value)
+            if hasattr(value, "get_positions") and hasattr(value, "get_chemical_symbols"):
+                return value
+            raise TypeError(f"{label} must be an ASE Atoms object or a StructureMapping")
+        if operation == "adsorb_on_supported_cluster":
+            build = adsorb_on_supported_cluster(
+                _as_atoms(args["structure"], "structure"), args["adsorbate_template"],
+                anchor_index=args.get("anchor_index"),
+                orientation_vector=args.get("orientation_vector"),
+                required_site_classes=args.get("required_site_classes"),
+                max_candidates=args.get("max_candidates"),
+                bond_length_angstrom=args.get("bond_length_angstrom", 1.8),
+                coordination_cutoff_angstrom=args.get("coordination_cutoff_angstrom", 3.2),
+                interface_height_angstrom=args.get("interface_height_angstrom", 2.6),
+                interface_contact_angstrom=args.get("interface_contact_angstrom", 2.8),
+                top_height_tolerance_angstrom=args.get("top_height_tolerance_angstrom", 1.0),
+                edge_max_coordination=args.get("edge_max_coordination", 5),
+                collision_scale=args.get("collision_scale", 0.72),
+                minimum_separation_angstrom=args.get("minimum_separation_angstrom", 0.75),
+            )
+            result = {
+                "operation_id": operation,
+                "status": "ADSORPTION_CANDIDATES_READY" if build.candidates else "NO_ADSORPTION_CANDIDATES",
+                "required_site_classes": dict(build.required_site_classes),
+                "site_records": list(build.site_records),
+                "candidates": [
+                    {"candidate_id": f"adsorption-{index:03d}",
+                     "site_index": int(candidate.site_index),
+                     "site_class": candidate.site_class,
+                     "height_angstrom": float(candidate.height_angstrom),
+                     "coordination_number": int(candidate.coordination_number),
+                     "structure": ase_structure_mapping(candidate.atoms)}
+                    for index, candidate in enumerate(build.candidates)
+                ],
+                "approval": {"scientific_approval": False, "production_ready": False},
+            }
+        elif operation == "derive_adsorbate_variant":
+            derived = derive_adsorbate_variant(
+                _as_atoms(args["optimized_structure"], "optimized_structure"),
+                args["adsorbate_indices"], args["target_atom"], args["functional_group"],
+                anchor_index=args.get("anchor_index"),
+                orientation_vector=args.get("orientation_vector"),
+                bond_length_angstrom=args.get("bond_length_angstrom", 1.1),
+                bond_angle_degrees=args.get("bond_angle_degrees", 109.5),
+                reference_atom_index=args.get("reference_atom_index"),
+                local_environment_cutoff_angstrom=args.get("local_environment_cutoff_angstrom", 2.4),
+                direction_samples=args.get("direction_samples", 96),
+                collision_scale=args.get("collision_scale", 0.72),
+                minimum_separation_angstrom=args.get("minimum_separation_angstrom", 0.65),
+            )
+            result = {
+                "operation_id": operation, "status": "DERIVED_VARIANT_READY",
+                "structure": ase_structure_mapping(derived.atoms),
+                "adsorbate_indices": list(derived.adsorbate_indices),
+                "target_index": int(derived.target_index),
+                "addition_direction": list(derived.addition_direction),
+                "approval": {"scientific_approval": False, "production_ready": False},
+            }
+        else:
+            fragments = slice_fragments_fixed_grid(
+                _as_atoms(args["structure"], "structure"),
+                group_by=args.get("group_by"),
+                grid_parameters=args["grid_parameters"],
+                include_groups=args.get("include_groups"),
+            )
+            result = {
+                "operation_id": operation, "status": "FRAGMENTS_SLICED",
+                "fragments": {
+                    key: {"fragment_id": value.fragment_id,
+                          "source_indices": list(value.source_indices),
+                          "structure": ase_structure_mapping(value.atoms),
+                          "cp2k_input_contract": dict(value.cp2k_input_contract)}
+                    for key, value in fragments.items()
+                },
+            }
+        if output_dir is not None:
+            write_json(Path(output_dir) / f"{operation}.json", result)
+        return result
+    if operation == "export_sub_hessian_mask":
+        from pipeline_contracts.model_plugins.structure.core import atoms_from_mapping
+        structure = args["structure"]
+        if isinstance(structure, Mapping):
+            structure = atoms_from_mapping(structure)
+        output_path = args.get("output_path")
+        if output_dir is not None and output_path is None:
+            output_path = Path(output_dir) / "sub_hessian_mask.json"
+        result = export_sub_hessian_mask(
+            structure, adsorbate_role=args.get("adsorbate_role", "adsorbate"),
+            output_path=output_path,
+        )
+        result["operation_id"] = operation
+        result["status"] = "SUB_HESSIAN_MASK_EXPORTED"
+        return result
     if operation == "load_structure_model":
         source = args["source"]
         if not isinstance(source, Mapping):

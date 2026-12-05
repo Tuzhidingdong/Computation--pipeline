@@ -1819,10 +1819,142 @@ def validate_finite_cluster_build_readback(
     return _persist(report, output_dir)
 
 
+def validate_valence_electron_spin_parity(
+    request: Mapping[str, Any],
+    *,
+    output_dir: str | Path | None = None,
+) -> dict[str, Any]:
+    """Validate externally supplied electron counts, spin parity and pseudo labels."""
+    if not isinstance(request, Mapping):
+        raise TypeError("request must be a Mapping")
+    checks: list[dict[str, Any]] = []
+    violations: list[dict[str, Any]] = []
+    blockers: list[dict[str, Any]] = []
+    warnings: list[str] = []
+    electron_count = None
+    valence_electrons = None
+
+    composition = request.get("composition")
+    valence_map = request.get("valence_electron_map")
+    pseudo_labels = request.get("pseudopotential_labels")
+    required_labels = request.get("required_pseudopotential_labels", {})
+    charge = request.get("charge")
+    multiplicity = request.get("multiplicity")
+
+    valid_composition = (
+        isinstance(composition, Mapping) and bool(composition)
+        and all(isinstance(element, str) and bool(element.strip())
+                and isinstance(count, int) and not isinstance(count, bool) and count > 0
+                for element, count in composition.items())
+    )
+    _check(checks, violations, "composition_valid", valid_composition,
+           "composition must map element labels to positive integer counts")
+
+    valid_valence_map = (
+        isinstance(valence_map, Mapping) and bool(valence_map)
+        and all(isinstance(element, str) and bool(element.strip())
+                and isinstance(value, int) and not isinstance(value, bool) and value >= 0
+                for element, value in valence_map.items())
+    )
+    _check(checks, violations, "valence_electron_map_valid", valid_valence_map,
+           "valence_electron_map must map element labels to non-negative integer counts")
+
+    if valid_composition and valid_valence_map:
+        wanted = set(composition)
+        available = set(valence_map)
+        _check(checks, violations, "valence_map_complete", wanted.issubset(available),
+               "every composition element requires an externally supplied valence count",
+               observed=sorted(available), expected=sorted(wanted))
+        if wanted.issubset(available):
+            valence_electrons = sum(int(n) * int(valence_map[element])
+                                    for element, n in composition.items())
+            valid_charge = isinstance(charge, int) and not isinstance(charge, bool)
+            _check(checks, violations, "charge_integer", valid_charge,
+                   "charge must be an integer")
+            valid_multiplicity = (
+                isinstance(multiplicity, int) and not isinstance(multiplicity, bool)
+                and multiplicity >= 1
+            )
+            _check(checks, violations, "multiplicity_valid", valid_multiplicity,
+                   "multiplicity must be a positive integer")
+            if valid_charge:
+                electron_count = valence_electrons - int(charge)
+                _check(checks, violations, "electron_count_positive", electron_count > 0,
+                       "electron count after charge adjustment must be positive",
+                       observed=electron_count)
+                if valid_multiplicity and electron_count > 0:
+                    parity_matches = (electron_count % 2) == ((multiplicity - 1) % 2)
+                    _check(
+                        checks, violations, "electron_spin_parity", parity_matches,
+                        "electron-count parity must equal the parity of multiplicity minus one",
+                        observed={"valence_electrons": valence_electrons, "charge": charge,
+                                  "electron_count": electron_count, "multiplicity": multiplicity},
+                        expected={"electron_count_parity": electron_count % 2,
+                                  "multiplicity_minus_one_parity": (multiplicity - 1) % 2},
+                    )
+
+    valid_pseudo_labels = (
+        isinstance(pseudo_labels, Mapping)
+        and all(isinstance(element, str) and bool(element.strip())
+                and isinstance(label, str) and bool(label.strip())
+                for element, label in pseudo_labels.items())
+    )
+    _check(checks, violations, "pseudopotential_labels_valid", valid_pseudo_labels,
+           "pseudopotential_labels must map elements to non-empty exact labels")
+    if valid_composition and valid_pseudo_labels:
+        wanted, actual = set(composition), set(pseudo_labels)
+        _check(checks, violations, "pseudopotential_label_coverage", actual == wanted,
+               "pseudopotential labels must match the composition element set exactly",
+               observed=sorted(actual), expected=sorted(wanted))
+
+    valid_required = (
+        isinstance(required_labels, Mapping)
+        and all(isinstance(element, str) and bool(element.strip())
+                and isinstance(label, str) and bool(label.strip())
+                for element, label in required_labels.items())
+    )
+    _check(checks, violations, "required_pseudopotential_labels_valid", valid_required,
+           "required_pseudopotential_labels must be an element-to-exact-label mapping")
+    if valid_required and valid_pseudo_labels:
+        missing = set(required_labels) - set(pseudo_labels)
+        _check(checks, violations, "required_pseudopotential_elements_present", not missing,
+               "every required potential element must be present in pseudopotential_labels",
+               observed=sorted(missing), expected=[])
+        for element, expected_label in required_labels.items():
+            _check(checks, violations, f"pseudopotential_label_exact_{element}",
+                   pseudo_labels.get(element) == expected_label,
+                   f"pseudopotential label for {element} must match exactly",
+                   observed=pseudo_labels.get(element), expected=expected_label)
+
+    report = _report(
+        "validate_valence_electron_spin_parity", request, checks, violations,
+        blockers, warnings,
+        policy={
+            "composition": dict(composition) if isinstance(composition, Mapping) else {},
+            "valence_electron_map": dict(valence_map) if isinstance(valence_map, Mapping) else {},
+            "charge": charge, "multiplicity": multiplicity,
+            "pseudopotential_labels": dict(pseudo_labels) if isinstance(pseudo_labels, Mapping) else {},
+            "required_pseudopotential_labels": dict(required_labels) if isinstance(required_labels, Mapping) else {},
+        },
+    )
+    report["electronic_accounting"] = {
+        "valence_electrons_before_charge": valence_electrons,
+        "charge": charge,
+        "electrons_after_charge": electron_count,
+        "multiplicity": multiplicity,
+        "parity_rule": "electrons % 2 == (multiplicity - 1) % 2",
+    }
+    report["report_id"] = f"validation-report-{canonical_sha256({key: value for key, value in report.items() if key not in {'report_id', 'output_report_sha256'}})[:24]}"
+    report["output_report_sha256"] = canonical_sha256({
+        key: value for key, value in report.items() if key != "output_report_sha256"
+    })
+    return _persist(report, output_dir)
+
+
 __all__ = [
     "VALIDATION_SCHEMA_VERSION", "VALIDATOR_VERSION", "canonical_json", "canonical_sha256",
     "validate_source_structure_provenance", "validate_fragment_atom_provenance",
     "validate_coordination_topology", "validate_candidate_geometry", "validate_candidate_topology",
     "validate_geometry_report_lineage", "validate_topology_report_lineage",
-    "validate_finite_cluster_build_readback",
+    "validate_finite_cluster_build_readback", "validate_valence_electron_spin_parity",
 ]

@@ -17,7 +17,7 @@
   "default_parameters": {
     "vacuum_padding_per_side_angstrom": {
       "default_id": "finite_cluster.vacuum_padding_per_side_angstrom",
-      "value": 15.0,
+      "value": 15,
       "unit": "angstrom",
       "semantics": "15.0 Å is added beyond both negative and positive coordinate extrema on each Cartesian axis; each resulting cell dimension is the atom-position extent plus 30.0 Å.",
       "default_source": "Checked-in, versioned Pipeline operation descriptor; generic operational fallback.",
@@ -103,5 +103,10 @@
         "data_type": "source_evidence_ref_collection"
       }
     ]
-  }
+  },
+  "platforms": [
+    "linux",
+    "win32",
+    "darwin"
+  ]
 }

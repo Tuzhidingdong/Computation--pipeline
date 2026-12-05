@@ -1,0 +1,5 @@
+# Scientific structure and CP2K input fixtures must be byte-stable across OSes.
+tests/**/*.sdf text eol=lf
+*.xyz text eol=lf
+*.cif text eol=lf
+*.inp text eol=lf

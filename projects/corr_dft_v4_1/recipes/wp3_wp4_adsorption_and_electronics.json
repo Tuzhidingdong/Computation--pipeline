@@ -1,0 +1,234 @@
+{
+  "schema_version": "corr_dft_v4_1.wp3_wp4/1.0.0",
+  "project_id": "corr_dft_v4_1",
+  "adsorbate_template": {
+    "template_id": "hcco_neutral_doublet",
+    "formula": "HCCO",
+    "charge": 0,
+    "multiplicity": 2,
+    "symbols": [
+      "H",
+      "C",
+      "C",
+      "O"
+    ],
+    "atom_ids": [
+      "hcco_h_terminal",
+      "hcco_c_terminal",
+      "hcco_c_carbonyl",
+      "hcco_o_terminal"
+    ],
+    "positions_angstrom": [
+      [
+        -0.813,
+        0.693,
+        0
+      ],
+      [
+        0,
+        0,
+        0
+      ],
+      [
+        1.29,
+        0,
+        0
+      ],
+      [
+        2.446,
+        0.18,
+        0
+      ]
+    ],
+    "bonds": [
+      {
+        "atom1": 0,
+        "atom2": 1,
+        "order": 1
+      },
+      {
+        "atom1": 1,
+        "atom2": 2,
+        "order": 2
+      },
+      {
+        "atom1": 2,
+        "atom2": 3,
+        "order": 2
+      }
+    ],
+    "anchor_index": 1,
+    "orientation_vector": [
+      0,
+      0,
+      1
+    ],
+    "geometry_status": "reference_initial_template_not_project_optimized"
+  },
+  "adsorption": {
+    "operation_id": "adsorb_on_supported_cluster",
+    "parameters": {
+      "required_site_classes": [
+        "top",
+        "edge"
+      ],
+      "max_candidates": 48,
+      "bond_length_angstrom": 1.85,
+      "coordination_cutoff_angstrom": 3.2,
+      "interface_height_angstrom": 2.6,
+      "interface_contact_angstrom": 2.8,
+      "top_height_tolerance_angstrom": 1,
+      "edge_max_coordination": 5,
+      "collision_scale": 0.72,
+      "minimum_separation_angstrom": 0.75
+    },
+    "sampling_policy": "require both top and edge site classes before selecting candidates",
+    "orientation_sampling": "deterministic geometry-based sampling using template anchor/orientation"
+  },
+  "derivations": [
+    {
+      "operation_id": "derive_adsorbate_variant",
+      "variant_id": "H2CCO_C_terminal_hydrogenation",
+      "target_atom": "hcco_c_terminal",
+      "functional_group": {
+        "symbols": [
+          "H"
+        ],
+        "positions_angstrom": [
+          [
+            0,
+            0,
+            0
+          ]
+        ],
+        "anchor_index": 0,
+        "orientation_vector": [
+          0,
+          0,
+          1
+        ]
+      },
+      "parameters": {
+        "bond_length_angstrom": 1.09,
+        "bond_angle_degrees": 120,
+        "direction_samples": 96
+      },
+      "expected_formula": "H2CCO",
+      "expected_charge": 0,
+      "expected_multiplicity": 1
+    },
+    {
+      "operation_id": "derive_adsorbate_variant",
+      "variant_id": "HCCOH_O_terminal_hydrogenation",
+      "target_atom": "hcco_o_terminal",
+      "functional_group": {
+        "symbols": [
+          "H"
+        ],
+        "positions_angstrom": [
+          [
+            0,
+            0,
+            0
+          ]
+        ],
+        "anchor_index": 0,
+        "orientation_vector": [
+          0,
+          0,
+          1
+        ]
+      },
+      "parameters": {
+        "bond_length_angstrom": 0.98,
+        "bond_angle_degrees": 109.5,
+        "direction_samples": 96
+      },
+      "expected_formula": "HCCOH",
+      "expected_charge": 0,
+      "expected_multiplicity": 1
+    }
+  ],
+  "gas_phase_systems": [
+    {
+      "system_id": "H2",
+      "formula": "H2",
+      "smiles": "[H][H]",
+      "charge": 0,
+      "multiplicity": 1,
+      "build_with": "RDKit_ETKDGv3_then_ASE",
+      "random_seed": 4102
+    },
+    {
+      "system_id": "H2CCO",
+      "formula": "H2CCO",
+      "smiles": "C=C=O",
+      "charge": 0,
+      "multiplicity": 1,
+      "build_with": "RDKit_ETKDGv3_then_ASE",
+      "random_seed": 4103
+    }
+  ],
+  "electronic_accounting": {
+    "valence_electron_map": {
+      "Cu": 11,
+      "Sn": 14,
+      "C": 4,
+      "O": 6,
+      "H": 1
+    },
+    "pseudopotential_labels": {
+      "Cu": "GTH-PBE-q11",
+      "Sn": "GTH-PBE-q14",
+      "C": "GTH-PBE-q4",
+      "O": "GTH-PBE-q6",
+      "H": "GTH-PBE-q1"
+    },
+    "required_pseudopotential_labels": {
+      "Sn": "GTH-PBE-q14"
+    },
+    "note": "Use the same generic validator for each complete composition and chosen charge/multiplicity; do not infer missing values."
+  },
+  "cp2k_handoff_templates": {
+    "common": {
+      "method": "Quickstep",
+      "basis_set_file_name": "BASIS_MOLOPT",
+      "mgrid_parameters": {
+        "cutoff_ry": 500,
+        "relative_cutoff_ry": 60
+      },
+      "periodic": "NONE",
+      "poisson_solver": "MT",
+      "cell_center_coordinates": false
+    },
+    "kind_potentials": [
+      {
+        "element": "Cu",
+        "potential": "GTH-PBE-q11"
+      },
+      {
+        "element": "Sn",
+        "potential": "GTH-PBE-q14",
+        "potential_file_required": "../potentials/GTH_PBE_Sn_q14"
+      },
+      {
+        "element": "C",
+        "potential": "GTH-PBE-q4"
+      },
+      {
+        "element": "O",
+        "potential": "GTH-PBE-q6"
+      },
+      {
+        "element": "H",
+        "potential": "GTH-PBE-q1"
+      }
+    ],
+    "template_text": "&FORCE_EVAL\\n  METHOD Quickstep\\n  &DFT\\n    BASIS_SET_FILE_NAME BASIS_MOLOPT\\n    POTENTIAL_FILE_NAME GTH_POTENTIALS\\n    &MGRID\\n      CUTOFF 500\\n      REL_CUTOFF 60\\n    &END MGRID\\n    &POISSON\\n      PERIODIC NONE\\n      PSOLVER MT\\n    &END POISSON\\n  &END DFT\\n  &SUBSYS\\n    &CELL\\n      ABC 30.0 30.0 30.0\\n      PERIODIC NONE\\n      CENTER_COORDINATES F\\n    &END CELL\\n    # KIND blocks are emitted from kind_potentials and atom inventory.\\n  &END SUBSYS\\n&END FORCE_EVAL\\n",
+    "caveats": [
+      "Sn-q14 is a required custom potential file and is not included in this recipe bundle.",
+      "Do not submit SnCu-20 to CP2K until the q14 potential file has been supplied and its SHA-256 recorded.",
+      "The 30/34 Å choice and 500/60 Ry grid are explicit project parameters, not convergence-certified results."
+    ]
+  }
+}

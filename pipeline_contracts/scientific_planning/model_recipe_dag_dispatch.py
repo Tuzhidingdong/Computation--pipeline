@@ -28,6 +28,7 @@ _VALIDATOR_EXPORTS = (
     "validate_candidate_topology",
     "validate_geometry_report_lineage",
     "validate_topology_report_lineage",
+    "validate_valence_electron_spin_parity",
 )
 
 
