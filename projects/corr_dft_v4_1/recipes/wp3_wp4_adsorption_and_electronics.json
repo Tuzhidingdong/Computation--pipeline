@@ -192,14 +192,18 @@
   "cp2k_handoff_templates": {
     "common": {
       "method": "Quickstep",
-      "basis_set_file_name": "BASIS_MOLOPT",
+      "basis_set_file_name": [
+        "BASIS_MOLOPT",
+        "BASIS_MOLOPT_UCL"
+      ],
       "mgrid_parameters": {
         "cutoff_ry": 500,
         "relative_cutoff_ry": 60
       },
       "periodic": "NONE",
       "poisson_solver": "MT",
-      "cell_center_coordinates": false
+      "cell_center_coordinates": false,
+      "potential_file_name": "GTH_POTENTIALS"
     },
     "kind_potentials": [
       {
@@ -224,7 +228,7 @@
         "potential": "GTH-PBE-q1"
       }
     ],
-    "template_text": "&FORCE_EVAL\\n  METHOD Quickstep\\n  &DFT\\n    BASIS_SET_FILE_NAME BASIS_MOLOPT\\n    POTENTIAL_FILE_NAME GTH_POTENTIALS\\n    &MGRID\\n      CUTOFF 500\\n      REL_CUTOFF 60\\n    &END MGRID\\n    &POISSON\\n      PERIODIC NONE\\n      PSOLVER MT\\n    &END POISSON\\n  &END DFT\\n  &SUBSYS\\n    &CELL\\n      ABC 30.0 30.0 30.0\\n      PERIODIC NONE\\n      CENTER_COORDINATES F\\n    &END CELL\\n    # KIND blocks are emitted from kind_potentials and atom inventory.\\n  &END SUBSYS\\n&END FORCE_EVAL\\n",
+    "template_text": "&FORCE_EVAL\\n  METHOD Quickstep\\n  &DFT\\n    BASIS_SET_FILE_NAME BASIS_MOLOPT BASIS_MOLOPT_UCL\\n    POTENTIAL_FILE_NAME GTH_POTENTIALS\\n    &MGRID\\n      CUTOFF 500\\n      REL_CUTOFF 60\\n    &END MGRID\\n    &POISSON\\n      PERIODIC NONE\\n      PSOLVER MT\\n    &END POISSON\\n  &END DFT\\n  &SUBSYS\\n    &CELL\\n      ABC 30.0 30.0 30.0\\n      PERIODIC NONE\\n      CENTER_COORDINATES F\\n    &END CELL\\n    # KIND blocks are emitted from kind_potentials and atom inventory.\\n  &END SUBSYS\\n&END FORCE_EVAL\\n",
     "caveats": [
       "Sn-q14 is a required custom potential file and is not included in this recipe bundle.",
       "Do not submit SnCu-20 to CP2K until the q14 potential file has been supplied and its SHA-256 recorded.",

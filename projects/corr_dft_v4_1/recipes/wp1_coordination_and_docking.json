@@ -2784,6 +2784,29 @@
       "center_coordinates": false,
       "no_coordinate_scaling": true,
       "no_coordinate_recentring_during_docking_or_slicing": true
+    },
+    "cluster_construction": {
+      "operation_id": "build_finite_metal_cluster",
+      "provider_id": "ase_finite_metal_cluster",
+      "parameters": {
+        "shape": "icosahedron",
+        "element": "Cu",
+        "number_of_shells": 2,
+        "lattice_constant_angstrom": 2.434705,
+        "vacuum_padding_per_side_angstrom": 15,
+        "expected_composition": {
+          "Cu": 13
+        }
+      },
+      "output_format": "extxyz",
+      "output_role": "cluster",
+      "readback_required": true,
+      "atom_identity_source": "cluster.structure_mapping.arrays.atom_id",
+      "output_arrays": {
+        "atom_ids_ref": "cluster.structure_mapping.arrays.atom_id",
+        "role": "cluster",
+        "fragment_id": "cu13_cluster"
+      }
     }
   },
   "electronic_accounting": {
@@ -2817,11 +2840,6 @@
         "allowed_multiplicities": [
           1,
           3
-        ],
-        "owner_requested_electron_count": 417,
-        "owner_requested_multiplicities": [
-          2,
-          4
         ]
       },
       "sncu20": {
@@ -2835,19 +2853,13 @@
         "charge": 0,
         "electron_count_by_map": 283,
         "allowed_multiplicities": [
-          2,
-          4
-        ],
-        "owner_requested_electron_count": 426,
-        "owner_requested_multiplicities": [
-          1,
-          3
+          2
         ]
       }
     },
     "reconciliation": {
-      "status": "OWNER_VALUES_REJECTED_BY_FORMULA_AND_PARITY",
-      "reason": "The supplied formulae combined with the externally specified valence_electron_map yield 274 and 283 electrons, not 417 and 426. Electron parity therefore requires odd multiplicity for Cu-20 and even multiplicity for SnCu-20.",
+      "status": "LAYERED_COMPOSITION_RECONCILED",
+      "reason": "The isolated support bases contribute 274 and 283 valence electrons. The separately constructed neutral cluster contributes 143. The complete support-plus-cluster compositions therefore contain 417 and 426 electrons. Each layer declares and checks its own multiplicity set against electron parity.",
       "formula_conservation_is_authoritative": true
     },
     "potential_asset": {
@@ -2855,6 +2867,92 @@
       "status": "REQUIRED_CUSTOM_ASSET_NOT_BUNDLED",
       "path": "projects/corr_dft_v4_1/potentials/GTH_PBE_Sn_q14",
       "warning": "Do not silently substitute the CP2K library Sn-q4 potential for the required Sn-q14 label."
+    },
+    "layers": {
+      "support": {
+        "scope": "isolated support base",
+        "systems": {
+          "cu20": {
+            "composition": {
+              "Cu": 2,
+              "C": 28,
+              "H": 20,
+              "O": 20
+            },
+            "charge": 0,
+            "electron_count_by_map": 274,
+            "allowed_multiplicities": [
+              1,
+              3
+            ]
+          },
+          "sncu20": {
+            "composition": {
+              "Cu": 1,
+              "Sn": 1,
+              "C": 28,
+              "H": 20,
+              "O": 21
+            },
+            "charge": 0,
+            "electron_count_by_map": 283,
+            "allowed_multiplicities": [
+              2
+            ]
+          }
+        }
+      },
+      "cluster": {
+        "scope": "isolated finite cluster",
+        "systems": {
+          "cu13": {
+            "composition": {
+              "Cu": 13
+            },
+            "charge": 0,
+            "electron_count_by_map": 143,
+            "allowed_multiplicities": [
+              2,
+              4,
+              6
+            ]
+          }
+        }
+      },
+      "complete_model": {
+        "scope": "support base plus isolated finite cluster",
+        "systems": {
+          "cu20": {
+            "composition": {
+              "Cu": 15,
+              "C": 28,
+              "H": 20,
+              "O": 20
+            },
+            "charge": 0,
+            "electron_count_by_map": 417,
+            "allowed_multiplicities": [
+              2,
+              4
+            ]
+          },
+          "sncu20": {
+            "composition": {
+              "Cu": 14,
+              "Sn": 1,
+              "C": 28,
+              "H": 20,
+              "O": 21
+            },
+            "charge": 0,
+            "electron_count_by_map": 426,
+            "allowed_multiplicities": [
+              1,
+              3
+            ]
+          }
+        }
+      }
     }
   }
 }

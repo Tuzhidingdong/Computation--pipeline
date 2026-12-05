@@ -12,14 +12,18 @@ or `skills/`.
   charges, donor indices, coordination edges, and initial vertex anchors.
   Coordinates are initial geometry hypotheses, not experimentally sourced or
   optimized structures.
-- The atom inventories are 70 atoms for Cu-20 and 71 atoms for SnCu-20.
-- The valence-electron map in the owner request gives 274 e- for Cu-20 and
-  283 e- for SnCu-20. It cannot simultaneously produce 417/426 e- or the
-  originally requested multiplicity sets. The recipe stores the corrected
-  parity-compatible multiplicities and preserves the rejected owner values
-  as an explicit reconciliation record.
-- The requested Sn-q14 label is locked. A custom potential file is required;
-  it is not silently replaced with the CP2K library Sn-q4 entry.
+- The isolated support bases contain 70 atoms (Cu-20) and 71 atoms (SnCu-20).
+  Their valence-electron counts are 274 and 283, respectively.
+- The isolated 13-atom cluster contributes a separate 143-electron state.
+- The complete support-plus-cluster models contain 83 and 84 atoms, with
+  417 electrons (Cu-20, M = 2 or 4) and 426 electrons (SnCu-20, M = 1 or 3).
+  The recipe separately declares and parity-checks support, cluster and
+  complete-model compositions; support-only counts are never reused for the
+  complete model.
+- The requested Sn-q14 label is locked. The custom q14 asset remains required;
+  it is not silently replaced with a q4 potential.
+- CP2K basis lookup explicitly declares BASIS_MOLOPT and BASIS_MOLOPT_UCL,
+  while the potential lookup declares GTH_POTENTIALS.
 - WP2 requires exactly three `fragment_id` slices, unchanged Cartesian
   coordinates, non-periodic cells, and one identical MGRID contract.
 - WP3/WP4 include the HCCO template, top/edge stratification, two distinct
