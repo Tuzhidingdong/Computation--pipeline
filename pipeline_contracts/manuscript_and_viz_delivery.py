@@ -9,6 +9,7 @@ from __future__ import annotations
 import importlib
 import json
 import math
+import re
 import sys
 import uuid
 from pathlib import Path
@@ -302,37 +303,96 @@ class DefaultDataAnalysisVisualizationExecutor:
     def build_default_requests(
         self,
         verified_artifacts: Mapping[str, Any],
+        *,
+        requested_plots: Sequence[str] | None = None,
+        task_ids_by_artifact: Mapping[str, str] | None = None,
+        project_root: str | Path | None = None,
     ) -> tuple[VisualizationRequest, ...]:
-        """Create one default request per verified DFT source Artifact format."""
-        format_routes = {
-            "cp2k_output": "dft.scf.convergence.plot",
-            "cp2k_pdos": "dft.pdos.plot",
-            "gaussian_cube": "dft.cube.slice.plot",
+        """Build explicit plot requests; PDOS files are grouped per subtask/projection."""
+        plot_aliases = {
+            "scf": "dft.scf.convergence.plot",
+            "pdos": "dft.pdos.plot",
+            "cube": "dft.cube.slice.plot",
+            "dft.scf.convergence.plot": "dft.scf.convergence.plot",
+            "dft.pdos.plot": "dft.pdos.plot",
+            "dft.cube.slice.plot": "dft.cube.slice.plot",
         }
+        selected = (
+            set(plot_aliases.values())
+            if requested_plots is None
+            else {plot_aliases[item] for item in requested_plots if item in plot_aliases}
+        )
+        unknown = [] if requested_plots is None else [
+            item for item in requested_plots if item not in plot_aliases
+        ]
+        if unknown:
+            raise ValueError("unsupported requested plot(s): " + ", ".join(unknown))
         descriptors = {
             str(item.get("operation_id")): item
             for item in self.list_registered_operations()
             if isinstance(item, Mapping) and item.get("operation_id")
         }
+        task_map = dict(task_ids_by_artifact or {})
         requests: list[VisualizationRequest] = []
+        pdos_groups: dict[tuple[str, str], list[str]] = {}
         for artifact_id, artifact in verified_artifacts.items():
             reference = getattr(artifact, "reference", None)
-            format_id = getattr(reference, "format_id", None)
-            operation_id = format_routes.get(str(format_id or ""))
-            if operation_id is None:
+            format_id = str(getattr(reference, "format_id", "") or "")
+            if format_id == "cp2k_pdos" and "dft.pdos.plot" in selected:
+                record_loader = getattr(self.data_analysis_api, "load_artifact_record", None)
+                if not callable(record_loader):
+                    record_loader = getattr(self.data_analysis_api, "read_artifact_record", None)
+                if not callable(record_loader):
+                    raise RuntimeError("Data_analysis canonical Artifact reader is unavailable for PDOS grouping")
+                record = {}
+                if project_root is not None:
+                    record = record_loader(str(project_root), str(artifact_id))
+                original_name = str(record.get("original_name") or getattr(getattr(artifact, "path", None), "name", ""))
+                lowered = original_name.casefold()
+                if re.search(r"-k[^/]*\.pdos$", lowered):
+                    projection_group = "pdos_by_kind"
+                elif "-list" in lowered and lowered.endswith(".pdos"):
+                    projection_group = "pdos_by_list"
+                else:
+                    projection_group = "pdos_other"
+                task_key = str(
+                    task_map.get(str(artifact_id))
+                    or record.get("task_id")
+                    or record.get("subtask_id")
+                    or (record.get("provenance") or {}).get("task_id")
+                    or record.get("batch_id")
+                    or "unscoped"
+                )
+                pdos_groups.setdefault((task_key, projection_group), []).append(str(artifact_id))
+                continue
+            operation_id = {
+                "cp2k_output": "dft.scf.convergence.plot",
+                "gaussian_cube": "dft.cube.slice.plot",
+            }.get(format_id)
+            if operation_id is None or operation_id not in selected:
                 continue
             descriptor = descriptors.get(operation_id) or {}
             version = str(descriptor.get("operation_version") or "1.0.0")
-            parameters: dict[str, Any] = {"auto_discovered": True}
+            parameters: dict[str, Any] = {"explicitly_requested": requested_plots is not None}
             if operation_id == "dft.cube.slice.plot":
-                # A reproducible display convention: use the central Z plane.
-                # This is a visualization default, not a scientific data claim.
                 parameters.update({"axis": "Z", "slice_position": "center"})
             requests.append(VisualizationRequest(
                 operation_id=operation_id,
                 operation_version=version,
                 input_artifact_ids=(str(artifact_id),),
                 parameters=parameters,
+            ))
+        for (task_key, group_name), artifact_ids in sorted(pdos_groups.items()):
+            descriptor = descriptors.get("dft.pdos.plot") or {}
+            requests.append(VisualizationRequest(
+                operation_id="dft.pdos.plot",
+                operation_version=str(descriptor.get("operation_version") or "1.0.0"),
+                input_artifact_ids=tuple(artifact_ids),
+                parameters={
+                    "plot_group": group_name,
+                    "subtask_group": task_key,
+                    "explicitly_requested": requested_plots is not None,
+                },
             ))
         return tuple(requests)
 
@@ -442,12 +502,17 @@ class DefaultDataAnalysisVisualizationExecutor:
             if not isinstance(details, Mapping):
                 raise RuntimeError("Data_analysis PDOS plot did not return its result descriptor")
             warnings.extend(details.get("warnings") or ())
-            candidates = details.get("figure_artifacts") or ()
+            candidates = (
+                details.get("figure_outputs")
+                or details.get("figure_artifacts")
+                or result.get("outputs")
+                or ()
+            )
             if not isinstance(candidates, (list, tuple)):
-                raise RuntimeError("Data_analysis PDOS figure_artifacts must be an array")
+                raise RuntimeError("Data_analysis PDOS figure_outputs/figure_artifacts must be an array")
             for item in candidates:
                 artifact_id = self._artifact_id(item)
-                if artifact_id:
+                if artifact_id and self._is_image_artifact(artifact_id, project_root):
                     image_ids.append(artifact_id)
 
         elif operation_id == "dft.cube.slice.plot":
@@ -496,6 +561,13 @@ class DefaultDataAnalysisVisualizationExecutor:
                 api_runner("dft.cube.slice.plot", **slice_kwargs),
                 "dft.cube.slice.plot",
             )
+            result = {
+                "status": plot_result.get("status"),
+                "result": plot_result.get("result") or {},
+                "evidence": plot_result.get("evidence") or {},
+                "output_artifacts": plot_result.get("output_artifacts") or {},
+                "warnings": list(read_result.get("warnings") or ()) + list(plot_result.get("warnings") or ()),
+            }
             warnings.extend(read_result.get("warnings") or ())
             warnings.extend(plot_result.get("warnings") or ())
             generated = plot_result.get("output_artifacts")
@@ -513,9 +585,84 @@ class DefaultDataAnalysisVisualizationExecutor:
             raise RuntimeError(
                 f"Data_analysis {operation_id} produced no registered image Artifacts; no placeholder was created"
             )
+
+        # The current Data_analysis Source Data contract exposes descriptors in
+        # evidence, outputs, and operation-specific result payloads. Normalize
+        # those shapes here, then independently verify the canonical record and
+        # bytes before claiming a plot is source-data complete.
+        containers: list[Mapping[str, Any]] = []
+        for candidate in (
+            result,
+            result.get("result") if isinstance(result, Mapping) else None,
+            result.get("evidence") if isinstance(result, Mapping) else None,
+            (result.get("result") or {}).get("evidence")
+            if isinstance(result, Mapping) and isinstance(result.get("result"), Mapping) else None,
+        ):
+            if isinstance(candidate, Mapping):
+                containers.append(candidate)
+        source_candidates: dict[str, str | None] = {}
+        for container in containers:
+            artifact_id = container.get("source_data_artifact_id")
+            digest = container.get("source_data_sha256")
+            if isinstance(artifact_id, str) and artifact_id:
+                source_candidates[artifact_id] = str(digest) if digest else None
+            for key in ("source_data_artifacts", "source_data_artifact_links"):
+                items = container.get(key) or ()
+                if isinstance(items, (list, tuple)):
+                    for item in items:
+                        if isinstance(item, Mapping):
+                            source_id = self._artifact_id(item)
+                            source_sha = item.get("source_data_sha256") or item.get("sha256")
+                            if source_id:
+                                source_candidates[source_id] = str(source_sha) if source_sha else None
+            output_artifacts = container.get("output_artifacts")
+            if isinstance(output_artifacts, Mapping):
+                item = output_artifacts.get("source_data")
+                if isinstance(item, Mapping):
+                    source_id = self._artifact_id(item)
+                    if source_id:
+                        source_candidates[source_id] = str(item.get("sha256")) if item.get("sha256") else None
+            outputs = container.get("outputs") or ()
+            if isinstance(outputs, (list, tuple)):
+                for item in outputs:
+                    if isinstance(item, Mapping) and (
+                        str(item.get("role") or "").casefold() == "source_data"
+                        or item.get("source_data_artifact_id")
+                    ):
+                        source_id = self._artifact_id(item)
+                        source_sha = item.get("source_data_sha256") or item.get("sha256")
+                        if source_id:
+                            source_candidates[source_id] = str(source_sha) if source_sha else None
+
+        source_data_artifacts: list[dict[str, Any]] = []
+        if source_candidates:
+            from .data_analysis_artifact_readback import read_data_analysis_artifact
+            for source_id, expected_sha in source_candidates.items():
+                readback = read_data_analysis_artifact(
+                    source_id,
+                    project_root=project_root,
+                    api=self.data_analysis_api,
+                    expected_sha256=expected_sha,
+                )
+                if not readback.verified:
+                    raise RuntimeError(f"Data_analysis Source Data Artifact failed independent read-back: {source_id}")
+                if not set(source_ids).issubset(set(readback.parent_artifact_ids)):
+                    raise RuntimeError(
+                        f"Source Data Artifact {source_id} does not retain every selected input parent"
+                    )
+                source_data_artifacts.append({
+                    "source_data_artifact_id": readback.artifact_id,
+                    "source_data_sha256": readback.sha256,
+                    "source_data_format": readback.format_id,
+                    "verified_readback": True,
+                    "readback": readback.to_receipt(),
+                })
+        group_name = str(parameters.get("plot_group") or "")
         return {
             "registered_artifacts": image_ids,
             "source_artifact_ids": list(source_ids),
+            "source_data_artifacts": source_data_artifacts,
+            "plot_group": group_name or None,
             "warnings": [str(item) for item in warnings],
             "operation_response_status": "completed",
         }
@@ -627,9 +774,40 @@ class DefaultDataAnalysisVisualizationExecutor:
         status = str(result.get("status") or "unknown").upper()
         if status not in {"PASS", "COMPLETED"}:
             warnings.append(f"Data_analysis eis.plot reported preflight status {status}")
+        source_ids = list(parameters.get("source_artifact_ids") or ())
+        source_data_artifacts: list[dict[str, Any]] = []
+        evidence = result.get("evidence") if isinstance(result.get("evidence"), Mapping) else {}
+        source_links = (
+            evidence.get("source_data_artifact_links")
+            or result.get("source_data_artifact_links")
+            or ()
+        )
+        if isinstance(source_links, (list, tuple)):
+            from .data_analysis_artifact_readback import read_data_analysis_artifact
+            for link in source_links:
+                if not isinstance(link, Mapping):
+                    continue
+                source_id = str(link.get("source_data_artifact_id") or "")
+                source_sha = str(link.get("source_data_sha256") or "")
+                if not source_id or len(source_sha) != 64:
+                    continue
+                readback = read_data_analysis_artifact(
+                    source_id, project_root=Path(str(parameters.get("_project_root") or "")),
+                    api=self.data_analysis_api, expected_sha256=source_sha,
+                )
+                if not readback.verified or not set(source_ids).issubset(set(readback.parent_artifact_ids)):
+                    raise RuntimeError(f"EIS Source Data Artifact {source_id} failed independent read-back/lineage")
+                source_data_artifacts.append({
+                    "source_data_artifact_id": readback.artifact_id,
+                    "source_data_sha256": readback.sha256,
+                    "source_data_format": readback.format_id,
+                    "verified_readback": True,
+                    "readback": readback.to_receipt(),
+                })
         return {
-            "source_artifact_ids": list(parameters.get("source_artifact_ids") or ()),
+            "source_artifact_ids": source_ids,
             "outputs": outputs,
+            "source_data_artifacts": source_data_artifacts,
             "warnings": warnings,
         }
 
@@ -998,6 +1176,7 @@ def build_manuscript_grade_deliverables(
     project_root: str | Path,
     visualization_executor: Any | None = None,
     data_analysis_source_root: str | Path | None = None,
+    auto_discover_visualizations: bool = False,
 ) -> FinalProjectReportResult:
     """Build the four manuscript deliverables from verified records.
 
@@ -1021,6 +1200,7 @@ def build_manuscript_grade_deliverables(
         data_analysis_api=api_proxy,
         project_root=project_root,
         visualization_executor=executor,
+        auto_discover_visualizations=auto_discover_visualizations,
     )
 
 
