@@ -562,7 +562,7 @@ def audit_cp2k_draft(
         if (
             not ot_configured
             or smear_on
-            or re.search(r"(?im)^\\s*ADDED_MOS\\s+\\S+", text)
+            or re.search(r"(?im)^\s*ADDED_MOS\s+\S+", text)
         ):
             diagnostics.append({
                 "code": "VARIATIONAL_EQUIVALENT_CLOSED_SHELL_OT",
@@ -982,7 +982,7 @@ def _default_rewriter(
             enable_smearing = any(
                 item.get("field") == "scf.smearing" and str(item.get("target_value")).lower() == "enabled"
                 for item in revision_advice
-            ) or bool(re.search(r"(?im)^\\s*&SMEAR\\b", revised_text))
+            ) or bool(re.search(r"(?im)^\s*&SMEAR\b", revised_text))
             revised_text = _rewrite_solver_diagonalization(
                 revised_text, enable_smearing=enable_smearing
             )
