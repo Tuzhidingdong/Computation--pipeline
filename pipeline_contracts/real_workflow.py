@@ -1050,6 +1050,20 @@ class RealCP2KWorkflowAdapter:
                 and "collect" in selected_postprocess_stages
                 and "qc" not in selected_postprocess_stages
             ):
+                # Collection is responsible for every bounded, hash-verified
+                # declared output, including optimized structures, PDOS and
+                # volumetric files. Do not leave any accepted role staged only
+                # in the backend workspace.
+                registered_roles = {"cp2k_output", "slurm_stdout", "slurm_stderr"}
+                for role, staged_ref in accepted_roles.items():
+                    if role in registered_roles:
+                        continue
+                    artifact_ref = self._register_retrieved(role, staged_ref, job.job_id)
+                    outputs.append({
+                        "artifact_id": artifact_ref.artifact_id,
+                        "sha256": artifact_ref.sha256,
+                        "kind": role,
+                    })
                 return ExecutionResult(
                     status="COMPLETED",
                     job_id=job.job_id,
