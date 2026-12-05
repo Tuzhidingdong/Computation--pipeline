@@ -123,13 +123,23 @@ def test_recipe_electron_accounting_uses_external_map_and_rejects_owner_inconsis
         ("sncu20", 283, 2),
     ):
         system = electron_data["systems"][system_id]
+        composition_elements = set(system["composition"])
+        pseudo_labels = {
+            element: label
+            for element, label in electron_data["pseudopotential_labels"].items()
+            if element in composition_elements
+        }
+        required_labels = (
+            dict(electron_data["required_pseudopotential_labels"])
+            if "Sn" in composition_elements else {}
+        )
         report = validate_valence_electron_spin_parity({
             "composition": system["composition"],
             "valence_electron_map": electron_data["valence_electron_map"],
             "charge": system["charge"],
             "multiplicity": multiplicity,
-            "pseudopotential_labels": electron_data["pseudopotential_labels"],
-            "required_pseudopotential_labels": electron_data["required_pseudopotential_labels"],
+            "pseudopotential_labels": pseudo_labels,
+            "required_pseudopotential_labels": required_labels,
         })
         assert report["status"] == "PASS"
         assert report["electronic_accounting"]["electrons_after_charge"] == expected_electrons

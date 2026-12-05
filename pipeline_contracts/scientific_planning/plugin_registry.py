@@ -88,6 +88,42 @@ def run_structure_plugin(operation: str, arguments: Mapping[str, Any],
             topology_failure_policy=args.get("topology_failure_policy", "reject"),
             relaxer=args.get("relaxer"),
         )
+    def _complete_adsorbate_mapping(atoms, mapping, *, source_count, prefix):
+        arrays = dict(mapping.get("arrays") or {})
+        total = len(atoms)
+        roles = [str(value) for value in atoms.get_array("role")] if "role" in atoms.arrays else []
+        if len(roles) != total:
+            raise ValueError("adsorbate structure must preserve a complete per-atom role array")
+        arrays["role"] = roles
+
+        fragment_ids = [str(value) for value in arrays.get("fragment_id", [])]
+        if len(fragment_ids) != total:
+            if len(fragment_ids) < source_count:
+                fragment_ids = fragment_ids[:source_count]
+                fragment_ids.extend(["source"] * (source_count - len(fragment_ids)))
+            else:
+                fragment_ids = fragment_ids[:source_count]
+            fragment_ids.extend(["adsorbate"] * (total - source_count))
+        else:
+            for index in range(source_count, total):
+                fragment_ids[index] = "adsorbate"
+        arrays["fragment_id"] = fragment_ids
+
+        atom_ids = [str(value) for value in arrays.get("atom_id", [])]
+        if len(atom_ids) < source_count:
+            atom_ids = [f"{prefix}:source:{index:06d}" for index in range(source_count)]
+        else:
+            atom_ids = atom_ids[:source_count]
+        atom_ids.extend(
+            f"{prefix}:adsorbate:{index:06d}"
+            for index in range(total - len(atom_ids))
+        )
+        if len(atom_ids) != total or len(set(atom_ids)) != total:
+            raise ValueError("adsorbate structure atom_id values must be complete and unique")
+        arrays["atom_id"] = atom_ids
+        mapping["arrays"] = arrays
+        return mapping
+
     if operation in {"adsorb_on_supported_cluster", "derive_adsorbate_variant", "slice_fragments_fixed_grid"}:
         from pipeline_contracts.model_plugins.structure.core import atoms_from_mapping, ase_structure_mapping, write_json
         def _as_atoms(value, label):
@@ -123,7 +159,12 @@ def run_structure_plugin(operation: str, arguments: Mapping[str, Any],
                      "site_class": candidate.site_class,
                      "height_angstrom": float(candidate.height_angstrom),
                      "coordination_number": int(candidate.coordination_number),
-                     "structure": ase_structure_mapping(candidate.atoms)}
+                     "structure": _complete_adsorbate_mapping(
+                         candidate.atoms,
+                         ase_structure_mapping(candidate.atoms),
+                         source_count=len(_as_atoms(args["structure"], "structure")),
+                         prefix=f"adsorption-{index:03d}",
+                     )}
                     for index, candidate in enumerate(build.candidates)
                 ],
                 "approval": {"scientific_approval": False, "production_ready": False},
@@ -142,9 +183,15 @@ def run_structure_plugin(operation: str, arguments: Mapping[str, Any],
                 collision_scale=args.get("collision_scale", 0.72),
                 minimum_separation_angstrom=args.get("minimum_separation_angstrom", 0.65),
             )
+            derived_mapping = _complete_adsorbate_mapping(
+                derived.atoms,
+                ase_structure_mapping(derived.atoms),
+                source_count=len(_as_atoms(args["optimized_structure"], "optimized_structure")),
+                prefix="derived-variant",
+            )
             result = {
                 "operation_id": operation, "status": "DERIVED_VARIANT_READY",
-                "structure": ase_structure_mapping(derived.atoms),
+                "structure": derived_mapping,
                 "adsorbate_indices": list(derived.adsorbate_indices),
                 "target_index": int(derived.target_index),
                 "addition_direction": list(derived.addition_direction),
