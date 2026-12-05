@@ -431,3 +431,142 @@ def validate_cp2k_square_mpi(deck):
         return False
     root = int(round(ranks ** 0.5))
     return root * root == ranks
+
+
+@pytest.mark.parametrize(
+    ("branch_status", "expected_status", "expected_event"),
+    [
+        (
+            "PREPARED_AND_REGISTERED",
+            "PREPARED_AND_REGISTERED",
+            "CP2K_SPIN_BRANCH_INPUTS_PREPARED",
+        ),
+        (
+            "BLOCKED",
+            "BLOCKED",
+            "CP2K_SPIN_BRANCH_INPUT_PREPARATION_BLOCKED",
+        ),
+    ],
+)
+def test_project_pipeline_fans_out_and_aggregates_owner_spin_prepared_inputs(
+    tmp_path, monkeypatch, branch_status, expected_status, expected_event,
+):
+    """The ProjectPipeline fan-out must preserve all branch receipts and fail closed."""
+    import hashlib
+    import json
+
+    from pipeline_contracts.project_pipeline import ProjectPipeline
+
+    pipeline = ProjectPipeline(tmp_path / "workflow.sqlite", tmp_path / "runs")
+    try:
+        plan = _expanded_plan()
+        run_id = RUN
+        run_root = pipeline._run_root(run_id)
+        run_root.mkdir(parents=True, exist_ok=True)
+        plan_path = run_root / "calculation_plan.json"
+        plan_path.write_text(
+            json.dumps(plan.as_dict(), ensure_ascii=False, sort_keys=True) + "\\n",
+            encoding="utf-8",
+        )
+        plan_file_sha = hashlib.sha256(plan_path.read_bytes()).hexdigest()
+        frozen_outputs = {
+            "plan_path": str(plan_path),
+            "plan_file_sha256": plan_file_sha,
+            "plan_id": plan.plan_id,
+            "plan_sha256": plan.sha256,
+        }
+        stage_rows = {
+            "MODEL_APPROVAL": {"status": "COMPLETED", "outputs": {}},
+            "MODEL_ARTIFACT_FREEZE": {"status": "COMPLETED", "outputs": {}},
+            "CALCULATION_PLAN": {"status": "COMPLETED", "outputs": frozen_outputs},
+            "WORKFLOW_EXECUTION": {"status": "PENDING", "outputs": {}},
+        }
+        monkeypatch.setattr(
+            pipeline.lifecycle,
+            "stage",
+            lambda requested_run_id, stage_name: stage_rows[stage_name],
+        )
+        monkeypatch.setattr(
+            pipeline,
+            "_approved_model_inputs",
+            lambda _run_id, _api, _root: (
+                {
+                    "artifact_id": STRUCTURE_ARTIFACT,
+                    "structure_sha256": STRUCTURE_SHA,
+                },
+                {"target_id": TARGET},
+                tmp_path / "approved.extxyz",
+                tmp_path,
+            ),
+        )
+        monkeypatch.setattr(
+            "pipeline_contracts.project_pipeline._verify_cp2k_basis_potential_assets",
+            lambda _profile: {},
+        )
+        emitted_events = []
+        monkeypatch.setattr(
+            pipeline.store,
+            "event",
+            lambda _run_id, _task_id, event_name, payload: emitted_events.append(
+                (event_name, deepcopy(dict(payload)))
+            ),
+        )
+
+        prepared_branch_ids = []
+
+        def prepare_one_branch(requested_run_id, **kwargs):
+            assert requested_run_id == run_id
+            branch_id = str(kwargs["spin_branch_id"])
+            prepared_branch_ids.append(branch_id)
+            receipt_path = run_root / f"synthetic-{branch_id}.json"
+            receipt_path.write_text(
+                json.dumps({"spin_branch_id": branch_id, "status": branch_status}),
+                encoding="utf-8",
+            )
+            return {
+                "status": branch_status,
+                "spin_branch_id": branch_id,
+                "input_artifact_id": f"INPUT-{branch_id}" if branch_status == "PREPARED_AND_REGISTERED" else None,
+                "input_sha256": "f" * 64 if branch_status == "PREPARED_AND_REGISTERED" else None,
+                "record_path": str(receipt_path),
+                "resource_overrides": {"mpi_ranks": 16},
+                "diagnostics": [] if branch_status == "PREPARED_AND_REGISTERED" else [
+                    {"code": "SYNTHETIC_BRANCH_BLOCKED", "blocks_execution": True},
+                ],
+            }
+
+        # The outer call runs the real ProjectPipeline fan-out/aggregate code;
+        # only each branch's already-covered single-input preparation result is
+        # substituted so this test isolates the durable multi-branch contract.
+        monkeypatch.setattr(pipeline, "prepare_cp2k_inputs", prepare_one_branch)
+        result = ProjectPipeline.prepare_cp2k_inputs(
+            pipeline,
+            run_id,
+            data_analysis_api=object(),
+            chem_scitoolkit={},
+            data_analysis_project_root=tmp_path,
+        )
+
+        expected_branches = [
+            str(item["spin_branch_id"])
+            for item in plan.metadata["spin_branch_contract"]["branches"]
+        ]
+        assert prepared_branch_ids == expected_branches
+        assert result["status"] == expected_status
+        assert result["all_branches_prepared"] is (branch_status == "PREPARED_AND_REGISTERED")
+        assert result["input_artifact_registered"] is (branch_status == "PREPARED_AND_REGISTERED")
+        assert [item["spin_branch_id"] for item in result["prepared_inputs"]] == expected_branches
+        assert [item["multiplicity"] for item in result["prepared_inputs"]] == [2, 4, 6]
+        assert all(item["record_sha256"] and len(item["record_sha256"]) == 64 for item in result["prepared_inputs"])
+        assert result["resource_overrides"] == {
+            branch_id: {"mpi_ranks": 16} for branch_id in expected_branches
+        }
+        assert result["execution_status"] == "NOT_STARTED"
+        assert result["workflow_run_created"] is False
+        assert result["scheduler_submission"] == "NOT_REQUESTED"
+        assert emitted_events[-1][0] == expected_event
+        assert emitted_events[-1][1]["calculation_plan_sha256"] == plan.sha256
+        assert emitted_events[-1][1]["approved_structure_sha256"] == STRUCTURE_SHA
+        assert Path(result["record_path"]).is_file()
+    finally:
+        pipeline.close()
