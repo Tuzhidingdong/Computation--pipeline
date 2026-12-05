@@ -64,10 +64,15 @@ def test_wp1_recipe_has_complete_atom_maps_and_real_stk_builds(
     assert hashlib.sha256(evidence_path.read_bytes()).hexdigest() == evidence["source_sha256"]
     assert evidence["evidence_id"] in coordination["evidence_binding"]["evidence_ref_ids"]
 
-    result = MODEL_PLUGIN_REGISTRY.invoke(
+    result = STRUCTURE_PLUGIN_REGISTRY.invoke_operation(
         "build_explicit_coordination_complex",
         request,
         output_dir=tmp_path / system_id,
+        platform="win32",
+        capability_ref={
+            "capability_id": "structure.coordination_complex.stk_explicit_build",
+            "capability_version": "1.0.0",
+        },
     )
     assert result["status"] == "STRUCTURE_BUILT_FOR_REVIEW", result.get("errors")
     assert result["validation"]["status"] == "PASS"
