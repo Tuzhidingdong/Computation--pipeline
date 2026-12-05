@@ -377,8 +377,7 @@ def add_cp2k_vibrational_analysis_section(
             "vibrational_analysis output file must use the CP2K .vibLog extension",
             code="CP2K_VIBRATIONAL_OUTPUT_INVALID",
         )
-    output_stem = output_name[:-len(".vibLog")]
-    if not re.fullmatch(r"[A-Za-z0-9_.=-]+", output_stem) or output_stem in {"", ".", ".."}:
+    if not re.fullmatch(r"[A-Za-z0-9_.=-]+", output_name) or output_name in {"", ".", ".."}:
         raise CalculationInputError(
             "vibrational_analysis output file must have a safe .vibLog basename",
             code="CP2K_VIBRATIONAL_OUTPUT_INVALID",
@@ -386,7 +385,7 @@ def add_cp2k_vibrational_analysis_section(
     directives.extend([
         "  &PRINT",
         "    &PROGRAM_RUN_INFO ON",
-        f"      FILENAME ={output_stem}",
+        f"      FILENAME ={output_name}",
         "    &END PROGRAM_RUN_INFO",
         "  &END PRINT",
     ])
