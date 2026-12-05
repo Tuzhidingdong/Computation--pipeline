@@ -1077,7 +1077,15 @@ def test_vibrational_analysis_plan_tiers_preparation_and_prepared_execution_hand
     runtime_cfg = tmp_path / "runtime.json"
     runtime_cfg.write_text("{}", encoding="utf-8")
     dft_profile = plan["metadata"]["dft_configuration_profile"]
-    runtime_files = dft_profile["basis_potential_file_paths"]
+    source_runtime_files = dft_profile["basis_potential_file_paths"]
+    basis_runtime_path = tmp_path / str(plan["method"]["basis_file_name"])
+    potential_runtime_path = tmp_path / str(plan["method"]["potential_file_name"])
+    basis_runtime_path.write_bytes(Path(source_runtime_files["basis"]).read_bytes())
+    potential_runtime_path.write_bytes(Path(source_runtime_files["potential"]).read_bytes())
+    runtime_files = {
+        "basis": str(basis_runtime_path),
+        "potential": str(potential_runtime_path),
+    }
     monkeypatch.setattr(
         runtime_config, "load_runtime_config",
         lambda _path: {"input_files": dict(runtime_files)},
