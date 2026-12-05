@@ -3014,6 +3014,25 @@ def validate_topology_preservation_report(
             "the independently reopened output must retain at least the requested number of candidates",
             observed=len(selected), expected=minimum_selected,
         )
+    maximum_selected = expected_parameters.get("n_keep", payload_parameters.get("n_keep"))
+    valid_maximum_selected = (
+        isinstance(maximum_selected, int)
+        and not isinstance(maximum_selected, bool)
+        and maximum_selected >= 1
+    )
+    _check(
+        checks, violations, "pre_relax_maximum_selected_candidates_valid",
+        valid_maximum_selected,
+        "n_keep must be a positive integer",
+        observed=maximum_selected,
+    )
+    if valid_maximum_selected:
+        _check(
+            checks, violations, "pre_relax_maximum_selected_candidates",
+            len(selected) <= maximum_selected,
+            "the independently reopened output must not exceed n_keep",
+            observed=len(selected), expected=maximum_selected,
+        )
     all_records = selected + nonselected + rejected
     output_ids = [str(item.get("candidate_id")) for item in all_records if isinstance(item, Mapping)]
     _check(
