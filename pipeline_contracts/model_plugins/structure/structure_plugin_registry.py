@@ -229,8 +229,15 @@ class StructurePluginRegistry:
             row for row in self.descriptors("BUILDER", include_model_neutral=True)
             if str(row.get("entrypoint") or "").rsplit(":", 1)[-1] == operation_id
         ]
-        # Capability-ref compatibility is checked by invoke_operation(), where
-        # a mismatch is a hard error rather than a silent ModelPlugin fallback.
+        if isinstance(capability_ref, Mapping):
+            if capability_ref.get("operation_id") not in (None, operation_id):
+                return False
+            wanted_id = capability_ref.get("capability_id")
+            wanted_version = capability_ref.get("capability_version")
+            if wanted_id:
+                rows = [row for row in rows if row.get("capability_id") == wanted_id]
+            if wanted_version:
+                rows = [row for row in rows if row.get("capability_version") == wanted_version]
         return len(rows) == 1
 
     def invoke_operation(
@@ -258,12 +265,17 @@ class StructurePluginRegistry:
             if str(row.get("entrypoint") or "").rsplit(":", 1)[-1] == operation_id
         ]
         if isinstance(capability_ref, Mapping):
+            if capability_ref.get("operation_id") not in (None, operation_id):
+                raise LookupError("pinned Structure operation_id does not match the requested operation")
             wanted_id = capability_ref.get("capability_id")
             wanted_version = capability_ref.get("capability_version")
-            if wanted_id:
-                rows = [row for row in rows if row.get("capability_id") == wanted_id]
-            if wanted_version:
-                rows = [row for row in rows if row.get("capability_version") == wanted_version]
+            if not wanted_id or not wanted_version:
+                raise LookupError("Structure capability pins require exact capability_id and capability_version")
+            rows = [
+                row for row in rows
+                if row.get("capability_id") == wanted_id
+                and row.get("capability_version") == wanted_version
+            ]
         if len(rows) != 1:
             raise LookupError(
                 f"no unique Structure capability for operation {operation_id!r} "
