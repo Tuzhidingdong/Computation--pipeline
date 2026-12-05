@@ -196,7 +196,10 @@ class SyntheticDataAnalysisAPI:
             return {
                 "status": "completed",
                 "result": {
-                    "figure_artifacts": [png, svg],
+                    "figure_outputs": [
+                        {"artifact_id": png["artifact_id"], "sha256": png["sha256"]},
+                        {"artifact_id": svg["artifact_id"], "sha256": svg["sha256"]},
+                    ],
                     "source_data_artifact_id": source_id_value,
                     "source_data_sha256": source_sha,
                     "warnings": [],
