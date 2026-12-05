@@ -9736,11 +9736,11 @@ class ProjectPipeline:
         )
         if input_generation_tier is None:
             raise ValueError("an explicit input_generation_tier selection is required before CP2K input generation")
+        plan_metadata = getattr(plan, "metadata", {})
+        plan_metadata = plan_metadata if isinstance(plan_metadata, Mapping) else {}
         resource_context = deepcopy(dict(
             resources or plan_metadata.get("resources") or method.get("resources") or {}
         ))
-        plan_metadata = getattr(plan, "metadata", {})
-        plan_metadata = plan_metadata if isinstance(plan_metadata, Mapping) else {}
         comparison_group = comparison_group or plan_metadata.get("comparison_group")
         group_policy = group_policy or plan_metadata.get("cp2k_comparison_group_policy")
         tier_context = {
