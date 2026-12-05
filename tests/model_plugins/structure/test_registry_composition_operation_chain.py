@@ -466,7 +466,10 @@ def test_v41_recipe_data_drives_registry_wp1_wp2_wp3_wp4_chain(tmp_path):
     assert required_site_classes.issubset(site_classes), {
         "required_site_classes": sorted(required_site_classes),
         "classified_site_counts": dict(Counter(record["site_class"] for record in site_records)),
+        "site_records": site_records,
         "fixture_center_separation_angstrom": fixture_center_separation,
+        "edge_max_coordination": classifier_parameters["edge_max_coordination"],
+        "coordination_cutoff_angstrom": classifier_parameters["coordination_cutoff_angstrom"],
     }
     assert min(
         np.linalg.norm(
