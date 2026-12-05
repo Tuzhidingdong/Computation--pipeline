@@ -5,7 +5,6 @@
   "operation_id": "slice_fragments_fixed_grid",
   "operation_name": "slice_fragments_fixed_grid",
   "model_families": [
-    "COORDINATION_COMPLEX",
     "FINITE_CLUSTER"
   ],
   "parameter_contract": {},
