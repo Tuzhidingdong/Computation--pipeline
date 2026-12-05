@@ -204,8 +204,8 @@ Post-processing is an explicit, stage-gated operation. The five independent stag
 Examples (retain the exact Project Run and local Data_analysis roots):
 
 ```bash
-# Retrieve only
-python -m pipeline_contracts.cli project postprocess <PROJECT_RUN_ID> --stages collect --state-db <STATE_DB> --output-root <RUNS_ROOT> --data-analysis-source-root <DATA_ANALYSIS_SOURCE> --data-analysis-project-root <DATA_ANALYSIS_PROJECT>
+# Retrieve only (runtime config is used only to attach to already-persisted Job IDs and retrieve outputs; this command never submits a new job)
+python -m pipeline_contracts.cli project postprocess <PROJECT_RUN_ID> --stages collect --state-db <STATE_DB> --output-root <RUNS_ROOT> --data-analysis-source-root <DATA_ANALYSIS_SOURCE> --data-analysis-project-root <DATA_ANALYSIS_PROJECT> --runtime-config <RUNTIME_JSON>
 
 # Check completion / convergence / energy; collect first if necessary
 python -m pipeline_contracts.cli project postprocess <PROJECT_RUN_ID> --stages collect,qc --state-db <STATE_DB> --output-root <RUNS_ROOT> --data-analysis-source-root <DATA_ANALYSIS_SOURCE> --data-analysis-project-root <DATA_ANALYSIS_PROJECT> --runtime-config <RUNTIME_JSON>
