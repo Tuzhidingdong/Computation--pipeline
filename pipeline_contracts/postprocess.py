@@ -600,6 +600,8 @@ def postprocess_project_run(
         )
         return executor, requests, verified, task_map
 
+    completed_plot_cache: dict[tuple[str, tuple[str, ...]], dict[str, Any]] = {}
+
     def plot_handler(*, requested_operations, **_kwargs):
         executor, requests, verified, task_map = _plot_requests()
         catalog = {
@@ -709,6 +711,14 @@ def postprocess_project_run(
                         "sha256": hashlib.sha256(alias_path.read_bytes()).hexdigest(),
                         "source_artifact_id": image_readback.artifact_id,
                     })
+                completed_plot_cache[(
+                    plot_request.operation_id,
+                    tuple(plot_request.input_artifact_ids),
+                )] = {
+                    "registered_artifacts": [item["artifact_id"] for item in image_rows],
+                    "source_data_artifacts": verified_source_rows,
+                    "warnings": [source_warning] if source_warning else [],
+                }
                 records.append({
                     "operation_id": plot_request.operation_id,
                     "operation_version": plot_request.operation_version,
@@ -760,15 +770,40 @@ def postprocess_project_run(
 
     def report_handler(**_kwargs):
         requested_visualizations = ()
-        # When the plot stage already ran in this same invocation, do not
-        # dispatch the same operation again during report assembly.
-        if request.requested_plots and "plot" not in request.selected_stages:
-            _, requested_visualizations, _, _ = _plot_requests()
+        report_visualization_executor = None
+        if request.requested_plots:
+            base_executor, requested_visualizations, _, _ = _plot_requests()
             if not requested_visualizations:
                 return {
                     "status": "BLOCKED_NO_REQUESTED_PLOT_INPUTS",
                     "reason": "no verified Artifacts matched the explicitly requested report plots",
                 }
+            if "plot" in request.selected_stages:
+                # The plot stage already created and independently read back
+                # these exact figures and Source Data Artifacts. The report
+                # stage verifies/reuses them; it must not render them a second
+                # time merely to assemble the four-piece report.
+                class CachedVisualizationExecutor:
+                    def list_registered_operations(self):
+                        return base_executor.list_registered_operations()
+
+                    def execute(self, operation, *, input_paths, output_dir, parameters):
+                        del input_paths, output_dir
+                        operation_id = str(operation.get("operation_id") or "")
+                        source_ids = tuple(parameters.get("source_artifact_ids") or ())
+                        cached = completed_plot_cache.get((operation_id, source_ids))
+                        if cached is None:
+                            raise RuntimeError(
+                                f"plot stage has no completed cached output for {operation_id} and {source_ids}"
+                            )
+                        return {
+                            "registered_artifacts": list(cached["registered_artifacts"]),
+                            "source_artifact_ids": list(source_ids),
+                            "source_data_artifacts": list(cached["source_data_artifacts"]),
+                            "warnings": list(cached["warnings"]),
+                        }
+
+                report_visualization_executor = CachedVisualizationExecutor()
         result = pipeline.deliver_final_report(
             project_run_id,
             data_analysis_api=data_analysis_api,
@@ -776,6 +811,7 @@ def postprocess_project_run(
             data_analysis_source_root=data_analysis_source_root,
             force_partial_report=force_partial_report,
             requested_visualizations=requested_visualizations,
+            visualization_executor=report_visualization_executor,
             auto_discover_visualizations=False,
         )
         return result
