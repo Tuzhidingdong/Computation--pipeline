@@ -197,7 +197,14 @@ def run_selected_finite_cluster_builder_dag(
         raise RuntimeError("FINITE_CLUSTER operation descriptor query did not return a list")
     builder_descriptors = [
         item for item in registered
-        if isinstance(item, Mapping) and item.get("operation_id") == BUILDER_OPERATION
+        if (
+            isinstance(item, Mapping)
+            and item.get("operation_id") == BUILDER_OPERATION
+            and item.get("capability_id") == "structure.finite_cluster.ase_builder"
+            and len(item.get("input_contract") or []) == 1
+            and (item.get("input_contract") or [{}])[0].get("input_name")
+            == "geometry_candidate_set"
+        )
     ]
     if len(builder_descriptors) != 1:
         raise RuntimeError("the registered selected-candidate Builder descriptor did not resolve exactly once")

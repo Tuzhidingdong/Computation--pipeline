@@ -1,0 +1,62 @@
+{
+  "schema_version": "structure_plugin_capability/1.0.0",
+  "plugin_id": "owner_approved_cu13_icosahedron",
+  "plugin_type": "BUILDER",
+  "capability_id": "structure.builder.owner_approved_cu13_icosahedron",
+  "capability_version": "1.0.0",
+  "model_type_scope": "MODEL_SCOPED",
+  "model_types": [
+    "FINITE_CLUSTER"
+  ],
+  "supported_elements": [
+    "Cu"
+  ],
+  "supported_compositions": [
+    {
+      "Cu": 13
+    }
+  ],
+  "geometry_types": [
+    "icosahedron"
+  ],
+  "supported_formats": [],
+  "parameter_schema": {
+    "type": "object",
+    "required": [
+      "shape",
+      "element",
+      "lattice_constant_angstrom",
+      "number_of_shells",
+      "vacuum_padding_per_side_angstrom"
+    ],
+    "properties": {
+      "shape": {
+        "const": "icosahedron"
+      },
+      "element": {
+        "const": "Cu"
+      },
+      "lattice_constant_angstrom": {
+        "type": "number",
+        "exclusiveMinimum": 0
+      },
+      "number_of_shells": {
+        "const": 2
+      },
+      "vacuum_padding_per_side_angstrom": {
+        "type": "number",
+        "minimum": 0
+      }
+    },
+    "additionalProperties": false
+  },
+  "platforms": [
+    "linux",
+    "win32"
+  ],
+  "applicability_status": "VERIFIED_FOR_SCOPE",
+  "execution_status": "AVAILABLE",
+  "entrypoint": "pipeline_contracts.model_plugins.structure.adapters:build_owner_approved_finite_metal_cluster",
+  "description": "Owner-authorized Cu13 icosahedron Builder. Requires same-Run LifecycleOwnerDecisionRecord approvals for construction mode and every constructor parameter; does not require or fabricate source Cartesian coordinates.",
+  "output_format": "extxyz"
+}

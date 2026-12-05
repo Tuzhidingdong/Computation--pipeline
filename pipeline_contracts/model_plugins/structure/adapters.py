@@ -1440,6 +1440,179 @@ def build_adsorbate_candidates(
         }
 
 
+def build_owner_approved_finite_metal_cluster(
+    recipe: Mapping[str, Any],
+    *,
+    output_path: str | Path,
+) -> dict[str, Any]:
+    """Build the verified Cu13 icosahedron only from immutable Owner approvals."""
+    plugin = "owner_approved_cu13_icosahedron"
+    if not isinstance(recipe, Mapping):
+        return decision_result("ModelRecipe must be a Mapping", plugin=plugin)
+    project_id = str(recipe.get("project_id") or "")
+    project_run_id = str(recipe.get("project_run_id") or "")
+    target_id = str(recipe.get("target_id") or "")
+    if not project_id or not project_run_id or not target_id:
+        return decision_result(
+            "project_id, project_run_id and target_id are required for Owner-authorized construction",
+            plugin=plugin,
+        )
+    if recipe.get("model_type") != "FINITE_CLUSTER" or dict(recipe.get("composition") or {}) != {"Cu": 13}:
+        return decision_result("Owner-authorized Builder scope is exactly unary Cu13 FINITE_CLUSTER", plugin=plugin)
+    steps = [
+        item for item in (recipe.get("construction_steps") or [])
+        if isinstance(item, Mapping)
+        and isinstance(item.get("builder_capability_ref"), Mapping)
+        and item["builder_capability_ref"].get("capability_id")
+        == "structure.builder.owner_approved_cu13_icosahedron"
+    ]
+    if len(steps) != 1:
+        return decision_result("exactly one pinned Owner-authorized Cu13 Builder step is required", plugin=plugin)
+    step = steps[0]
+    parameters = step.get("parameters")
+    parameter_sources = step.get("parameter_sources")
+    if not isinstance(parameters, Mapping) or not isinstance(parameter_sources, list):
+        return decision_result("Builder parameters and parameter-source rows are required", plugin=plugin)
+
+    from pipeline_contracts.scientific_planning.bundle import canonical_sha256
+    decision_rows = [
+        item for item in (recipe.get("decision_records") or [])
+        if isinstance(item, Mapping)
+    ]
+    by_subject: dict[str, list[Mapping[str, Any]]] = {}
+    for item in decision_rows:
+        by_subject.setdefault(str(item.get("subject") or ""), []).append(item)
+
+    def verified_decision(subject: str, expected_value: Any) -> Mapping[str, Any] | None:
+        matches = by_subject.get(subject) or []
+        if len(matches) != 1:
+            return None
+        item = matches[0]
+        approval = item.get("approval_ref")
+        digest = str(approval.get("sha256") or "").lower() if isinstance(approval, Mapping) else ""
+        if (
+            item.get("status") != "APPROVED_BY_USER"
+            or item.get("selected_value") != expected_value
+            or str(item.get("project_id") or "") != project_id
+            or str(item.get("project_run_id") or "") != project_run_id
+            or str(item.get("target_id") or "") != target_id
+            or not str(item.get("decision_id") or "").strip()
+            or not str(item.get("owner_identity") or "").strip()
+            or item.get("owner_authority") not in {"PROJECT_OWNER", "AUTHORIZED_DELEGATE"}
+            or not isinstance(approval, Mapping)
+            or approval.get("object_type") != "LifecycleOwnerDecisionRecord"
+            or not str(approval.get("object_id") or "").strip()
+            or len(digest) != 64
+            or any(character not in "0123456789abcdef" for character in digest)
+            or item.get("requires_user_approval") is not False
+        ):
+            return None
+        return item
+
+    mode = verified_decision(
+        "model_recipe.construction_mode", "OWNER_APPROVED_BUILDER_GENERATION",
+    )
+    if mode is None:
+        return decision_result("a valid exact-scope Owner construction-mode DecisionRecord is required", plugin=plugin)
+
+    expected_parameters = {
+        "shape": ("model_recipe.construction_steps.parameters.shape", "icosahedron"),
+        "element": ("model_recipe.construction_steps.parameters.element", "Cu"),
+        "lattice_constant_angstrom": (
+            "model_recipe.construction_steps.parameters.lattice_constant_angstrom",
+            parameters.get("lattice_constant_angstrom"),
+        ),
+        "number_of_shells": (
+            "model_recipe.construction_steps.parameters.number_of_shells", 2,
+        ),
+        "vacuum_padding_per_side_angstrom": (
+            "model_recipe.construction_steps.parameters.vacuum_angstrom",
+            parameters.get("vacuum_padding_per_side_angstrom"),
+        ),
+    }
+    decision_index: dict[str, Mapping[str, Any]] = {}
+    for key, (subject, value) in expected_parameters.items():
+        decision = verified_decision(subject, value)
+        if decision is None:
+            return decision_result(
+                f"missing or mismatched Owner DecisionRecord for {key}", plugin=plugin,
+            )
+        decision_index[str(decision.get("decision_id"))] = decision
+
+    provenance_rows: dict[str, list[Mapping[str, Any]]] = {}
+    for row in parameter_sources:
+        if not isinstance(row, Mapping):
+            return decision_result("parameter_sources contains a malformed row", plugin=plugin)
+        parameter_path = str(row.get("parameter_path") or "")
+        provenance_rows.setdefault(parameter_path, []).append(row)
+    for key in expected_parameters:
+        rows = provenance_rows.get(key) or []
+        if len(rows) != 1:
+            return decision_result(f"{key} requires exactly one DecisionRecord provenance row", plugin=plugin)
+        row = rows[0]
+        decision = decision_index.get(str(row.get("decision_id") or ""))
+        expected_subject = expected_parameters[key][0]
+        if key == "vacuum_padding_per_side_angstrom":
+            row_subject = row.get("decision_subject") or (
+                "model_recipe.construction_steps.parameters." + key
+            )
+        else:
+            row_subject = row.get("decision_subject") or (
+                "model_recipe.construction_steps.parameters." + key
+            )
+        if (
+            row.get("source_kind") != "APPROVED_DECISION"
+            or decision is None
+            or row_subject != expected_subject
+            or row.get("value_sha256") != canonical_sha256(parameters.get(key))
+            or decision.get("selected_value") != parameters.get(key)
+        ):
+            return decision_result(
+                f"{key} parameter provenance is not bound to the exact Owner DecisionRecord",
+                plugin=plugin,
+            )
+
+    if (
+        parameters.get("shape") != "icosahedron"
+        or parameters.get("element") != "Cu"
+        or parameters.get("number_of_shells") != 2
+        or isinstance(parameters.get("lattice_constant_angstrom"), bool)
+        or not isinstance(parameters.get("lattice_constant_angstrom"), (int, float))
+        or not math.isfinite(float(parameters["lattice_constant_angstrom"]))
+        or float(parameters["lattice_constant_angstrom"]) <= 0
+        or isinstance(parameters.get("vacuum_padding_per_side_angstrom"), bool)
+        or not isinstance(parameters.get("vacuum_padding_per_side_angstrom"), (int, float))
+        or not math.isfinite(float(parameters["vacuum_padding_per_side_angstrom"]))
+        or float(parameters["vacuum_padding_per_side_angstrom"]) < 0
+    ):
+        return decision_result("Owner-approved Cu13 icosahedron construction parameters are invalid", plugin=plugin)
+
+    result = build_finite_metal_cluster(
+        {
+            **dict(parameters),
+            "expected_composition": {"Cu": 13},
+        },
+        output_path=output_path,
+    )
+    if str(result.get("status") or "").upper() != "STRUCTURE_BUILT_FOR_REVIEW":
+        return result
+    provenance = dict(result.get("provenance") or {})
+    provenance["owner_decision_records"] = [
+        {
+            "decision_id": str(item.get("decision_id")),
+            "decision_record_id": str((item.get("approval_ref") or {}).get("object_id")),
+            "decision_record_sha256": str((item.get("approval_ref") or {}).get("sha256")),
+            "subject": str(item.get("subject")),
+            "selected_value_sha256": canonical_sha256(item.get("selected_value")),
+        }
+        for item in [mode, *decision_index.values()]
+    ]
+    provenance["construction_mode"] = "OWNER_APPROVED_BUILDER_GENERATION"
+    provenance["source_evidence_fabricated"] = False
+    result["provenance"] = provenance
+    return result
+
+
 def build_finite_metal_cluster(
     recipe: Mapping[str, Any],
     *,

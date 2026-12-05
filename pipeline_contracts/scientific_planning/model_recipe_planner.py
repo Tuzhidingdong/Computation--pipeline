@@ -1385,6 +1385,10 @@ def plan_model_recipe_from_context(
             evidence_refs,
         ))
 
+    if owner_approved_builder_generation and structure_plugin_registry is None:
+        from pipeline_contracts.model_plugins.structure import STRUCTURE_PLUGIN_REGISTRY
+        structure_plugin_registry = STRUCTURE_PLUGIN_REGISTRY
+
     structure_builder_model_descriptors: list[dict[str, Any]] = []
     structure_builder_scope_descriptors: list[dict[str, Any]] = []
     selected_structure_builder_descriptor: dict[str, Any] | None = None
@@ -1394,7 +1398,10 @@ def plan_model_recipe_from_context(
     # semantics. Other families may use the neutral scoped Builder registry.
     if (
         not existing_structure_input
-        and model_type not in {"FINITE_CLUSTER", "COORDINATION_COMPLEX"}
+        and (
+            model_type not in {"FINITE_CLUSTER", "COORDINATION_COMPLEX"}
+            or owner_approved_builder_generation and model_type == "FINITE_CLUSTER"
+        )
         and structure_plugin_registry is not None
     ):
         try:
@@ -2768,6 +2775,18 @@ def plan_model_recipe_from_context(
                     }
         if materialized.get("status") == "READY":
             params = deepcopy(materialized["parameters"])
+            normalized_sources = materialized.get("parameter_sources") or {}
+            parameter_source_rows = {
+                str(name): [deepcopy(dict(row)) for row in rows if isinstance(row, Mapping)]
+                for name, rows in normalized_sources.items()
+                if isinstance(rows, list)
+            }
+            finite_cluster_parameter_source_rows = [
+                deepcopy(row)
+                for name in sorted(normalized_sources)
+                for row in normalized_sources[name]
+                if isinstance(row, Mapping)
+            ]
             finite_cluster_operation_descriptor_ref = deepcopy(
                 materialized.get("operation_descriptor_ref")
             )
