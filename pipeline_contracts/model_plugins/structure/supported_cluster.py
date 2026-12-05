@@ -80,6 +80,19 @@ def _rotation_between(source: Sequence[float], target: Sequence[float]) -> np.nd
     return np.eye(3) + math.sin(angle) * skew + (1.0 - math.cos(angle)) * (skew @ skew)
 
 
+def _rotation_about_axis(axis: Sequence[float], angle_radians: float) -> np.ndarray:
+    """Return a deterministic proper rotation around a normalized Cartesian axis."""
+    direction = _normalise(axis, "azimuth rotation axis")
+    cosine = math.cos(float(angle_radians))
+    sine = math.sin(float(angle_radians))
+    skew = np.array([
+        [0.0, -direction[2], direction[1]],
+        [direction[2], 0.0, -direction[0]],
+        [-direction[1], direction[0], 0.0],
+    ])
+    return np.eye(3) + sine * skew + (1.0 - cosine) * (skew @ skew)
+
+
 def _template_data(
     template: Any,
     *,
@@ -365,21 +378,33 @@ def adsorb_on_supported_cluster(
 
     candidates: list[AdsorptionCandidate] = []
     successful_counts = {name: 0 for name in required}
+    base_rotation = _rotation_between(template_orientation, normal)
+    base_template_positions = (
+        template_positions - template_positions[template_anchor]
+    ) @ base_rotation.T
+    # A single normal-aligned template orientation can be blocked at an edge
+    # even when another in-plane azimuth is collision-free. Search deterministic
+    # rotations about the surface normal; every accepted pose still passes the
+    # same covalent-radius and minimum-separation collision gate.
+    azimuth_sample_count = 36
     for record in selected:
         site_index = record["atom_index"]
         anchor_position = np.asarray(atoms.positions[site_index], dtype=float) + normal * float(bond_length_angstrom)
         fragment_type = _ase_atoms_type()
-        rotation = _rotation_between(template_orientation, normal)
-        placed_positions = (
-            (template_positions - template_positions[template_anchor]) @ rotation.T
-            + anchor_position
-        )
-        margins = _collision_margins(
-            atoms, symbols, placed_positions,
-            collision_scale=float(collision_scale),
-            minimum_separation_angstrom=float(minimum_separation_angstrom),
-        )
-        if margins.size and float(margins.min()) < -1.0e-8:
+        placed_positions = None
+        for sample_index in range(azimuth_sample_count):
+            azimuth = 2.0 * math.pi * sample_index / azimuth_sample_count
+            azimuth_rotation = _rotation_about_axis(normal, azimuth)
+            trial_positions = base_template_positions @ azimuth_rotation.T + anchor_position
+            margins = _collision_margins(
+                atoms, symbols, trial_positions,
+                collision_scale=float(collision_scale),
+                minimum_separation_angstrom=float(minimum_separation_angstrom),
+            )
+            if not margins.size or float(margins.min()) >= -1.0e-8:
+                placed_positions = trial_positions
+                break
+        if placed_positions is None:
             continue
         fragment = fragment_type(symbols=symbols, positions=placed_positions, cell=atoms.cell, pbc=atoms.pbc)
         combined = atoms.copy()
