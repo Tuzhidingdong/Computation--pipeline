@@ -237,7 +237,12 @@ def _registry_operation_runner(
         for input_name, record in resolved_inputs.items():
             binding = input_binding_index.get(input_name, {})
             value = dict(record)
-            if binding.get("source_kind") == "STEP_OUTPUT" and record.get("format_id") == "json":
+            source_format = str(record.get("format_id") or "").strip().lower()
+            is_json_source = (
+                source_format in {"json", "application/json"}
+                or source_format.endswith("+json")
+            )
+            if binding.get("source_kind") == "STEP_OUTPUT" and is_json_source:
                 source_path = Path(str(record.get("path") or ""))
                 try:
                     source_payload = json.loads(source_path.read_text(encoding="utf-8"))

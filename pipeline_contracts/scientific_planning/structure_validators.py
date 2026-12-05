@@ -2389,18 +2389,6 @@ def validate_docked_candidate_set(
     rules = expected_parameters.get("forbidden_pair_min_distance") or []
     global_minimum = expected_parameters.get("minimum_interfragment_distance_angstrom", 0.8)
     requested_count = expected_parameters.get("n_candidates")
-    calculator_payload = payload.get("calculator")
-    calculator_payload = calculator_payload if isinstance(calculator_payload, Mapping) else {}
-    _check(
-        checks, violations, "pre_relax_calculator_identity",
-        isinstance(calculator_payload.get("name"), str)
-        and bool(calculator_payload.get("name"))
-        and provenance.get("calculator_identity") == calculator_payload.get("name")
-        and (not relaxation_performed or calculator_payload.get("name") != "not-configured"),
-        "runtime provenance must preserve the provider calculator identity and a performed relaxation must name a calculator",
-        observed=provenance.get("calculator_identity"),
-        expected=calculator_payload.get("name"),
-    )
     payload_parameters = payload.get("parameters")
     payload_parameters = payload_parameters if isinstance(payload_parameters, Mapping) else {}
 
@@ -2888,6 +2876,13 @@ def validate_topology_preservation_report(
 
     input_sha_receipt = provenance.get("source_input_sha256s")
     input_sha_receipt = input_sha_receipt if isinstance(input_sha_receipt, Mapping) else {}
+    _check(
+        checks, violations, "pre_relax_source_sha_inventory",
+        set(input_sha_receipt) == {"candidate_set", "topology"},
+        "runtime source SHA receipt must bind exactly the candidate-set and topology inputs",
+        observed=sorted(input_sha_receipt),
+        expected=["candidate_set", "topology"],
+    )
     for name in ("candidate_set", "topology"):
         _check(
             checks, violations, f"pre_relax_{name}_runtime_sha256",
@@ -2960,6 +2955,18 @@ def validate_topology_preservation_report(
         "topology must declare an explicit bond list and element-pair cutoff mapping",
     )
 
+    calculator_payload = payload.get("calculator")
+    calculator_payload = calculator_payload if isinstance(calculator_payload, Mapping) else {}
+    _check(
+        checks, violations, "pre_relax_calculator_identity",
+        isinstance(calculator_payload.get("name"), str)
+        and bool(calculator_payload.get("name"))
+        and provenance.get("calculator_identity") == calculator_payload.get("name")
+        and (not relaxation_performed or calculator_payload.get("name") != "not-configured"),
+        "runtime provenance must preserve the provider calculator identity and a performed relaxation must name a calculator",
+        observed=provenance.get("calculator_identity"),
+        expected=calculator_payload.get("name"),
+    )
     relaxation_performed = payload.get("relaxation_performed") is True
     fmax = expected_parameters.get("fmax", payload_parameters.get("fmax_ev_per_angstrom"))
     if isinstance(fmax, bool) or not isinstance(fmax, (int, float)) or not math.isfinite(float(fmax)) or float(fmax) <= 0:
@@ -2986,6 +2993,13 @@ def validate_topology_preservation_report(
     rejected = rejected if isinstance(rejected, list) else []
     all_records = selected + nonselected + rejected
     output_ids = [str(item.get("candidate_id")) for item in all_records if isinstance(item, Mapping)]
+    _check(
+        checks, violations, "pre_relax_selected_candidate_count",
+        payload.get("selected_candidate_count") == len(selected),
+        "selected_candidate_count must match the selected_candidates array",
+        observed=payload.get("selected_candidate_count"),
+        expected=len(selected),
+    )
     _check(
         checks, violations, "pre_relax_candidate_inventory",
         len(output_ids) == len(all_records)
@@ -3034,7 +3048,8 @@ def validate_topology_preservation_report(
             if relaxation_performed:
                 max_force = record.get("max_force_ev_per_angstrom")
                 force_ok = (
-                    relaxation.get("performed") is True
+                    relaxation.get("requested") is True
+                    and relaxation.get("performed") is True
                     and isinstance(max_force, (int, float))
                     and not isinstance(max_force, bool)
                     and math.isfinite(float(max_force))
@@ -3042,7 +3057,11 @@ def validate_topology_preservation_report(
                     and relaxation.get("converged") is not False
                 )
             else:
-                force_ok = relaxation.get("performed") is False and record.get("max_force_ev_per_angstrom") is None
+                force_ok = (
+                    relaxation.get("requested") is False
+                    and relaxation.get("performed") is False
+                    and record.get("max_force_ev_per_angstrom") is None
+                )
             actual_topology_ok = metadata_ok and topology_report.get("topology_preserved") is True
             pass_candidate = actual_topology_ok and force_ok
             claimed_topology_ok = record.get("topology_preserved") is pass_candidate
@@ -3155,6 +3174,19 @@ def validate_topology_preservation_report(
         observed_nonselected_ids == expected_nonselected_ids,
         "nonselected candidates must be the remaining topology-preserved records in stable source order",
         observed=observed_nonselected_ids, expected=expected_nonselected_ids,
+    )
+    downgraded = payload.get("downgraded_candidates")
+    downgraded = downgraded if isinstance(downgraded, list) else []
+    downgraded_ids = [str(item.get("candidate_id")) for item in downgraded if isinstance(item, Mapping)]
+    if payload_parameters.get("topology_failure_policy") == "retain_diagnostic":
+        expected_downgraded_ids = topology_rejected_ids
+    else:
+        expected_downgraded_ids = []
+    _check(
+        checks, violations, "pre_relax_downgraded_inventory",
+        downgraded_ids == expected_downgraded_ids,
+        "diagnostic-retained candidates must exactly match the rejected inventory and never enter selection",
+        observed=downgraded_ids, expected=expected_downgraded_ids,
     )
     if output_payload.get("operation_status") == "CANDIDATES_FILTERED_REVIEW_ONLY":
         status_ok = bool(selected)

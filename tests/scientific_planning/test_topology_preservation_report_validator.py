@@ -214,13 +214,13 @@ def test_registered_dag_json_adapter_passes_topology_and_candidate_sha_records_t
     input_records = {
         "candidate_set": {
             "path": str(candidate_path), "sha256": _sha(candidate_path),
-            "data_type": "structure_candidate_set", "format_id": "json", "schema_version": "1.0.0",
+            "data_type": "structure_candidate_set", "format_id": "application/vnd.pipeline.structure-candidate-set+json", "schema_version": "1.0.0",
             "output_id": "SYNTHETIC_TEST-dock-candidate-set", "project_run_id": "SYNTHETIC_TEST-run",
             "source_kind": "STEP_OUTPUT", "source_ref": "dock.candidate_set", "value_path": "",
         },
         "topology": {
             "path": str(topology_path), "sha256": _sha(topology_path),
-            "data_type": "explicit_topology_graph", "format_id": "json", "schema_version": "1.0.0",
+            "data_type": "explicit_topology_graph", "format_id": "application/vnd.pipeline.explicit-topology-graph+json", "schema_version": "1.0.0",
             "output_id": "SYNTHETIC_TEST-topology", "project_run_id": "SYNTHETIC_TEST-run",
             "source_kind": "STEP_OUTPUT", "source_ref": "intake.topology", "value_path": "",
         },
