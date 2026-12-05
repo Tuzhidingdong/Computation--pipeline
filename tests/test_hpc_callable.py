@@ -167,6 +167,52 @@ class BackendCallableContractTests(unittest.TestCase):
             )
         self.assertEqual(runner.calls, [])
 
+    def test_beilong_submit_forwards_validated_resource_overrides(self):
+        runner = RecordingRunner(state="SUBMITTED")
+        client = BackendCallableClient("beilong", {"command": ["beilong-hpc"]}, runner=runner)
+        package = base_package()
+        digest = package_identity(package)[1]
+        response = client.invoke(
+            "submit",
+            invocation_id="inv-beilong-resources",
+            idempotency_key="idem-beilong-resources",
+            pipeline_reference={"task_id": "task-resource-override"},
+            package=package,
+            package_sha256=digest,
+            authorization={
+                "authorization_ref": "AUTH-RESOURCE-OVERRIDE",
+                "package_sha256": digest,
+                "calculation_operation": "cp2k.geo_opt",
+            },
+            resource_overrides={"ntasks": 8, "cpus_per_task": 2, "memory": "64G"},
+        )
+        self.assertEqual(response.state, "SUBMITTED")
+        self.assertEqual(
+            runner.request_payload["resource_overrides"],
+            {"ntasks": 8, "cpus_per_task": 2, "memory": "64G"},
+        )
+
+    def test_ucas_submit_does_not_receive_beilong_only_resource_override_field(self):
+        runner = RecordingRunner(state="SUBMITTED")
+        client = BackendCallableClient("ucas", {"command": ["ucas-hpc"]}, runner=runner)
+        package = base_package()
+        digest = package_identity(package)[1]
+        client.invoke(
+            "submit",
+            invocation_id="inv-ucas-resources",
+            idempotency_key="idem-ucas-resources",
+            pipeline_reference={"task_id": "task-ucas-resource-override"},
+            package=package,
+            package_sha256=digest,
+            authorization={
+                "authorization_ref": "AUTH-UCAS-RESOURCE",
+                "package_sha256": digest,
+                "calculation_operation": "cp2k.geo_opt",
+            },
+            resource_overrides={"ntasks": 8},
+        )
+        self.assertNotIn("resource_overrides", runner.request_payload)
+
     def test_submit_timeout_is_unknown_not_a_retryable_failure(self):
         runner = RecordingRunner(state="SUBMITTED", timeout=True)
         client = BackendCallableClient("ucas", {"command": ["ucas-hpc"]}, runner=runner)
