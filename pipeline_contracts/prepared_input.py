@@ -108,7 +108,7 @@ def validate_prepared_input_handoff(value: Mapping[str, Any]) -> PreparedInputHa
                 if isinstance(raw_value, bool) or not isinstance(raw_value, (int, float, str)):
                     raise PreparedInputHandoffError("resource_overrides.memory must be a positive number or unit-bearing string")
                 if isinstance(raw_value, str):
-                    if not raw_value.strip() or not re.fullmatch(r"[0-9]+(?:\\.[0-9]+)?\\s*[KMGTP]?(?:B)?", raw_value.strip(), re.IGNORECASE):
+                    if not raw_value.strip() or not re.fullmatch(r"[0-9]+(?:\.[0-9]+)?\s*[KMGTP]?(?:B)?", raw_value.strip(), re.IGNORECASE):
                         raise PreparedInputHandoffError("resource_overrides.memory has an invalid format")
                     normalized_overrides[key] = raw_value.strip()
                 else:
