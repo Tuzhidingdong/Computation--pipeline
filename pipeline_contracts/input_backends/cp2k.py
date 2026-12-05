@@ -1045,11 +1045,21 @@ class CP2KCalculationInputBackend:
                 str(value) for value in item.get("depends_on", item.get("dependencies", []))
             ]
         ]
-        if not candidates and geo_branch_id is None and len(energy_stages) == 1:
+        unbranched_geo_stages = [
+            item for item in plan.calculations
+            if item.get("operation") == "cp2k.geo_opt"
+            and item.get("spin_branch_id") is None
+        ]
+        if (
+            not candidates
+            and geo_branch_id is None
+            and len(unbranched_geo_stages) == 1
+            and len(energy_stages) == 1
+        ):
             # Backward compatibility for older single-branch plans that rely
             # on the workflow's implicit GEO_OPT -> unique ENERGY relationship.
-            # Branch plans never use this fallback: each energy stage must carry
-            # the exact matching branch ID and dependency edge.
+            # Multiple GEO_OPT roots must declare explicit dependencies or
+            # branch IDs; never fan one ENERGY stage out across several geometries.
             candidates = energy_stages
         stage = candidates[0] if len(candidates) == 1 else None
         if stage is None:

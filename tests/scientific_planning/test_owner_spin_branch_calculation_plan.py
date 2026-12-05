@@ -5,7 +5,10 @@ from copy import deepcopy
 import pytest
 
 from pipeline_contracts.calculation_plan import CalculationPlan, PlanValidationError
-from pipeline_contracts.calculation_input import get_calculation_input_backend
+from pipeline_contracts.calculation_input import (
+    CalculationInputError,
+    get_calculation_input_backend,
+)
 from pipeline_contracts.scientific_planning.calculation_plan_compiler import (
     expand_owner_approved_spin_branches,
 )
@@ -214,6 +217,31 @@ def test_unbranched_legacy_plan_defers_energy_until_geo_opt_converges():
     )
     assert dependent["operation"] == "cp2k.energy"
     assert dependent["stage_id"] == "energy"
+
+
+def test_unbranched_multiple_geo_roots_cannot_share_an_implicit_energy_stage():
+    raw = _raw_plan()
+    second_geo = deepcopy(raw["calculations"][0])
+    second_geo["id"] = "geo-opt-second"
+    second_geo["output_files"] = {
+        "cp2k_output": "geo-opt-second.out",
+        "optimized_structure": "geo-opt-second.xyz",
+    }
+    raw["calculations"].insert(1, second_geo)
+    raw["calculations"][2].pop("depends_on", None)
+    plan = CalculationPlan.from_mapping(raw)
+    plan.require_valid()
+
+    backend = get_calculation_input_backend("cp2k")
+    initial = backend.compile_initial_tasks(plan)
+    assert len(initial) == 2
+    assert {item["stage_id"] for item in initial} == {"geo-opt", "geo-opt-second"}
+    with pytest.raises(CalculationInputError, match="no declared cp2k.energy stage"):
+        backend.compile_dependent_task(
+            plan,
+            initial[0],
+            {"artifact_id": "OPTIMIZED-STRUCTURE", "sha256": STRUCTURE_SHA},
+        )
 
 
 def test_spin_expansion_fails_closed_without_exact_owner_decision_records():
