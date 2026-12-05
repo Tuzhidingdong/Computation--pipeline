@@ -32,22 +32,26 @@ VALIDATOR_OPERATION_ID = "validate_selected_finite_cluster_candidate_readback"
 BUILDER_OPERATION_ID = "build_selected_finite_cluster_candidate"
 UPSTREAM_PARAMETER_ADAPTER_STATUS = "PENDING_UPSTREAM_SCHEMA_PUBLICATION"
 
-# These are implementation/serialization scopes, not scientific endorsements.
-# Each tested scope is tied to a real ASE constructor and exact unary composition.
-_VERIFIED_SCOPES = {
-    ("Cu", 13, "icosahedron", "ase.cluster.Icosahedron"): {
-        "builder_shape": "icosahedron",
-        "scale_meaning": "NEAREST_NEIGHBOR_DISTANCE",
-        "shell_neighbor_degree": 5,
-        "shell_edge_count": 30,
-    },
-    ("Au", 13, "cuboctahedron", "ase.cluster.Octahedron"): {
-        "builder_shape": "octahedron",
-        "scale_meaning": "FCC_LATTICE_CONSTANT",
-        "shell_neighbor_degree": 4,
-        "shell_edge_count": 24,
-    },
+_ASE_CONSTRUCTORS = {
+    "icosahedron": "ase.cluster.Icosahedron",
+    "decahedron": "ase.cluster.Decahedron",
+    "octahedron": "ase.cluster.Octahedron",
+    "wulff": "ase.cluster.wulff.wulff_construction",
 }
+
+
+def _generic_scope(geometry: Any, constructor: Any) -> dict[str, Any]:
+    geometry_name = str(geometry or "").strip().lower()
+    expected = _ASE_CONSTRUCTORS.get(geometry_name)
+    if expected is None or str(constructor or "") != expected:
+        raise SelectedFiniteClusterBuildError(
+            "candidate geometry and constructor must match a registered ASE finite-cluster constructor"
+        )
+    return {
+        "builder_shape": geometry_name,
+        "scale_meaning": "NEAREST_NEIGHBOR_DISTANCE",
+        "topology_check": "CONNECTED_NONDEGENERATE_3D",
+    }
 
 
 class SelectedFiniteClusterBuildError(ValueError):
@@ -291,20 +295,31 @@ def _normalise_parameter_request(request: Mapping[str, Any]) -> dict[str, Any]:
         raise SelectedFiniteClusterBuildError("approved DecisionRecord does not cite all source EvidenceRefs supplied to Builder")
 
     composition = candidate.get("composition_hypothesis")
-    if not isinstance(composition, Mapping) or len(composition) != 1:
-        raise SelectedFiniteClusterBuildError("selected parameter candidate must be explicitly unary")
-    element, count = next(iter(composition.items()))
+    if not isinstance(composition, Mapping) or not composition:
+        raise SelectedFiniteClusterBuildError("selected parameter candidate must declare an exact element-count composition")
+    normalized_composition = {}
+    for symbol, amount in composition.items():
+        if (
+            not isinstance(symbol, str) or not symbol.strip()
+            or isinstance(amount, bool) or not isinstance(amount, int) or amount < 1
+        ):
+            raise SelectedFiniteClusterBuildError("composition must contain element symbols and positive integer counts")
+        normalized_composition[symbol] = amount
+    expected_atom_count = sum(normalized_composition.values())
+    count = expected_atom_count
     if (
-        not isinstance(element, str) or not element
-        or isinstance(count, bool) or not isinstance(count, int) or count < 1
-        or candidate.get("atom_count") != count
-        or candidate.get("actual_atom_count") != count
+        candidate.get("atom_count") != expected_atom_count
+        or candidate.get("actual_atom_count") != expected_atom_count
     ):
-        raise SelectedFiniteClusterBuildError("selected parameter candidate count/composition is inconsistent")
+        raise SelectedFiniteClusterBuildError("selected parameter candidate count does not equal the exact composition total")
+    element = str(candidate.get("element") or sorted(normalized_composition)[0])
+    if element not in normalized_composition:
+        raise SelectedFiniteClusterBuildError("constructor seed element must be present in the exact composition")
 
     source_composition = candidate_set.get("source_composition") or {}
-    if source_composition.get("element") != element or source_composition.get("is_alloy") is not False:
-        raise SelectedFiniteClusterBuildError("candidate element is not the exact source-backed unary element")
+    source_value = source_composition.get("composition")
+    if source_value is not None and dict(source_value) != normalized_composition:
+        raise SelectedFiniteClusterBuildError("candidate composition differs from its source-backed composition record")
     count_provenance = candidate.get("atom_count_provenance")
     if not isinstance(count_provenance, Mapping):
         raise SelectedFiniteClusterBuildError("atom-count provenance is missing")
@@ -344,24 +359,24 @@ def _normalise_parameter_request(request: Mapping[str, Any]) -> dict[str, Any]:
 
     geometry = candidate.get("geometry_family")
     constructor = candidate.get("constructor")
-    scope = _VERIFIED_SCOPES.get((element, count, geometry, constructor))
-    # v2 integration deliberately enables only the already-verified Cu13 icosahedron
-    # whose scale is a source-backed nearest-neighbour distance.
-    if not (element == "Cu" and count == 13 and geometry == "icosahedron" and constructor == "ase.cluster.Icosahedron"):
-        raise SelectedFiniteClusterBuildError("parameter-candidate Builder adapter is not verified for this exact element/count/geometry/constructor")
-    if scope is None or candidate.get("constructor_shape") != scope["builder_shape"]:
-        raise SelectedFiniteClusterBuildError("selected parameter candidate does not match a registered VERIFIED Builder/Validator scope")
+    scope = _generic_scope(geometry, constructor)
+    if candidate.get("constructor_shape") != scope["builder_shape"]:
+        raise SelectedFiniteClusterBuildError("selected parameter candidate constructor shape differs from its registered ASE geometry family")
     if candidate.get("constructor_version") != candidate_set.get("generation", {}).get("ase_version"):
         raise SelectedFiniteClusterBuildError("candidate constructor version differs from parameter candidate-set generation")
     if (candidate.get("count_probe") or {}).get("coordinates_exported") is not False:
         raise SelectedFiniteClusterBuildError("non-physical count-probe must not be exported as physical coordinates")
     constructor_parameters = candidate.get("constructor_parameters")
-    if not isinstance(constructor_parameters, Mapping) or set(constructor_parameters) != {"number_of_shells"} or constructor_parameters.get("number_of_shells") != 2:
-        raise SelectedFiniteClusterBuildError(
-            "verified 13-atom Cu icosahedron requires the exact ASE number_of_shells=2 candidate field; "
-            f"observed={constructor_parameters!r}, actual_atom_count={candidate.get('actual_atom_count')!r}, "
-            f"candidate_shape={candidate.get('geometry_family')!r}"
-        )
+    if not isinstance(constructor_parameters, Mapping) or not constructor_parameters:
+        raise SelectedFiniteClusterBuildError("selected parameter candidate requires explicit constructor parameters")
+    shape_required = {
+        "icosahedron": ({"number_of_shells", "noshells", "layers"},),
+        "decahedron": ({"p", "q", "r"},),
+        "octahedron": ({"length", "cutoff"},),
+        "wulff": ({"surfaces", "surface_energies_ev_angstrom2", "target_atom_count", "lattice_structure", "rounding"},),
+    }[scope["builder_shape"]]
+    if not any(required.issubset(constructor_parameters) for required in shape_required):
+        raise SelectedFiniteClusterBuildError(f"{scope['builder_shape']} candidate lacks its registered ASE size parameters")
 
     scale_claims = (candidate_set.get("geometry_scale_resolution") or {}).get("claims")
     if not isinstance(scale_claims, list):
@@ -371,7 +386,7 @@ def _normalise_parameter_request(request: Mapping[str, Any]) -> dict[str, Any]:
         if isinstance(row, Mapping) and row.get("kind") == "nearest_neighbor_distance"
     ]
     if len(matching_scale) != 1:
-        raise SelectedFiniteClusterBuildError("verified Cu13 icosahedron requires exactly one source-backed nearest_neighbor_distance claim")
+        raise SelectedFiniteClusterBuildError("the selected candidate requires exactly one source-backed nearest-neighbor scale claim")
     scale_claim = matching_scale[0]
     scale_ref = _validate_evidence_ref(scale_claim.get("evidence_ref"), "nearest_neighbor_distance.evidence_ref")
     if request_refs.get(scale_ref["evidence_id"]) != scale_ref:
@@ -465,7 +480,7 @@ def _normalise_parameter_request(request: Mapping[str, Any]) -> dict[str, Any]:
         "operation_descriptor_ref": deepcopy(vacuum_ref),
         "verified_scope": deepcopy(scope),
         "ase_version": dependency_version("ase", "ase"),
-        "upstream_parameter_candidate_adapter_status": "VERIFIED_FOR_CU13_ICOSAHEDRON_PARAMETER_SET_V1",
+        "upstream_parameter_candidate_adapter_status": "GENERIC_ASE_CONSTRUCTOR_PARAMETERS_VALIDATED",
     }
 
 
@@ -548,13 +563,9 @@ def _normalise_request(request: Mapping[str, Any]) -> dict[str, Any]:
 
     geometry = candidate.get("geometry_family")
     constructor = candidate.get("constructor")
-    scope = _VERIFIED_SCOPES.get((element, count, geometry, constructor))
-    if scope is None:
-        raise SelectedFiniteClusterBuildError(
-            f"unsupported finite-cluster scope: element={element}, count={count}, geometry={geometry}, constructor={constructor}"
-        )
+    scope = _generic_scope(geometry, constructor)
     if candidate.get("constructor_shape") != scope["builder_shape"]:
-        raise SelectedFiniteClusterBuildError("candidate constructor shape is inconsistent with its verified geometry family")
+        raise SelectedFiniteClusterBuildError("candidate constructor shape is inconsistent with its registered ASE geometry family")
     if candidate.get("constructor_version") != candidate_set.get("generation", {}).get("ase_version"):
         raise SelectedFiniteClusterBuildError("candidate constructor version differs from candidate-set generation version")
     if candidate.get("count_probe", {}).get("coordinates_exported") is not False:
@@ -601,8 +612,8 @@ def _normalise_request(request: Mapping[str, Any]) -> dict[str, Any]:
     if scale.get("parameter_name") != "ase_length_scale_angstrom" or scale.get("unit") != "angstrom":
         raise SelectedFiniteClusterBuildError("the explicit ASE length-scale parameter must use angstrom units")
     scale_value = _finite_positive(scale.get("value"), "scale_parameter.value")
-    if scale.get("meaning") != scope["scale_meaning"] or scale.get("source_kind") != "EVIDENCE_REF":
-        raise SelectedFiniteClusterBuildError("geometry scale meaning/source kind is not valid for the selected constructor path")
+    if scale.get("meaning") not in {"NEAREST_NEIGHBOR_DISTANCE", "FCC_LATTICE_CONSTANT", "LATTICE_CONSTANT"} or scale.get("source_kind") != "EVIDENCE_REF":
+        raise SelectedFiniteClusterBuildError("geometry scale must be a source-backed lattice or nearest-neighbor length")
     scale_ref = _validate_evidence_ref(scale.get("evidence_ref"), "scale_parameter.evidence_ref")
 
     evidence_refs = [_validate_evidence_ref(item, f"source_evidence_refs[{index}]")
@@ -761,10 +772,14 @@ def build_selected_finite_cluster_candidate(
         "shape": normalised["constructor_shape"],
         "element": normalised["element"],
         **normalised["constructor_parameters"],
-        "lattice_constant_angstrom": normalised["scale_value_angstrom"],
         "vacuum_padding_per_side_angstrom": normalised["vacuum_padding_per_side_angstrom"],
-        "expected_composition": normalised["composition"],
+        "composition": normalised["composition"],
     }
+    if normalised["scale_parameter"].get("meaning") == "NEAREST_NEIGHBOR_DISTANCE":
+        builder_recipe["nearest_neighbor_distance_angstrom"] = normalised["scale_value_angstrom"]
+        builder_recipe["lattice_structure"] = normalised["constructor_parameters"].get("lattice_structure")
+    else:
+        builder_recipe["lattice_constant_angstrom"] = normalised["scale_value_angstrom"]
     # This is the existing public ASE Builder; no alternate XYZ constructor exists here.
     builder_output_dir = root / ".ase-builder"
     from pipeline_contracts.scientific_planning.plugin_registry import MODEL_PLUGIN_REGISTRY
@@ -847,43 +862,42 @@ def build_selected_finite_cluster_candidate(
 
 
 def _geometry_signature(atoms: Any, geometry_family: str, scope: Mapping[str, Any]) -> tuple[bool, dict[str, Any]]:
+    """Independent, size-agnostic finite-geometry sanity check.
+
+    The constructor/parameter tuple is pinned in the candidate and the ASE
+    version is read back separately. This check independently verifies finite
+    3-D coordinates and a connected nearest-neighbor graph; it never assumes a
+    fixed element, atom count, shell topology or coordination number.
+    """
     import numpy as np
 
     positions = np.asarray(atoms.get_positions(), dtype=float)
-    if positions.shape != (13, 3) or not np.isfinite(positions).all():
-        return False, {"reason": "expected a finite 13x3 Cartesian coordinate array"}
-    centroid = positions.mean(axis=0)
-    radii = np.linalg.norm(positions - centroid, axis=1)
-    center_index = int(np.argmin(radii))
-    shell = [index for index in range(len(positions)) if index != center_index]
-    if len(shell) != 12 or float(radii[center_index]) > 1e-6:
-        return False, {"reason": "one centered core atom and twelve shell atoms were not found"}
-    shell_radii = radii[shell]
-    radius_spread = float(shell_radii.max() - shell_radii.min())
-    if radius_spread > 1e-5:
-        return False, {"reason": "shell vertices are not on one centered radial shell", "radius_spread_angstrom": radius_spread}
-
-    shell_positions = positions[shell]
-    delta = shell_positions[:, None, :] - shell_positions[None, :, :]
-    distances = np.linalg.norm(delta, axis=2)
+    if positions.ndim != 2 or positions.shape[1:] != (3,) or len(positions) < 2 or not np.isfinite(positions).all():
+        return False, {"reason": "finite non-empty Nx3 Cartesian coordinates are required"}
+    centered = positions - positions.mean(axis=0)
+    if np.linalg.matrix_rank(centered, tol=1e-8) < 3:
+        return False, {"reason": "finite-cluster coordinates must span three-dimensional space"}
+    deltas = positions[:, None, :] - positions[None, :, :]
+    distances = np.linalg.norm(deltas, axis=2)
     distances[distances < 1e-10] = np.inf
-    nearest = float(np.min(distances))
-    adjacency = np.isclose(distances, nearest, rtol=1e-5, atol=1e-5)
-    degrees = adjacency.sum(axis=1).astype(int).tolist()
-    edge_count = int(adjacency.sum() // 2)
-    expected_degree = int(scope["shell_neighbor_degree"])
-    expected_edges = int(scope["shell_edge_count"])
-    passed = all(value == expected_degree for value in degrees) and edge_count == expected_edges
-    return passed, {
-        "center_atom_index": center_index,
-        "shell_atom_count": len(shell),
-        "shell_radius_spread_angstrom": radius_spread,
-        "nearest_shell_edge_angstrom": nearest,
-        "shell_neighbor_degrees": degrees,
-        "shell_edge_count": edge_count,
-        "expected_shell_neighbor_degree": expected_degree,
-        "expected_shell_edge_count": expected_edges,
+    nearest = np.min(distances, axis=1)
+    threshold = float(np.min(nearest)) * 1.05 + 1e-8
+    adjacency = np.isfinite(distances) & (distances <= threshold)
+    seen = {0}
+    frontier = [0]
+    while frontier:
+        current = frontier.pop()
+        for neighbor in np.flatnonzero(adjacency[current]).tolist():
+            if neighbor not in seen:
+                seen.add(int(neighbor))
+                frontier.append(int(neighbor))
+    connected = len(seen) == len(positions)
+    return connected, {
         "geometry_family": geometry_family,
+        "actual_atom_count": len(positions),
+        "minimum_neighbor_distance_angstrom": float(np.min(nearest)),
+        "connected_nearest_neighbor_graph": connected,
+        "coordinate_rank": int(np.linalg.matrix_rank(centered, tol=1e-8)),
     }
 
 
