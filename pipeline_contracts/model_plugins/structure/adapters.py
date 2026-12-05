@@ -417,6 +417,14 @@ def _finite_cluster_operation_descriptors() -> list[dict[str, Any]]:
                 "platform_applicability_status": "VERIFIED",
                 "input_contract": [
                     {
+                    {
+                        "input_name": "geometry_candidate_set",
+                        "data_type": "finite_cluster_candidate_set",
+                        "accepted_data_types": [
+                            "finite_cluster_candidate_set"
+                        ],
+                        "required": False
+                    },
                         "input_name": "shape",
                         "data_type": "string",
                         "accepted_data_types": [
@@ -1782,6 +1790,69 @@ def build_finite_metal_cluster(
             "artifacts": [],
             "provenance": {"ase_version": dependency_version("ase", "ase")},
         }
+
+
+
+def build_finite_metal_cluster_registered(
+    *, recipe: Mapping[str, Any], output_path: str | Path
+) -> dict[str, Any]:
+    """Registry adapter for the generic unary finite-cluster ASE constructor.
+
+    The model recipe retains the declared operation parameters and exact model
+    composition. No project chemistry, geometry, or element is inferred here.
+    """
+    if not isinstance(recipe, Mapping):
+        return decision_result("finite-cluster ModelRecipe must be a Mapping", plugin="ase_finite_metal_cluster")
+
+    def find_parameters(value: Any) -> Mapping[str, Any] | None:
+        if isinstance(value, Mapping):
+            operation = str(value.get("operation_id") or value.get("operation") or "")
+            parameters = value.get("parameters")
+            if operation == "build_finite_metal_cluster" and isinstance(parameters, Mapping):
+                return parameters
+            for child in value.values():
+                found = find_parameters(child)
+                if found is not None:
+                    return found
+        elif isinstance(value, list):
+            for child in value:
+                found = find_parameters(child)
+                if found is not None:
+                    return found
+        return None
+
+    parameters = find_parameters(recipe)
+    if parameters is None:
+        for key in ("builder_parameters", "finite_cluster_parameters"):
+            candidate = recipe.get(key)
+            if isinstance(candidate, Mapping):
+                parameters = candidate
+                break
+    if parameters is None and {
+        "shape", "element", "lattice_constant_angstrom"
+    }.issubset(recipe):
+        parameters = recipe
+    if not isinstance(parameters, Mapping):
+        return decision_result(
+            "ModelRecipe must provide one registered finite-cluster construction step with explicit parameters",
+            plugin="ase_finite_metal_cluster",
+        )
+
+    build_request = dict(parameters)
+    model_composition = recipe.get("composition")
+    if not isinstance(model_composition, Mapping):
+        target = recipe.get("target_definition") or recipe.get("target")
+        if isinstance(target, Mapping):
+            model_composition = target.get("composition")
+    if isinstance(model_composition, Mapping):
+        build_request.setdefault("expected_composition", dict(model_composition))
+    result = build_finite_metal_cluster(build_request, output_path=output_path)
+    artifacts = result.get("artifacts") if isinstance(result, Mapping) else None
+    if result.get("status") == "STRUCTURE_BUILT_FOR_REVIEW" and isinstance(artifacts, list) and artifacts:
+        if isinstance(artifacts[0], Mapping):
+            result = dict(result)
+            result["output_record"] = dict(artifacts[0])
+    return result
 
 
 def build_molecule_conformer_from_smiles(

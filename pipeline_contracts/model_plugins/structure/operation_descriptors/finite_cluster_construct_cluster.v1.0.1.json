@@ -17,7 +17,7 @@
   "default_parameters": {
     "vacuum_padding_per_side_angstrom": {
       "default_id": "finite_cluster.vacuum_padding_per_side_angstrom",
-      "value": 15,
+      "value": 15.0,
       "unit": "angstrom",
       "semantics": "15.0 Å is added beyond both negative and positive coordinate extrema on each Cartesian axis; each resulting cell dimension is the atom-position extent plus 30.0 Å.",
       "default_source": "Checked-in, versioned Pipeline operation descriptor; generic operational fallback.",
@@ -40,6 +40,14 @@
   "provider_id": "ase_finite_metal_cluster",
   "provider": "ASE native unary finite-metal-cluster constructors",
   "input_contract": [
+    {
+      "input_name": "geometry_candidate_set",
+      "data_type": "finite_cluster_candidate_set",
+      "accepted_data_types": [
+        "finite_cluster_candidate_set"
+      ],
+      "required": false
+    },
     {
       "input_name": "shape",
       "data_type": "string",

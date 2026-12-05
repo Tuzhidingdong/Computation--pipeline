@@ -109,10 +109,24 @@ class StructurePluginRegistry:
                 continue
             if model_type not in row["model_types"]:
                 reasons.append("model type outside declared Builder scope")
-            if not wanted_elements.issubset(set(row["supported_elements"])):
-                reasons.append("elements outside declared Builder scope")
-            if wanted_composition not in row["supported_compositions"]:
-                reasons.append("composition outside declared supported set")
+            composition_policy = str(row.get("composition_scope_policy") or "EXACT_DECLARED")
+            if composition_policy == "UNARY_RUNTIME_COMPOSITION":
+                if len(wanted_composition) != 1 or "*" not in set(row["supported_elements"]):
+                    reasons.append("generic finite-cluster route requires one explicit unary composition")
+                else:
+                    element = next(iter(wanted_composition))
+                    try:
+                        from ase.data import atomic_numbers
+                    except ImportError:
+                        reasons.append("ASE is unavailable for generic element-symbol validation")
+                    else:
+                        if element not in atomic_numbers or atomic_numbers[element] <= 0:
+                            reasons.append("element is not a valid ASE chemical symbol")
+            else:
+                if not wanted_elements.issubset(set(row["supported_elements"])):
+                    reasons.append("elements outside declared Builder scope")
+                if wanted_composition not in row["supported_compositions"]:
+                    reasons.append("composition outside declared supported set")
             if geometry not in row["geometry_types"]:
                 reasons.append("geometry outside declared Builder scope")
             if host not in row["platforms"]:

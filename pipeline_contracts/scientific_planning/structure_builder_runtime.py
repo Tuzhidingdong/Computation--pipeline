@@ -64,15 +64,27 @@ def builder_scope_candidates(
     for row in registry.descriptors("BUILDER"):
         if model_type.upper() not in {str(x).upper() for x in row.get("model_types", [])}:
             continue
-        if not set(wanted).issubset(set(row.get("supported_elements") or [])):
-            continue
-        supported = [
-            _normal_composition(item)
-            for item in row.get("supported_compositions", [])
-            if isinstance(item, Mapping)
-        ]
-        if wanted not in supported:
-            continue
+        composition_policy = str(row.get("composition_scope_policy") or "EXACT_DECLARED")
+        if composition_policy == "UNARY_RUNTIME_COMPOSITION":
+            if len(wanted) != 1 or "*" not in set(row.get("supported_elements") or []):
+                continue
+            element = next(iter(wanted))
+            try:
+                from ase.data import atomic_numbers
+            except ImportError:
+                continue
+            if element not in atomic_numbers or atomic_numbers[element] <= 0:
+                continue
+        else:
+            if not set(wanted).issubset(set(row.get("supported_elements") or [])):
+                continue
+            supported = [
+                _normal_composition(item)
+                for item in row.get("supported_compositions", [])
+                if isinstance(item, Mapping)
+            ]
+            if wanted not in supported:
+                continue
         if geometry not in (row.get("geometry_types") or []):
             continue
         if host not in (row.get("platforms") or []):
