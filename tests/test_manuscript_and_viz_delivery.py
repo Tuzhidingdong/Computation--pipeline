@@ -4,6 +4,7 @@ import hashlib
 import json
 from contextlib import contextmanager
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any, Mapping
 
 import pytest
@@ -807,6 +808,81 @@ def test_default_executor_auto_discovers_dft_plots_and_preserves_registered_line
     assert len(manifest["registered_visualization_artifacts"]) == 6
     assert all(item["readback"]["bytes_sha256"] == item["sha256"]
                for item in manifest["registered_visualization_artifacts"])
+
+
+def test_explicit_pdos_plot_groups_projection_files_and_binds_source_data(tmp_path: Path):
+    root, api, _ = _fixture(tmp_path)
+    _enable_synthetic_dft_visualizations(api)
+    source_specs = [
+        ("PDOS-K-001", "calc-k1-1.pdos", "cp2k_pdos"),
+        ("PDOS-LIST-001", "calc-list-1.pdos", "cp2k_pdos"),
+        ("SCF-001", "calc.out", "cp2k_output"),
+        ("CUBE-001", "density.cube", "gaussian_cube"),
+    ]
+    verified = {}
+    task_ids = {}
+    for artifact_id, filename, format_id in source_specs:
+        api.add_artifact(
+            artifact_id,
+            f"verified bytes for {filename}".encode("utf-8"),
+            format_id=format_id,
+            role="output",
+            parents=("INPUT-001",),
+        )
+        record = api.read_artifact_record(root, artifact_id)
+        record["original_name"] = filename
+        api._write_record(record)
+        verified[artifact_id] = SimpleNamespace(
+            reference=SimpleNamespace(format_id=format_id),
+            path=api.resolve_artifact_path(root, artifact_id),
+            project_root=root,
+        )
+        task_ids[artifact_id] = "subtask-A"
+
+    executor = DefaultDataAnalysisVisualizationExecutor(api)
+    requests = executor.build_default_requests(
+        verified,
+        requested_plots=("pdos",),
+        task_ids_by_artifact=task_ids,
+        project_root=root,
+    )
+
+    assert len(requests) == 2
+    assert all(item.operation_id == "dft.pdos.plot" for item in requests)
+    grouped = {item.parameters["plot_group"]: item.input_artifact_ids for item in requests}
+    assert grouped == {
+        "pdos_by_kind": ("PDOS-K-001",),
+        "pdos_by_list": ("PDOS-LIST-001",),
+    }
+
+    descriptor = next(
+        item for item in executor.list_registered_operations()
+        if item["operation_id"] == "dft.pdos.plot"
+    )
+    output_dir = root / "data" / "derived" / "requested-pdos"
+    output_dir.mkdir(parents=True)
+    for item in requests:
+        result = executor.execute(
+            descriptor,
+            input_paths=[verified[artifact_id].path for artifact_id in item.input_artifact_ids],
+            output_dir=output_dir,
+            parameters={
+                **dict(item.parameters),
+                "source_artifact_ids": list(item.input_artifact_ids),
+                "_project_root": str(root),
+            },
+        )
+        assert len(result["registered_artifacts"]) == 2
+        assert len(result["source_data_artifacts"]) == 1
+        source_data = result["source_data_artifacts"][0]
+        assert source_data["source_data_artifact_id"]
+        assert len(source_data["source_data_sha256"]) == 64
+        assert source_data["source_data_format"] == "csv"
+        assert source_data["verified_readback"] is True
+
+    assert [item["operation_id"] for item in api.dft_operation_calls] == [
+        "dft.pdos.plot", "dft.pdos.plot",
+    ]
 
 
 def test_unregistered_dft_plot_is_reported_unavailable_without_placeholder(
