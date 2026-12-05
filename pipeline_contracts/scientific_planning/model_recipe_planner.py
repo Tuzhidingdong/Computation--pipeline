@@ -2140,6 +2140,11 @@ def plan_model_recipe_from_context(
                 if isinstance(item, Mapping) and item.get("operation_type") == "structure_construction"
                 and item.get("operation_id") == "build_finite_metal_cluster"
             ]
+            registered_general_builders = [
+                item for item in (general_query.get("selected") or [])
+                if isinstance(item, Mapping) and item.get("operation_type") == "structure_construction"
+                and item.get("operation_id") == "build_finite_metal_cluster"
+            ]
             # Some descriptors deliberately advertise only a narrow execution
             # scope. A registry query without confirmed composition/geometry is
             # planning visibility, not proof that this Builder matches the model.
@@ -2168,7 +2173,7 @@ def plan_model_recipe_from_context(
             # or the legacy direct Builder handoff.
             planning_builder_descriptors = scoped_builders
             if not scope_inputs_complete and not planning_builder_descriptors:
-                planning_builder_descriptors = registered_scoped_builders
+                planning_builder_descriptors = registered_scoped_builders or registered_general_builders
             semantic_operation_descriptors = enumerators + planning_builder_descriptors
             if scope_inputs_complete and len(scoped_builders) == 1:
                 finite_cluster_builder_descriptor = dict(scoped_builders[0])

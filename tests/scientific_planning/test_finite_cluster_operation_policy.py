@@ -217,6 +217,19 @@ def test_user_answer_is_accepted_as_distinct_non_evidence_operation_parameter_so
         validate_operation_descriptor_provenance(malformed)
 
 
+def test_generic_builder_is_visible_for_semantic_planning_without_composition_but_not_executable():
+    from pipeline_contracts.scientific_planning.plugin_registry import MODEL_PLUGIN_REGISTRY
+
+    result = MODEL_PLUGIN_REGISTRY.query_operations("FINITE_CLUSTER")
+    generic = [
+        row for row in result["selected"]
+        if row.get("operation_id") == "build_finite_metal_cluster"
+    ]
+    assert len(generic) == 1
+    assert generic[0]["query_scope_status"] == "COMPOSITION_UNRESOLVED_PLANNING_ONLY"
+    assert generic[0]["query_execution_eligible"] is False
+
+
 def test_generic_finite_cluster_builder_scope_accepts_unary_composition_and_rejects_alloys():
     from pipeline_contracts.model_plugins.structure import STRUCTURE_PLUGIN_REGISTRY
     from pipeline_contracts.scientific_planning.structure_builder_runtime import (

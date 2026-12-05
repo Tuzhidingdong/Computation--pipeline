@@ -417,7 +417,16 @@ class ModelPluginRegistry:
             if composition_policy == "UNARY_RUNTIME_COMPOSITION":
                 requested = dict(composition) if isinstance(composition, Mapping) else None
                 declared_elements = set(supported.get("elements") or [])
-                if requested is None or len(requested) != 1 or "*" not in declared_elements:
+                if "*" not in declared_elements:
+                    reasons.append("generic unary composition capability does not declare runtime element scope")
+                elif requested is None:
+                    # Keep the generic Builder visible to the semantic compiler
+                    # before composition resolution, but explicitly non-executable.
+                    if elements and len(elements) != 1:
+                        reasons.append("generic finite-cluster route requires one element")
+                    else:
+                        pass
+                elif len(requested) != 1:
                     reasons.append("generic finite-cluster route requires one explicit unary composition")
                 else:
                     element = next(iter(requested))
@@ -461,9 +470,12 @@ class ModelPluginRegistry:
                 })
             else:
                 selected_row = dict(descriptor)
-                if supported_compositions is not None and composition is None:
+                if composition_policy == "UNARY_RUNTIME_COMPOSITION" and composition is None:
                     # Pre-composition planning may see the route, but this is
                     # not authority to execute it for an unknown composition.
+                    selected_row["query_scope_status"] = "COMPOSITION_UNRESOLVED_PLANNING_ONLY"
+                    selected_row["query_execution_eligible"] = False
+                elif supported_compositions is not None and composition is None:
                     selected_row["query_scope_status"] = "COMPOSITION_UNRESOLVED_PLANNING_ONLY"
                     selected_row["query_execution_eligible"] = False
                 selected.append(selected_row)
