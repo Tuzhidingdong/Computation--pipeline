@@ -223,6 +223,7 @@ def test_v41_cp2k_input_generation_and_immutable_handoff_package(tmp_path: Path)
     handoff = write_prepared_calculation_input_handoff(
         prepared,
         tmp_path / "prepared-cp2k-handoff",
+        project_id="corr-dft-v4-1",
         plan_id=plan.plan_id,
         plan_sha256=plan.sha256,
         data_classification="SYNTHETIC_TEST_ONLY",

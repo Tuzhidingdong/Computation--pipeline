@@ -856,6 +856,7 @@ def write_prepared_calculation_input_handoff(
     preparation_result: Mapping[str, Any],
     output_dir: str | Path,
     *,
+    project_id: str,
     plan_id: str,
     plan_sha256: str,
     dependencies: Mapping[str, Mapping[str, Any]] | None = None,
@@ -890,7 +891,7 @@ def write_prepared_calculation_input_handoff(
             "CalculationInput validation_status must be PASS",
             code="INPUT_HANDOFF_VALIDATION_REQUIRED",
         )
-    for name, value in (("plan_id", plan_id), ("data_classification", data_classification)):
+    for name, value in (("project_id", project_id), ("plan_id", plan_id), ("data_classification", data_classification)):
         if not isinstance(value, str) or not value.strip() or value in {".", ".."}:
             raise CalculationInputError(f"{name} must be a non-empty safe identifier")
         if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,127}", value):
@@ -1014,6 +1015,7 @@ def write_prepared_calculation_input_handoff(
         "schema_version": "calculation_input_handoff/1.0.0",
         "handoff_id": "CIH-" + hashlib.sha256(
             json.dumps({
+                "project_id": project_id,
                 "input_id": contract.input_id,
                 "input_sha256": input_sha,
                 "plan_id": plan_id,
@@ -1023,6 +1025,7 @@ def write_prepared_calculation_input_handoff(
         ).hexdigest()[:24],
         "handoff_status": "PREPARED_NOT_REGISTERED",
         "data_classification": data_classification,
+        "project_id": project_id,
         "run_id": contract.run_id,
         "target_id": contract.target_id,
         "plan_id": plan_id,
