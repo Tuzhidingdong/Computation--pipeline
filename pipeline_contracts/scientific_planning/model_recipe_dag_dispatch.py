@@ -11,7 +11,7 @@ from pathlib import Path
 from typing import Any
 import sys
 
-from .construction_step_orchestrator import ConstructionStepError, canonical_sha256, orchestrate_model_recipe_dag
+from .construction_step_orchestrator import ConstructionStepError, canonical_sha256, orchestrate_model_recipe_dag, sha256_file
 
 _PROVIDER_EXPORTS = (
     "build_explicit_coordination_complex",
@@ -189,7 +189,7 @@ def _candidate_validator_step_output(step, result, attempt_root):
 
 def _json_pointer_value(payload: Any, pointer: str) -> Any:
     """Resolve a declared RFC 6901 JSON Pointer without evaluating expressions."""
-    if pointer in {"", "/"}:
+    if pointer == "":
         return payload
     if not isinstance(pointer, str) or not pointer.startswith("/"):
         raise ConstructionStepError(
@@ -396,6 +396,7 @@ def _registry_operation_runner(
                     "outputs": {
                         output_binding["output_name"]: {
                             "path": str(output_path),
+                            "sha256": sha256_file(output_path),
                             "data_type": output_binding["data_type"],
                             "format_id": output_binding["format_id"],
                             "schema_version": output_binding["schema_version"],
