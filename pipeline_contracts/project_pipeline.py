@@ -4445,6 +4445,11 @@ class ProjectPipeline:
         allowed_keys = {
             "model_recipe.model_type",
             "model_recipe.target_definition.scientific_role",
+            "model_recipe.construction_mode",
+            "model_recipe.composition",
+            "model_recipe.electronic_state.charge",
+            "model_recipe.electronic_state.multiplicity",
+            "model_recipe.electronic_state.multiplicities",
         }
         parameter_prefix = "model_recipe.construction_steps.parameters."
         parameter_name = (
@@ -4481,6 +4486,34 @@ class ProjectPipeline:
             if not isinstance(decision_value, str) or not decision_value.strip():
                 raise ValueError("model_recipe.target_definition.scientific_role must be explicit non-empty text")
             decision_value = decision_value.strip()
+        elif decision_key == "model_recipe.construction_mode":
+            if decision_value != "OWNER_APPROVED_BUILDER_GENERATION":
+                raise ValueError("model_recipe.construction_mode must explicitly be OWNER_APPROVED_BUILDER_GENERATION")
+        elif decision_key == "model_recipe.composition":
+            if (
+                not isinstance(decision_value, Mapping) or not decision_value
+                or any(
+                    not isinstance(symbol, str) or not symbol.strip()
+                    or isinstance(count, bool) or not isinstance(count, int) or count < 1
+                    for symbol, count in decision_value.items()
+                )
+            ):
+                raise ValueError("model_recipe.composition must be an explicit element -> positive-integer count mapping")
+            decision_value = dict(decision_value)
+        elif decision_key == "model_recipe.electronic_state.charge":
+            if isinstance(decision_value, bool) or not isinstance(decision_value, int):
+                raise ValueError("model_recipe.electronic_state.charge must be an explicit integer")
+        elif decision_key == "model_recipe.electronic_state.multiplicity":
+            if isinstance(decision_value, bool) or not isinstance(decision_value, int) or decision_value < 1:
+                raise ValueError("model_recipe.electronic_state.multiplicity must be an integer >= 1")
+        elif decision_key == "model_recipe.electronic_state.multiplicities":
+            if (
+                not isinstance(decision_value, (list, tuple)) or len(decision_value) < 2
+                or any(isinstance(value, bool) or not isinstance(value, int) or value < 2 for value in decision_value)
+                or len(set(decision_value)) != len(decision_value)
+            ):
+                raise ValueError("model_recipe.electronic_state.multiplicities must be a list of unique integers >= 2")
+            decision_value = list(decision_value)
         elif decision_value is None:
             raise ValueError("Owner model parameters must be explicit and non-null")
 
@@ -4521,72 +4554,135 @@ class ProjectPipeline:
             from .scientific_planning.model_recipe_planner import (
                 _all_records, _collect_fields, _unique_confirmed, _route_for,
             )
-            confirmed_fields = _collect_fields(
-                _all_records(planning_input),
-                available_refs,
-            )
+            confirmed_fields = _collect_fields(_all_records(planning_input), available_refs)
             model_type_value, _, _ = _unique_confirmed(confirmed_fields, "model_type")
-            # A previously authorized Owner model-family decision has the same
-            # precedence it will have in the Planner: it overrides Manifest
-            # candidates. Read and verify it from this exact Run before routing.
-            prior_owner_types = []
-            for owner_record in self.lifecycle.owner_scientific_decision_records_for_run(run_id):
-                prior_decision = owner_record.get("decision_record")
-                if (
-                    owner_record.get("status") == "APPROVED"
-                    and isinstance(prior_decision, Mapping)
-                    and prior_decision.get("subject") == "model_recipe.model_type"
-                    and str(prior_decision.get("target_id") or "") == str(target_id)
-                ):
-                    prior_owner_types.append(prior_decision.get("selected_value"))
-            distinct_owner_types = {
-                canonical_sha256(value): value
-                for value in prior_owner_types if value is not None
-            }
-            if len(distinct_owner_types) == 1:
-                model_type_value = next(iter(distinct_owner_types.values()))
-            elif len(distinct_owner_types) > 1:
-                raise ValueError(
-                    "More than one active Owner model_type decision exists for this exact target and Run"
-                )
+            owner_rows = [
+                row.get("decision_record")
+                for row in self.lifecycle.owner_scientific_decision_records_for_run(run_id)
+                if row.get("status") == "APPROVED" and isinstance(row.get("decision_record"), Mapping)
+                and str(row.get("target_id") or "") == str(target_id)
+            ]
+            prior_types = [
+                row.get("selected_value") for row in owner_rows
+                if row.get("subject") == "model_recipe.model_type"
+            ]
+            distinct_types = {canonical_sha256(value): value for value in prior_types if value is not None}
+            if len(distinct_types) == 1:
+                model_type_value = next(iter(distinct_types.values()))
+            elif len(distinct_types) > 1:
+                raise ValueError("More than one active Owner model_type decision exists for this exact target and Run")
             from .scientific_planning.model_recipe_planner import _normalise_model_type
             model_type = _normalise_model_type(model_type_value)
             if model_type is None:
-                raise ValueError(
-                    "Owner Builder-parameter decisions require one confirmed model_type "
-                    "from the same Project Run Manifest"
-                )
+                raise ValueError("Owner Builder-parameter decisions require one confirmed model_type from this exact Project Run")
+
             route = _route_for(model_type, None)
-            parameter_fields = route.get("parameter_fields") or []
-            if isinstance(parameter_fields, Mapping):
-                parameter_schema = route.get("parameter_schema")
-                parameter_fields = list(
-                    (parameter_schema.get("properties") or {}).keys()
-                    if isinstance(parameter_schema, Mapping) else parameter_fields.keys()
-                )
-            if not isinstance(parameter_fields, Sequence) or isinstance(parameter_fields, (str, bytes)):
-                parameter_fields = []
-            registered_fields = {str(item) for item in parameter_fields if isinstance(item, str)}
-            if parameter_name not in registered_fields:
-                raise ValueError(
-                    f"Owner parameter {parameter_name!r} is not declared by registered capability "
-                    f"{route.get('plugin_id') or model_type!r}"
-                )
-            parameter_schema = route.get("parameter_schema")
-            if isinstance(parameter_schema, Mapping):
-                property_schema = (parameter_schema.get("properties") or {}).get(parameter_name)
+            declared_schemas: list[tuple[str, Mapping[str, Any]]] = []
+            registered_fields: set[str] = set()
+            route_fields = route.get("parameter_fields") or []
+            route_schema = route.get("parameter_schema")
+            if isinstance(route_fields, Mapping):
+                route_fields = list((route_schema.get("properties") or {}).keys()) if isinstance(route_schema, Mapping) else list(route_fields)
+            if isinstance(route_fields, Sequence) and not isinstance(route_fields, (str, bytes)):
+                registered_fields.update(str(item) for item in route_fields if isinstance(item, str))
+            route_properties = route_schema.get("properties") if isinstance(route_schema, Mapping) else {}
+            if isinstance(route_properties, Mapping):
+                property_schema = route_properties.get(parameter_name)
                 if isinstance(property_schema, Mapping):
+                    declared_schemas.append((str(route.get("plugin_id") or model_type), property_schema))
+
+            if model_type == "FINITE_CLUSTER":
+                from .model_plugins.structure import STRUCTURE_PLUGIN_REGISTRY
+                composition, _, _ = _unique_confirmed(confirmed_fields, "composition")
+                geometry, _, _ = _unique_confirmed(confirmed_fields, "geometry_type")
+                prior_values: dict[str, list[Any]] = {}
+                for row in owner_rows:
+                    subject = str(row.get("subject") or "")
+                    prefix = "model_recipe.construction_steps.parameters."
+                    if subject.startswith(prefix):
+                        prior_values.setdefault(subject[len(prefix):], []).append(row.get("selected_value"))
+                for name, values in prior_values.items():
+                    unique = {canonical_sha256(value): value for value in values if value is not None}
+                    if len(unique) > 1:
+                        raise ValueError(f"more than one active Owner parameter decision exists for {name!r}")
+                    if len(unique) == 1:
+                        if name == "composition" and composition is None:
+                            composition = next(iter(unique.values()))
+                        if name in {"shape", "geometry_type"} and geometry is None:
+                            geometry = next(iter(unique.values()))
+                if parameter_name == "shape":
+                    geometry = decision_value
+                if parameter_name == "composition":
+                    composition = decision_value
+                if not isinstance(composition, Mapping) or not composition:
+                    raise ValueError("a same-Run source-backed or previously approved exact composition is required before Builder parameters are approved")
+                if not isinstance(geometry, str) or not geometry.strip():
+                    raise ValueError("a same-Run explicit geometry/shape decision is required before Builder parameters are approved")
+                if parameter_name == "shape" and decision_value != geometry:
+                    raise ValueError("Owner shape decision does not match the exact requested geometry")
+                descriptors = [
+                    row for row in STRUCTURE_PLUGIN_REGISTRY.descriptors("BUILDER")
+                    if model_type in [str(item).upper() for item in row.get("model_types", [])]
+                    and row.get("applicability_status") == "VERIFIED_FOR_SCOPE"
+                    and row.get("execution_status") == "AVAILABLE"
+                    and geometry in (row.get("geometry_types") or [])
+                ]
+                from .scientific_planning.structure_builder_runtime import _normal_composition
+                normalized_composition = _normal_composition(composition)
+                try:
+                    from ase.data import atomic_numbers
+                    ase_symbols = set(atomic_numbers)
+                except Exception as exc:
+                    raise ValueError(f"trusted ASE periodic table is unavailable: {type(exc).__name__}: {exc}") from exc
+                descriptors = [
+                    row for row in descriptors
+                    if (
+                        str(row.get("element_scope") or "ENUMERATED").upper() == "ASE_PERIODIC_TABLE"
+                        and set(normalized_composition).issubset(ase_symbols)
+                        or str(row.get("element_scope") or "ENUMERATED").upper() != "ASE_PERIODIC_TABLE"
+                        and set(normalized_composition).issubset(set(row.get("supported_elements") or []))
+                    )
+                    and (
+                        str(row.get("composition_scope") or "ENUMERATED").upper() == "ANY_VALID_COMPOSITION"
+                        or normalized_composition in [
+                            _normal_composition(item) for item in row.get("supported_compositions", [])
+                            if isinstance(item, Mapping)
+                        ]
+                    )
+                ]
+                for descriptor in descriptors:
+                    properties = (descriptor.get("parameter_schema") or {}).get("properties") or {}
+                    registered_fields.update(str(name) for name in properties if isinstance(name, str))
+                    property_schema = properties.get(parameter_name)
+                    if isinstance(property_schema, Mapping):
+                        declared_schemas.append((str(descriptor.get("plugin_id") or descriptor.get("capability_id")), property_schema))
+            if parameter_name not in registered_fields or not declared_schemas:
+                raise ValueError(f"Owner parameter {parameter_name!r} is not declared by an available, verified registered Builder for model type {model_type!r}")
+            try:
+                import jsonschema
+                errors = []
+                for capability_name, property_schema in declared_schemas:
                     try:
-                        import jsonschema
                         jsonschema.validate(instance=decision_value, schema=property_schema)
-                    except ImportError:
-                        pass
+                        break
                     except jsonschema.ValidationError as exc:
-                        raise ValueError(
-                            f"Owner parameter {parameter_name!r} violates the registered capability schema: {exc.message}"
-                        ) from exc
+                        errors.append(f"{capability_name}: {exc.message}")
+                else:
+                    raise ValueError(f"Owner parameter {parameter_name!r} violates every registered capability schema: " + " | ".join(errors))
+            except ImportError:
+                pass
         requested_ids = sorted(set(str(item) for item in source_evidence_ids))
-        if (not requested_ids and parameter_name is None) or any(not item for item in requested_ids):
+        owner_only_subjects = {
+            "model_recipe.construction_mode",
+            "model_recipe.composition",
+            "model_recipe.electronic_state.charge",
+            "model_recipe.electronic_state.multiplicity",
+            "model_recipe.electronic_state.multiplicities",
+        }
+        if (
+            (not requested_ids and parameter_name is None and decision_key not in owner_only_subjects)
+            or any(not item for item in requested_ids)
+        ):
             raise ValueError("Owner model-type/role decisions must cite an exact same-Run source EvidenceRef")
         if not set(requested_ids).issubset(available_refs):
             raise ValueError("Owner DecisionRecord source EvidenceRefs must all resolve in the same Project Run")
