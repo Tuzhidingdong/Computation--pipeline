@@ -1,0 +1,264 @@
+from __future__ import annotations
+
+from copy import deepcopy
+import sys
+
+import numpy as np
+import pytest
+
+from pipeline_contracts.model_plugins.structure.controlled_docking import (
+    ControlledDockingError,
+    OptionalCalculatorUnavailable,
+    dock_finite_cluster_on_support,
+    pre_relax_and_filter_candidates,
+)
+from pipeline_contracts.model_plugins.structure.operation_policy import load_operation_descriptor
+
+
+def _support():
+    return {
+        "species": ["X", "X", "X"],
+        "positions_angstrom": [[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]],
+        "arrays": {
+            "atom_id": ["s0", "s1", "s2"],
+            "fragment_id": ["support-fragment"] * 3,
+            "source_tag": ["surface"] * 3,
+        },
+        "cell_angstrom": [[12.0, 0.0, 0.0], [0.0, 12.0, 0.0], [0.0, 0.0, 12.0]],
+        "periodic_boundary_conditions": [False, False, False],
+    }
+
+
+def _cluster():
+    return {
+        "species": ["Y", "Y"],
+        "positions_angstrom": [[0.0, 0.0, 0.0], [0.0, 0.5, 0.0]],
+        "arrays": {
+            "atom_id": ["c0", "c1"],
+            "fragment_id": ["cluster-fragment", "cluster-fragment"],
+            "source_tag": ["adsorbate"] * 2,
+        },
+    }
+
+
+def _topology():
+    return {
+        "scope": {"role": ["support", "cluster"]},
+        "bonds": [
+            {"atom1_id": "s0", "atom2_id": "s1", "distance_range_angstrom": [0.9, 1.1]},
+            {"atom1_id": "s0", "atom2_id": "s2", "distance_range_angstrom": [0.9, 1.1]},
+            {"atom1_id": "c0", "atom2_id": "c1", "distance_range_angstrom": [0.45, 0.55]},
+        ],
+        "new_bond_cutoffs_angstrom": {"X-Y": 0.75},
+    }
+
+
+class MockCalculator:
+    """Tiny calculator double used without ASE, MACE, or pretrained weights."""
+
+    def __init__(self, energy_ev: float = -1.0):
+        self.energy_ev = energy_ev
+        self.calls = 0
+
+    def get_potential_energy(self, structure=None):
+        self.calls += 1
+        return self.energy_ev
+
+
+
+def _mock_relaxer(structure, *, calculator, fmax, max_steps):
+    assert isinstance(calculator, MockCalculator)
+    assert fmax == pytest.approx(0.05)
+    assert max_steps == 40
+    calculator.get_potential_energy(structure)
+    updated = deepcopy(structure)
+    updated["positions_angstrom"] = (np.asarray(updated["positions_angstrom"]) + [0.01, 0.0, 0.0]).tolist()
+    return updated, {
+        "energy_ev": calculator.energy_ev,
+        "max_force_ev_per_angstrom": 0.01,
+        "converged": True,
+        "optimizer": "mock-relaxer",
+    }
+
+
+def test_dock_generates_diverse_candidates_and_preserves_fragment_role_arrays():
+    result = dock_finite_cluster_on_support(
+        _support(),
+        _cluster(),
+        4,
+        distance_range_angstrom=[4.0, 5.0],
+        forbidden_pair_min_distance=[
+            {"group_a": "role:support", "group_b": "role:cluster", "min_angstrom": 0.9}
+        ],
+        random_seed=19,
+    )
+
+    assert result["status"] == "CANDIDATES_READY_FOR_REVIEW"
+    assert result["candidate_count"] == 4
+    fingerprints = set()
+    for candidate in result["candidates"]:
+        structure = candidate["structure"]
+        assert structure["arrays"]["fragment_id"] == [
+            "support-fragment", "support-fragment", "support-fragment",
+            "cluster-fragment", "cluster-fragment",
+        ]
+        assert structure["arrays"]["role"] == ["support"] * 3 + ["cluster"] * 2
+        assert structure["arrays"]["atom_id"] == ["s0", "s1", "s2", "c0", "c1"]
+        assert structure["arrays"]["source_tag"] == ["surface"] * 3 + ["adsorbate"] * 2
+        fingerprints.add(tuple(np.round(np.asarray(structure["positions_angstrom"])[3:].ravel(), 3)))
+    assert len(fingerprints) == 4
+
+
+def test_dock_applies_generic_group_pair_distance_exclusion():
+    result = dock_finite_cluster_on_support(
+        _support(), _cluster(), 1,
+        distance_range_angstrom=[1.0, 1.1],
+        forbidden_pair_min_distance=[
+            {"group_a": "role:support", "group_b": "role:cluster", "min_angstrom": 2.0}
+        ],
+        max_attempts_per_candidate=3,
+        minimum_interfragment_distance_angstrom=None,
+    )
+    assert result["status"] == "NO_VALID_CANDIDATES"
+    assert result["candidate_count"] == 0
+    assert result["rejected_constraint_attempts"] == result["attempt_count"]
+
+
+def test_relaxation_uses_mock_calculator_and_keeps_topology_when_preserved():
+    docked = dock_finite_cluster_on_support(
+        _support(), _cluster(), 3,
+        distance_range_angstrom=[4.0, 5.0], random_seed=7,
+    )
+    calculator = MockCalculator(-5.0)
+    result = pre_relax_and_filter_candidates(
+        docked,
+        topology=_topology(),
+        calculator=calculator,
+        fmax=0.05,
+        max_steps=40,
+        n_keep=2,
+        relaxer=_mock_relaxer,
+    )
+
+    assert result["status"] == "CANDIDATES_FILTERED_REVIEW_ONLY"
+    assert result["relaxation_performed"] is True
+    assert result["selected_candidate_count"] == 2
+    assert calculator.calls == 3
+    assert all(item["topology_preserved"] for item in result["selected_candidates"])
+    assert result["selection_invariants"]["energy_used_for_selection"] is False
+    assert result["selection_invariants"]["energy_sorting"] == "PROHIBITED"
+
+
+def test_new_bond_formation_blocks_candidate_and_marks_topology_false():
+    docked = dock_finite_cluster_on_support(
+        _support(), _cluster(), 1,
+        distance_range_angstrom=[4.0, 4.2], random_seed=11,
+    )
+
+    def bond_forming_relaxer(structure, *, calculator, fmax, max_steps):
+        updated = deepcopy(structure)
+        positions = np.asarray(updated["positions_angstrom"], dtype=float)
+        # Move the entire cluster rigidly next to one support atom, retaining the cluster's internal geometry.
+        cluster_center = positions[3:].mean(axis=0)
+        target = positions[0] + np.asarray([0.2, 0.0, 0.0])
+        positions[3:] += target - cluster_center
+        updated["positions_angstrom"] = positions.tolist()
+        return updated, {"energy_ev": -10.0, "max_force_ev_per_angstrom": 0.01, "converged": True}
+
+    result = pre_relax_and_filter_candidates(
+        docked,
+        topology=_topology(),
+        calculator=MockCalculator(),
+        fmax=0.05,
+        max_steps=10,
+        relaxer=bond_forming_relaxer,
+    )
+
+    assert result["selected_candidate_count"] == 0
+    assert result["status"] == "ALL_CANDIDATES_REJECTED"
+    rejected = result["topology_rejected_candidates"][0]
+    assert rejected["topology_preserved"] is False
+    assert rejected["topology_report"]["unexpected_bonds"]
+
+
+def test_fmax_is_a_real_gate_not_only_a_report_field():
+    docked = dock_finite_cluster_on_support(
+        _support(), _cluster(), 1,
+        distance_range_angstrom=[4.0, 5.0], random_seed=9,
+    )
+
+    def unconverged_relaxer(structure, *, calculator, fmax, max_steps):
+        return structure, {"energy_ev": -99.0, "max_force_ev_per_angstrom": 0.2, "converged": False}
+
+    result = pre_relax_and_filter_candidates(
+        docked, topology=_topology(), calculator=MockCalculator(),
+        fmax=0.05, max_steps=10, relaxer=unconverged_relaxer,
+    )
+    assert result["selected_candidate_count"] == 0
+    assert result["topology_rejected_candidates"][0]["status"] == "REJECTED_FORCE_GATE"
+
+
+def test_structural_diversity_does_not_use_energy_to_drop_distinct_geometry():
+    base = {
+        "species": ["X", "X", "Y", "Y"],
+        "positions_angstrom": [[0, 0, 0], [1, 0, 0], [4, 0, 0], [4, 0.5, 0]],
+        "arrays": {
+            "atom_id": ["s0", "s1", "c0", "c1"],
+            "fragment_id": ["support-fragment", "support-fragment", "cluster-fragment", "cluster-fragment"],
+            "role": ["support", "support", "cluster", "cluster"],
+        },
+    }
+    near_duplicate = deepcopy(base)
+    near_duplicate["positions_angstrom"][3][1] += 0.01
+    distinct = deepcopy(base)
+    distinct["positions_angstrom"][2:] = [[4, 2.0, 0], [4, 2.5, 0]]
+    candidate_set = {
+        "candidates": [
+            {"candidate_id": "first", "structure": base, "energy_ev": 50.0},
+            {"candidate_id": "best-energy", "structure": near_duplicate, "energy_ev": -999.0},
+            {"candidate_id": "distinct", "structure": distinct, "energy_ev": 999.0},
+        ]
+    }
+    result = pre_relax_and_filter_candidates(
+        candidate_set,
+        topology={
+            "bonds": [
+                {"atom1_id": "s0", "atom2_id": "s1", "distance_range_angstrom": [0.9, 1.1]},
+                {"atom1_id": "c0", "atom2_id": "c1", "distance_range_angstrom": [0.45, 0.55]},
+            ],
+            "new_bond_cutoffs_angstrom": {"X-Y": 0.5},
+        },
+        n_keep=2,
+        rmsd_threshold_angstrom=0.1,
+    )
+    selected_ids = [item["candidate_id"] for item in result["selected_candidates"]]
+    assert selected_ids == ["first", "distinct"]
+    assert result["selection_invariants"]["energy_used_for_selection"] is False
+
+
+def test_mace_is_a_lazy_optional_dependency(monkeypatch):
+    monkeypatch.setitem(sys.modules, "mace", None)
+    docked = dock_finite_cluster_on_support(_support(), _cluster(), 1, distance_range_angstrom=[4.0, 5.0])
+    with pytest.raises(OptionalCalculatorUnavailable, match="optional package 'mace-torch'"):
+        pre_relax_and_filter_candidates(
+            docked, topology=_topology(), calculator_name="mace_mp", n_keep=1,
+        )
+
+
+def test_energy_policy_is_rejected_instead_of_silently_sorting():
+    with pytest.raises(ControlledDockingError, match="energy ranking is not supported"):
+        pre_relax_and_filter_candidates(
+            {"candidates": []}, topology=_topology(), selection_policy="lowest_energy",
+        )
+
+
+def test_registered_operation_descriptors_expose_generic_interfaces():
+    dock = load_operation_descriptor("dock_finite_cluster_on_support")
+    relax = load_operation_descriptor("pre_relax_and_filter_candidates")
+    assert {item["input_name"] for item in dock["input_contract"]} >= {
+        "support_structure", "cluster_structure", "n_candidates", "distance_range_angstrom", "forbidden_pair_min_distance"
+    }
+    assert {item["input_name"] for item in relax["input_contract"]} >= {
+        "candidate_set", "fmax", "selection_policy", "topology"
+    }
+
