@@ -9600,9 +9600,11 @@ class ProjectPipeline:
             for key, value in overrides.items():
                 if key == "scf" and isinstance(value, Mapping):
                     method["scf"] = {**dict(method.get("scf") or {}), **dict(value)}
+                elif key == "smearing":
+                    method["smearing_enabled"] = bool(value)
                 elif key in {
                     "charge", "multiplicity", "uks", "open_shell", "is_metal",
-                    "band_gap_ev", "strict_diagonalization", "smearing", "added_mos",
+                    "band_gap_ev", "strict_diagonalization", "added_mos",
                 }:
                     method[key] = deepcopy(value)
                 else:
@@ -10053,6 +10055,8 @@ class ProjectPipeline:
                     if not isinstance(value, Mapping):
                         raise ValueError("stage method_overrides.scf must be a mapping")
                     method["scf"] = {**dict(method.get("scf") or {}), **dict(value)}
+                elif key == "smearing":
+                    method["smearing_enabled"] = bool(value)
                 else:
                     method[key] = deepcopy(value)
             if spin_branch_id is not None:
