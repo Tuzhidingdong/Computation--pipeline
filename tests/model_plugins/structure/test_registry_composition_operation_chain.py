@@ -432,6 +432,8 @@ def test_v41_recipe_data_drives_registry_wp1_wp2_wp3_wp4_chain(tmp_path):
 
 def test_model_recipe_operation_runner_uses_structure_capability_registry(tmp_path):
     """The production DAG operation runner resolves capability pins before provider dispatch."""
+    import json
+    from pathlib import Path
     from pipeline_contracts.scientific_planning.model_recipe_dag_dispatch import (
         _registry_operation_runner,
     )
