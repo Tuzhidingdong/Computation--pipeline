@@ -74,6 +74,38 @@ def _resources():
     return {"total_mem_gb": 16.0, "mpi_ranks": 64}
 
 
+def _advisor_failure_summary(result):
+    def audit_summary(audit):
+        if not isinstance(audit, dict):
+            return None
+        return {
+            "status": audit.get("status"),
+            "diagnostics": [
+                {"code": item.get("code"), "severity": item.get("severity")}
+                for item in audit.get("diagnostics", [])
+            ],
+            "revision_fields": [
+                item.get("field") for item in audit.get("revision_advice", [])
+            ],
+        }
+    return {
+        "rewrite_summary": [
+            str(item)[:180] for item in result.get("change_summary", [])
+        ],
+        "owner_options": [
+            {
+                "decision": item.get("decision"),
+                "issue": str(item.get("issue", ""))[:180],
+            }
+            for item in result.get("owner_options", [])
+        ],
+        "audit_before": audit_summary(result.get("audit_before")),
+        "audit_after": audit_summary(result.get("audit_after")),
+        "cell": result.get("geometry", {}).get("cell") if isinstance(result.get("geometry"), dict) else None,
+        "resources": result.get("resources"),
+    }
+
+
 def _run_case(symbols, positions, *, group_policy=None, include_smearing=False):
     return refine_cp2k_draft_once(
         _deck(include_smearing=include_smearing),
@@ -97,12 +129,7 @@ def test_h2_single_rewrite_compacts_box_reduces_ranks_and_switches_to_ot():
         [[-0.37, 0.0, 0.0], [0.37, 0.0, 0.0]],
     )
 
-    assert result["status"] == "PASS_AFTER_REWRITE", {
-        "change_summary": result.get("change_summary"),
-        "owner_options": result.get("owner_options"),
-        "audit_before": result.get("audit_before"),
-        "audit_after": result.get("audit_after"),
-    }
+    assert result["status"] == "PASS_AFTER_REWRITE", _advisor_failure_summary(result)
     assert result["revision_count"] == 1
     assert result["audit_after"]["status"] == "PASS"
     cell = _cell_from_deck(result["draft"])
@@ -124,7 +151,7 @@ def test_h2cco_independent_small_molecule_single_rewrite_switches_to_ot():
     ]
     result = _run_case(["H", "C", "C", "O", "H"], positions)
 
-    assert result["status"] == "PASS_AFTER_REWRITE"
+    assert result["status"] == "PASS_AFTER_REWRITE", _advisor_failure_summary(result)
     assert result["revision_count"] == 1
     assert result["audit_after"]["status"] == "PASS"
     assert all(12.0 <= value <= 15.0 for value in _cell_from_deck(result["draft"]))
