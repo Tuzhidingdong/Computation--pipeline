@@ -195,7 +195,7 @@ def test_adsorption_cycle_allows_closed_shell_gas_molecule_ot_without_smearing()
     gas["scf"]["smearing"] = {"enabled": False, "method": "NONE", "temperature_k": 0.0}
     contract = resolve_comparison_group_policy("adsorption_cycle", targets)
     report = check_group_comparability(contract, targets)
-    assert report["status"] == "PASS", report
+    assert report["status"] == "PASS", report["conflicts"]
     assert any(
         item["code"] == "VARIATIONAL_EQUIVALENT_CLOSED_SHELL_OT"
         and "H2CCO" in item["target_ids"]
