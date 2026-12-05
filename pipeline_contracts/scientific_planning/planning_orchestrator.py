@@ -709,6 +709,15 @@ def plan_project_run(pipeline, run_id: str, *, profile_path: str | Path | None =
             config.setdefault("structure", {})["periodicity"] = resolution.get("value")
             source_resolution_objects.append(dict(resolution))
             continue
+        if field_path == "runtime.verified_version":
+            # Root cause (local-hotfix/wp3-advisor-verify-20261205): a real-mode
+            # capability route requires an independently observed runtime version,
+            # but prepare_manifest_model_planning had no path to forward one.
+            # The caller supplies the exact version observed by a read-only
+            # executable preflight; no version is inferred from the document.
+            config.setdefault("runtime", {})["verified_version"] = resolution.get("value")
+            source_resolution_objects.append(dict(resolution))
+            continue
         try:
             section, tokens = _route_scientific_field_path(field_path)
         except ValueError:
@@ -3398,6 +3407,13 @@ def prepare_manifest_model_planning(
         deepcopy(raw_source_resolutions)
         if isinstance(raw_source_resolutions, list) else []
     )
+    observed_runtime_version = next(
+        (row.get("value") for row in resolved_source_rows
+         if isinstance(row, Mapping) and row.get("field_path") == "runtime.verified_version"),
+        None,
+    )
+    if observed_runtime_version is not None and not isinstance(observed_runtime_version, str):
+        raise ValueError("runtime.verified_version must be an exact observed version string")
     planning_result = plan_project_run(
         pipeline, run_id, profile_path=profile_path,
         data_analysis_api=data_analysis_api,
@@ -3406,6 +3422,7 @@ def prepare_manifest_model_planning(
         model_recipe_planner_result=core_planner_result,
         decision_overrides=planning_decision_overrides,
         source_resolutions=resolved_source_rows,
+        runtime_verified_version=observed_runtime_version,
         defer_model_generation=True,
     )
     planning_directory = Path(planning_result["planning_directory"])

@@ -5559,6 +5559,32 @@ class ProjectPipeline:
                     "supporting_evidence_ids": support,
                     "challenging_evidence_ids": challenge,
                 })
+            # Root cause (local-hotfix/wp3-advisor-verify-20261205): the evidence
+            # review package converts planner gaps MODEL_SCIENTIFIC_ROLE_MISSING and
+            # MODEL_FAMILY_UNRESOLVED into proposal inputs without carrying the
+            # already-approved same-Run Owner DecisionRecord source refs, while the
+            # dossier gate now requires every proposal to cite current EvidenceRefs.
+            # Bind only from an APPROVED record in this exact Run and only when each
+            # cited ref is byte-identical to the current source EvidenceRef. This
+            # preserves provenance; it never invents evidence or approves a decision.
+            if not common_ids:
+                for owner_record in self.lifecycle.owner_scientific_decision_records_for_run(run_id):
+                    prior = owner_record.get("decision_record")
+                    if not (owner_record.get("status") == "APPROVED" and isinstance(prior, Mapping)):
+                        continue
+                    if str(prior.get("subject") or "") != subject:
+                        continue
+                    for raw_ref in prior.get("source_evidence_refs") or []:
+                        if not isinstance(raw_ref, Mapping) or not raw_ref.get("evidence_id"):
+                            continue
+                        evidence_id = str(raw_ref["evidence_id"])
+                        current = refs_by_id.get(evidence_id)
+                        if current is None or canonical_sha256(current) != canonical_sha256(dict(raw_ref)):
+                            continue
+                        common_ids.add(evidence_id)
+                    if common_ids:
+                        break
+
             proposal_evidence_by_decision[decision_id] = common_ids
             decision = {
                 "decision_id": decision_id,
