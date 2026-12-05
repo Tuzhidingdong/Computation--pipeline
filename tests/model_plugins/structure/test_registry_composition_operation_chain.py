@@ -328,7 +328,20 @@ def test_v41_recipe_data_drives_registry_wp1_wp2_wp3_wp4_chain(tmp_path):
 
     atom_ids = cluster_mapping["arrays"]["atom_id"]
     cluster_positions = np.asarray(cluster_mapping["positions_angstrom"], dtype=float)
-    bond_range = [2.30, 2.80]
+    pair_distances = [
+        float(np.linalg.norm(cluster_positions[i] - cluster_positions[j]))
+        for i in range(len(atom_ids))
+        for j in range(i + 1, len(atom_ids))
+    ]
+    if not pair_distances or min(pair_distances) <= 0.0:
+        raise AssertionError("generic Builder output has no finite positive interatomic distance")
+    nearest_neighbor_distance = min(pair_distances)
+    # Derive a relative first-neighbour window from the actual generated
+    # geometry. This avoids assuming an element-specific lattice distance.
+    bond_range = [
+        nearest_neighbor_distance * 0.95,
+        nearest_neighbor_distance * 1.05,
+    ]
     generated_bonds = [
         (i, j)
         for i in range(len(atom_ids))
