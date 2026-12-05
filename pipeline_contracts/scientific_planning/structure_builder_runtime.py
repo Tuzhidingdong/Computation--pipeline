@@ -245,6 +245,8 @@ def _readback(path: Path, expected_composition: Mapping[str, int]) -> dict[str, 
     expected = dict(sorted(dict(expected_composition).items()))
     if observed != expected:
         raise ValueError(f"Builder read-back composition mismatch: expected {expected}, received {observed}")
+    if [bool(value) for value in atoms.pbc.tolist()] != [False, False, False]:
+        raise ValueError("finite-cluster Builder read-back must preserve PBC=false on every axis")
     return {
         "status": "PASS",
         "validator_id": "structure_builder_runtime.ase_readback",
@@ -271,7 +273,7 @@ def invoke_registered_structure_builder(
     parameters = step.get("parameters")
     if not isinstance(parameters, Mapping):
         raise ValueError("construction step parameters must be an object")
-    geometry = parameters.get("geometry_type", parameters.get("geometry"))
+    geometry = parameters.get("geometry_type", parameters.get("geometry", parameters.get("shape")))
     if not isinstance(geometry, str) or not geometry.strip():
         raise ValueError("Builder parameters must include the source-backed geometry selector (geometry_type or geometry)")
     descriptor, pin = select_structure_builder(
@@ -334,6 +336,13 @@ def invoke_registered_structure_builder(
     builder_recipe["owner_construction_decision"] = {
         "decision_id": owner_decision.get("decision_id"),
         "subject": owner_decision.get("subject"),
+        "selected_value": owner_decision.get("selected_value"),
+        "project_id": owner_decision.get("project_id"),
+        "project_run_id": owner_decision.get("project_run_id"),
+        "target_id": owner_decision.get("target_id"),
+        "owner_identity": owner_decision.get("owner_identity"),
+        "owner_authority": owner_decision.get("owner_authority"),
+        "requires_user_approval": owner_decision.get("requires_user_approval"),
         "decision_sha256": approval_sha,
         "approval_ref": dict(approval_ref),
     }
