@@ -64,14 +64,24 @@ def builder_scope_candidates(
     for row in registry.descriptors("BUILDER"):
         if model_type.upper() not in {str(x).upper() for x in row.get("model_types", [])}:
             continue
-        if not set(wanted).issubset(set(row.get("supported_elements") or [])):
+        element_scope = str(row.get("element_scope") or "ENUMERATED").upper()
+        if element_scope == "ASE_PERIODIC_TABLE":
+            try:
+                from ase.data import atomic_numbers
+                valid_elements = set(atomic_numbers)
+            except Exception:
+                valid_elements = set()
+            if not set(wanted).issubset(valid_elements):
+                continue
+        elif not set(wanted).issubset(set(row.get("supported_elements") or [])):
             continue
+        composition_scope = str(row.get("composition_scope") or "ENUMERATED").upper()
         supported = [
             _normal_composition(item)
             for item in row.get("supported_compositions", [])
             if isinstance(item, Mapping)
         ]
-        if wanted not in supported:
+        if composition_scope != "ANY_VALID_COMPOSITION" and wanted not in supported:
             continue
         if geometry not in (row.get("geometry_types") or []):
             continue
