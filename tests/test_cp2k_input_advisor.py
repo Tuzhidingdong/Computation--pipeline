@@ -1,0 +1,281 @@
+from __future__ import annotations
+
+from copy import deepcopy
+
+import pytest
+
+from pipeline_contracts.cp2k_input_advisor import (
+    audit_cp2k_draft,
+    refine_cp2k_draft_once,
+)
+
+
+def _geometry(symbols, positions):
+    return {
+        "elements": list(symbols),
+        "positions": [list(point) for point in positions],
+        "atom_count": len(symbols),
+        "cell": {"a": 30.0, "b": 30.0, "c": 30.0, "alpha": 90.0, "beta": 90.0, "gamma": 90.0},
+        "boundary_conditions": "NONE",
+        "system_type": "finite_cluster",
+        "charge": 0,
+        "multiplicity": 1,
+        "center_coordinates": True,
+    }
+
+
+def _deck(*, include_smearing=False):
+    smear = (
+        "      &SMEAR ON\n"
+        "        METHOD FERMI_DIRAC\n"
+        "        ELECTRONIC_TEMPERATURE 300\n"
+        "      &END SMEAR\n"
+        if include_smearing else ""
+    )
+    return (
+        "&GLOBAL\n"
+        "  PROJECT advisor_regression\n"
+        "  RUN_TYPE ENERGY\n"
+        "&END GLOBAL\n"
+        "&FORCE_EVAL\n"
+        "  METHOD QS\n"
+        "  &DFT\n"
+        "    BASIS_SET_FILE_NAME BASIS_MOLOPT\n"
+        "    POTENTIAL_FILE_NAME GTH_POTENTIALS\n"
+        "    CUTOFF 500\n"
+        "    REL_CUTOFF 60\n"
+        "    &SCF\n"
+        "      EPS_SCF 1.0E-6\n"
+        "      &DIAGONALIZATION\n"
+        "        ALGORITHM STANDARD\n"
+        "      &END DIAGONALIZATION\n"
+        f"{smear}"
+        "    &END SCF\n"
+        "    &POISSON\n"
+        "      PERIODIC NONE\n"
+        "      PSOLVER MT\n"
+        "    &END POISSON\n"
+        "  &END DFT\n"
+        "  &SUBSYS\n"
+        "    &CELL\n"
+        "      ABC 30 30 30\n"
+        "      PERIODIC NONE\n"
+        "    &END CELL\n"
+        "  &END SUBSYS\n"
+        "&END FORCE_EVAL\n"
+    )
+
+
+def _resources():
+    return {"total_mem_gb": 16.0, "mpi_ranks": 64}
+
+
+def _run_case(symbols, positions, *, group_policy=None, include_smearing=False):
+    return refine_cp2k_draft_once(
+        _deck(include_smearing=include_smearing),
+        _geometry(symbols, positions),
+        _resources(),
+        group_policy=group_policy,
+    )
+
+
+def _cell_from_deck(deck):
+    import re
+
+    match = re.search(r"(?im)^\s*ABC\s+([\d.]+)\s+([\d.]+)\s+([\d.]+)", deck)
+    assert match
+    return [float(value) for value in match.groups()]
+
+
+def test_h2_single_rewrite_compacts_box_reduces_ranks_and_switches_to_ot():
+    result = _run_case(
+        ["H", "H"],
+        [[-0.37, 0.0, 0.0], [0.37, 0.0, 0.0]],
+    )
+
+    assert result["status"] == "PASS_AFTER_REWRITE"
+    assert result["revision_count"] == 1
+    assert result["audit_after"]["status"] == "PASS"
+    cell = _cell_from_deck(result["draft"])
+    assert all(12.0 <= value <= 15.0 for value in cell)
+    assert 8 <= result["resources"]["mpi_ranks"] <= 16
+    assert "&OT" in result["draft"]
+    assert "&DIAGONALIZATION" not in result["draft"]
+    assert result["audit_before"]["metrics"]["mt_fft_volume_factor"] == 8
+    assert result["audit_before"]["metrics"]["fft_grid_points"] == 8 * result["audit_before"]["metrics"]["base_grid_points"]
+
+
+def test_h2cco_independent_small_molecule_single_rewrite_switches_to_ot():
+    positions = [
+        [-1.9, 0.0, 0.0],
+        [-0.7, 0.0, 0.0],
+        [0.6, 0.0, 0.0],
+        [1.8, 0.0, 0.0],
+        [-2.5, 0.8, 0.0],
+    ]
+    result = _run_case(["H", "C", "C", "O", "H"], positions)
+
+    assert result["status"] == "PASS_AFTER_REWRITE"
+    assert result["revision_count"] == 1
+    assert result["audit_after"]["status"] == "PASS"
+    assert all(12.0 <= value <= 15.0 for value in _cell_from_deck(result["draft"]))
+    assert 8 <= result["resources"]["mpi_ranks"] <= 16
+    assert "&OT" in result["draft"]
+    assert "&DIAGONALIZATION" not in result["draft"]
+
+
+def test_h2cco_single_rewrite_respects_comparison_group_solver_and_smearing_lock():
+    # A compact, representative H2CCO geometry with a 4.3 Å effective molecular extent.
+    positions = [
+        [-1.9, 0.0, 0.0],
+        [-0.7, 0.0, 0.0],
+        [0.6, 0.0, 0.0],
+        [1.8, 0.0, 0.0],
+        [-2.5, 0.8, 0.0],
+    ]
+    policy = {
+        "comparison_group": "Cu13 adsorption-energy set",
+        "locked_solver": "DIAGONALIZATION",
+        "locked_smearing": True,
+        "reason": "All group members must retain the same SCF solver and occupation protocol.",
+    }
+    result = _run_case(
+        ["H", "C", "C", "O", "H"],
+        positions,
+        group_policy=policy,
+        include_smearing=True,
+    )
+
+    assert result["status"] == "PASS_AFTER_REWRITE"
+    assert result["revision_count"] == 1
+    assert result["audit_after"]["status"] == "PASS"
+    cell = _cell_from_deck(result["draft"])
+    assert all(12.0 <= value <= 15.0 for value in cell)
+    assert 8 <= result["resources"]["mpi_ranks"] <= 16
+    assert "&DIAGONALIZATION" in result["draft"]
+    assert "&OT" not in result["draft"]
+    assert "&SMEAR ON" in result["draft"]
+    assert any(item["code"] == "GROUP_POLICY_SOLVER_PRESERVED" for item in result["audit_before"]["diagnostics"])
+
+
+def test_grid_audit_reports_exact_mt_x8_complex_fft_memory_and_rank_headroom():
+    audit = audit_cp2k_draft(
+        _deck(),
+        _geometry(["H", "H"], [[-0.37, 0, 0], [0.37, 0, 0]]),
+        _resources(),
+    )
+    metrics = audit["metrics"]
+
+    assert metrics["grid_spacing_angstrom"] > 0
+    assert metrics["fft_grid_points"] == metrics["base_grid_points"] * 8
+    assert metrics["fft_array_gb_global"] == pytest.approx(
+        metrics["fft_grid_points"] * 16 / 1_000_000_000, rel=1e-6
+    )
+    assert metrics["available_mem_gb_per_rank"] == pytest.approx(0.25)
+    assert any(item["code"] == "LOW_MEMORY_PER_MPI_RANK" for item in audit["diagnostics"])
+
+
+def test_locked_group_does_not_offer_ot_even_for_closed_shell_isolated_geometry():
+    policy = {"locked": {"scf_solver": "DIAGONALIZATION", "smearing": True}}
+    audit = audit_cp2k_draft(
+        _deck(include_smearing=True),
+        _geometry(["H", "H"], [[-0.37, 0, 0], [0.37, 0, 0]]),
+        _resources(),
+        group_policy=policy,
+    )
+    assert not any(item["field"] == "scf.solver" for item in audit["revision_advice"])
+    assert any(item["code"] == "GROUP_POLICY_SOLVER_PRESERVED" for item in audit["diagnostics"])
+
+
+def test_rewriter_is_invoked_at_most_once_and_failure_becomes_owner_decision():
+    calls = []
+
+    def broken_rewriter(draft, revision_advice):
+        calls.append(list(revision_advice))
+        raise RuntimeError("simulated rewrite failure")
+
+    result = refine_cp2k_draft_once(
+        _deck(),
+        _geometry(["H", "H"], [[-0.37, 0, 0], [0.37, 0, 0]]),
+        _resources(),
+        rewriter=broken_rewriter,
+    )
+    assert len(calls) == 1
+    assert result["revision_count"] == 1
+    assert result["status"] == "NEEDS_OWNER_DECISION"
+    assert result["owner_options"]
+
+
+def test_custom_rewriter_can_return_revised_deck_and_resources():
+    calls = []
+
+    def rewriter(draft, geometry, resources, revision_advice, group_policy=None):
+        calls.append(1)
+        return {
+            "draft": draft.replace("ABC 30 30 30", "ABC 12 12 12"),
+            "resources": {**resources, "mpi_ranks": 8},
+            "geometry": {**geometry, "cell": {"a": 12, "b": 12, "c": 12}},
+        }
+
+    result = refine_cp2k_draft_once(
+        _deck(),
+        _geometry(["H", "H"], [[-0.37, 0, 0], [0.37, 0, 0]]),
+        _resources(),
+        rewriter=rewriter,
+    )
+    assert len(calls) == 1
+    # This custom rewriter deliberately leaves the solver unchanged, so the second audit
+    # remains unresolved and the owner receives an explicit decision state.
+    assert result["status"] == "NEEDS_OWNER_DECISION"
+    assert result["audit_after"]["status"] == "REVISION_REQUIRED"
+
+
+def test_already_clean_input_passes_without_calling_rewriter():
+    clean_deck = _deck().replace("ABC 30 30 30", "ABC 12 12 12")
+    clean_deck = clean_deck.replace("&DIAGONALIZATION", "&OT").replace("&END DIAGONALIZATION", "&END OT")
+    calls = []
+
+    def rewriter(**kwargs):
+        calls.append(kwargs)
+        return kwargs["draft"]
+
+    clean_geometry = _geometry(["H", "H"], [[-0.37, 0, 0], [0.37, 0, 0]])
+    clean_geometry["cell"] = {"a": 12.0, "b": 12.0, "c": 12.0}
+    result = refine_cp2k_draft_once(
+        clean_deck,
+        clean_geometry,
+        {"total_mem_gb": 128, "mpi_ranks": 8},
+        rewriter=rewriter,
+    )
+    assert result["status"] == "PASS"
+    assert result["revision_count"] == 0
+    assert calls == []
+
+
+def test_large_system_memory_pressure_returns_owner_options_not_exception():
+    geometry = _geometry(["Cu"] * 13, [[float(index), 0.0, 0.0] for index in range(13)])
+    geometry["system_type"] = "finite_cluster"
+    deck = _deck().replace("&DIAGONALIZATION", "&OT").replace("&END DIAGONALIZATION", "&END OT")
+    result = refine_cp2k_draft_once(
+        deck,
+        geometry,
+        {"total_mem_gb": 2.0, "mpi_ranks": 64},
+        group_policy={"locked_solver": "OT"},
+    )
+    assert result["status"] == "NEEDS_OWNER_DECISION"
+    assert result["owner_options"]
+    assert result["revision_count"] <= 1
+
+
+def test_geometry_mapping_draft_is_preserved_and_revised_copy_is_returned():
+    original = {"input_text": _deck(), "metadata": {"source": "builder"}}
+    original_copy = deepcopy(original)
+    result = refine_cp2k_draft_once(
+        original,
+        _geometry(["H", "H"], [[-0.37, 0, 0], [0.37, 0, 0]]),
+        _resources(),
+    )
+    assert result["status"] == "PASS_AFTER_REWRITE"
+    assert result["draft"]["metadata"] == {"source": "builder"}
+    assert "ABC 30 30 30" in original["input_text"]
+    assert original == original_copy
