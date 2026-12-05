@@ -556,6 +556,13 @@ class DefaultDataAnalysisVisualizationExecutor:
                 api_runner("dft.cube.slice.plot", **slice_kwargs),
                 "dft.cube.slice.plot",
             )
+            result = {
+                "status": plot_result.get("status"),
+                "result": plot_result.get("result") or {},
+                "evidence": plot_result.get("evidence") or {},
+                "output_artifacts": plot_result.get("output_artifacts") or {},
+                "warnings": list(read_result.get("warnings") or ()) + list(plot_result.get("warnings") or ()),
+            }
             warnings.extend(read_result.get("warnings") or ())
             warnings.extend(plot_result.get("warnings") or ())
             generated = plot_result.get("output_artifacts")
