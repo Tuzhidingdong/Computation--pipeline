@@ -378,31 +378,48 @@ def adsorb_on_supported_cluster(
 
     candidates: list[AdsorptionCandidate] = []
     successful_counts = {name: 0 for name in required}
-    base_rotation = _rotation_between(template_orientation, normal)
-    base_template_positions = (
-        template_positions - template_positions[template_anchor]
-    ) @ base_rotation.T
-    # A single normal-aligned template orientation can be blocked at an edge
-    # even when another in-plane azimuth is collision-free. Search deterministic
-    # rotations about the surface normal; every accepted pose still passes the
-    # same covalent-radius and minimum-separation collision gate.
-    azimuth_sample_count = 36
+    # Search a deterministic cone of target orientations around the outward
+    # support normal. Normal-only azimuth sampling cannot clear an edge when
+    # the anchored template has a long in-plane footprint; modest outward tilts
+    # let the same rigid fragment find a collision-free pose without changing
+    # bond lengths, anchor position, or any collision threshold.
+    tangent_reference = np.asarray([1.0, 0.0, 0.0])
+    if abs(float(np.dot(tangent_reference, normal))) > 0.9:
+        tangent_reference = np.asarray([0.0, 1.0, 0.0])
+    tangent_u = _normalise(
+        tangent_reference - normal * float(np.dot(tangent_reference, normal)),
+        "adsorption orientation tangent",
+    )
+    tangent_v = _normalise(np.cross(normal, tangent_u), "adsorption orientation binormal")
+    azimuth_sample_count = 24
+    tilt_angles_degrees = (0.0, 15.0, 30.0, 45.0, 60.0, 75.0)
+    anchored_template = template_positions - template_positions[template_anchor]
     for record in selected:
         site_index = record["atom_index"]
         anchor_position = np.asarray(atoms.positions[site_index], dtype=float) + normal * float(bond_length_angstrom)
         fragment_type = _ase_atoms_type()
         placed_positions = None
-        for sample_index in range(azimuth_sample_count):
-            azimuth = 2.0 * math.pi * sample_index / azimuth_sample_count
-            azimuth_rotation = _rotation_about_axis(normal, azimuth)
-            trial_positions = base_template_positions @ azimuth_rotation.T + anchor_position
-            margins = _collision_margins(
-                atoms, symbols, trial_positions,
-                collision_scale=float(collision_scale),
-                minimum_separation_angstrom=float(minimum_separation_angstrom),
-            )
-            if not margins.size or float(margins.min()) >= -1.0e-8:
-                placed_positions = trial_positions
+        for tilt_degrees in tilt_angles_degrees:
+            azimuth_count = 1 if tilt_degrees == 0.0 else azimuth_sample_count
+            for sample_index in range(azimuth_count):
+                azimuth = 2.0 * math.pi * sample_index / azimuth_count
+                lateral = tangent_u * math.cos(azimuth) + tangent_v * math.sin(azimuth)
+                tilt = math.radians(tilt_degrees)
+                target_orientation = _normalise(
+                    normal * math.cos(tilt) + lateral * math.sin(tilt),
+                    "adsorption target orientation",
+                )
+                rotation = _rotation_between(template_orientation, target_orientation)
+                trial_positions = anchored_template @ rotation.T + anchor_position
+                margins = _collision_margins(
+                    atoms, symbols, trial_positions,
+                    collision_scale=float(collision_scale),
+                    minimum_separation_angstrom=float(minimum_separation_angstrom),
+                )
+                if not margins.size or float(margins.min()) >= -1.0e-8:
+                    placed_positions = trial_positions
+                    break
+            if placed_positions is not None:
                 break
         if placed_positions is None:
             continue

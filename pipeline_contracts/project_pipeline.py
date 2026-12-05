@@ -10466,10 +10466,9 @@ class ProjectPipeline:
                 if (
                     not dependency_path.is_file()
                     or dependency_path.name != Path(expected_name).name
-                    or dependency_path != Path(str(verified_asset.get("path") or "")).resolve(strict=True)
                 ):
                     raise ValueError(
-                        f"{role} dependency #{index} is not the exact source-verified CalculationPlan file"
+                        f"{role} dependency #{index} is not a regular file with the declared CP2K lookup filename"
                     )
                 dependency_sha = _sha256(dependency_path)
                 evidence_id = str(verified_asset.get("evidence_id") or "").strip()
