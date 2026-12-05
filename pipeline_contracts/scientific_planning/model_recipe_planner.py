@@ -1789,7 +1789,7 @@ def plan_model_recipe_from_context(
             and params.get("element") == "Cu"
             and params.get("number_of_shells") == 2
             and "lattice_constant_angstrom" in params
-            and "vacuum_angstrom" in params
+            and "vacuum_padding_per_side_angstrom" in params
         )
         if not owner_scope_ok:
             evidence_gaps.append(evidence_gap(
@@ -2769,7 +2769,7 @@ def plan_model_recipe_from_context(
                 owner_parameter_sources[name] = [_parameter_source_row(name, value, valid_refs)]
         required_owner_parameters = {
             "shape", "element", "lattice_constant_angstrom",
-            "number_of_shells", "vacuum_angstrom",
+            "number_of_shells", "vacuum_padding_per_side_angstrom",
         }
         missing_owner_parameter_sources = sorted(
             required_owner_parameters - set(owner_parameter_sources)
