@@ -99,6 +99,7 @@ def _prepared_context(tmp_path: Path):
         "backend_id": "ucas",
         "resource_profile": "cpu-small",
         "resource_profile_sha256": canonical_json_sha256(resources),
+        "resource_overrides": {"ntasks": 8, "cpus_per_task": 2, "memory": "64G"},
         "dependencies": dependencies,
     }
     adapter = object.__new__(RealCP2KWorkflowAdapter)
@@ -127,6 +128,16 @@ def test_prepared_handoff_requires_exact_registered_parent_and_dependencies(tmp_
     validated = validate_prepared_input_handoff(handoff)
     assert validated["input_artifact_id"] == "ART-INPUT-001"
     assert validated["input_parent_artifact_ids"] == ["ART-STRUCT-001"]
+    assert validated["resource_overrides"] == {
+        "ntasks": 8, "cpus_per_task": 2, "memory": "64G",
+    }
+    legacy_handoff = dict(handoff)
+    legacy_handoff.pop("resource_overrides")
+    assert validate_prepared_input_handoff(legacy_handoff)["input_artifact_id"] == "ART-INPUT-001"
+    invalid_overrides = dict(handoff)
+    invalid_overrides["resource_overrides"] = {"ntasks": 0}
+    with pytest.raises(PreparedInputHandoffError, match="positive integer"):
+        validate_prepared_input_handoff(invalid_overrides)
 
     wrong_parent = dict(handoff)
     wrong_parent["input_parent_artifact_ids"] = ["ART-OTHER"]
@@ -145,6 +156,7 @@ def test_real_adapter_reuses_resolved_input_without_cst_builder_or_artifact_regi
         task, {"prepared_input_handoff": handoff}
     )
     assert prepared["prepared_input_reused"] is True
+    assert prepared["resource_overrides"] == handoff["resource_overrides"]
     assert prepared["cp2k_input_artifact_id"] == "ART-INPUT-001"
     assert prepared["cp2k_input_sha256"] == _sha(cp2k_input)
     assert Path(prepared["local_files"][0]["path"]).resolve() == cp2k_input.resolve()
