@@ -31,7 +31,7 @@ def test_data_analysis_factory_rejects_another_checkout_revision(monkeypatch, tm
     project.mkdir()
     def fake_git(*args, **kwargs):
         command = args[0]
-        output = ("1" * 40 + "\\n") if command[-1] == "HEAD" else ("2" * 40 + "\\n")
+        output = ("1" * 40 + "\n") if command[-1] == "HEAD" else ("2" * 40 + "\n")
         return SimpleNamespace(stdout=output)
 
     monkeypatch.setattr(integration.subprocess, "run", fake_git)
