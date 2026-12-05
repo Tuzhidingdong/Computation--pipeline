@@ -432,6 +432,10 @@ def build_input_generation_tiers(
     )
     if rel_cutoff > cutoff:
         raise ValueError("frozen-plan rel_cutoff_ry cannot exceed cutoff_ry")
+    operation = str(source.get("operation") or system_context.get("operation") or "cp2k.geo_opt").strip()
+    if operation not in {"cp2k.geo_opt", "cp2k.energy", "cp2k.vibrational_analysis"}:
+        raise ValueError(f"unsupported CP2K tier operation: {operation!r}")
+    is_geo_opt = operation == "cp2k.geo_opt"
     max_opt_steps_raw = source.get("max_opt_steps")
     max_force_raw = source.get("max_force_hartree_per_bohr")
     max_opt_steps = None if max_opt_steps_raw is None else _finite_number(
@@ -445,6 +449,7 @@ def build_input_generation_tiers(
     geometry = _geometry_summary(system_context)
     base_cell = dict(geometry["cell"])
     baseline = {
+        "operation": operation,
         "cutoff_ry": int(cutoff),
         "rel_cutoff_ry": int(rel_cutoff),
         "eps_scf": float(eps_scf),
@@ -481,6 +486,7 @@ def build_input_generation_tiers(
         )
         tier_rel_cutoff = min(tier_rel_cutoff, tier_cutoff)
         parameters = {
+            "operation": operation,
             "cutoff_ry": tier_cutoff,
             "rel_cutoff_ry": tier_rel_cutoff,
             "eps_scf": max(1e-12, min(1e-2, float(eps_scf) * spec["eps_factor"])),
@@ -501,9 +507,9 @@ def build_input_generation_tiers(
             unresolved.append(
                 "真空边距无法从当前结构/盒子可靠计算；需要手动给出"
             )
-        if parameters["max_opt_steps"] is None:
+        if is_geo_opt and parameters["max_opt_steps"] is None:
             unresolved.append("冻结 CalculationPlan 未提供最大几何优化步数")
-        if parameters["max_force_hartree_per_bohr"] is None:
+        if is_geo_opt and parameters["max_force_hartree_per_bohr"] is None:
             unresolved.append("冻结 CalculationPlan 未提供几何优化力收敛判据")
         base_solver = str(scf.get("method") or source.get("scf_method") or "UNRESOLVED")
         locked_values = {}
@@ -670,6 +676,17 @@ def validate_input_generation_overrides(
         raise ValueError("unsupported input-generation override(s): " + ", ".join(unknown))
 
     parameters = deepcopy(dict(tier["parameters"]))
+    operation = str(
+        parameters.get("operation")
+        or (system_context.get("base_parameters") or {}).get("operation")
+        or system_context.get("operation")
+        or "cp2k.geo_opt"
+    )
+    optimizer_overrides = {"max_opt_steps", "max_force_hartree_per_bohr"} & set(overrides)
+    if operation != "cp2k.geo_opt" and optimizer_overrides:
+        raise ValueError(
+            "GEO_OPT-only overrides are not valid for " + operation
+        )
     normalized: dict[str, int | float] = {}
     for key, raw in overrides.items():
         minimum, maximum, integer = _OVERRIDE_LIMITS[key]
@@ -692,7 +709,7 @@ def validate_input_generation_overrides(
         )
     if parameters["rel_cutoff_ry"] > parameters["cutoff_ry"]:
         raise ValueError("rel_cutoff_ry cannot exceed cutoff_ry")
-    if any(value is None for value in (
+    if operation == "cp2k.geo_opt" and any(value is None for value in (
         parameters.get("max_opt_steps"),
         parameters.get("max_force_hartree_per_bohr"),
     )):
@@ -763,6 +780,7 @@ def resolve_input_generation_selection(
     )
     baseline = deepcopy(dict(tier_catalog.get("baseline_parameters") or {}))
     effective = resolved["parameters"]
+    operation = str(effective.get("operation") or baseline.get("operation") or "cp2k.geo_opt")
     compare_keys = (
         "cutoff_ry", "rel_cutoff_ry", "eps_scf", "max_scf",
         "max_opt_steps", "max_force_hartree_per_bohr",
@@ -788,6 +806,7 @@ def resolve_input_generation_selection(
     return {
         "schema_version": INPUT_GENERATION_TIER_SCHEMA_VERSION,
         "selected_tier": selected_tier,
+        "operation": operation,
         "baseline_parameters": baseline,
         "preset_parameters": deepcopy(dict(tiers[selected_tier]["parameters"])),
         "overrides": resolved["overrides"],
