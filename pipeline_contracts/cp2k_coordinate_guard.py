@@ -77,8 +77,8 @@ def coordinate_bounds(
         "ABC"[axis]
         for axis in range(3)
         if lower[axis] >= upper[axis]
-        or minimum[axis] < lower[axis] - 1e-8
-        or maximum[axis] > upper[axis] + 1e-8
+        or minimum[axis] <= lower[axis] + 1e-8
+        or maximum[axis] >= upper[axis] - 1e-8
     ]
     return {
         "minimum_angstrom": minimum,
