@@ -359,6 +359,33 @@ def add_cp2k_vibrational_analysis_section(
             "VIBRATIONAL_ANALYSIS input must not contain unrelated &MOTION or &GEO_OPT sections",
             code="CP2K_GENERATED_DECK_INVALID",
         )
+    run_type_lines = list(re.finditer(
+        r"(?im)^(?P<indent>[ \t]*)RUN_TYPE[ \t]+(?P<value>[^ \t\r\n]+)(?P<tail>[ \t]*(?:!.*)?)$",
+        input_text,
+    ))
+    if len(run_type_lines) != 1:
+        raise CalculationInputError(
+            "CP2K vibrational-analysis base deck must declare exactly one RUN_TYPE in &GLOBAL",
+            code="CP2K_GENERATED_DECK_INVALID",
+        )
+    run_type_match = run_type_lines[0]
+    source_run_type = run_type_match.group("value").upper()
+    if source_run_type not in {"ENERGY", "ENERGY_FORCE", "VIBRATIONAL_ANALYSIS"}:
+        raise CalculationInputError(
+            f"cannot promote CP2K base RUN_TYPE {source_run_type!r} to VIBRATIONAL_ANALYSIS",
+            code="CP2K_GENERATED_DECK_INVALID",
+        )
+    if source_run_type != "VIBRATIONAL_ANALYSIS":
+        replacement = (
+            run_type_match.group("indent")
+            + "RUN_TYPE VIBRATIONAL_ANALYSIS"
+            + run_type_match.group("tail")
+        )
+        input_text = (
+            input_text[:run_type_match.start()]
+            + replacement
+            + input_text[run_type_match.end():]
+        )
     settings = cp2k_vibrational_analysis_settings(plan, stage)
     directives: list[str] = []
     if settings["dx_angstrom"] is not None:
@@ -919,6 +946,13 @@ class CP2KCalculationInputBackend:
             )
         method = dict(getattr(plan, "method", {}) or {})
         run_type = self._stage_run_type(stage)
+        # The pinned chem-scitoolkit Builder deliberately supports only
+        # ENERGY/ENERGY_FORCE/GEO_OPT. Build a stationary ENERGY base deck for
+        # frequencies, then let the backend promote RUN_TYPE and add the
+        # dedicated VIBRATIONAL_ANALYSIS section below.
+        builder_run_type = (
+            "ENERGY" if run_type == "VIBRATIONAL_ANALYSIS" else run_type
+        )
         builder_cls = context.get("cp2k_builder_class")
         builder = context.get("cp2k_builder")
         if builder is None and builder_cls is None:
@@ -955,7 +989,7 @@ class CP2KCalculationInputBackend:
             )
         builder_options = {
             "project_name": selected_project_name,
-            "run_type": run_type,
+            "run_type": builder_run_type,
             "functional": str(method["xc"]),
             "cutoff_ry": int(method["cutoff_ry"]),
             "rel_cutoff_ry": int(method["rel_cutoff_ry"]),
@@ -990,7 +1024,7 @@ class CP2KCalculationInputBackend:
             "dispersion_parameter_file": method.get("dispersion_parameter_file"),
             "cutoff_ry": float(method["cutoff_ry"]),
             "rel_cutoff_ry": float(method["rel_cutoff_ry"]),
-            "run_type": run_type,
+            "run_type": builder_run_type,
             "scf_method": str(method["scf"]["method"]),
             "eps_scf": float(method["scf"]["eps_scf"]),
             "max_scf": int(method["scf"]["max_scf"]),
