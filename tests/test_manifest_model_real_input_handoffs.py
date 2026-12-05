@@ -14,6 +14,7 @@ from pipeline_contracts.model_spec_compiler import (
     compile_project_model_specs,
 )
 from pipeline_contracts.project_pipeline import ProjectPipeline
+from pipeline_contracts.calculation_plan import CalculationPlan
 from pipeline_contracts.cli import _project_result_exit_code
 
 DATA_ANALYSIS_COMMIT = "1edf2d28ee7d16df02ebceeeaae53d3c43c8cc11"
