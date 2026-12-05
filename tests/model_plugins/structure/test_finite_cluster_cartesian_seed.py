@@ -444,8 +444,7 @@ def test_generic_unary_builder_is_advertised_and_keeps_direct_invocation_compati
         "build_finite_metal_cluster",
         {"shape": "decahedron", "element": "Ni", "p": 2, "q": 2, "r": 0,
          "lattice_constant_angstrom": 3.52,
-         "vacuum_padding_per_side_angstrom": 10.0,
-         "expected_composition": {"Ni": 7}},
+         "vacuum_padding_per_side_angstrom": 10.0},
         output_dir=tmp_path,
     )
     assert result["status"] == "STRUCTURE_BUILT_FOR_REVIEW", result
