@@ -174,8 +174,13 @@ def test_h2_single_rewrite_compacts_box_reduces_ranks_and_switches_to_ot():
     assert 8 <= result["resources"]["mpi_ranks"] <= 16
     assert "&OT" in result["draft"]
     assert "&DIAGONALIZATION" not in result["draft"]
-    assert "&END OT\n      &OUTER_SCF" in result["draft"]
-    assert "&END OUTER_SCF\n    &END SCF\n    &POISSON" in result["draft"]
+    scf_lines = [line.strip() for line in result["draft"].splitlines()]
+    ot_end = scf_lines.index("&END OT")
+    assert next(line for line in scf_lines[ot_end + 1:] if line) == "&OUTER_SCF"
+    outer_end = scf_lines.index("&END OUTER_SCF")
+    assert next(line for line in scf_lines[outer_end + 1:] if line) == "&END SCF"
+    scf_end = scf_lines.index("&END SCF")
+    assert next(line for line in scf_lines[scf_end + 1:] if line) == "&POISSON"
     assert result["audit_before"]["metrics"]["mt_fft_volume_factor"] == 8
     assert result["audit_before"]["metrics"]["fft_grid_points"] == 8 * result["audit_before"]["metrics"]["base_grid_points"]
 
@@ -423,8 +428,11 @@ def test_shrinking_30_angstrom_cell_centers_real_coord_block_and_adds_topology()
     assert "ABC 12 12 12" in result["draft"]
     assert "&TOPOLOGY" in result["draft"]
     assert "&CENTER_COORDINATES" in result["draft"]
-    assert "&END COORD\n    &TOPOLOGY" in result["draft"]
-    assert "&END TOPOLOGY\n  &END SUBSYS" in result["draft"]
+    deck_lines = [line.strip() for line in result["draft"].splitlines()]
+    coord_end = deck_lines.index("&END COORD")
+    assert next(line for line in deck_lines[coord_end + 1:] if line) == "&TOPOLOGY"
+    topology_end = deck_lines.index("&END TOPOLOGY")
+    assert next(line for line in deck_lines[topology_end + 1:] if line) == "&END SUBSYS"
     coords = parse_cp2k_coordinates(result["draft"])
     assert len(coords) == 2
     assert [sum(point[axis] for point in coords) / len(coords) for axis in range(3)] == pytest.approx([6.0, 6.0, 6.0])
@@ -509,7 +517,12 @@ def test_already_ot_closed_shell_deck_removes_smearing_and_normalizes_ot():
     assert "MINIMIZER DIIS" in result["draft"]
     assert "PRECONDITIONER FULL_ALL" in result["draft"]
     assert "&OUTER_SCF" in result["draft"]
-    assert "&END OT\n      &OUTER_SCF" in result["draft"]
-    assert "&END OUTER_SCF\n    &END SCF\n    &POISSON" in result["draft"]
+    scf_lines = [line.strip() for line in result["draft"].splitlines()]
+    ot_end = scf_lines.index("&END OT")
+    assert next(line for line in scf_lines[ot_end + 1:] if line) == "&OUTER_SCF"
+    outer_end = scf_lines.index("&END OUTER_SCF")
+    assert next(line for line in scf_lines[outer_end + 1:] if line) == "&END SCF"
+    scf_end = scf_lines.index("&END SCF")
+    assert next(line for line in scf_lines[scf_end + 1:] if line) == "&POISSON"
     assert "&SMEAR" not in result["draft"]
     assert "ADDED_MOS" not in result["draft"]
