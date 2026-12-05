@@ -171,7 +171,7 @@ def test_h2_single_rewrite_compacts_box_reduces_ranks_and_switches_to_ot():
     assert result["audit_after"]["status"] == "PASS"
     cell = _cell_from_deck(result["draft"])
     assert all(12.0 <= value <= 15.0 for value in cell)
-    assert 8 <= result["resources"]["mpi_ranks"] <= 16
+    assert result["resources"]["mpi_ranks"] == 9
     assert "&OT" in result["draft"]
     assert "&DIAGONALIZATION" not in result["draft"]
     scf_lines = [line.strip() for line in result["draft"].splitlines()]
@@ -199,7 +199,7 @@ def test_h2cco_independent_small_molecule_single_rewrite_switches_to_ot():
     assert result["revision_count"] == 1
     assert result["audit_after"]["status"] == "PASS"
     assert all(12.0 <= value <= 15.0 for value in _cell_from_deck(result["draft"]))
-    assert 8 <= result["resources"]["mpi_ranks"] <= 16
+    assert result["resources"]["mpi_ranks"] == 9
     assert "&OT" in result["draft"]
     assert "&DIAGONALIZATION" not in result["draft"]
 
@@ -231,7 +231,7 @@ def test_h2cco_in_locked_comparison_group_uses_variational_equivalent_ot():
     assert result["audit_after"]["status"] == "PASS"
     cell = _cell_from_deck(result["draft"])
     assert all(12.0 <= value <= 15.0 for value in cell)
-    assert 8 <= result["resources"]["mpi_ranks"] <= 16
+    assert result["resources"]["mpi_ranks"] == 9
     assert "&OT" in result["draft"]
     assert "MINIMIZER DIIS" in result["draft"]
     assert "PRECONDITIONER FULL_ALL" in result["draft"]
@@ -240,6 +240,43 @@ def test_h2cco_in_locked_comparison_group_uses_variational_equivalent_ot():
     assert "&SMEAR" not in result["draft"]
     assert "ADDED_MOS" not in result["draft"]
     assert any(item["code"] == "VARIATIONAL_EQUIVALENT_CLOSED_SHELL_OT" for item in result["audit_before"]["diagnostics"])
+
+
+def test_small_system_advisor_uses_square_mpi_counts_within_total_task_ceiling():
+    h2_audit = audit_cp2k_draft(
+        _deck(), _geometry(["H", "H"], [[-0.37, 0, 0], [0.37, 0, 0]]),
+        {"total_mem_gb": 64, "mpi_ranks": 64},
+    )
+    h2_target = next(
+        item["target_value"] for item in h2_audit["revision_advice"]
+        if item["diagnostic_code"] == "MPI_OVERSUBSCRIBED_FOR_SMALL_SYSTEM"
+    )
+    assert h2_target == 9
+    assert h2_target * 1 <= 64
+
+    seven_positions = [[float(index), 0.0, 0.0] for index in range(7)]
+    seven_geometry = _geometry(["H"] * 7, seven_positions)
+    standard_audit = audit_cp2k_draft(
+        _deck(), seven_geometry,
+        {"total_mem_gb": 64, "mpi_ranks": 64, "cpus_per_task": 1},
+    )
+    standard_target = next(
+        item["target_value"] for item in standard_audit["revision_advice"]
+        if item["diagnostic_code"] == "MPI_OVERSUBSCRIBED_FOR_SMALL_SYSTEM"
+    )
+    assert standard_target == 16
+    assert standard_target * 1 <= 64
+
+    capped_audit = audit_cp2k_draft(
+        _deck(), seven_geometry,
+        {"total_mem_gb": 64, "mpi_ranks": 64, "cpus_per_task": 8},
+    )
+    capped_target = next(
+        item["target_value"] for item in capped_audit["revision_advice"]
+        if item["diagnostic_code"] == "MPI_OVERSUBSCRIBED_FOR_SMALL_SYSTEM"
+    )
+    assert capped_target == 4
+    assert capped_target * 8 <= 64
 
 
 def test_grid_audit_reports_exact_mt_x8_complex_fft_memory_and_rank_headroom():
