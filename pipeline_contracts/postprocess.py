@@ -139,8 +139,532 @@ def run_postprocess(
     )
 
 
+def postprocess_project_run(
+    pipeline: Any,
+    project_run_id: str,
+    *,
+    data_analysis_api: Any,
+    data_analysis_project_root: str,
+    data_analysis_source_root: str | None = None,
+    runtime_config: Any | None = None,
+    stages: Sequence[str] | None = None,
+    requested_analyses: Sequence[str] = (),
+    requested_plots: Sequence[str] = (),
+    workflow_run_id: str | None = None,
+    force_partial_report: bool = False,
+) -> dict[str, Any]:
+    """Run selected postprocess stages for an existing Project/Workflow Run.
+
+    The collector only retrieves a missing output when a persisted Job ID and
+    an explicitly configured runtime are available. It never creates or
+    submits a new HPC job. QC, analysis, plotting and reporting are separate
+    handlers and are only entered when selected.
+    """
+    import hashlib
+    import json
+    import shutil
+    from pathlib import Path
+    from types import SimpleNamespace
+
+    from .data_analysis_artifact_readback import read_data_analysis_artifact
+    from .manuscript_and_viz_delivery import DefaultDataAnalysisVisualizationExecutor
+    from .project_task_integration import _task_outputs, evaluate_workflow_recovery
+    from .project_result_delivery import VisualizationRequest
+
+    request = PostprocessRequest(
+        stages=None if stages is None else tuple(stages),
+        requested_analyses=tuple(requested_analyses),
+        requested_plots=tuple(requested_plots),
+    )
+    root = Path(data_analysis_project_root).expanduser().resolve(strict=True)
+    if not root.is_dir():
+        raise ValueError("Data_analysis project root must be an existing directory")
+    project_info = pipeline.lifecycle.run_info(project_run_id)
+    workflow_id = workflow_run_id or pipeline.status(project_run_id).get("workflow_run_id")
+    if not workflow_id:
+        return {
+            "contract_id": "pipeline-stage-gated-postprocess",
+            "status": "BLOCKED_NO_WORKFLOW_RUN",
+            "project_run_id": project_run_id,
+            "stages": [],
+            "reason": "the Project Run has no persisted Workflow Run",
+        }
+
+    workflow_info = pipeline.store.run_info(str(workflow_id))
+    persisted_plan = json.loads(workflow_info["plan_json"])
+    if persisted_plan.get("source_kind") == "USER_SUPPLIED":
+        from .user_supplied import UserSuppliedWorkflowPlan
+        plan = UserSuppliedWorkflowPlan.from_mapping(persisted_plan)
+    else:
+        from .calculation_plan import CalculationPlan
+        plan = CalculationPlan.from_mapping(persisted_plan)
+
+    def load_rows():
+        rows = pipeline.store.tasks(str(workflow_id))
+        decoded = []
+        for row in rows:
+            task = row.get("task_json") or {}
+            result = row.get("result_json") or {}
+            if isinstance(task, str):
+                task = json.loads(task)
+            if isinstance(result, str):
+                result = json.loads(result)
+            decoded.append((dict(row), dict(task or {}), dict(result or {})))
+        return decoded
+
+    adapter = None
+    if runtime_config is not None:
+        from .real_workflow import RealCP2KWorkflowAdapter, UserSuppliedRealCP2KWorkflowAdapter
+        adapter_type = (
+            UserSuppliedRealCP2KWorkflowAdapter
+            if persisted_plan.get("source_kind") == "USER_SUPPLIED"
+            else RealCP2KWorkflowAdapter
+        )
+        adapter = adapter_type(
+            plan, root, runtime_config, data_analysis_api=data_analysis_api,
+        )
+
+    def _artifact_rows():
+        values: dict[str, dict[str, Any]] = {}
+        task_by_artifact: dict[str, str] = {}
+        for row, task, result in load_rows():
+            task_id = str(row.get("task_id") or task.get("task_id") or "")
+            for item in _task_outputs(result):
+                artifact_id = str(item.get("artifact_id") or "")
+                digest = str(item.get("sha256") or "").lower()
+                if not artifact_id:
+                    continue
+                current = values.setdefault(artifact_id, dict(item))
+                if digest:
+                    current["sha256"] = digest
+                if task_id:
+                    task_by_artifact[artifact_id] = task_id
+        return values, task_by_artifact
+
+    def _verify_artifacts():
+        rows, task_map = _artifact_rows()
+        verified = {}
+        failures = []
+        for artifact_id, descriptor in rows.items():
+            expected = str(descriptor.get("sha256") or "").lower() or None
+            try:
+                readback = read_data_analysis_artifact(
+                    artifact_id, project_root=root, api=data_analysis_api,
+                    expected_sha256=expected,
+                )
+                if not readback.verified:
+                    raise ValueError("provider byte read-back did not verify")
+                verified[artifact_id] = SimpleNamespace(
+                    reference=SimpleNamespace(
+                        format_id=readback.format_id,
+                        sha256=readback.sha256,
+                    ),
+                    path=readback.resolved_path,
+                    project_root=root,
+                    readback=readback,
+                )
+            except Exception as exc:
+                failures.append({
+                    "artifact_id": artifact_id,
+                    "reason": f"{type(exc).__name__}: {exc}",
+                })
+        return rows, task_map, verified, failures
+
+    def collect_handler(**_kwargs):
+        collected_jobs = []
+        if adapter is not None:
+            for row, task, result in load_rows():
+                outputs = _task_outputs(result)
+                if outputs or not row.get("job_id"):
+                    continue
+                task_id = str(row.get("task_id") or task.get("task_id") or "")
+                runtime_state = dict(result)
+                runtime_state["_postprocess_stages"] = ["collect"]
+                handoff = task.get("user_supplied_input_handoff")
+                try:
+                    if handoff is not None:
+                        execute = getattr(adapter, "execute_user_supplied", None)
+                        if not callable(execute):
+                            raise RuntimeError("configured adapter cannot resume USER_SUPPLIED tasks")
+                        outcome = execute(
+                            task, handoff, str(row["job_id"]),
+                            runtime_state={
+                                **runtime_state,
+                                "user_supplied_input_handoff": dict(handoff),
+                            },
+                        )
+                    else:
+                        outcome = adapter.execute(
+                            task, str(row["job_id"]), runtime_state=runtime_state,
+                        )
+                    collected_jobs.append({
+                        "task_id": task_id,
+                        "status": outcome.status,
+                        "job_id": outcome.job_id,
+                        "diagnostics": list(outcome.diagnostics),
+                    })
+                    if outcome.status == "COMPLETED":
+                        merged = {
+                            **result,
+                            "status": outcome.status,
+                            "job_id": outcome.job_id,
+                            "scheduler_state": outcome.scheduler_state,
+                            "application_exit_code": outcome.application_exit_code,
+                            "output_artifacts": [dict(item) for item in outcome.output_artifacts],
+                            "qc": dict(outcome.qc),
+                            "diagnostics": list(outcome.diagnostics),
+                            "execution_mode": outcome.execution_mode,
+                        }
+                        pipeline.store.update_task(
+                            str(workflow_id), task_id, "COMPLETED",
+                            job_id=outcome.job_id, result=merged, merge_result=True,
+                        )
+                except Exception as exc:
+                    collected_jobs.append({
+                        "task_id": task_id,
+                        "status": "COLLECTION_FAILED",
+                        "job_id": row.get("job_id"),
+                        "diagnostics": [f"{type(exc).__name__}: {exc}"],
+                    })
+        rows, task_map, verified, failures = _verify_artifacts()
+        missing_outputs = [
+            str(row.get("task_id"))
+            for row, task, result in load_rows()
+            if str(row.get("status") or "").upper() in {"COMPLETED", "QC_PASSED"}
+            and not _task_outputs(result)
+        ]
+        if failures:
+            return {
+                "status": "BLOCKED_ARTIFACT_VERIFICATION",
+                "verified_artifact_count": len(verified),
+                "verification_failures": failures,
+                "collected_jobs": collected_jobs,
+            }
+        warnings = []
+        if missing_outputs:
+            warnings.append("completed task records without registered output Artifacts: " + ", ".join(missing_outputs))
+        return {
+            "status": "COMPLETED_WITH_WARNINGS" if warnings or any(
+                item["status"] != "COMPLETED" for item in collected_jobs
+            ) else "COMPLETED",
+            "workflow_run_id": str(workflow_id),
+            "workflow_status": workflow_info.get("status"),
+            "task_statuses": [
+                {"task_id": row.get("task_id"), "status": row.get("status"), "job_id": row.get("job_id")}
+                for row, _, _ in load_rows()
+            ],
+            "verified_artifact_count": len(verified),
+            "collected_jobs": collected_jobs,
+            "missing_output_task_ids": missing_outputs,
+            "warnings": warnings,
+        }
+
+    def qc_handler(**_kwargs):
+        qc_updates = []
+        if adapter is not None and callable(getattr(adapter, "qc_task", None)):
+            for row, task, result in load_rows():
+                if str(row.get("status") or "").upper() not in {"COMPLETED", "QC_PASSED"}:
+                    continue
+                outputs = _task_outputs(result)
+                if not any(str(item.get("kind") or "") == "cp2k_output" for item in outputs):
+                    continue
+                runtime_state = dict(result)
+                handoff = task.get("user_supplied_input_handoff")
+                if handoff is not None:
+                    runtime_state["user_supplied_input_handoff"] = dict(handoff)
+                qc_result = adapter.qc_task(task, outputs, runtime_state=runtime_state)
+                merged = dict(result)
+                merged["qc"] = dict(qc_result.get("qc") or {})
+                merged["converged"] = qc_result.get("converged")
+                merged["qc_diagnostics"] = list(qc_result.get("diagnostics") or ())
+                pipeline.store.update_task(
+                    str(workflow_id), str(row["task_id"]), str(row.get("status") or "COMPLETED"),
+                    job_id=row.get("job_id"), result=merged, merge_result=True,
+                )
+                qc_updates.append({
+                    "task_id": row.get("task_id"),
+                    "status": qc_result.get("status"),
+                    "qc": merged["qc"],
+                })
+        recovery = evaluate_workflow_recovery(
+            pipeline.store, str(workflow_id), plan, data_analysis_api, root,
+            project_id=str(project_info.get("project_id") or ""),
+        )
+        failures = [
+            item for item in recovery.get("subtask_briefs", ())
+            if str(item.get("brief_status") or "").upper() in {
+                "POSTPROCESS_BLOCKED", "OUTPUT_ARTIFACT_UNAVAILABLE",
+            }
+        ]
+        return {
+            "status": "COMPLETED_WITH_WARNINGS" if failures else "COMPLETED",
+            "real_cst_qc_updates": qc_updates,
+            "recovery": recovery,
+            "warnings": [
+                str(item.get("reason") or item.get("brief_status"))
+                for item in failures
+            ],
+        }
+
+    def analyze_handler(*, requested_operations, **_kwargs):
+        catalog = data_analysis_api.list_dft_operations()
+        descriptors = {
+            str(item.get("operation_id")): item
+            for item in catalog if isinstance(item, Mapping) and item.get("operation_id")
+        }
+        available_ids = set(descriptors)
+        results = []
+        rows, _, _, _ = _verify_artifacts()
+        by_task: dict[str, list[str]] = {}
+        for row, task, result in load_rows():
+            task_id = str(row.get("task_id") or task.get("task_id") or "")
+            ids = [str(item.get("artifact_id")) for item in _task_outputs(result) if item.get("artifact_id")]
+            if task_id and ids:
+                by_task[task_id] = ids
+        failures = []
+        for requested in requested_operations:
+            operation_id = requested if requested in available_ids else ""
+            if not operation_id:
+                matches = [item for item in available_ids if item.rsplit(".", 1)[-1].casefold() == requested.casefold()]
+                if len(matches) == 1:
+                    operation_id = matches[0]
+            if not operation_id:
+                failures.append({"operation": requested, "reason": "operation is not uniquely registered by Data_analysis"})
+                continue
+            descriptor = descriptors[operation_id]
+            if descriptor.get("status") != "implemented":
+                failures.append({"operation": operation_id, "reason": f"registered status is {descriptor.get('status')!r}"})
+                continue
+            for task_id, artifact_ids in by_task.items():
+                try:
+                    outcome = data_analysis_api.run_dft_operation(
+                        operation_id, project_root=str(root),
+                        artifact_ids=artifact_ids,
+                    )
+                    results.append({
+                        "task_id": task_id,
+                        "operation_id": operation_id,
+                        "status": outcome.get("status") if isinstance(outcome, Mapping) else "INVALID_RESPONSE",
+                        "analysis_run_id": outcome.get("analysis_run_id") if isinstance(outcome, Mapping) else None,
+                        "evidence": outcome.get("evidence") if isinstance(outcome, Mapping) else None,
+                    })
+                except Exception as exc:
+                    failures.append({
+                        "task_id": task_id, "operation": operation_id,
+                        "reason": f"{type(exc).__name__}: {exc}",
+                    })
+        return {
+            "status": "COMPLETED_WITH_WARNINGS" if failures else "COMPLETED",
+            "analyses": results,
+            "warnings": [str(item) for item in failures],
+        }
+
+    def _plot_requests():
+        rows, task_map, verified, failures = _verify_artifacts()
+        if failures:
+            raise RuntimeError("plot inputs failed Data_analysis read-back: " + json.dumps(failures, ensure_ascii=False))
+        executor = DefaultDataAnalysisVisualizationExecutor(
+            data_analysis_api, source_root=data_analysis_source_root,
+        )
+        requests = executor.build_default_requests(
+            verified,
+            requested_plots=request.requested_plots,
+            task_ids_by_artifact=task_map,
+            project_root=root,
+        )
+        return executor, requests, verified, task_map
+
+    def plot_handler(*, requested_operations, **_kwargs):
+        executor, requests, verified, task_map = _plot_requests()
+        catalog = {
+            str(item.get("operation_id")): item
+            for item in executor.list_registered_operations()
+            if isinstance(item, Mapping) and item.get("operation_id")
+        }
+        output_root = root / "data" / "derived" / "pipeline-postprocess" / str(project_run_id)
+        output_root.mkdir(parents=True, exist_ok=True)
+        figure_root = output_root / "visualizations"
+        figure_root.mkdir(parents=True, exist_ok=True)
+        records = []
+        registered = []
+        warnings = []
+        for plot_request in requests:
+            descriptor = catalog.get(plot_request.operation_id)
+            if not descriptor or descriptor.get("status") != "implemented":
+                records.append({
+                    "operation_id": plot_request.operation_id,
+                    "status": "VISUALIZATION_CAPABILITY_UNAVAILABLE",
+                    "reason": "requested operation is not registered as implemented",
+                })
+                continue
+            parameters = dict(plot_request.parameters)
+            parameters["source_artifact_ids"] = list(plot_request.input_artifact_ids)
+            parameters["_project_root"] = str(root)
+            try:
+                execution = executor.execute(
+                    descriptor,
+                    input_paths=[verified[item].path for item in plot_request.input_artifact_ids],
+                    output_dir=figure_root,
+                    parameters=parameters,
+                )
+                source_rows = list(execution.get("source_data_artifacts") or ())
+                verified_source_rows = []
+                for item in source_rows:
+                    source_id = str(item.get("source_data_artifact_id") or "")
+                    source_sha = str(item.get("source_data_sha256") or "")
+                    source_format = str(item.get("source_data_format") or "")
+                    if not source_id or len(source_sha) != 64 or not source_format:
+                        continue
+                    source_readback = read_data_analysis_artifact(
+                        source_id, project_root=root, api=data_analysis_api,
+                        expected_sha256=source_sha,
+                    )
+                    if not source_readback.verified or source_readback.format_id != source_format:
+                        raise ValueError(f"Source Data Artifact {source_id} failed read-back")
+                    if not set(plot_request.input_artifact_ids).issubset(set(source_readback.parent_artifact_ids)):
+                        raise ValueError(f"Source Data Artifact {source_id} lost selected input parentage")
+                    verified_source_rows.append({
+                        "source_data_artifact_id": source_readback.artifact_id,
+                        "source_data_sha256": source_readback.sha256,
+                        "source_data_format": source_readback.format_id,
+                        "verified_readback": True,
+                        "readback": source_readback.to_receipt(),
+                    })
+                source_warning = None
+                if not verified_source_rows:
+                    source_warning = {
+                        "code": "MISSING_PLOT_SOURCE_DATA",
+                        "message": "plot has no independently verified companion Source Data Artifact; journal-grade reproducibility is not satisfied",
+                    }
+                    warnings.append(source_warning)
+                image_rows = []
+                group_name = str(plot_request.parameters.get("plot_group") or plot_request.operation_id.rsplit(".", 1)[-1])
+                aliases = []
+                for artifact_id in execution.get("registered_artifacts") or ():
+                    image_readback = read_data_analysis_artifact(
+                        str(artifact_id), project_root=root, api=data_analysis_api,
+                    )
+                    if not image_readback.verified:
+                        raise ValueError(f"figure Artifact {artifact_id} failed Data_analysis read-back")
+                    if not set(plot_request.input_artifact_ids).issubset(set(image_readback.parent_artifact_ids)):
+                        raise ValueError(f"figure Artifact {artifact_id} lost selected source parentage")
+                    summary = {
+                        "artifact_id": image_readback.artifact_id,
+                        "sha256": image_readback.sha256,
+                        "format_id": image_readback.format_id,
+                        "parent_artifact_ids": list(image_readback.parent_artifact_ids),
+                        "verified_readback": True,
+                    }
+                    image_rows.append(summary)
+                    registered.append(summary)
+                    suffix = Path(str(image_readback.record.get("original_name") or "")).suffix.lower()
+                    if not suffix:
+                        suffix = ".svg" if "svg" in image_readback.format_id.lower() else ".png"
+                    alias_path = figure_root / f"{group_name}{suffix}"
+                    if image_readback.resolved_path.resolve() != alias_path.resolve():
+                        shutil.copyfile(image_readback.resolved_path, alias_path)
+                    aliases.append({
+                        "path": str(alias_path.relative_to(root).as_posix()),
+                        "sha256": hashlib.sha256(alias_path.read_bytes()).hexdigest(),
+                        "source_artifact_id": image_readback.artifact_id,
+                    })
+                records.append({
+                    "operation_id": plot_request.operation_id,
+                    "operation_version": plot_request.operation_version,
+                    "plot_group": plot_request.parameters.get("plot_group"),
+                    "subtask_group": plot_request.parameters.get("subtask_group"),
+                    "status": "COMPLETED" if verified_source_rows else "COMPLETED_WITH_WARNINGS",
+                    "input_artifact_ids": list(plot_request.input_artifact_ids),
+                    "artifacts": image_rows,
+                    "source_data_artifacts": verified_source_rows,
+                    **({
+                        "source_data_artifact_id": verified_source_rows[0]["source_data_artifact_id"],
+                        "source_data_sha256": verified_source_rows[0]["source_data_sha256"],
+                        "source_data_format": verified_source_rows[0]["source_data_format"],
+                    } if len(verified_source_rows) == 1 else {}),
+                    "output_aliases": aliases,
+                    "warnings": [source_warning] if source_warning else [],
+                })
+            except Exception as exc:
+                records.append({
+                    "operation_id": plot_request.operation_id,
+                    "status": "VISUALIZATION_RENDER_FAILED",
+                    "reason": f"{type(exc).__name__}: {exc}",
+                })
+        bundle = {
+            "schema_version": "1.0.0",
+            "contract_id": "pipeline-visualization-source-data-bundle",
+            "project_run_id": project_run_id,
+            "workflow_run_id": str(workflow_id),
+            "status": (
+                "COMPLETED_WITH_WARNINGS"
+                if warnings or any(item.get("status") == "VISUALIZATION_RENDER_FAILED" for item in records)
+                else "COMPLETED"
+            ),
+            "requests": records,
+            "registered_visualization_artifacts": registered,
+            "warnings": warnings,
+            "note": "Every completed plot must link its canonical Source Data Artifact; MISSING_PLOT_SOURCE_DATA means journal-grade reproducibility is not satisfied.",
+        }
+        bundle_path = output_root / "visualization_bundle.json"
+        bundle_bytes = (json.dumps(bundle, ensure_ascii=False, sort_keys=True, indent=2) + "\n").encode("utf-8")
+        bundle_path.write_bytes(bundle_bytes)
+        return {
+            "status": bundle["status"],
+            "visualization_bundle_path": str(bundle_path),
+            "visualization_bundle_sha256": hashlib.sha256(bundle_bytes).hexdigest(),
+            "requests": records,
+            "warnings": [str(item.get("message") or item) for item in warnings],
+        }
+
+    def report_handler(**_kwargs):
+        requested_visualizations = ()
+        if request.requested_plots:
+            _, requested_visualizations, _, _ = _plot_requests()
+        result = pipeline.deliver_final_report(
+            project_run_id,
+            data_analysis_api=data_analysis_api,
+            data_analysis_project_root=root,
+            data_analysis_source_root=data_analysis_source_root,
+            force_partial_report=force_partial_report,
+            requested_visualizations=requested_visualizations,
+            auto_discover_visualizations=False,
+        )
+        return result
+
+    result = run_postprocess(
+        request,
+        handlers={
+            "collect": collect_handler,
+            "qc": qc_handler,
+            "analyze": analyze_handler,
+            "plot": plot_handler,
+            "report": report_handler,
+        },
+        context={
+            "project_run_id": project_run_id,
+            "workflow_run_id": str(workflow_id),
+            "project_id": str(project_info.get("project_id") or ""),
+        },
+    )
+    return {
+        **result.to_dict(),
+        "project_run_id": project_run_id,
+        "workflow_run_id": str(workflow_id),
+        "project_id": str(project_info.get("project_id") or ""),
+    }
+
+
 __all__ = [
     "DEFAULT_POSTPROCESS_STAGES",
+    "POSTPROCESS_STAGES",
+    "PostprocessRequest",
+    "PostprocessRequestError",
+    "PostprocessResult",
+    "postprocess_project_run",
+    "run_postprocess",
+]
+
     "POSTPROCESS_STAGES",
     "PostprocessRequest",
     "PostprocessRequestError",
