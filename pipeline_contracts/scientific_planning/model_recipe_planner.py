@@ -1819,7 +1819,7 @@ def plan_model_recipe_from_context(
                 params["composition"] = deepcopy(requested_composition)
                 owner_composition_parameter = approved_by_subject.get(
                     "model_recipe.construction_steps.parameters.composition"
-                )
+                ) or approved_by_subject.get("model_recipe.composition")
                 if isinstance(owner_composition_parameter, Mapping) and _equivalent(
                     owner_composition_parameter.get("selected_value"), requested_composition,
                 ):
