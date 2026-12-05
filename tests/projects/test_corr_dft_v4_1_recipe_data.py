@@ -134,6 +134,7 @@ def test_wp2_wp3_wp4_recipes_preserve_requested_model_contracts():
     assert cp2k_common["potential_file_name"] == "GTH_POTENTIALS"
     assert "BASIS_SET_FILE_NAME BASIS_MOLOPT BASIS_MOLOPT_UCL" in wp34["cp2k_handoff_templates"]["template_text"]
     assert wp34["cp2k_handoff_templates"]["kind_potentials"][1]["potential"] == "GTH-PBE-q14"
+    assert wp34["cp2k_handoff_templates"]["kind_potentials"][1]["potential_file_required"] == "../potentials/GTH_PBE_Sn_q14"
 
 
 def test_recipe_electron_accounting_checks_all_three_declared_layers():
@@ -196,8 +197,10 @@ def test_recipe_electron_accounting_checks_all_three_declared_layers():
                 assert report["status"] == "PASS", report["violations"]
                 assert report["electronic_accounting"]["electrons_after_charge"] == electron_count
 
-    assert electron_data["systems"]["cu20"]["electron_count_by_map"] == 274
-    assert electron_data["systems"]["sncu20"]["electron_count_by_map"] == 283
-    assert electron_data["systems"]["cu20"]["allowed_multiplicities"] == [1, 3]
-    assert electron_data["systems"]["sncu20"]["allowed_multiplicities"] == [2]
+    assert "systems" not in electron_data
+    support_systems = electron_data["layers"]["support"]["systems"]
+    assert support_systems["cu20"]["electron_count_by_map"] == 274
+    assert support_systems["sncu20"]["electron_count_by_map"] == 283
+    assert support_systems["cu20"]["allowed_multiplicities"] == [1, 3]
+    assert support_systems["sncu20"]["allowed_multiplicities"] == [2]
     assert electron_data["potential_asset"]["status"] == "REQUIRED_CUSTOM_ASSET_NOT_BUNDLED"

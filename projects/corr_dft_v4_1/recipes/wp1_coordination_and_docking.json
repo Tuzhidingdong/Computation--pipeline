@@ -2827,36 +2827,6 @@
     "required_pseudopotential_labels": {
       "Sn": "GTH-PBE-q14"
     },
-    "systems": {
-      "cu20": {
-        "composition": {
-          "Cu": 2,
-          "C": 28,
-          "H": 20,
-          "O": 20
-        },
-        "charge": 0,
-        "electron_count_by_map": 274,
-        "allowed_multiplicities": [
-          1,
-          3
-        ]
-      },
-      "sncu20": {
-        "composition": {
-          "Cu": 1,
-          "Sn": 1,
-          "C": 28,
-          "H": 20,
-          "O": 21
-        },
-        "charge": 0,
-        "electron_count_by_map": 283,
-        "allowed_multiplicities": [
-          2
-        ]
-      }
-    },
     "reconciliation": {
       "status": "LAYERED_COMPOSITION_RECONCILED",
       "reason": "The isolated support bases contribute 274 and 283 valence electrons. The separately constructed neutral cluster contributes 143. The complete support-plus-cluster compositions therefore contain 417 and 426 electrons. Each layer declares and checks its own multiplicity set against electron parity.",

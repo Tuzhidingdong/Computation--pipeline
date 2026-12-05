@@ -12,13 +12,14 @@ or `skills/`.
   charges, donor indices, coordination edges, and initial vertex anchors.
   Coordinates are initial geometry hypotheses, not experimentally sourced or
   optimized structures.
-- The isolated support bases contain 70 atoms (Cu-20) and 71 atoms (SnCu-20).
-  Their valence-electron counts are 274 and 283, respectively.
-- The isolated 13-atom cluster contributes a separate 143-electron state.
-- The complete support-plus-cluster models contain 83 and 84 atoms, with
-  417 electrons (Cu-20, M = 2 or 4) and 426 electrons (SnCu-20, M = 1 or 3).
-  The recipe separately declares and parity-checks support, cluster and
-  complete-model compositions; support-only counts are never reused for the
+- The isolated support bases contain 70 atoms (Cu-20) and 71 atoms (SnCu-20):
+  274 electrons (M = 1 or 3) and 283 electrons (M = 2), respectively.
+- The isolated 13-atom cluster is a separate 143-electron state (M = 2, 4 or 6).
+- The complete support-plus-cluster models contain 83 and 84 atoms: 417
+  electrons (Cu-20, M = 2 or 4) and 426 electrons (SnCu-20, M = 1 or 3).
+  `electronic_accounting.layers.support`, `.cluster`, and `.complete_model` are
+  the only canonical electronic-state declarations. No unscoped `systems`
+  alias is emitted, so isolated-support counts cannot be mistaken for the
   complete model.
 - The requested Sn-q14 label is locked. The custom q14 asset remains required;
   it is not silently replaced with a q4 potential.
