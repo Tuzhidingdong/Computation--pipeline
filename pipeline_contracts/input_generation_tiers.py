@@ -540,9 +540,21 @@ def build_input_generation_tiers(
                 boundary_conditions=boundary,
             )
         advisor_geometry_context = _advisor_geometry(system_context)
-        advisor = refine_cp2k_draft_once(
+        advisor_result = refine_cp2k_draft_once(
             draft, advisor_geometry_context, resource_context,
             group_policy=comparison["advisor_group_policy"],
+        )
+        advisor = (
+            dict(advisor_result) if isinstance(advisor_result, Mapping) else {
+                "status": "NEEDS_OWNER_DECISION",
+                "draft": draft,
+                "geometry": advisor_geometry_context,
+                "resources": resource_context,
+                "owner_options": [],
+                "audit_after": {},
+                "audit_before": {},
+                "diagnostics": ["CP2K Advisor did not return a verified result mapping."],
+            }
         )
         effective_draft = advisor.get("draft", draft)
         effective_geometry = (
@@ -556,9 +568,17 @@ def build_input_generation_tiers(
         # separately in resource_estimate and applied only to the actual deck
         # during prepare-inputs, where its receipt is persisted.
         solver = _solver_from_draft(effective_draft, base_solver)
-        advisor_metrics = dict(advisor.get("audit_after", {}).get("metrics") or {})
+        audit_after = advisor.get("audit_after")
+        audit_before = advisor.get("audit_before")
+        advisor_metrics = (
+            dict(audit_after.get("metrics") or {})
+            if isinstance(audit_after, Mapping) else {}
+        )
         if not advisor_metrics:
-            advisor_metrics = dict(advisor.get("audit_before", {}).get("metrics") or {})
+            advisor_metrics = (
+                dict(audit_before.get("metrics") or {})
+                if isinstance(audit_before, Mapping) else {}
+            )
         revised_resources = advisor.get("resources") if isinstance(advisor.get("resources"), Mapping) else resource_context
         revised_ranks = next(
             (revised_resources.get(key) for key in ("mpi_ranks", "ranks", "ntasks", "num_mpi_ranks")
