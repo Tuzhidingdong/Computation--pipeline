@@ -9899,9 +9899,12 @@ class ProjectPipeline:
         }.get(operation)
         if run_type is None:
             raise ValueError(f"local CP2K input preparation does not support operation {operation!r}")
+        builder_run_type = (
+            "ENERGY" if operation == "cp2k.vibrational_analysis" else run_type
+        )
         builder = builder_class(
             project_name=f"{run_id}-{calculation['id']}",
-            run_type=run_type,
+            run_type=builder_run_type,
             functional=str(method["xc"]),
             cutoff_ry=float(method["cutoff_ry"]),
             rel_cutoff_ry=float(method["rel_cutoff_ry"]),
@@ -9924,7 +9927,7 @@ class ProjectPipeline:
             "xc_functional": str(method["xc"]),
             "cutoff_ry": float(method["cutoff_ry"]),
             "rel_cutoff_ry": float(method["rel_cutoff_ry"]),
-            "run_type": run_type,
+            "run_type": builder_run_type,
             "scf_method": str(scf["method"]),
             "eps_scf": float(scf["eps_scf"]),
             "max_scf": int(scf["max_scf"]),
