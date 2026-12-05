@@ -1,6 +1,6 @@
 """Typed, fail-closed handoff for an already registered CP2K input Artifact."""
 from __future__ import annotations
-import hashlib, json, re
+import hashlib, json, math, re
 from typing import Any, Mapping, TypedDict, cast
 
 _SHA256 = re.compile(r"^[0-9a-f]{64}$")
@@ -49,6 +49,7 @@ class PreparedInputHandoff(TypedDict, total=False):
     dependencies: list[PreparedInputDependency]
     cp2k_advisor_receipt: dict[str, Any]
     resource_overrides: dict[str, Any]
+    authorization_source: str
 
 
 def canonical_json_sha256(value: Any) -> str:
@@ -108,14 +109,38 @@ def validate_prepared_input_handoff(value: Mapping[str, Any]) -> PreparedInputHa
                 if isinstance(raw_value, bool) or not isinstance(raw_value, (int, float, str)):
                     raise PreparedInputHandoffError("resource_overrides.memory must be a positive number or unit-bearing string")
                 if isinstance(raw_value, str):
-                    if not raw_value.strip() or not re.fullmatch(r"[0-9]+(?:\.[0-9]+)?\s*[KMGTP]?(?:B)?", raw_value.strip(), re.IGNORECASE):
+                    memory_text = raw_value.strip()
+                    memory_match = re.fullmatch(
+                        r"([0-9]+(?:\.[0-9]+)?)\s*[KMGTP]?(?:B)?",
+                        memory_text,
+                        re.IGNORECASE,
+                    )
+                    if memory_match is None:
                         raise PreparedInputHandoffError("resource_overrides.memory has an invalid format")
-                    normalized_overrides[key] = raw_value.strip()
+                    memory_amount = float(memory_match.group(1))
+                    if not math.isfinite(memory_amount) or memory_amount <= 0:
+                        raise PreparedInputHandoffError("resource_overrides.memory must be positive")
+                    normalized_overrides[key] = memory_text
                 else:
-                    if raw_value <= 0:
+                    if (
+                        (isinstance(raw_value, float) and not math.isfinite(raw_value))
+                        or raw_value <= 0
+                    ):
                         raise PreparedInputHandoffError("resource_overrides.memory must be positive")
                     normalized_overrides[key] = raw_value
         item["resource_overrides"] = normalized_overrides
+
+    authorization_source = item.get("authorization_source")
+    if authorization_source is not None:
+        if not isinstance(authorization_source, str) or not authorization_source.strip():
+            raise PreparedInputHandoffError("authorization_source must be a non-empty string")
+        authorization = item.get("authorization")
+        if isinstance(authorization, Mapping):
+            nested_source = authorization.get("authorization_source")
+            if nested_source is not None and nested_source != authorization_source:
+                raise PreparedInputHandoffError(
+                    "authorization_source differs from the nested authorization provenance"
+                )
 
     if item.get("input_format_id") != "cp2k_input":
         raise PreparedInputHandoffError("prepared input Artifact format must be cp2k_input")

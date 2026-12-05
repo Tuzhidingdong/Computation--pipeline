@@ -7,6 +7,7 @@ import subprocess
 import tempfile
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 
 from pipeline_contracts.hpc_callable import (
     BackendCallableBlocked,
@@ -56,6 +57,9 @@ class RecordingRunner:
         operation = argv[-3]
         self.request_path = Path(argv[-1])
         self.request_payload = json.loads(self.request_path.read_text(encoding="utf-8"))
+        if not hasattr(self, "request_payloads"):
+            self.request_payloads = []
+        self.request_payloads.append(self.request_payload)
         if self.timeout:
             raise subprocess.TimeoutExpired(argv, kwargs.get("timeout"))
         response = {
@@ -191,6 +195,153 @@ class BackendCallableContractTests(unittest.TestCase):
             runner.request_payload["resource_overrides"],
             {"ntasks": 8, "cpus_per_task": 2, "memory": "64G"},
         )
+        self.assertEqual(
+            runner.request_payload["package"]["resource_overrides"],
+            {"ntasks": 8, "cpus_per_task": 2, "memory": "64G"},
+        )
+
+    def test_beilong_prepare_and_submit_preserve_resource_and_authorization_source_contract(self):
+        class TwoPhaseRunner:
+            def __init__(self):
+                self.requests = []
+
+            def __call__(self, argv, **kwargs):
+                operation = argv[-3]
+                request = json.loads(Path(argv[-1]).read_text(encoding="utf-8"))
+                self.requests.append((operation, request))
+                response = {
+                    "contract_id": "pipeline-hpc-call",
+                    "contract_version": "1.0.0",
+                    "backend_id": "beilong",
+                    "operation": operation,
+                    "invocation_id": request["invocation_id"],
+                    "state": "PREPARED" if operation == "prepare" else "SUBMITTED",
+                    "backend_interface_version": "1.0.0",
+                    "backend_workflow_revision": "fixture",
+                    "package_sha256": request.get("package_sha256"),
+                    "prepared_reference": "beilong-prepared:opaque-1" if operation == "prepare" else None,
+                    "job_reference": "beilong-job:opaque-1" if operation == "submit" else None,
+                    "outputs": [],
+                    "diagnostics": [],
+                }
+                return subprocess.CompletedProcess(argv, 0, json.dumps(response), "")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            runner = TwoPhaseRunner()
+            adapter = BackendCallableHpcAdapter(
+                "beilong",
+                {"protocol": "beilong_hpc_cli_v1", "command": ["beilong-hpc"]},
+                project_root=tmp,
+                command_runner=runner,
+            )
+            package = base_package()
+            digest = package_identity(package)[1]
+            overrides = {"ntasks": 9, "cpus_per_task": 2, "memory": "64G"}
+            authorization = {
+                "authorization_ref": "AUTH-TWO-PHASE",
+                "package_sha256": digest,
+                "calculation_operation": "cp2k.geo_opt",
+            }
+            manifest = SimpleNamespace(
+                task_id="task-two-phase",
+                input_artifacts=(),
+                payload={
+                    "backend_package": package,
+                    "pipeline_reference": {"task_id": "task-two-phase", "stage_id": "geo-opt"},
+                    "resource_overrides": overrides,
+                    "authorization": authorization,
+                    "authorization_source": "backend_existing_user_authorization",
+                },
+            )
+
+            staged = adapter.stage_inputs(manifest)
+            self.assertEqual(staged.stage_reference, "beilong-prepared:opaque-1")
+            submitted = adapter.submit(manifest)
+            self.assertEqual(submitted.job_id, "beilong-job:opaque-1")
+            self.assertEqual([item[0] for item in runner.requests], ["prepare", "submit"])
+            for _operation, request in runner.requests:
+                self.assertEqual(request["resource_overrides"], overrides)
+                self.assertEqual(request["package"]["resource_overrides"], overrides)
+                self.assertEqual(
+                    request["authorization_source"],
+                    "backend_existing_user_authorization",
+                )
+            self.assertIsNone(runner.requests[0][1]["authorization"])
+
+            # The USER_SUPPLIED handoff carries provenance in its own source marker.
+            user_package = base_package()
+            user_package.update({
+                "source_kind": "USER_SUPPLIED",
+                "parent_package_sha256": "d" * 64,
+            })
+            user_auth = {
+                "authorization_ref": "USER-SUPPLIED-AUTH",
+                "package_sha256": "d" * 64,
+                "calculation_operation": "cp2k.geo_opt",
+                "receipt": {
+                    "package_digest": "d" * 64,
+                    "case_id": "case-two-phase",
+                    "deck_sha256": "a" * 64,
+                },
+            }
+            user_manifest = SimpleNamespace(
+                task_id="task-user-supplied-two-phase",
+                input_artifacts=(),
+                payload={
+                    "backend_package": user_package,
+                    "pipeline_reference": {
+                        "task_id": "task-user-supplied-two-phase",
+                        "stage_id": "geo-opt",
+                    },
+                    "source_kind": "USER_SUPPLIED",
+                    "user_supplied_input_handoff": {
+                        "source_kind": "USER_SUPPLIED",
+                        "authorization_source": "USER_SUPPLIED",
+                    },
+                    "resource_overrides": overrides,
+                    "authorization": user_auth,
+                },
+            )
+            adapter.stage_inputs(user_manifest)
+            adapter.submit(user_manifest)
+            self.assertEqual(
+                [request["authorization_source"] for _, request in runner.requests[2:]],
+                ["USER_SUPPLIED", "USER_SUPPLIED"],
+            )
+            for _operation, request in runner.requests[2:]:
+                self.assertEqual(request["resource_overrides"], overrides)
+                self.assertEqual(request["package"]["resource_overrides"], overrides)
+
+    def test_beilong_prepare_resource_overrides_fail_closed_for_invalid_fields(self):
+        package = base_package()
+        digest = package_identity(package)[1]
+        invalid_values = (
+            {"ntasks": True},
+            {"cpus_per_task": 0},
+            {"memory": "not-a-memory-value"},
+            {"memory": "0G"},
+            {"memory": float("nan")},
+            {"unsupported": 1},
+        )
+        for index, invalid in enumerate(invalid_values):
+            with self.subTest(invalid=invalid):
+                runner = RecordingRunner(state="PREPARED")
+                client = BackendCallableClient(
+                    "beilong",
+                    {"protocol": "beilong_hpc_cli_v1", "command": ["beilong-hpc"]},
+                    runner=runner,
+                )
+                with self.assertRaises(BackendCallableBlocked):
+                    client.invoke(
+                        "prepare",
+                        invocation_id=f"inv-invalid-override-{index}",
+                        idempotency_key=f"idem-invalid-override-{index}",
+                        pipeline_reference={"task_id": "task-invalid-override"},
+                        package=package,
+                        package_sha256=digest,
+                        resource_overrides=invalid,
+                    )
+                self.assertEqual(runner.calls, [])
 
     def test_ucas_submit_does_not_receive_beilong_only_resource_override_field(self):
         runner = RecordingRunner(state="SUBMITTED")
@@ -889,6 +1040,7 @@ class BackendCallableContractTests(unittest.TestCase):
         self.assertNotEqual(runner.request_payload["package_sha256"], authorization["package_sha256"])
         self.assertEqual(runner.request_payload["authorization"], authorization)
         self.assertEqual(runner.request_payload["package"]["parent_package_sha256"], "d" * 64)
+        self.assertEqual(runner.request_payload["authorization_source"], "USER_SUPPLIED")
 
     def test_beilong_collect_resolves_safe_relative_output_and_rechecks_sha(self):
         with tempfile.TemporaryDirectory() as tmp:

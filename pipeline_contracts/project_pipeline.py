@@ -10428,11 +10428,12 @@ class ProjectPipeline:
                     "submission_authorized": False,
                     "package_sha256": package_sha256,
                 }
+            handoff["authorization_source"] = "backend_existing_user_authorization"
             handoff["authorization"] = {
                 "authorization_ref": authorization_ref.strip(),
                 "package_sha256": package_sha256,
                 "calculation_operation": str(task["operation"]),
-                "authorization_source": "backend_existing_user_authorization",
+                "authorization_source": handoff["authorization_source"],
             }
         adapter = build_real_workflow_adapter(plan, plan.project_root, runtime_config)
         if isinstance(adapter, UnavailableWorkflowAdapter):

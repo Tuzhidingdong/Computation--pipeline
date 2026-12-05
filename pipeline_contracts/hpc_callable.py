@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 import os
 import re
 import subprocess
@@ -260,6 +261,7 @@ class BackendCallableClient:
         package: Mapping[str, Any] | None = None,
         package_sha256: str | None = None,
         authorization: Mapping[str, Any] | None = None,
+        authorization_source: str | None = None,
         prepared_reference: str | None = None,
         backend_job_reference: Mapping[str, Any] | None = None,
         resource_overrides: Mapping[str, Any] | None = None,
@@ -273,6 +275,7 @@ class BackendCallableClient:
             raise BackendCallableError("pipeline_reference must be an object")
         # UCAS keeps the historical local protocol selector for configuration
         # compatibility, but its CLI now consumes the shared Pipeline contract.
+        package_payload = dict(package) if package is not None else None
         body: dict[str, Any] = {
             "contract_id": CONTRACT_ID,
             "contract_version": CONTRACT_VERSION,
@@ -281,29 +284,76 @@ class BackendCallableClient:
             "invocation_id": str(invocation_id),
             "idempotency_key": str(idempotency_key),
             "pipeline_reference": dict(pipeline_reference),
-            "package": dict(package) if package is not None else None,
+            "package": package_payload,
             "package_sha256": package_sha256,
             "authorization": dict(authorization) if authorization is not None else None,
             "prepared_reference": prepared_reference,
             "backend_job_reference": dict(backend_job_reference) if backend_job_reference is not None else None,
         }
-        if resource_overrides is not None and self.protocol == "beilong_hpc_cli_v1" and operation == "submit":
-            if not isinstance(resource_overrides, Mapping):
-                raise BackendCallableBlocked("BeiLong resource_overrides must be an object")
-            overrides = dict(resource_overrides)
-            if set(overrides) - {"ntasks", "cpus_per_task", "memory"}:
-                raise BackendCallableBlocked("BeiLong resource_overrides contains unsupported fields")
-            for key in ("ntasks", "cpus_per_task"):
-                if key in overrides and (isinstance(overrides[key], bool) or not isinstance(overrides[key], int) or overrides[key] <= 0):
-                    raise BackendCallableBlocked(f"BeiLong resource_overrides.{key} must be a positive integer")
-            if "memory" in overrides and (
-                isinstance(overrides["memory"], bool)
-                or not isinstance(overrides["memory"], (int, float, str))
-                or (not isinstance(overrides["memory"], str) and overrides["memory"] <= 0)
-                or (isinstance(overrides["memory"], str) and not overrides["memory"].strip())
-            ):
-                raise BackendCallableBlocked("BeiLong resource_overrides.memory must be positive")
-            body["resource_overrides"] = overrides
+        if operation in {"prepare", "submit"}:
+            source = authorization_source
+            if source is None and isinstance(authorization, Mapping):
+                source = authorization.get("authorization_source")
+            if source is None and package_payload is not None and package_payload.get("source_kind") == "USER_SUPPLIED":
+                source = "USER_SUPPLIED"
+            if source is not None:
+                if not isinstance(source, str) or not source.strip():
+                    raise BackendCallableBlocked("authorization_source must be a non-empty string")
+                body["authorization_source"] = source.strip()
+
+        if self.protocol == "beilong_hpc_cli_v1" and operation in {"prepare", "submit"}:
+            supplied_overrides = resource_overrides
+            if supplied_overrides is None and package_payload is not None:
+                supplied_overrides = package_payload.get("resource_overrides")
+            if supplied_overrides is not None:
+                if not isinstance(supplied_overrides, Mapping):
+                    raise BackendCallableBlocked("BeiLong resource_overrides must be an object")
+                overrides = dict(supplied_overrides)
+                if set(overrides) - {"ntasks", "cpus_per_task", "memory"}:
+                    raise BackendCallableBlocked("BeiLong resource_overrides contains unsupported fields")
+                for key in ("ntasks", "cpus_per_task"):
+                    if key in overrides and (
+                        isinstance(overrides[key], bool)
+                        or not isinstance(overrides[key], int)
+                        or overrides[key] <= 0
+                    ):
+                        raise BackendCallableBlocked(
+                            f"BeiLong resource_overrides.{key} must be a positive integer"
+                        )
+                if "memory" in overrides:
+                    memory_value = overrides["memory"]
+                    if isinstance(memory_value, bool):
+                        raise BackendCallableBlocked("BeiLong resource_overrides.memory must be positive")
+                    if isinstance(memory_value, str):
+                        memory_text = memory_value.strip()
+                        memory_match = re.fullmatch(
+                            r"([0-9]+(?:\.[0-9]+)?)\s*[KMGTP]?(?:B)?",
+                            memory_text,
+                            re.IGNORECASE,
+                        )
+                        if memory_match is None:
+                            raise BackendCallableBlocked(
+                                "BeiLong resource_overrides.memory has an invalid format"
+                            )
+                        memory_amount = float(memory_match.group(1))
+                        if not math.isfinite(memory_amount) or memory_amount <= 0:
+                            raise BackendCallableBlocked("BeiLong resource_overrides.memory must be positive")
+                        overrides["memory"] = memory_text
+                    elif (
+                        not isinstance(memory_value, (int, float))
+                        or (isinstance(memory_value, float) and not math.isfinite(memory_value))
+                        or memory_value <= 0
+                    ):
+                        raise BackendCallableBlocked("BeiLong resource_overrides.memory must be positive")
+                if package_payload is None:
+                    raise BackendCallableBlocked(
+                        "BeiLong resource_overrides require an immutable package object"
+                    )
+                # The override is a separately validated scheduler handoff, not
+                # part of the frozen package identity. Mirror it into both schema
+                # locations so prepare and submit consume the same value.
+                package_payload["resource_overrides"] = overrides
+                body["resource_overrides"] = overrides
         if self.protocol == "beilong_hpc_cli_v1" and backend_job_reference is not None:
             if not isinstance(backend_job_reference, Mapping):
                 raise BackendCallableBlocked("BeiLong backend_job_reference must be an opaque reference object")
@@ -501,6 +551,30 @@ class BackendCallableClient:
             diagnostics=tuple(dict(item) for item in diagnostics),
             raw=dict(payload),
         )
+
+
+def _authorization_source_from_payload(
+    payload: Mapping[str, Any], package: Mapping[str, Any] | None = None,
+) -> Any:
+    """Resolve only the authorization provenance label for prepare/submit requests."""
+    authorization = payload.get("authorization")
+    candidates = [payload.get("authorization_source")]
+    if isinstance(authorization, Mapping):
+        candidates.append(authorization.get("authorization_source"))
+    for key in ("prepared_input_handoff", "user_supplied_input_handoff"):
+        handoff = payload.get(key)
+        if isinstance(handoff, Mapping):
+            candidates.append(handoff.get("authorization_source"))
+            if handoff.get("source_kind") == "USER_SUPPLIED":
+                candidates.append("USER_SUPPLIED")
+    candidates.append(payload.get("source_kind"))
+    if isinstance(package, Mapping):
+        candidates.append(package.get("authorization_source"))
+        candidates.append(package.get("source_kind"))
+    for candidate in candidates:
+        if candidate is not None:
+            return candidate
+    return None
 
 
 class BackendCallableHpcAdapter:
@@ -717,10 +791,13 @@ class BackendCallableHpcAdapter:
         from .models import HpcStageResult
         task_id = str(task_manifest.task_id)
         invocation_id, idempotency, pipeline_ref, package = self._refs(task_id, task_manifest)
+        payload = dict(task_manifest.payload)
         response = self.client.invoke(
             "prepare", invocation_id=invocation_id, idempotency_key=idempotency,
             pipeline_reference=pipeline_ref, package=package,
             package_sha256=package["package_sha256"],
+            resource_overrides=payload.get("resource_overrides"),
+            authorization_source=_authorization_source_from_payload(payload, package),
         )
         if response.state == "BLOCKED":
             raise BackendCallableBlocked(f"{self.backend_id} prepare was blocked: {response.diagnostics}")
@@ -745,7 +822,7 @@ class BackendCallableHpcAdapter:
         package = context["package"]
         payload = dict(task_manifest.payload)
         auth = dict(payload.get("authorization") or {})
-        resource_overrides = payload.get("resource_overrides") or None
+        resource_overrides = payload.get("resource_overrides")
         if not auth:
             raise BackendCallableBlocked("no explicit backend authorization reference was supplied; submission is blocked")
         if package.get("source_kind") == "USER_SUPPLIED":
@@ -777,6 +854,7 @@ class BackendCallableHpcAdapter:
             package_sha256=package["package_sha256"], authorization=auth,
             prepared_reference=context["prepared_reference"],
             resource_overrides=resource_overrides,
+            authorization_source=_authorization_source_from_payload(payload, package),
         )
         if response.state == "SUBMISSION_UNKNOWN":
             raise BackendSubmissionUnknown(
