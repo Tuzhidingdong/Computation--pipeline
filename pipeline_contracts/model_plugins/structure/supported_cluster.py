@@ -155,32 +155,6 @@ def _collision_margins(
     return distances - thresholds
 
 
-def _build_placed_fragment(
-    existing: Any,
-    symbols: Sequence[str],
-    template_positions: np.ndarray,
-    anchor_index: int,
-    template_orientation: np.ndarray,
-    target_anchor_position: np.ndarray,
-):
-    atoms_type = _ase_atoms_type()
-    target_orientation = _normalise(
-        target_anchor_position - np.asarray(existing.positions[0], dtype=float)
-        if False else template_orientation,
-        "target orientation",
-    )
-    rotation = _rotation_between(template_orientation, target_orientation)
-    translated = (template_positions - template_positions[anchor_index]) @ rotation.T
-    translated += target_anchor_position
-    fragment = atoms_type(
-        symbols=list(symbols),
-        positions=translated,
-        cell=existing.cell,
-        pbc=existing.pbc,
-    )
-    return fragment, translated
-
-
 def _required_class_counts(value: Mapping[str, int] | Sequence[str] | None) -> dict[str, int]:
     if value is None:
         return {}
@@ -380,7 +354,6 @@ def adsorb_on_supported_cluster(
     if max_candidates is not None:
         selected = selected[:max_candidates]
 
-    normal_records = []
     # Reconstruct the oriented normal once through the same PCA definition.
     support_ids = np.flatnonzero(roles == "support")
     support = np.asarray(atoms.positions[support_ids], dtype=float)
@@ -432,7 +405,6 @@ def adsorb_on_supported_cluster(
         ))
         if record["site_class"] in successful_counts:
             successful_counts[record["site_class"]] += 1
-        normal_records.append(record)
 
     for site_class, count in required.items():
         if successful_counts.get(site_class, 0) < count:

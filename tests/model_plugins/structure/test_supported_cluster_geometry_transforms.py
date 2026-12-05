@@ -188,13 +188,21 @@ def test_model_neutral_builders_are_registered_and_do_not_require_element_or_for
     assert row["supported_elements"] == []
     assert row["supported_compositions"] == []
 
-    query = STRUCTURE_PLUGIN_REGISTRY.query_builders(
+    query = STRUCTURE_PLUGIN_REGISTRY.query_geometry_builders(
+        "non_periodic_supported_cluster",
+        parameters={"required_site_classes": {"top": 1}},
+    )
+    assert [item["capability_id"] for item in query["selected"]] == [
+        "structure.supported_cluster.adsorption"
+    ]
+    # Legacy chemical-scope lookup intentionally remains isolated from neutral transforms.
+    legacy_query = STRUCTURE_PLUGIN_REGISTRY.query_builders(
         "UNLISTED_MODEL_TYPE",
         elements=["C", "H"],
         composition={"C": 1, "H": 1},
         geometry="non_periodic_supported_cluster",
         parameters={"required_site_classes": {"top": 1}},
     )
-    assert [item["capability_id"] for item in query["selected"]] == [
-        "structure.supported_cluster.adsorption"
-    ]
+    assert "structure.supported_cluster.adsorption" not in {
+        item["capability_id"] for item in legacy_query["selected"]
+    }

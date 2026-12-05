@@ -86,15 +86,17 @@ class StructurePluginRegistry:
         selected, rejected = [], []
         for row in self.descriptors("BUILDER"):
             reasons = []
-            if row["model_type_scope"] == "MODEL_SCOPED":
-                if model_type not in row["model_types"]:
-                    reasons.append("model type outside declared Builder scope")
-                if not wanted_elements.issubset(set(row["supported_elements"])):
-                    reasons.append("elements outside declared Builder scope")
-                if wanted_composition not in row["supported_compositions"]:
-                    reasons.append("composition outside declared supported set")
-            # MODEL_NEUTRAL Builders are geometry transforms whose input scope is
-            # expressed by role/fragment contracts, not an element list or formula.
+            if row["model_type_scope"] != "MODEL_SCOPED":
+                # Preserve the legacy model/composition query semantics. Model-neutral
+                # transforms are resolved through query_geometry_builders() or
+                # resolve_capability(), not injected into every model-specific result.
+                continue
+            if model_type not in row["model_types"]:
+                reasons.append("model type outside declared Builder scope")
+            if not wanted_elements.issubset(set(row["supported_elements"])):
+                reasons.append("elements outside declared Builder scope")
+            if wanted_composition not in row["supported_compositions"]:
+                reasons.append("composition outside declared supported set")
             if geometry not in row["geometry_types"]:
                 reasons.append("geometry outside declared Builder scope")
             if host not in row["platforms"]:
@@ -118,6 +120,49 @@ class StructurePluginRegistry:
             raise LookupError("no unique applicable Structure Builder: " + "; ".join(
                 row["reason"] for row in result["rejected"]
             ))
+        return result["selected"][0]
+
+    def query_geometry_builders(
+        self, geometry: str, *, parameters: Mapping[str, Any],
+        platform: str | None = None,
+    ) -> dict[str, list[dict[str, Any]]]:
+        """Query model-neutral geometry transforms without chemical scope assumptions."""
+        if not isinstance(geometry, str) or not geometry.strip():
+            raise ValueError("geometry must be explicit")
+        if not isinstance(parameters, Mapping):
+            raise TypeError("Builder parameters must be a mapping")
+        try:
+            import jsonschema
+        except ImportError as exc:
+            raise RuntimeError("jsonschema is required for Builder resolution") from exc
+        host = platform or _host_platform()
+        selected, rejected = [], []
+        for row in self.descriptors("BUILDER"):
+            if row["model_type_scope"] != "MODEL_NEUTRAL":
+                continue
+            reasons = []
+            if geometry not in row["geometry_types"]:
+                reasons.append("geometry outside declared Builder scope")
+            if host not in row["platforms"]:
+                reasons.append(f"platform {host!r} not declared")
+            errors = list(jsonschema.Draft202012Validator(row["parameter_schema"]).iter_errors(dict(parameters)))
+            if errors:
+                reasons.append("parameters do not satisfy plugin schema")
+            if row["applicability_status"] != "VERIFIED_FOR_SCOPE":
+                reasons.append("Builder applicability not verified")
+            if row["execution_status"] != "AVAILABLE":
+                reasons.append("Builder not available")
+            if reasons:
+                rejected.append({"plugin_id": row["plugin_id"], "reason": "; ".join(reasons)})
+            else:
+                selected.append(row)
+        return {"selected": selected, "rejected": rejected}
+
+    def resolve_geometry_builder(self, geometry: str, **kwargs: Any) -> dict[str, Any]:
+        result = self.query_geometry_builders(geometry, **kwargs)
+        if len(result["selected"]) != 1:
+            reasons = "; ".join(row["reason"] for row in result["rejected"])
+            raise LookupError("no unique model-neutral Structure Builder: " + reasons)
         return result["selected"][0]
 
     def resolve_capability(
