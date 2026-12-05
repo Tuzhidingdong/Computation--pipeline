@@ -496,3 +496,41 @@ def test_structure_capability_registry_rejects_wrong_capability_pin():
                 "capability_version": "1.0.0",
             },
         )
+
+def test_model_recipe_runner_never_falls_back_after_a_structure_pin_mismatch(tmp_path):
+    from pipeline_contracts.scientific_planning.model_recipe_dag_dispatch import (
+        _registry_operation_runner,
+    )
+
+    class FallbackRegistry:
+        called = False
+
+        def invoke(self, *args, **kwargs):
+            self.called = True
+            raise AssertionError("must not fall back after Structure capability identity mismatch")
+
+    fallback = FallbackRegistry()
+    runner = _registry_operation_runner(
+        fallback,
+        {"recipe_id": "SYNTHETIC_TEST", "project_run_id": "SYNTHETIC_TEST-run"},
+        structure_plugin_registry=STRUCTURE_PLUGIN_REGISTRY,
+    )
+    step = {
+        "step_id": "mask",
+        "operation_id": "export_sub_hessian_mask",
+        "capability_ref": {
+            "capability_id": "structure.fragments.not_the_mask",
+            "capability_version": "1.0.0",
+            "operation_id": "export_sub_hessian_mask",
+            "operation_version": "1.0.0",
+            "provider_id": "wrong-provider",
+        },
+        "input_bindings": [],
+        "parameters": {
+            "structure": ase_structure_mapping(_supported_cluster()),
+            "adsorbate_role": "cluster",
+        },
+    }
+    with pytest.raises(LookupError):
+        runner(step, {}, tmp_path)
+    assert fallback.called is False
