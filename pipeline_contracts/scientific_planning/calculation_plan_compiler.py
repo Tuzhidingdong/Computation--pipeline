@@ -800,6 +800,12 @@ def expand_owner_approved_spin_branches(
             "multiplicity": multiplicity,
             "geo_opt_stage_id": geo["id"],
             "energy_stage_id": energy["id"],
+            "is_metal": is_metal,
+            "open_shell": open_shell,
+            "strict_diagonalization": strict_diagonalization,
+            "scf_method": "DIAGONALIZATION" if strict_diagonalization else "OT",
+            "smearing": bool(strict_diagonalization),
+            "added_mos": 100 if strict_diagonalization else None,
             "method_overrides_sha256": canonical_sha256(geo["method_overrides"]),
         })
 
@@ -830,12 +836,9 @@ def expand_owner_approved_spin_branches(
         "multiplicities": list(multiplicities),
         "branches": branch_rows,
         "owner_decision_records": owner_refs,
-        "required_route": {
-            "uks": True,
-            "scf_method": "DIAGONALIZATION",
-            "metallic_smearing": True,
-            "added_mos": "CP2K_ADVISOR",
-        },
+        "required_route": "CP2K_ADVISOR_PER_BRANCH",
+        "routing_policy": "Element metal classification plus Owner multiplicity/open-shell and explicit band-gap metadata select DIAGONALIZATION or closed-shell large-gap OT.",
+        "owner_decision_record_sha256": owner_refs["multiplicities"]["record_sha256"],
     }
     raw = plan.as_dict()
     raw["calculations"] = expanded
