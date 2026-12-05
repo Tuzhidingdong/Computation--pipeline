@@ -201,7 +201,13 @@
       "type": "array",
       "minItems": 1,
       "uniqueItems": true,
-      "items": { "enum": ["linux", "win32", "darwin"] }
+      "items": {
+        "enum": [
+          "linux",
+          "win32",
+          "darwin"
+        ]
+      }
     },
     "output_contract": {
       "type": "array",
@@ -253,6 +259,10 @@
               "type": "string",
               "minLength": 1
             }
+          },
+          "output_adapter_id": {
+            "type": "string",
+            "minLength": 1
           }
         },
         "additionalProperties": false

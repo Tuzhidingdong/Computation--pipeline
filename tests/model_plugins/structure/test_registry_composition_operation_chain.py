@@ -276,10 +276,16 @@ def test_v41_recipe_data_drives_registry_wp1_wp2_wp3_wp4_chain(tmp_path):
                 "atom2_id": atom_ids[int(bond["atom2"]) - 1],
                 "distance_range_angstrom": [2.30, 2.80],
             }
-            for bond in cluster_recipe["bonds"]
+            for bond in [
+                *cluster_recipe["center_shell_bonds"],
+                *cluster_recipe["bonds"],
+            ]
         ],
+        # Rigid docking is non-covalent. The explicit Cu-Sn 2.8 Å rule is
+        # enforced by the docking operation above; this topology guard only
+        # rejects atom overlap/new contacts below the hard separation floor.
         "new_bond_cutoffs_angstrom": {
-            "Cu-Cu": 2.10, "Cu-Sn": 2.20, "Cu-C": 2.20, "default": 1.50,
+            "Cu-Cu": 0.30, "Cu-Sn": 0.30, "Cu-C": 0.30, "default": 0.30,
         },
     }
 

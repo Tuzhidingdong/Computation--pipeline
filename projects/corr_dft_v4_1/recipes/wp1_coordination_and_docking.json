@@ -1543,7 +1543,7 @@
       "geometry": "icosahedron",
       "atom_count": 13,
       "coordinate_unit": "angstrom",
-      "nearest_neighbour_distance_angstrom": 2.435,
+      "nearest_neighbour_distance_angstrom": 2.434705,
       "positions_angstrom": [
         [
           15,
@@ -1613,31 +1613,6 @@
       ],
       "bonds": [
         {
-          "atom1": 1,
-          "atom2": 2,
-          "order": 1
-        },
-        {
-          "atom1": 1,
-          "atom2": 3,
-          "order": 1
-        },
-        {
-          "atom1": 1,
-          "atom2": 7,
-          "order": 1
-        },
-        {
-          "atom1": 1,
-          "atom2": 8,
-          "order": 1
-        },
-        {
-          "atom1": 1,
-          "atom2": 9,
-          "order": 1
-        },
-        {
           "atom1": 2,
           "atom2": 3,
           "order": 1
@@ -1649,12 +1624,22 @@
         },
         {
           "atom1": 2,
-          "atom2": 6,
+          "atom2": 8,
           "order": 1
         },
         {
           "atom1": 2,
-          "atom2": 8,
+          "atom2": 9,
+          "order": 1
+        },
+        {
+          "atom1": 2,
+          "atom2": 10,
+          "order": 1
+        },
+        {
+          "atom1": 3,
+          "atom2": 4,
           "order": 1
         },
         {
@@ -1664,17 +1649,22 @@
         },
         {
           "atom1": 3,
-          "atom2": 6,
+          "atom2": 7,
           "order": 1
         },
         {
           "atom1": 3,
-          "atom2": 7,
+          "atom2": 9,
           "order": 1
         },
         {
           "atom1": 4,
           "atom2": 6,
+          "order": 1
+        },
+        {
+          "atom1": 4,
+          "atom2": 7,
           "order": 1
         },
         {
@@ -1683,28 +1673,13 @@
           "order": 1
         },
         {
-          "atom1": 4,
-          "atom2": 10,
-          "order": 1
-        },
-        {
-          "atom1": 4,
-          "atom2": 12,
-          "order": 1
-        },
-        {
-          "atom1": 5,
-          "atom2": 6,
-          "order": 1
-        },
-        {
           "atom1": 5,
           "atom2": 7,
           "order": 1
         },
         {
           "atom1": 5,
-          "atom2": 10,
+          "atom2": 9,
           "order": 1
         },
         {
@@ -1713,53 +1688,78 @@
           "order": 1
         },
         {
+          "atom1": 5,
+          "atom2": 13,
+          "order": 1
+        },
+        {
           "atom1": 6,
+          "atom2": 7,
+          "order": 1
+        },
+        {
+          "atom1": 6,
+          "atom2": 8,
+          "order": 1
+        },
+        {
+          "atom1": 6,
+          "atom2": 11,
+          "order": 1
+        },
+        {
+          "atom1": 6,
+          "atom2": 12,
+          "order": 1
+        },
+        {
+          "atom1": 7,
+          "atom2": 11,
+          "order": 1
+        },
+        {
+          "atom1": 8,
           "atom2": 10,
           "order": 1
         },
         {
-          "atom1": 7,
-          "atom2": 9,
-          "order": 1
-        },
-        {
-          "atom1": 7,
-          "atom2": 11,
-          "order": 1
-        },
-        {
-          "atom1": 8,
-          "atom2": 9,
-          "order": 1
-        },
-        {
           "atom1": 8,
           "atom2": 12,
           "order": 1
         },
         {
           "atom1": 9,
-          "atom2": 11,
+          "atom2": 10,
           "order": 1
         },
         {
           "atom1": 9,
-          "atom2": 12,
-          "order": 1
-        },
-        {
-          "atom1": 10,
-          "atom2": 11,
+          "atom2": 13,
           "order": 1
         },
         {
           "atom1": 10,
           "atom2": 12,
+          "order": 1
+        },
+        {
+          "atom1": 10,
+          "atom2": 13,
           "order": 1
         },
         {
           "atom1": 11,
           "atom2": 12,
+          "order": 1
+        },
+        {
+          "atom1": 11,
+          "atom2": 13,
+          "order": 1
+        },
+        {
+          "atom1": 12,
+          "atom2": 13,
           "order": 1
         }
       ],
@@ -1932,7 +1932,82 @@
         ],
         "coordinate_origin_policy": "EXPLICIT_CARTESIAN_COORDINATES_CENTERED_IN_30_ANGSTROM_CELL"
       },
-      "shell_edge_length_angstrom": 2.56
+      "shell_edge_length_angstrom": 2.56,
+      "center_shell_bonds": [
+        {
+          "atom1": 1,
+          "atom2": 2,
+          "order": 1,
+          "distance_angstrom": 2.434705
+        },
+        {
+          "atom1": 1,
+          "atom2": 3,
+          "order": 1,
+          "distance_angstrom": 2.434705
+        },
+        {
+          "atom1": 1,
+          "atom2": 4,
+          "order": 1,
+          "distance_angstrom": 2.434705
+        },
+        {
+          "atom1": 1,
+          "atom2": 5,
+          "order": 1,
+          "distance_angstrom": 2.434705
+        },
+        {
+          "atom1": 1,
+          "atom2": 6,
+          "order": 1,
+          "distance_angstrom": 2.434705
+        },
+        {
+          "atom1": 1,
+          "atom2": 7,
+          "order": 1,
+          "distance_angstrom": 2.434705
+        },
+        {
+          "atom1": 1,
+          "atom2": 8,
+          "order": 1,
+          "distance_angstrom": 2.434705
+        },
+        {
+          "atom1": 1,
+          "atom2": 9,
+          "order": 1,
+          "distance_angstrom": 2.434705
+        },
+        {
+          "atom1": 1,
+          "atom2": 10,
+          "order": 1,
+          "distance_angstrom": 2.434705
+        },
+        {
+          "atom1": 1,
+          "atom2": 11,
+          "order": 1,
+          "distance_angstrom": 2.434705
+        },
+        {
+          "atom1": 1,
+          "atom2": 12,
+          "order": 1,
+          "distance_angstrom": 2.434705
+        },
+        {
+          "atom1": 1,
+          "atom2": 13,
+          "order": 1,
+          "distance_angstrom": 2.434705
+        }
+      ],
+      "center_shell_distance_angstrom": 2.434705
     },
     "operation_chain": [
       {
@@ -1993,7 +2068,7 @@
             "atom2_id": "cu13:01",
             "distance_range_angstrom": [
               2.3,
-              2.8
+              2.56
             ]
           },
           {
@@ -2001,7 +2076,31 @@
             "atom2_id": "cu13:02",
             "distance_range_angstrom": [
               2.3,
-              2.8
+              2.56
+            ]
+          },
+          {
+            "atom1_id": "cu13:00",
+            "atom2_id": "cu13:03",
+            "distance_range_angstrom": [
+              2.3,
+              2.56
+            ]
+          },
+          {
+            "atom1_id": "cu13:00",
+            "atom2_id": "cu13:04",
+            "distance_range_angstrom": [
+              2.3,
+              2.56
+            ]
+          },
+          {
+            "atom1_id": "cu13:00",
+            "atom2_id": "cu13:05",
+            "distance_range_angstrom": [
+              2.3,
+              2.56
             ]
           },
           {
@@ -2009,7 +2108,7 @@
             "atom2_id": "cu13:06",
             "distance_range_angstrom": [
               2.3,
-              2.8
+              2.56
             ]
           },
           {
@@ -2017,7 +2116,7 @@
             "atom2_id": "cu13:07",
             "distance_range_angstrom": [
               2.3,
-              2.8
+              2.56
             ]
           },
           {
@@ -2025,207 +2124,279 @@
             "atom2_id": "cu13:08",
             "distance_range_angstrom": [
               2.3,
-              2.8
+              2.56
+            ]
+          },
+          {
+            "atom1_id": "cu13:00",
+            "atom2_id": "cu13:09",
+            "distance_range_angstrom": [
+              2.3,
+              2.56
+            ]
+          },
+          {
+            "atom1_id": "cu13:00",
+            "atom2_id": "cu13:10",
+            "distance_range_angstrom": [
+              2.3,
+              2.56
+            ]
+          },
+          {
+            "atom1_id": "cu13:00",
+            "atom2_id": "cu13:11",
+            "distance_range_angstrom": [
+              2.3,
+              2.56
+            ]
+          },
+          {
+            "atom1_id": "cu13:00",
+            "atom2_id": "cu13:12",
+            "distance_range_angstrom": [
+              2.3,
+              2.56
             ]
           },
           {
             "atom1_id": "cu13:01",
             "atom2_id": "cu13:02",
             "distance_range_angstrom": [
-              2.3,
-              2.8
+              2.45,
+              2.7
             ]
           },
           {
             "atom1_id": "cu13:01",
             "atom2_id": "cu13:03",
             "distance_range_angstrom": [
-              2.3,
-              2.8
-            ]
-          },
-          {
-            "atom1_id": "cu13:01",
-            "atom2_id": "cu13:05",
-            "distance_range_angstrom": [
-              2.3,
-              2.8
+              2.45,
+              2.7
             ]
           },
           {
             "atom1_id": "cu13:01",
             "atom2_id": "cu13:07",
             "distance_range_angstrom": [
-              2.3,
-              2.8
+              2.45,
+              2.7
+            ]
+          },
+          {
+            "atom1_id": "cu13:01",
+            "atom2_id": "cu13:08",
+            "distance_range_angstrom": [
+              2.45,
+              2.7
+            ]
+          },
+          {
+            "atom1_id": "cu13:01",
+            "atom2_id": "cu13:09",
+            "distance_range_angstrom": [
+              2.45,
+              2.7
+            ]
+          },
+          {
+            "atom1_id": "cu13:02",
+            "atom2_id": "cu13:03",
+            "distance_range_angstrom": [
+              2.45,
+              2.7
             ]
           },
           {
             "atom1_id": "cu13:02",
             "atom2_id": "cu13:04",
             "distance_range_angstrom": [
-              2.3,
-              2.8
-            ]
-          },
-          {
-            "atom1_id": "cu13:02",
-            "atom2_id": "cu13:05",
-            "distance_range_angstrom": [
-              2.3,
-              2.8
+              2.45,
+              2.7
             ]
           },
           {
             "atom1_id": "cu13:02",
             "atom2_id": "cu13:06",
             "distance_range_angstrom": [
-              2.3,
-              2.8
+              2.45,
+              2.7
+            ]
+          },
+          {
+            "atom1_id": "cu13:02",
+            "atom2_id": "cu13:08",
+            "distance_range_angstrom": [
+              2.45,
+              2.7
             ]
           },
           {
             "atom1_id": "cu13:03",
             "atom2_id": "cu13:05",
             "distance_range_angstrom": [
-              2.3,
-              2.8
+              2.45,
+              2.7
+            ]
+          },
+          {
+            "atom1_id": "cu13:03",
+            "atom2_id": "cu13:06",
+            "distance_range_angstrom": [
+              2.45,
+              2.7
             ]
           },
           {
             "atom1_id": "cu13:03",
             "atom2_id": "cu13:07",
             "distance_range_angstrom": [
-              2.3,
-              2.8
-            ]
-          },
-          {
-            "atom1_id": "cu13:03",
-            "atom2_id": "cu13:09",
-            "distance_range_angstrom": [
-              2.3,
-              2.8
-            ]
-          },
-          {
-            "atom1_id": "cu13:03",
-            "atom2_id": "cu13:11",
-            "distance_range_angstrom": [
-              2.3,
-              2.8
-            ]
-          },
-          {
-            "atom1_id": "cu13:04",
-            "atom2_id": "cu13:05",
-            "distance_range_angstrom": [
-              2.3,
-              2.8
+              2.45,
+              2.7
             ]
           },
           {
             "atom1_id": "cu13:04",
             "atom2_id": "cu13:06",
             "distance_range_angstrom": [
-              2.3,
-              2.8
+              2.45,
+              2.7
             ]
           },
           {
             "atom1_id": "cu13:04",
-            "atom2_id": "cu13:09",
+            "atom2_id": "cu13:08",
             "distance_range_angstrom": [
-              2.3,
-              2.8
+              2.45,
+              2.7
             ]
           },
           {
             "atom1_id": "cu13:04",
             "atom2_id": "cu13:10",
             "distance_range_angstrom": [
-              2.3,
-              2.8
+              2.45,
+              2.7
+            ]
+          },
+          {
+            "atom1_id": "cu13:04",
+            "atom2_id": "cu13:12",
+            "distance_range_angstrom": [
+              2.45,
+              2.7
             ]
           },
           {
             "atom1_id": "cu13:05",
+            "atom2_id": "cu13:06",
+            "distance_range_angstrom": [
+              2.45,
+              2.7
+            ]
+          },
+          {
+            "atom1_id": "cu13:05",
+            "atom2_id": "cu13:07",
+            "distance_range_angstrom": [
+              2.45,
+              2.7
+            ]
+          },
+          {
+            "atom1_id": "cu13:05",
+            "atom2_id": "cu13:10",
+            "distance_range_angstrom": [
+              2.45,
+              2.7
+            ]
+          },
+          {
+            "atom1_id": "cu13:05",
+            "atom2_id": "cu13:11",
+            "distance_range_angstrom": [
+              2.45,
+              2.7
+            ]
+          },
+          {
+            "atom1_id": "cu13:06",
+            "atom2_id": "cu13:10",
+            "distance_range_angstrom": [
+              2.45,
+              2.7
+            ]
+          },
+          {
+            "atom1_id": "cu13:07",
             "atom2_id": "cu13:09",
             "distance_range_angstrom": [
-              2.3,
-              2.8
-            ]
-          },
-          {
-            "atom1_id": "cu13:06",
-            "atom2_id": "cu13:08",
-            "distance_range_angstrom": [
-              2.3,
-              2.8
-            ]
-          },
-          {
-            "atom1_id": "cu13:06",
-            "atom2_id": "cu13:10",
-            "distance_range_angstrom": [
-              2.3,
-              2.8
-            ]
-          },
-          {
-            "atom1_id": "cu13:07",
-            "atom2_id": "cu13:08",
-            "distance_range_angstrom": [
-              2.3,
-              2.8
+              2.45,
+              2.7
             ]
           },
           {
             "atom1_id": "cu13:07",
             "atom2_id": "cu13:11",
             "distance_range_angstrom": [
-              2.3,
-              2.8
+              2.45,
+              2.7
             ]
           },
           {
             "atom1_id": "cu13:08",
-            "atom2_id": "cu13:10",
+            "atom2_id": "cu13:09",
             "distance_range_angstrom": [
-              2.3,
-              2.8
+              2.45,
+              2.7
             ]
           },
           {
             "atom1_id": "cu13:08",
-            "atom2_id": "cu13:11",
+            "atom2_id": "cu13:12",
             "distance_range_angstrom": [
-              2.3,
-              2.8
-            ]
-          },
-          {
-            "atom1_id": "cu13:09",
-            "atom2_id": "cu13:10",
-            "distance_range_angstrom": [
-              2.3,
-              2.8
+              2.45,
+              2.7
             ]
           },
           {
             "atom1_id": "cu13:09",
             "atom2_id": "cu13:11",
             "distance_range_angstrom": [
-              2.3,
-              2.8
+              2.45,
+              2.7
+            ]
+          },
+          {
+            "atom1_id": "cu13:09",
+            "atom2_id": "cu13:12",
+            "distance_range_angstrom": [
+              2.45,
+              2.7
             ]
           },
           {
             "atom1_id": "cu13:10",
             "atom2_id": "cu13:11",
             "distance_range_angstrom": [
-              2.3,
-              2.8
+              2.45,
+              2.7
+            ]
+          },
+          {
+            "atom1_id": "cu13:10",
+            "atom2_id": "cu13:12",
+            "distance_range_angstrom": [
+              2.45,
+              2.7
+            ]
+          },
+          {
+            "atom1_id": "cu13:11",
+            "atom2_id": "cu13:12",
+            "distance_range_angstrom": [
+              2.45,
+              2.7
             ]
           }
         ],
@@ -2239,6 +2410,350 @@
           "default": 1.5
         },
         "topology_source": "Support topology sidecar plus explicit Cu13 icosahedron edge list; atom_id values must be preserved by the input adapter."
+      },
+      "cluster_graph": {
+        "center_atom_id": "cu13:00",
+        "center_shell_bonds": [
+          {
+            "atom1_id": "cu13:00",
+            "atom2_id": "cu13:01",
+            "distance_range_angstrom": [
+              2.3,
+              2.56
+            ]
+          },
+          {
+            "atom1_id": "cu13:00",
+            "atom2_id": "cu13:02",
+            "distance_range_angstrom": [
+              2.3,
+              2.56
+            ]
+          },
+          {
+            "atom1_id": "cu13:00",
+            "atom2_id": "cu13:03",
+            "distance_range_angstrom": [
+              2.3,
+              2.56
+            ]
+          },
+          {
+            "atom1_id": "cu13:00",
+            "atom2_id": "cu13:04",
+            "distance_range_angstrom": [
+              2.3,
+              2.56
+            ]
+          },
+          {
+            "atom1_id": "cu13:00",
+            "atom2_id": "cu13:05",
+            "distance_range_angstrom": [
+              2.3,
+              2.56
+            ]
+          },
+          {
+            "atom1_id": "cu13:00",
+            "atom2_id": "cu13:06",
+            "distance_range_angstrom": [
+              2.3,
+              2.56
+            ]
+          },
+          {
+            "atom1_id": "cu13:00",
+            "atom2_id": "cu13:07",
+            "distance_range_angstrom": [
+              2.3,
+              2.56
+            ]
+          },
+          {
+            "atom1_id": "cu13:00",
+            "atom2_id": "cu13:08",
+            "distance_range_angstrom": [
+              2.3,
+              2.56
+            ]
+          },
+          {
+            "atom1_id": "cu13:00",
+            "atom2_id": "cu13:09",
+            "distance_range_angstrom": [
+              2.3,
+              2.56
+            ]
+          },
+          {
+            "atom1_id": "cu13:00",
+            "atom2_id": "cu13:10",
+            "distance_range_angstrom": [
+              2.3,
+              2.56
+            ]
+          },
+          {
+            "atom1_id": "cu13:00",
+            "atom2_id": "cu13:11",
+            "distance_range_angstrom": [
+              2.3,
+              2.56
+            ]
+          },
+          {
+            "atom1_id": "cu13:00",
+            "atom2_id": "cu13:12",
+            "distance_range_angstrom": [
+              2.3,
+              2.56
+            ]
+          }
+        ],
+        "shell_edges": [
+          {
+            "atom1_id": "cu13:01",
+            "atom2_id": "cu13:02",
+            "distance_range_angstrom": [
+              2.45,
+              2.7
+            ]
+          },
+          {
+            "atom1_id": "cu13:01",
+            "atom2_id": "cu13:03",
+            "distance_range_angstrom": [
+              2.45,
+              2.7
+            ]
+          },
+          {
+            "atom1_id": "cu13:01",
+            "atom2_id": "cu13:07",
+            "distance_range_angstrom": [
+              2.45,
+              2.7
+            ]
+          },
+          {
+            "atom1_id": "cu13:01",
+            "atom2_id": "cu13:08",
+            "distance_range_angstrom": [
+              2.45,
+              2.7
+            ]
+          },
+          {
+            "atom1_id": "cu13:01",
+            "atom2_id": "cu13:09",
+            "distance_range_angstrom": [
+              2.45,
+              2.7
+            ]
+          },
+          {
+            "atom1_id": "cu13:02",
+            "atom2_id": "cu13:03",
+            "distance_range_angstrom": [
+              2.45,
+              2.7
+            ]
+          },
+          {
+            "atom1_id": "cu13:02",
+            "atom2_id": "cu13:04",
+            "distance_range_angstrom": [
+              2.45,
+              2.7
+            ]
+          },
+          {
+            "atom1_id": "cu13:02",
+            "atom2_id": "cu13:06",
+            "distance_range_angstrom": [
+              2.45,
+              2.7
+            ]
+          },
+          {
+            "atom1_id": "cu13:02",
+            "atom2_id": "cu13:08",
+            "distance_range_angstrom": [
+              2.45,
+              2.7
+            ]
+          },
+          {
+            "atom1_id": "cu13:03",
+            "atom2_id": "cu13:05",
+            "distance_range_angstrom": [
+              2.45,
+              2.7
+            ]
+          },
+          {
+            "atom1_id": "cu13:03",
+            "atom2_id": "cu13:06",
+            "distance_range_angstrom": [
+              2.45,
+              2.7
+            ]
+          },
+          {
+            "atom1_id": "cu13:03",
+            "atom2_id": "cu13:07",
+            "distance_range_angstrom": [
+              2.45,
+              2.7
+            ]
+          },
+          {
+            "atom1_id": "cu13:04",
+            "atom2_id": "cu13:06",
+            "distance_range_angstrom": [
+              2.45,
+              2.7
+            ]
+          },
+          {
+            "atom1_id": "cu13:04",
+            "atom2_id": "cu13:08",
+            "distance_range_angstrom": [
+              2.45,
+              2.7
+            ]
+          },
+          {
+            "atom1_id": "cu13:04",
+            "atom2_id": "cu13:10",
+            "distance_range_angstrom": [
+              2.45,
+              2.7
+            ]
+          },
+          {
+            "atom1_id": "cu13:04",
+            "atom2_id": "cu13:12",
+            "distance_range_angstrom": [
+              2.45,
+              2.7
+            ]
+          },
+          {
+            "atom1_id": "cu13:05",
+            "atom2_id": "cu13:06",
+            "distance_range_angstrom": [
+              2.45,
+              2.7
+            ]
+          },
+          {
+            "atom1_id": "cu13:05",
+            "atom2_id": "cu13:07",
+            "distance_range_angstrom": [
+              2.45,
+              2.7
+            ]
+          },
+          {
+            "atom1_id": "cu13:05",
+            "atom2_id": "cu13:10",
+            "distance_range_angstrom": [
+              2.45,
+              2.7
+            ]
+          },
+          {
+            "atom1_id": "cu13:05",
+            "atom2_id": "cu13:11",
+            "distance_range_angstrom": [
+              2.45,
+              2.7
+            ]
+          },
+          {
+            "atom1_id": "cu13:06",
+            "atom2_id": "cu13:10",
+            "distance_range_angstrom": [
+              2.45,
+              2.7
+            ]
+          },
+          {
+            "atom1_id": "cu13:07",
+            "atom2_id": "cu13:09",
+            "distance_range_angstrom": [
+              2.45,
+              2.7
+            ]
+          },
+          {
+            "atom1_id": "cu13:07",
+            "atom2_id": "cu13:11",
+            "distance_range_angstrom": [
+              2.45,
+              2.7
+            ]
+          },
+          {
+            "atom1_id": "cu13:08",
+            "atom2_id": "cu13:09",
+            "distance_range_angstrom": [
+              2.45,
+              2.7
+            ]
+          },
+          {
+            "atom1_id": "cu13:08",
+            "atom2_id": "cu13:12",
+            "distance_range_angstrom": [
+              2.45,
+              2.7
+            ]
+          },
+          {
+            "atom1_id": "cu13:09",
+            "atom2_id": "cu13:11",
+            "distance_range_angstrom": [
+              2.45,
+              2.7
+            ]
+          },
+          {
+            "atom1_id": "cu13:09",
+            "atom2_id": "cu13:12",
+            "distance_range_angstrom": [
+              2.45,
+              2.7
+            ]
+          },
+          {
+            "atom1_id": "cu13:10",
+            "atom2_id": "cu13:11",
+            "distance_range_angstrom": [
+              2.45,
+              2.7
+            ]
+          },
+          {
+            "atom1_id": "cu13:10",
+            "atom2_id": "cu13:12",
+            "distance_range_angstrom": [
+              2.45,
+              2.7
+            ]
+          },
+          {
+            "atom1_id": "cu13:11",
+            "atom2_id": "cu13:12",
+            "distance_range_angstrom": [
+              2.45,
+              2.7
+            ]
+          }
+        ],
+        "graph_semantics": "one central atom with 12 radial bonds plus a 12-vertex regular icosahedral shell containing 30 edges"
       }
     },
     "candidate_retention": {

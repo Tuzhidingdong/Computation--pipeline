@@ -629,7 +629,7 @@ def validate_model_recipe_dag(
                 if len(matches) != 1:
                     raise ValueError(f"{step_id}.{output.get('output_name')} does not resolve to one registered output contract")
                 descriptor_output = matches[0]
-                for field in ("data_type", "format_id", "schema_version", "validator_operation_id", "provenance_requirements"):
+                for field in ("data_type", "format_id", "schema_version", "validator_operation_id", "provenance_requirements", "output_adapter_id"):
                     if output.get(field) != descriptor_output.get(field):
                         raise ValueError(f"{step_id}.{output.get('output_name')} {field} does not match the registered output contract")
                 if (

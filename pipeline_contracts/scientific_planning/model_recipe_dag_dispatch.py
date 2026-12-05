@@ -11,7 +11,7 @@ from pathlib import Path
 from typing import Any
 import sys
 
-from .construction_step_orchestrator import ConstructionStepError, orchestrate_model_recipe_dag
+from .construction_step_orchestrator import ConstructionStepError, canonical_sha256, orchestrate_model_recipe_dag
 
 _PROVIDER_EXPORTS = (
     "build_explicit_coordination_complex",
@@ -29,6 +29,7 @@ _VALIDATOR_EXPORTS = (
     "validate_geometry_report_lineage",
     "validate_topology_report_lineage",
     "validate_valence_electron_spin_parity",
+    "validate_structure_operation_output",
 )
 
 
@@ -186,19 +187,70 @@ def _candidate_validator_step_output(step, result, attempt_root):
         },
     }
 
+def _json_pointer_value(payload: Any, pointer: str) -> Any:
+    """Resolve a declared RFC 6901 JSON Pointer without evaluating expressions."""
+    if pointer in {"", "/"}:
+        return payload
+    if not isinstance(pointer, str) or not pointer.startswith("/"):
+        raise ConstructionStepError(
+            "INPUT_VALUE_PATH_INVALID",
+            "STEP_OUTPUT value_path must be an RFC 6901 JSON Pointer beginning with '/'.",
+        )
+    current = payload
+    for raw_part in pointer[1:].split("/"):
+        part = raw_part.replace("~1", "/").replace("~0", "~")
+        if isinstance(current, Mapping):
+            if part not in current:
+                raise ConstructionStepError(
+                    "INPUT_VALUE_PATH_MISSING",
+                    f"STEP_OUTPUT JSON Pointer segment {part!r} is not present.",
+                )
+            current = current[part]
+        elif isinstance(current, list):
+            if not part.isdigit() or int(part) >= len(current):
+                raise ConstructionStepError(
+                    "INPUT_VALUE_PATH_MISSING",
+                    f"STEP_OUTPUT array index {part!r} is not present.",
+                )
+            current = current[int(part)]
+        else:
+            raise ConstructionStepError(
+                "INPUT_VALUE_PATH_INVALID",
+                f"STEP_OUTPUT JSON Pointer cannot descend through {type(current).__name__}.",
+            )
+    return current
+
+
 def _registry_operation_runner(
     registry, model_recipe, calculator_bindings, structure_plugin_registry=None,
     structure_artifact_registrar=None, handoffs=None,
 ):
     def run(step, resolved_inputs, attempt_root):
         arguments = dict(step.get("parameters") or {})
+        input_binding_index = {
+            item.get("input_name"): item
+            for item in (step.get("input_bindings") or [])
+            if isinstance(item, Mapping)
+        }
         for input_name, record in resolved_inputs.items():
-            if input_name in arguments and arguments[input_name] != record:
+            binding = input_binding_index.get(input_name, {})
+            value = dict(record)
+            if binding.get("source_kind") == "STEP_OUTPUT" and record.get("format_id") == "json":
+                source_path = Path(str(record.get("path") or ""))
+                try:
+                    source_payload = json.loads(source_path.read_text(encoding="utf-8"))
+                except (OSError, json.JSONDecodeError) as exc:
+                    raise ConstructionStepError(
+                        "INPUT_VALUE_PATH_INVALID",
+                        f"{step['step_id']}: STEP_OUTPUT {input_name!r} is not readable JSON.",
+                    ) from exc
+                value = _json_pointer_value(source_payload, str(binding.get("value_path") or ""))
+            if input_name in arguments and arguments[input_name] != value:
                 raise ConstructionStepError(
                     "INPUT_PARAMETER_CONFLICT",
                     f"{step['step_id']}: input binding {input_name!r} conflicts with step parameters.",
                 )
-            arguments[input_name] = dict(record)
+            arguments[input_name] = value
         arguments.setdefault("model_recipe_context", {
             "recipe_id": model_recipe.get("recipe_id"),
             "project_run_id": model_recipe.get("project_run_id"),
@@ -305,10 +357,56 @@ def _registry_operation_runner(
         if result.get("status") in {"FAILED", "BLOCKED", "ERROR", "NEEDS_DECISION"}:
             return dict(result)
         if not isinstance(result.get("outputs"), Mapping):
+            output_bindings = step.get("output_bindings") or []
+            if (
+                len(output_bindings) == 1
+                and isinstance(output_bindings[0], Mapping)
+                and output_bindings[0].get("output_adapter_id") == "json_operation_result.v1"
+            ):
+                output_binding = output_bindings[0]
+                operation_id = str(step.get("operation_id") or "")
+                payload = dict(result)
+                payload.setdefault("schema_version", output_binding.get("schema_version") or "1.0.0")
+                payload.setdefault("operation_id", operation_id)
+                envelope = {
+                    "schema_version": "1.0.0",
+                    "operation_id": operation_id,
+                    "operation_status": str(result.get("status") or ""),
+                    "scientific_approval": False,
+                    "payload": payload,
+                }
+                from pipeline_contracts.model_plugins.structure.core import jsonable
+                output_path = attempt_root / f"{step['step_id']}.{output_binding['output_name']}.json"
+                output_path.write_text(
+                    json.dumps(jsonable(envelope), ensure_ascii=False, sort_keys=True, indent=2, allow_nan=False) + "\\n",
+                    encoding="utf-8",
+                )
+                provider_digest = canonical_sha256(jsonable(payload))
+                provenance = {
+                    "output_adapter_id": "json_operation_result.v1",
+                    "operation_id": operation_id,
+                    "provider_operation_status": str(result.get("status") or ""),
+                    "operation_result_sha256": provider_digest,
+                    "scientific_approval": False,
+                    "artifact_registration": "NOT_PERFORMED",
+                    "data_classification": model_recipe.get("data_classification", "UNSPECIFIED"),
+                }
+                return {
+                    "status": "SUCCEEDED",
+                    "outputs": {
+                        output_binding["output_name"]: {
+                            "path": str(output_path),
+                            "data_type": output_binding["data_type"],
+                            "format_id": output_binding["format_id"],
+                            "schema_version": output_binding["schema_version"],
+                            "provenance": provenance,
+                            **({"candidate_id": str(result["candidate_id"])} if result.get("candidate_id") else {}),
+                        }
+                    },
+                }
             raise ConstructionStepError(
                 "PROVIDER_OUTPUT_CONTRACT_UNMAPPED",
-                f"{step['step_id']}: provider {step.get('operation_id')!r} did not return the declared typed outputs mapping; "
-                "an explicit, reviewed adapter is required. The runtime will not infer outputs from artifact lists or filenames.",
+                f"{step['step_id']}: provider {step.get('operation_id')!r} did not return declared typed outputs and no explicit output_adapter_id was supplied.",
             )
         return dict(result)
 

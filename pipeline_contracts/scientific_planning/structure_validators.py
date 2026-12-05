@@ -1951,10 +1951,155 @@ def validate_valence_electron_spin_parity(
     return _persist(report, output_dir)
 
 
+def validate_structure_operation_output(
+    request: Mapping[str, Any],
+    *,
+    output_dir: str | Path | None = None,
+) -> dict[str, Any]:
+    """Independently reopen and verify one generic JSON operation-result envelope.
+
+    This is a byte/contract validator only. It does not certify chemical
+    validity, geometry, topology or scientific approval. Those remain separate
+    validator operations declared by the provider descriptor.
+    """
+    if not isinstance(request, Mapping):
+        raise TypeError("request must be a Mapping")
+    output_record = request.get("output_record")
+    output_record = output_record if isinstance(output_record, Mapping) else {}
+    path_value = request.get("structure_path") or output_record.get("path")
+    path = Path(str(path_value or "")).expanduser()
+    expected_sha = _sha(
+        request.get("expected_structure_sha256") or output_record.get("sha256")
+    )
+    provenance = output_record.get("provenance")
+    provenance = provenance if isinstance(provenance, Mapping) else {}
+    expected_operation_id = (
+        request.get("expected_operation_id")
+        or provenance.get("operation_id")
+    )
+
+    checks: list[dict[str, Any]] = []
+    violations: list[dict[str, Any]] = []
+    blockers: list[dict[str, Any]] = []
+    warnings: list[str] = []
+    payload: Mapping[str, Any] = {}
+    actual_sha = None
+
+    valid_path = bool(path_value) and not path.is_symlink() and path.is_file()
+    _check(
+        checks, violations, "operation_output_file_exists", valid_path,
+        "operation output must be an existing regular file and must not be a symlink",
+        observed=str(path) if path_value else None,
+    )
+    if valid_path:
+        try:
+            raw_bytes = path.read_bytes()
+            actual_sha = hashlib.sha256(raw_bytes).hexdigest()
+            _check(
+                checks, violations, "operation_output_sha256",
+                expected_sha is not None and actual_sha == expected_sha,
+                "operation output bytes must match the exact output-record SHA-256",
+                observed=actual_sha, expected=expected_sha,
+            )
+            decoded = json.loads(raw_bytes.decode("utf-8"))
+            valid_payload = isinstance(decoded, Mapping)
+            _check(
+                checks, violations, "operation_output_json_mapping",
+                valid_payload,
+                "operation output must be a UTF-8 JSON object",
+            )
+            if valid_payload:
+                payload = decoded
+        except (OSError, UnicodeError, json.JSONDecodeError) as exc:
+            _check(
+                checks, violations, "operation_output_readable",
+                False,
+                f"operation output could not be reopened as UTF-8 JSON: {type(exc).__name__}",
+            )
+    else:
+        _check(
+            checks, violations, "operation_output_readable",
+            False, "operation output cannot be reopened because its path is invalid",
+        )
+
+    _check(
+        checks, violations, "operation_output_schema_version",
+        payload.get("schema_version") == "1.0.0",
+        "operation output envelope schema_version must be 1.0.0",
+        observed=payload.get("schema_version"),
+        expected="1.0.0",
+    )
+    _check(
+        checks, violations, "operation_output_adapter_id",
+        provenance.get("output_adapter_id") == "json_operation_result.v1",
+        "output record must declare the generic json_operation_result.v1 adapter",
+        observed=provenance.get("output_adapter_id"),
+        expected="json_operation_result.v1",
+    )
+    payload_operation = payload.get("operation_id")
+    _check(
+        checks, violations, "operation_output_operation_id",
+        isinstance(expected_operation_id, str)
+        and bool(expected_operation_id)
+        and payload_operation == expected_operation_id,
+        "envelope operation_id must match the runtime-owned output provenance",
+        observed=payload_operation,
+        expected=expected_operation_id,
+    )
+    operation_status = str(payload.get("operation_status") or "").upper()
+    _check(
+        checks, violations, "operation_output_provider_status",
+        bool(operation_status)
+        and operation_status not in {"FAILED", "BLOCKED", "ERROR", "NEEDS_DECISION"},
+        "provider result must not report FAILED/BLOCKED/ERROR/NEEDS_DECISION",
+        observed=operation_status,
+    )
+    nested = payload.get("payload")
+    _check(
+        checks, violations, "operation_output_payload_mapping",
+        isinstance(nested, Mapping),
+        "operation output envelope payload must be a JSON object",
+    )
+    nested_approval = nested.get("approval") if isinstance(nested, Mapping) else None
+    approval_claim = (
+        nested_approval.get("scientific_approval")
+        if isinstance(nested_approval, Mapping) else
+        nested.get("scientific_approval") if isinstance(nested, Mapping) else None
+    )
+    _check(
+        checks, violations, "operation_output_not_auto_approved",
+        approval_claim is not True and payload.get("scientific_approval") is not True,
+        "operation output must not claim scientific approval",
+        observed=approval_claim,
+        expected=False,
+    )
+
+    report = _report(
+        "validate_structure_operation_output",
+        request,
+        checks,
+        violations,
+        blockers,
+        warnings,
+        input_sha256s={"operation_output": expected_sha} if expected_sha else {},
+        output_sha256s={"reopened_operation_output": actual_sha} if actual_sha else {},
+        policy={
+            "output_adapter_id": "json_operation_result.v1",
+            "expected_operation_id": expected_operation_id,
+            "schema_version": "1.0.0",
+            "scope": "technical JSON/SHA/lineage verification only",
+        },
+    )
+    report["verified_operation_id"] = expected_operation_id
+    report["verified_output_sha256"] = actual_sha
+    return _persist(report, output_dir)
+
+
 __all__ = [
     "VALIDATION_SCHEMA_VERSION", "VALIDATOR_VERSION", "canonical_json", "canonical_sha256",
     "validate_source_structure_provenance", "validate_fragment_atom_provenance",
     "validate_coordination_topology", "validate_candidate_geometry", "validate_candidate_topology",
     "validate_geometry_report_lineage", "validate_topology_report_lineage",
     "validate_finite_cluster_build_readback", "validate_valence_electron_spin_parity",
+    "validate_structure_operation_output",
 ]
