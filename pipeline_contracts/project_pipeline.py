@@ -4445,6 +4445,7 @@ class ProjectPipeline:
         allowed_keys = {
             "model_recipe.model_type",
             "model_recipe.target_definition.scientific_role",
+            "model_recipe.topology",
         }
         parameter_prefix = "model_recipe.construction_steps.parameters."
         parameter_name = (
