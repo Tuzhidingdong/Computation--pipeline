@@ -219,9 +219,11 @@ class DataAnalysisArtifactAPI:
     resolve_artifact_path_function: Any
     checkout_root: Path
     checkout_commit: str
-    checkout_tree_sha: str
-    pin_verification: str
     module_origins: Mapping[str, str]
+    # Defaults retain compatibility for explicit, test-only/injected facade construction.
+    # build_data_analysis_integration always supplies the verified real Git tree and mode.
+    checkout_tree_sha: str = ""
+    pin_verification: str = "injected"
     list_dft_readers_function: Any | None = None
     list_dft_operations_function: Any | None = None
     get_dft_operation_function: Any | None = None
