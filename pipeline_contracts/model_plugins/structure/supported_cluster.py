@@ -631,11 +631,14 @@ def slice_fragments_fixed_grid(
     group_by: str | None = None,
     grid_parameters: Mapping[str, Any],
     include_groups: Sequence[str] | None = None,
+    cell_angstrom: Sequence[float] | Sequence[Sequence[float]] | None = None,
 ) -> dict[str, FragmentSlice]:
-    """Split by fragment_id or role without changing source Cartesian coordinates.
+    """Split by fragment label and apply one explicit fixed cell/MGRID contract.
 
-    Each result carries an explicit CP2K hand-off contract with
-    center_coordinates=False and identical cell/MGRID settings.
+    cell_angstrom may be three orthorhombic lengths or a 3x3 cell matrix.
+    Changing the cell never scales or translates source Cartesian coordinates.
+    Non-periodic source coordinates must already lie inside the requested cell;
+    this function never recenters atoms to make them fit.
     """
     atoms = _require_atoms(structure, "structure")
     if not isinstance(grid_parameters, Mapping) or not grid_parameters:
@@ -650,9 +653,31 @@ def slice_fragments_fixed_grid(
     if labels.shape != (len(atoms),) or any(not item.strip() for item in labels):
         raise ValueError(f"every atom must carry a non-empty {group_by!r} label")
     selected = set(str(item) for item in include_groups) if include_groups is not None else None
-    cell = np.asarray(atoms.cell.array, dtype=float).copy()
+
+    if cell_angstrom is None:
+        cell = np.asarray(atoms.cell.array, dtype=float).copy()
+    else:
+        requested_cell = np.asarray(cell_angstrom, dtype=float)
+        if requested_cell.shape == (3,):
+            cell = np.diag(requested_cell)
+        elif requested_cell.shape == (3, 3):
+            cell = requested_cell.copy()
+        else:
+            raise ValueError("cell_angstrom must be three lengths or a 3x3 cell matrix")
+        if not np.isfinite(cell).all() or abs(float(np.linalg.det(cell))) <= 1.0e-10:
+            raise ValueError("cell_angstrom must be a finite, non-singular cell")
     grid_lock = _grid_lock(cell, grid_parameters)
     original_positions = np.asarray(atoms.positions, dtype=float).copy()
+    if not np.isfinite(original_positions).all():
+        raise ValueError("source Cartesian coordinates must be finite")
+    if not bool(np.asarray(atoms.pbc, dtype=bool).any()) and len(original_positions):
+        fractional = original_positions @ np.linalg.inv(cell)
+        if np.any(fractional < -1.0e-8) or np.any(fractional > 1.0 + 1.0e-8):
+            raise ValueError(
+                "source Cartesian coordinates do not fit the requested non-periodic cell; "
+                "translate/construct the source geometry before fixed-grid slicing"
+            )
+
     fragments: dict[str, FragmentSlice] = {}
     for group_id in sorted(set(labels.tolist())):
         if selected is not None and group_id not in selected:
@@ -661,9 +686,12 @@ def slice_fragments_fixed_grid(
         fragment = atoms[indices].copy()
         if not np.array_equal(np.asarray(fragment.positions), original_positions[indices]):
             raise RuntimeError(f"fragment {group_id!r} changed Cartesian coordinates during slicing")
-        if not np.array_equal(np.asarray(fragment.cell.array), cell):
-            raise RuntimeError(f"fragment {group_id!r} changed the source cell")
+        fragment.set_cell(cell, scale_atoms=False)
         fragment.set_pbc(atoms.pbc)
+        if not np.array_equal(np.asarray(fragment.positions), original_positions[indices]):
+            raise RuntimeError(f"fragment {group_id!r} changed source Cartesian coordinates while applying cell")
+        if not np.array_equal(np.asarray(fragment.cell.array), cell):
+            raise RuntimeError(f"fragment {group_id!r} did not adopt the requested fixed cell")
         contract = {
             "schema_version": "cp2k_fixed_grid_fragment/1.0.0",
             "center_coordinates": False,

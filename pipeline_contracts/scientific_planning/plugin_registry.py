@@ -211,6 +211,7 @@ def run_structure_plugin(operation: str, arguments: Mapping[str, Any],
                 group_by=args.get("group_by"),
                 grid_parameters=args["grid_parameters"],
                 include_groups=args.get("include_groups"),
+                cell_angstrom=args.get("cell_angstrom"),
             )
             result = {
                 "operation_id": operation, "status": "FRAGMENTS_SLICED",

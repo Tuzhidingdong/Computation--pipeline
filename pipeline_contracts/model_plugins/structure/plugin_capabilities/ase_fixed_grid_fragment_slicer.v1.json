@@ -47,6 +47,31 @@
           }
         },
         "additionalProperties": true
+      },
+      "cell_angstrom": {
+        "oneOf": [
+          {
+            "type": "array",
+            "minItems": 3,
+            "maxItems": 3,
+            "items": {
+              "type": "number"
+            }
+          },
+          {
+            "type": "array",
+            "minItems": 3,
+            "maxItems": 3,
+            "items": {
+              "type": "array",
+              "minItems": 3,
+              "maxItems": 3,
+              "items": {
+                "type": "number"
+              }
+            }
+          }
+        ]
       }
     },
     "additionalProperties": false

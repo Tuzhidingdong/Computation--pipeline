@@ -175,6 +175,7 @@ def test_registry_invokes_site_adsorption_derivation_fixed_grid_and_hessian_mask
             "group_by": "fragment_id",
             "grid_parameters": {"cutoff_ry": 500.0, "relative_cutoff_ry": 60.0},
             "include_groups": ["support", "cu13_cluster", "adsorbate"],
+            "cell_angstrom": [30.0, 30.0, 30.0],
         },
     )
     assert set(fragments["fragments"]) == {"support", "cu13_cluster", "adsorbate"}
@@ -186,6 +187,32 @@ def test_registry_invokes_site_adsorption_derivation_fixed_grid_and_hessian_mask
         fragment["cp2k_input_contract"]["grid_lock_sha256"]
         for fragment in fragments["fragments"].values()
     }) == 1
+    assert all(
+        fragment["cp2k_input_contract"]["cell_angstrom"] == [
+            [30.0, 0.0, 0.0], [0.0, 30.0, 0.0], [0.0, 0.0, 30.0]
+        ]
+        for fragment in fragments["fragments"].values()
+    )
+
+    # The alternate declared cell can be selected without moving any atoms.
+    fragments_34 = MODEL_PLUGIN_REGISTRY.invoke(
+        "slice_fragments_fixed_grid",
+        {
+            "structure": final_structure,
+            "group_by": "fragment_id",
+            "grid_parameters": {"cutoff_ry": 500.0, "relative_cutoff_ry": 60.0},
+            "include_groups": ["support", "cu13_cluster", "adsorbate"],
+            "cell_angstrom": [34.0, 34.0, 34.0],
+        },
+    )
+    for fragment_id, fragment in fragments_34["fragments"].items():
+        assert fragment["cp2k_input_contract"]["cell_angstrom"] == [
+            [34.0, 0.0, 0.0], [0.0, 34.0, 0.0], [0.0, 0.0, 34.0]
+        ]
+        expected_indices = fragment["source_indices"]
+        assert fragment["structure"]["positions_angstrom"] == [
+            final_structure["positions_angstrom"][index] for index in expected_indices
+        ]
 
     mask = MODEL_PLUGIN_REGISTRY.invoke(
         "export_sub_hessian_mask",

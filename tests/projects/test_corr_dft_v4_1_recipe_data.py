@@ -76,6 +76,11 @@ def test_wp1_recipe_has_complete_atom_maps_and_real_stk_builds(
     assert result["provenance"]["atom_count"] == expected_count
     assert (tmp_path / system_id / "stk_coordination_complex.extxyz").is_file()
     assert (tmp_path / system_id / "stk_coordination_complex_topology.json").is_file()
+    from ase.io import read
+    built_atoms = read(str(tmp_path / system_id / "stk_coordination_complex.extxyz"), index=0)
+    assert not built_atoms.pbc.any()
+    assert float(built_atoms.positions.min()) > 0.0
+    assert float(built_atoms.positions.max()) < 30.0
 
 
 def test_wp2_wp3_wp4_recipes_preserve_requested_model_contracts():
@@ -102,6 +107,8 @@ def test_wp2_wp3_wp4_recipes_preserve_requested_model_contracts():
     assert slicing["cell_choices_angstrom"] == [30.0, 34.0]
     assert slicing["center_coordinates"] is False
     assert slicing["pbc"] == [False, False, False]
+    assert slicing["default_cell_angstrom"] == 30.0
+    assert wp2["slicing"]["operations"][0]["parameters"]["cell_angstrom"] == [30.0, 30.0, 30.0]
 
     assert wp34["adsorbate_template"]["formula"] == "HCCO"
     assert wp34["adsorption"]["parameters"]["required_site_classes"] == ["top", "edge"]

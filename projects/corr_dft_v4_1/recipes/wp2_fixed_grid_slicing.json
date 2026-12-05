@@ -38,7 +38,12 @@
             "cu13_cluster",
             "adsorbate"
           ],
-          "center_coordinates": false
+          "center_coordinates": false,
+          "cell_angstrom": [
+            30,
+            30,
+            30
+          ]
         }
       },
       {
@@ -49,7 +54,9 @@
           "mask_true_means": "frozen"
         }
       }
-    ]
+    ],
+    "default_cell_angstrom": 30,
+    "cell_selection_policy": "select one declared cell before slicing; all three fragment outputs must inherit that exact same matrix"
   },
   "cp2k_handoff": {
     "preserve_atom_coordinates": true,
