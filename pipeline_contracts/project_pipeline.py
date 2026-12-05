@@ -9976,6 +9976,9 @@ class ProjectPipeline:
             return {**decision_record, "record_path": str(report_path)}
         input_text = str(advisor_result["draft"])
         cell = dict(advisor_result.get("geometry", {}).get("cell") or cell)
+        # Keep Artifact provenance aligned with the actual Advisor-approved deck,
+        # while the frozen tier preset remains a Plan-derived proposal.
+        builder_parameters["cell"] = deepcopy(cell)
         resource_context = dict(advisor_result.get("resources") or resource_context)
 
         run_root = self._run_root(run_id)

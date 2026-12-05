@@ -532,10 +532,10 @@ def build_input_generation_tiers(
             else advisor_geometry_context
         )
         effective_cell = effective_geometry.get("cell")
-        if isinstance(effective_cell, Mapping) and isinstance(parameters.get("cell"), Mapping):
-            parameters["cell"] = {**dict(parameters["cell"]), **{
-                key: effective_cell[key] for key in ("a", "b", "c") if key in effective_cell
-            }}
+        # Keep the preset parameter object frozen to the Plan-derived tier. The
+        # advisor's compact finite box is a target-adaptive recommendation shown
+        # separately in resource_estimate and applied only to the actual deck
+        # during prepare-inputs, where its receipt is persisted.
         solver = _solver_from_draft(effective_draft, base_solver)
         advisor_metrics = dict(advisor.get("audit_after", {}).get("metrics") or {})
         if not advisor_metrics:

@@ -86,6 +86,9 @@ def _assert_independent_tier_advice(catalog):
         assert tier["scf_method"] == "OT"
         assert "&OT" in tier["advisor"]["draft"]
         assert "&DIAGONALIZATION" not in tier["advisor"]["draft"]
+        # Advisor output is a recommendation, not a silent mutation of the
+        # Plan-derived preset. The prepare-inputs phase applies it to the deck.
+        assert all(tier["parameters"]["cell"][axis] == 30.0 for axis in ("a", "b", "c"))
         box = tier["resource_estimate"]["recommended_box_angstrom"]
         assert box and all(12.0 <= value <= 15.0 for value in box)
         assert 8 <= tier["resource_estimate"]["recommended_mpi_ranks"] <= 16
