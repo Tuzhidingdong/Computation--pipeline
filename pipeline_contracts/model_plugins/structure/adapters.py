@@ -417,7 +417,6 @@ def _finite_cluster_operation_descriptors() -> list[dict[str, Any]]:
                 "platform_applicability_status": "VERIFIED",
                 "input_contract": [
                     {
-                    {
                         "input_name": "geometry_candidate_set",
                         "data_type": "finite_cluster_candidate_set",
                         "accepted_data_types": [
@@ -425,6 +424,7 @@ def _finite_cluster_operation_descriptors() -> list[dict[str, Any]]:
                         ],
                         "required": False
                     },
+                    {
                         "input_name": "shape",
                         "data_type": "string",
                         "accepted_data_types": [

@@ -215,3 +215,48 @@ def test_user_answer_is_accepted_as_distinct_non_evidence_operation_parameter_so
     )
     with pytest.raises(ValueError, match="USER_ANSWER provenance"):
         validate_operation_descriptor_provenance(malformed)
+
+
+def test_generic_finite_cluster_builder_scope_accepts_unary_composition_and_rejects_alloys():
+    from pipeline_contracts.model_plugins.structure import STRUCTURE_PLUGIN_REGISTRY
+    from pipeline_contracts.scientific_planning.structure_builder_runtime import (
+        builder_scope_candidates,
+        select_structure_builder,
+    )
+
+    pytest.importorskip("ase")
+    scope = builder_scope_candidates(
+        STRUCTURE_PLUGIN_REGISTRY,
+        "FINITE_CLUSTER",
+        {"Ag": 13},
+        "icosahedron",
+        platform="linux",
+    )
+    assert len(scope) == 1
+    assert scope[0]["composition_scope_policy"] == "UNARY_RUNTIME_COMPOSITION"
+
+    selected, pin = select_structure_builder(
+        STRUCTURE_PLUGIN_REGISTRY,
+        model_type="FINITE_CLUSTER",
+        composition={"Ag": 13},
+        geometry="icosahedron",
+        parameters={
+            "shape": "icosahedron",
+            "element": "Ag",
+            "number_of_shells": 2,
+            "lattice_constant_angstrom": 4.09,
+            "vacuum_padding_per_side_angstrom": 15.0,
+            "expected_composition": {"Ag": 13},
+        },
+        platform="linux",
+    )
+    assert selected["operation_id"] == "build_finite_metal_cluster"
+    assert pin["capability_id"] == "structure.finite_cluster.ase_builder"
+
+    assert builder_scope_candidates(
+        STRUCTURE_PLUGIN_REGISTRY,
+        "FINITE_CLUSTER",
+        {"Ag": 12, "Au": 1},
+        "icosahedron",
+        platform="linux",
+    ) == []
