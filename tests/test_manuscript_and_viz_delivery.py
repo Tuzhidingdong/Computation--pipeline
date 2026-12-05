@@ -797,6 +797,7 @@ def test_default_executor_auto_discovers_dft_plots_and_preserves_registered_line
         data_analysis_api=api,
         project_root=root,
         visualization_executor=executor,
+        auto_discover_visualizations=True,
     )
 
     assert result.status == "COMPLETED"
