@@ -334,7 +334,7 @@ def _finite_cluster_operation_descriptors() -> list[dict[str, Any]]:
 
     parameter_schema = {
         "type": "object",
-        "required": ["shape", "composition"],
+        "required": ["shape", "composition", "vacuum_padding_per_side_angstrom"],
         "properties": {
             "shape": {"enum": ["icosahedron", "decahedron", "octahedron", "wulff"]},
             "composition": {"type": "object", "minProperties": 1, "additionalProperties": {"type": "integer", "minimum": 1}},
@@ -360,6 +360,31 @@ def _finite_cluster_operation_descriptors() -> list[dict[str, Any]]:
             "random_seed": {"type": "integer", "minimum": 0},
         },
         "additionalProperties": False,
+        "allOf": [
+            {"anyOf": [
+                {"required": ["lattice_constant_angstrom"]},
+                {"required": ["nearest_neighbor_distance_angstrom", "lattice_structure"]},
+            ]},
+            {"if": {"properties": {"shape": {"const": "icosahedron"}}, "required": ["shape"]},
+             "then": {"anyOf": [
+                 {"required": ["number_of_shells"]},
+                 {"required": ["noshells"]},
+                 {"required": ["layers"]},
+             ]}},
+            {"if": {"properties": {"shape": {"const": "decahedron"}}, "required": ["shape"]},
+             "then": {"required": ["p", "q", "r"]}},
+            {"if": {"properties": {"shape": {"const": "octahedron"}}, "required": ["shape"]},
+             "then": {"required": ["length", "cutoff"]}},
+            {"if": {"properties": {"shape": {"const": "wulff"}}, "required": ["shape"]},
+             "then": {"required": ["surfaces", "surface_energies_ev_angstrom2", "target_atom_count", "lattice_structure", "rounding"]}},
+            {"if": {"properties": {"composition": {"minProperties": 2}}, "required": ["composition"]},
+             "then": {"anyOf": [
+                 {"required": ["alloy_site_ordering"]},
+                 {"required": ["alloy_ordering_method", "random_seed"]},
+             ]}},
+            {"if": {"properties": {"alloy_ordering_method": {"const": "RANDOM_SEEDED"}}, "required": ["alloy_ordering_method"]},
+             "then": {"required": ["random_seed"]}},
+        ],
     }
     geometry_types = ["icosahedron", "decahedron", "octahedron", "wulff"]
     return [
