@@ -309,10 +309,11 @@ def test_v41_recipe_data_drives_registry_wp1_wp2_wp3_wp4_chain(tmp_path):
     # The test assigns deterministic Builder-local IDs; source-graph lineage is
     # validated separately by the ModelRecipe Builder handoff.
     atom_ids = [f"builder-cluster:atom:{index:06d}" for index in range(len(cluster_mapping["species"]))]
+    cluster_fragment_id = str(cluster_construction["output_arrays"]["fragment_id"])
     cluster_mapping["arrays"].update({
         "atom_id": atom_ids,
         "role": ["cluster"] * len(atom_ids),
-        "fragment_id": ["builder-cluster"] * len(atom_ids),
+        "fragment_id": [cluster_fragment_id] * len(atom_ids),
     })
     dock_parameters = dict(wp1["supported_cluster_docking"]["operation_chain"][0]["parameters"])
     docked = _invoke_structure_operation(
