@@ -8958,16 +8958,39 @@ class ProjectPipeline:
             or (target_recipe.get("model_recipe_sha256") if isinstance(target_recipe, Mapping) else None)
             or pipeline_result.get("model_recipe_sha256") or ""
         ).lower()
-        if (not model_recipe_path_value or not Path(model_recipe_path_value).is_file()
-                or _sha256(model_recipe_path_value).lower() != model_recipe_sha):
+        # Planning Core seals ModelRecipe.object_sha256 as the canonical digest of
+        # the body without planning_metadata, not the digest of the pretty-printed
+        # file bytes. Accept either stable representation of the same immutable
+        # recipe so prior approval is not falsely reported as stale.
+        recipe_bytes_ok = bool(model_recipe_path_value and Path(model_recipe_path_value).is_file())
+        if recipe_bytes_ok:
+            from .scientific_planning.bundle import canonical_sha256 as _bundle_canonical_sha256
+            recipe_file = Path(model_recipe_path_value)
+            recipe_body = dict(_load_json(recipe_file))
+            recipe_body.pop("planning_metadata", None)
+            recipe_digests = {
+                _sha256(recipe_file).lower(),
+                _bundle_canonical_sha256(recipe_body).lower(),
+            }
+        else:
+            recipe_digests = set()
+        if not recipe_bytes_ok or model_recipe_sha not in recipe_digests:
             raise ValueError("ModelRecipe bytes changed or are unavailable; approval is stale")
         if str(receipt_seed.get("model_recipe_sha256") or "").lower() != model_recipe_sha:
             raise ValueError("independent validation receipt is not bound to the current ModelRecipe")
 
+        # generate-models establishes target runtime readiness against the exact
+        # ModelRecipe; the approval re-check must use the same context or it
+        # falsely reports a READY target as missing builder parameters.
+        approval_model_recipe = (
+            _load_json(Path(model_recipe_path_value))
+            if model_recipe_path_value and Path(model_recipe_path_value).is_file() else None
+        )
         scope = self._single_target_structure_selection_gate(
             run_id,
             expected_model_family=str(candidate.get("model_type") or pipeline_result.get("model_type") or ""),
             target_id=candidate_target_id or None,
+            model_recipe=approval_model_recipe,
         )
         if scope.get("status") != "READY":
             raise RuntimeError(
@@ -9016,7 +9039,11 @@ class ProjectPipeline:
         canonical_planning_digest = canonical_sha256(planning_input).lower()
         if planning_sha not in {canonical_planning_digest, planning_file_digest}:
             raise ValueError("Manifest Planning Input canonical/file SHA-256 changed after candidate generation")
-        if str(planning_input.get("project_run_id") or "") != run_id:
+        planning_run_id = str(
+            planning_input.get("project_run_id")
+            or (planning_input.get("project") or {}).get("project_run_id") or ""
+        )
+        if planning_run_id != run_id:
             raise ValueError("Manifest Planning Input belongs to a different Project Run")
         if candidate_target_id and str((planning_input.get("project") or {}).get("target_id") or "") != candidate_target_id:
             raise ValueError("Manifest Planning Input target_id differs from the explicitly selected candidate target_id")
