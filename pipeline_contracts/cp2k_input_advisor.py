@@ -218,12 +218,21 @@ def _is_isolated(geometry: Mapping[str, Any], text: str) -> bool:
 
 
 def _closed_shell_nonmetal(geometry: Mapping[str, Any], symbols: Sequence[str]) -> bool:
-    if geometry.get("closed_shell") is False or geometry.get("is_metallic") is True:
+    if (
+        geometry.get("closed_shell") is False
+        or geometry.get("is_metallic") is True
+        or geometry.get("is_metal") is True
+        or geometry.get("open_shell") is True
+        or geometry.get("uks") is True
+    ):
         return False
     multiplicity = _positive_int(
         geometry.get("multiplicity", geometry.get("spin_multiplicity", 1)), 1
     ) or 1
     if multiplicity != 1 or not symbols:
+        return False
+    unpaired = _number(geometry.get("unpaired_electrons"))
+    if unpaired is not None and unpaired > 0:
         return False
     band_gap = _number(geometry.get("band_gap_ev", geometry.get("band_gap")))
     if band_gap is not None and band_gap <= 0.5:
@@ -234,6 +243,8 @@ def _closed_shell_nonmetal(geometry: Mapping[str, Any], symbols: Sequence[str]) 
     charge = _number(geometry.get("charge", 0)) or 0.0
     electron_count = sum(int(number) for number in atomic_numbers if number is not None) - charge
     return abs(electron_count - round(electron_count)) < 1e-8 and int(round(electron_count)) % 2 == 0
+
+
 def _solver_locked(group_policy: Any) -> tuple[bool, str | None, bool, str | None]:
     """Return solver lock/value and smearing lock/value from varied policy shapes."""
     if not isinstance(group_policy, Mapping):
@@ -521,80 +532,172 @@ def audit_cp2k_draft(
     diagonalization = bool(re.search(r"(?im)^\s*&DIAGONALIZATION\b", text)) or bool(
         re.search(r"(?im)^\s*(?:SCF_)?METHOD\s+DIAGONALIZATION\b", text)
     )
-    prefer_molecular_ot = (
-        diagonalization
-        and _is_isolated(geometry_map, text)
+    ot_present = bool(re.search(r"(?im)^\s*&OT\b", text)) or bool(
+        re.search(r"(?im)^\s*(?:SCF_)?METHOD\s+OT\b", text)
+    )
+    smear_on = bool(re.search(r"(?im)^\s*&SMEAR\b", text))
+    strict_diagonalization = (
+        geometry_map.get("strict_diagonalization") is True
+        or (isinstance(group_policy, Mapping) and group_policy.get("strict_diagonalization") is True)
+    )
+    molecular_ot_eligible = (
+        _is_isolated(geometry_map, text)
         and _closed_shell_nonmetal(geometry_map, symbols)
         and (atom_count is None or atom_count <= 20)
-        and geometry_map.get("strict_diagonalization") is not True
-        and not (
-            isinstance(group_policy, Mapping)
-            and group_policy.get("strict_diagonalization") is True
-        )
+        and not strict_diagonalization
     )
-    if prefer_molecular_ot:
-        diagnostics.append({
-            "code": "VARIATIONAL_EQUIVALENT_CLOSED_SHELL_OT",
-            "severity": "recommendation",
-            "message": "Closed-shell, large-gap isolated molecule: use variational-equivalent OT with DIIS/FULL_ALL and OUTER_SCF while keeping the comparison-group Hamiltonian fixed.",
-            "metrics": {
-                "atom_count": atom_count,
-                "closed_shell": True,
-                "solver_locked": solver_locked,
-                "strict_diagonalization": False,
-                "hamiltonian_preserved": True,
-            },
-        })
-        advice.append({
-            "field": "scf.solver",
-            "original_value": "DIAGONALIZATION",
-            "target_value": "OT",
-            "reason": "A closed-shell large-gap isolated molecule may use variational-equivalent OT while the comparison-group Hamiltonian remains locked; only strict_diagonalization=True disables this route.",
-            "diagnostic_code": "VARIATIONAL_EQUIVALENT_CLOSED_SHELL_OT",
-        })
-        if re.search(r"(?im)^\s*&SMEAR\b", text):
+    prefer_molecular_ot = molecular_ot_eligible
+    if molecular_ot_eligible:
+        ot_body = re.search(
+            r"(?ims)^[ \t]*&OT\b[^\n]*\n(?P<body>.*?)^[ \t]*&END\s+OT\b",
+            text,
+        )
+        ot_configured = bool(
+            ot_body
+            and re.search(r"(?im)^[ \t]*MINIMIZER\s+DIIS\b", ot_body.group("body"))
+            and re.search(r"(?im)^[ \t]*PRECONDITIONER\s+FULL_ALL\b", ot_body.group("body"))
+            and re.search(r"(?im)^[ \t]*&OUTER_SCF\b", text)
+        )
+        if not ot_configured:
+            diagnostics.append({
+                "code": "VARIATIONAL_EQUIVALENT_CLOSED_SHELL_OT",
+                "severity": "recommendation",
+                "message": "Closed-shell, large-gap isolated molecule: use variational-equivalent OT with DIIS/FULL_ALL and OUTER_SCF while keeping the comparison-group Hamiltonian fixed.",
+                "metrics": {
+                    "atom_count": atom_count,
+                    "closed_shell": True,
+                    "solver_locked": solver_locked,
+                    "strict_diagonalization": False,
+                    "hamiltonian_preserved": True,
+                },
+            })
+            advice.append({
+                "field": "scf.solver",
+                "original_value": "OT" if ot_present else "DIAGONALIZATION" if diagonalization else "UNSPECIFIED",
+                "target_value": "OT",
+                "reason": "A closed-shell large-gap isolated molecule uses variational-equivalent OT while the comparison-group Hamiltonian remains locked; only strict_diagonalization=True disables this route.",
+                "diagnostic_code": "VARIATIONAL_EQUIVALENT_CLOSED_SHELL_OT",
+            })
+        if smear_on:
+            diagnostics.append({
+                "code": "MOLECULAR_OT_MUST_NOT_USE_SMEARING",
+                "severity": "high",
+                "message": "The variational-equivalent closed-shell molecular OT route uses integer occupations and must not retain &SMEAR or ADDED_MOS.",
+                "metrics": {"smearing_enabled": True},
+            })
             advice.append({
                 "field": "scf.smearing",
                 "original_value": "enabled",
                 "target_value": "disabled",
-                "reason": "The isolated closed-shell OT path uses integer occupations; remove fractional-occupation smearing.",
-                "diagnostic_code": "VARIATIONAL_EQUIVALENT_CLOSED_SHELL_OT",
+                "reason": "Remove metallic fractional-occupation smearing and ADDED_MOS from the closed-shell molecular OT route.",
+                "diagnostic_code": "MOLECULAR_OT_MUST_NOT_USE_SMEARING",
             })
-    elif diagonalization and (
-        (solver_locked and required_solver == "DIAGONALIZATION")
-        or geometry_map.get("strict_diagonalization") is True
-        or (isinstance(group_policy, Mapping) and group_policy.get("strict_diagonalization") is True)
-    ):
-        diagnostics.append({
-            "code": "GROUP_POLICY_SOLVER_PRESERVED",
-            "severity": "info",
-            "message": "DIAGONALIZATION is explicitly locked or strict_diagonalization was requested; preserve the diagonalization route.",
-            "metrics": {
-                "solver_locked": solver_locked,
-                "required_solver": required_solver,
-                "smearing_locked": smear_locked,
-                "smearing_policy": smear_value,
-                "strict_diagonalization": True,
-            },
-        })
+    else:
+        multiplicity = _positive_int(
+            geometry_map.get("multiplicity", geometry_map.get("spin_multiplicity", 1)), 1
+        ) or 1
+        band_gap = _number(geometry_map.get("band_gap_ev", geometry_map.get("band_gap")))
+        atomic_numbers = [_ATOMIC_NUMBERS.get(str(item).strip().capitalize()) for item in symbols]
+        metallic_or_open_shell = bool(
+            geometry_map.get("is_metallic") is True
+            or geometry_map.get("is_metal") is True
+            or geometry_map.get("open_shell") is True
+            or geometry_map.get("uks") is True
+            or multiplicity > 1
+            or (_number(geometry_map.get("unpaired_electrons")) or 0) > 0
+            or (band_gap is not None and band_gap <= 0.5)
+            or any(number is not None and number >= 21 for number in atomic_numbers)
+            or "metal" in str(geometry_map.get("system_type") or "").lower()
+        )
+        if metallic_or_open_shell:
+            if not diagonalization:
+                diagnostics.append({
+                    "code": "METALLIC_OPEN_SHELL_REQUIRES_DIAGONALIZATION",
+                    "severity": "high",
+                    "message": "Metallic, open-shell or narrow-gap CP2K systems must use DIAGONALIZATION with SMEAR rather than OT.",
+                    "metrics": {
+                        "multiplicity": multiplicity,
+                        "band_gap_ev": band_gap,
+                        "is_metallic": geometry_map.get("is_metallic", geometry_map.get("is_metal")),
+                        "uks": geometry_map.get("uks"),
+                    },
+                })
+                advice.append({
+                    "field": "scf.solver",
+                    "original_value": "OT" if ot_present else "UNSPECIFIED",
+                    "target_value": "DIAGONALIZATION",
+                    "reason": "Metallic/open-shell/narrow-gap systems use the robust diagonalization route with fractional occupations.",
+                    "diagnostic_code": "METALLIC_OPEN_SHELL_REQUIRES_DIAGONALIZATION",
+                })
+            if not smear_on:
+                diagnostics.append({
+                    "code": "METALLIC_OPEN_SHELL_REQUIRES_SMEARING",
+                    "severity": "high",
+                    "message": "Metallic, open-shell or narrow-gap CP2K systems require an explicit &SMEAR section.",
+                    "metrics": {"recommended_temperature_k": 300},
+                })
+                advice.append({
+                    "field": "scf.smearing",
+                    "original_value": "disabled",
+                    "target_value": "enabled",
+                    "reason": "Enable Fermi-Dirac smearing for metallic/open-shell/narrow-gap systems.",
+                    "diagnostic_code": "METALLIC_OPEN_SHELL_REQUIRES_SMEARING",
+                })
+                advice.append({
+                    "field": "scf.added_mos",
+                    "original_value": None,
+                    "target_value": 100,
+                    "reason": "A new SMEAR section must be paired with a positive ADDED_MOS value.",
+                    "diagnostic_code": "SMEAR_REQUIRES_ADDED_MOS",
+                })
+        elif strict_diagonalization and not diagonalization:
+            diagnostics.append({
+                "code": "STRICT_DIAGONALIZATION_REQUESTED",
+                "severity": "warning",
+                "message": "strict_diagonalization=True disables the molecular OT exception and requires explicit diagonalization.",
+                "metrics": {},
+            })
+            advice.append({
+                "field": "scf.solver",
+                "original_value": "OT" if ot_present else "UNSPECIFIED",
+                "target_value": "DIAGONALIZATION",
+                "reason": "The explicit strict_diagonalization option requires the diagonalization solver.",
+                "diagnostic_code": "STRICT_DIAGONALIZATION_REQUESTED",
+            })
+        elif diagonalization and solver_locked and required_solver == "DIAGONALIZATION":
+            diagnostics.append({
+                "code": "GROUP_POLICY_SOLVER_PRESERVED",
+                "severity": "info",
+                "message": "DIAGONALIZATION is locked by the comparison-group policy and the target is not eligible for the closed-shell molecular OT exception.",
+                "metrics": {
+                    "solver_locked": True,
+                    "required_solver": required_solver,
+                    "smearing_locked": smear_locked,
+                    "smearing_policy": smear_value,
+                },
+            })
 
-    smear_on = bool(re.search(r"(?im)^\s*&SMEAR\b", text))
+    smear_on_after_advice = smear_on or any(
+        item.get("field") == "scf.smearing" and item.get("target_value") == "enabled"
+        for item in advice
+    )
     added_mos_match = re.search(r"(?im)^\s*ADDED_MOS\s+([-+]?\d+)\b", text)
     added_mos_value = _positive_int(added_mos_match.group(1)) if added_mos_match else None
-    if smear_on and not prefer_molecular_ot and added_mos_value is None:
-        diagnostics.append({
-            "code": "SMEAR_REQUIRES_ADDED_MOS",
-            "severity": "high",
-            "message": "&SMEAR ON requires a positive ADDED_MOS value; CP2K may abort when this occupation-space setting is missing.",
-            "metrics": {"recommended_added_mos": 100},
-        })
-        advice.append({
-            "field": "scf.added_mos",
-            "original_value": added_mos_match.group(1) if added_mos_match else None,
-            "target_value": 100,
-            "reason": "Automatically provide a positive ADDED_MOS value whenever the diagonalization/smearing route is enabled.",
-            "diagnostic_code": "SMEAR_REQUIRES_ADDED_MOS",
-        })
+    if smear_on_after_advice and not molecular_ot_eligible and added_mos_value is None:
+        if not any(item.get("field") == "scf.added_mos" for item in advice):
+            diagnostics.append({
+                "code": "SMEAR_REQUIRES_ADDED_MOS",
+                "severity": "high",
+                "message": "&SMEAR ON requires a positive ADDED_MOS value; CP2K may abort when this occupation-space setting is missing.",
+                "metrics": {"recommended_added_mos": 100},
+            })
+            advice.append({
+                "field": "scf.added_mos",
+                "original_value": added_mos_match.group(1) if added_mos_match else None,
+                "target_value": 100,
+                "reason": "Automatically provide a positive ADDED_MOS value whenever the diagonalization/smearing route is enabled.",
+                "diagnostic_code": "SMEAR_REQUIRES_ADDED_MOS",
+            })
 
     metrics["diagnostic_count"] = len(diagnostics)
     metrics["revision_count"] = len(advice)
