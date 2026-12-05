@@ -190,7 +190,7 @@ def test_adsorption_cycle_allows_closed_shell_gas_molecule_ot_without_smearing()
     gas = targets[1]
     gas["atom_count"] = 5
     gas["multiplicity"] = 1
-    gas["periodic"] = False
+    gas["electrostatics"]["periodic"] = "NONE"
     gas["scf"]["method"] = "OT"
     gas["scf"]["smearing"] = {"enabled": False, "method": "NONE", "temperature_k": 0.0}
     contract = resolve_comparison_group_policy("adsorption_cycle", targets)
@@ -208,7 +208,7 @@ def test_strict_diagonalization_disables_molecular_ot_exception():
     targets = _adsorption_targets()
     targets[1]["atom_count"] = 5
     targets[1]["multiplicity"] = 1
-    targets[1]["periodic"] = False
+    targets[1]["electrostatics"]["periodic"] = "NONE"
     targets[1]["strict_diagonalization"] = True
     targets[1]["scf"]["method"] = "DIAGONALIZATION"
     targets[1]["scf"]["smearing"] = {
