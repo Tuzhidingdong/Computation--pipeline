@@ -272,7 +272,8 @@
       "enum": [
         "PLANNABLE_ONLY",
         "VERIFIED_FOR_SCOPE",
-        "NOT_REGISTERED"
+        "NOT_REGISTERED",
+        "VERIFIED"
       ]
     },
     "execution_status": {
@@ -280,7 +281,8 @@
         "PLANNABLE_ONLY",
         "AVAILABLE",
         "EXECUTABLE",
-        "UNAVAILABLE"
+        "UNAVAILABLE",
+        "VERIFIED"
       ]
     },
     "reason": {
@@ -351,6 +353,116 @@
         }
       },
       "additionalProperties": false
+    },
+    "applicability_status": {
+      "enum": [
+        "VERIFIED",
+        "VERIFIED_FOR_SCOPE",
+        "PLANNABLE_ONLY",
+        "NOT_VERIFIED"
+      ]
+    },
+    "license_status": {
+      "enum": [
+        "VERIFIED",
+        "NOT_VERIFIED"
+      ]
+    },
+    "source_evidence_status": {
+      "enum": [
+        "VERIFIED",
+        "PINNED",
+        "RUNTIME_TYPED_EVIDENCE_REFS_REQUIRED",
+        "NOT_VERIFIED"
+      ]
+    },
+    "platform_applicability_status": {
+      "enum": [
+        "VERIFIED",
+        "NOT_VERIFIED"
+      ]
+    },
+    "geometry_applicability_status": {
+      "enum": [
+        "VERIFIED",
+        "NOT_VERIFIED"
+      ]
+    },
+    "geometry_types": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "minLength": 1
+      },
+      "uniqueItems": true
+    },
+    "supported_elements": {
+      "type": "object",
+      "required": [
+        "status",
+        "elements"
+      ],
+      "properties": {
+        "status": {
+          "enum": [
+            "VERIFIED",
+            "NOT_VERIFIED"
+          ]
+        },
+        "elements": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "uniqueItems": true
+        }
+      },
+      "additionalProperties": false
+    },
+    "dependencies": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "dependency_id",
+          "status"
+        ],
+        "properties": {
+          "dependency_id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "status": {
+            "enum": [
+              "VERIFIED",
+              "NOT_VERIFIED"
+            ]
+          }
+        },
+        "additionalProperties": false
+      }
+    },
+    "required_limit_fields": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "minLength": 1
+      },
+      "uniqueItems": true
+    },
+    "limits": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "number",
+        "exclusiveMinimum": 0
+      }
+    },
+    "requires_calculator_forces": {
+      "type": "boolean"
+    },
+    "requires_convergence": {
+      "type": "boolean"
     }
   },
   "additionalProperties": false,
