@@ -259,6 +259,106 @@ def _readback(path: Path, expected_composition: Mapping[str, int]) -> dict[str, 
     }
 
 
+def _validate_construction_parameter_sources(
+    recipe: Mapping[str, Any],
+    parameters: Mapping[str, Any],
+    source_rows: Any,
+) -> list[dict[str, Any]]:
+    """Bind every Builder parameter to one exact Owner decision or same-Run evidence."""
+    if not isinstance(source_rows, list):
+        raise ValueError("construction-step parameter_sources must be an explicit list")
+    if set(parameters) - {str(row.get("parameter_path") or "") for row in source_rows if isinstance(row, Mapping)}:
+        raise ValueError("every Builder parameter requires explicit source provenance")
+    owner_records = [
+        row for row in (recipe.get("decision_records") or [])
+        if isinstance(row, Mapping) and row.get("decision_id")
+    ]
+    owner_by_id: dict[str, list[Mapping[str, Any]]] = {}
+    for record in owner_records:
+        owner_by_id.setdefault(str(record.get("decision_id")), []).append(record)
+    evidence_by_id = {
+        str(row.get("evidence_id")): dict(row)
+        for row in (recipe.get("source_evidence_refs") or [])
+        if isinstance(row, Mapping) and row.get("evidence_id")
+    }
+    artifact_by_id = {}
+    for collection_name in ("input_artifact_refs", "source_artifact_refs"):
+        for row in recipe.get(collection_name, []) or []:
+            if isinstance(row, Mapping):
+                artifact_id = row.get("artifact_id") or row.get("object_id")
+                if artifact_id:
+                    artifact_by_id.setdefault(str(artifact_id), []).append(dict(row))
+    seen_paths: set[str] = set()
+    normalized: list[dict[str, Any]] = []
+    project_id = str(recipe.get("project_id") or "")
+    project_run_id = str(recipe.get("project_run_id") or "")
+    target_id = str(recipe.get("target_id") or "")
+    for index, raw in enumerate(source_rows):
+        if not isinstance(raw, Mapping):
+            raise ValueError(f"construction parameter source row {index} must be an object")
+        row = dict(raw)
+        name = str(row.get("parameter_path") or "")
+        if not name or name not in parameters or name in seen_paths:
+            raise ValueError(f"construction parameter source row {index} has an absent or duplicate parameter_path")
+        seen_paths.add(name)
+        if row.get("value_sha256") != _canonical_sha(parameters[name]):
+            raise ValueError(f"construction parameter source {name!r} does not match its exact value SHA-256")
+        source_kind = str(row.get("source_kind") or "").upper()
+        if source_kind == "APPROVED_DECISION":
+            decision_id = str(row.get("decision_id") or "")
+            matches = owner_by_id.get(decision_id) or []
+            if len(matches) != 1:
+                raise ValueError(f"Builder parameter {name!r} must resolve to exactly one Owner DecisionRecord")
+            record = matches[0]
+            subject = str(record.get("subject") or "")
+            expected_subject = f"model_recipe.construction_steps.parameters.{name}"
+            approval_ref = record.get("approval_ref")
+            decision_sha = str(approval_ref.get("sha256") or "").lower() if isinstance(approval_ref, Mapping) else ""
+            if (
+                subject != expected_subject
+                or record.get("status") != "APPROVED_BY_USER"
+                or record.get("selected_value") != parameters[name]
+                or record.get("project_id") != project_id
+                or record.get("project_run_id") != project_run_id
+                or record.get("target_id") != target_id
+                or not str(record.get("owner_identity") or "").strip()
+                or record.get("owner_authority") not in {"PROJECT_OWNER", "AUTHORIZED_DELEGATE"}
+                or record.get("requires_user_approval") is not False
+                or not isinstance(approval_ref, Mapping)
+                or approval_ref.get("object_type") != "LifecycleOwnerDecisionRecord"
+                or not str(approval_ref.get("object_id") or "").strip()
+                or len(decision_sha) != 64
+                or any(char not in "0123456789abcdef" for char in decision_sha)
+            ):
+                raise ValueError(f"Builder parameter {name!r} is not bound to an exact approved same-Run Owner DecisionRecord")
+            row["decision_subject"] = subject
+            row["decision_record_sha256"] = decision_sha
+            row["decision_record_ref"] = dict(approval_ref)
+        elif source_kind in {"MANIFEST_EVIDENCE", "PROJECT_PROFILE", "ARTIFACT_METADATA"}:
+            evidence_ids = row.get("evidence_ids")
+            if not isinstance(evidence_ids, list) or not evidence_ids:
+                raise ValueError(f"Builder parameter {name!r} has no exact evidence identifiers")
+            if source_kind == "ARTIFACT_METADATA":
+                for artifact_id in evidence_ids:
+                    if not artifact_by_id.get(str(artifact_id)):
+                        raise ValueError(f"Builder parameter {name!r} references an Artifact outside this ModelRecipe")
+            else:
+                for evidence_id in evidence_ids:
+                    if not evidence_by_id.get(str(evidence_id)):
+                        raise ValueError(f"Builder parameter {name!r} references Evidence outside this Project Run")
+            row["evidence_refs"] = [
+                dict(evidence_by_id[str(evidence_id)])
+                for evidence_id in evidence_ids if str(evidence_id) in evidence_by_id
+            ]
+        else:
+            raise ValueError(f"Builder parameter {name!r} has unsupported or unresolved source_kind {source_kind!r}")
+        normalized.append(row)
+    if seen_paths != set(parameters):
+        missing = sorted(set(parameters) - seen_paths)
+        raise ValueError(f"Builder parameters lack source provenance rows: {missing}")
+    return normalized
+
+
 def invoke_registered_structure_builder(
     recipe: Mapping[str, Any],
     step: Mapping[str, Any],
@@ -308,6 +408,12 @@ def invoke_registered_structure_builder(
     builder_recipe.update(dict(parameters))
     builder_recipe["model_recipe"] = dict(recipe)
     builder_recipe["construction_parameters"] = dict(parameters)
+    validated_parameter_sources = _validate_construction_parameter_sources(
+        recipe, parameters, step.get("parameter_sources"),
+    )
+    builder_recipe["construction_parameter_sources"] = validated_parameter_sources
+    builder_recipe["model_recipe_sha256"] = str(step.get("recipe_sha256") or _canonical_sha(dict(recipe)))
+    builder_recipe["construction_step_id"] = str(step.get("step_id") or "")
     decision_rows = [
         row for row in (recipe.get("decision_records") or [])
         if isinstance(row, Mapping)
@@ -326,6 +432,7 @@ def invoke_registered_structure_builder(
         and owner_decision.get("target_id") == recipe.get("target_id")
         and str(owner_decision.get("owner_identity") or "").strip()
         and owner_decision.get("owner_authority") in {"PROJECT_OWNER", "AUTHORIZED_DELEGATE"}
+        and owner_decision.get("requires_user_approval") is False
         and isinstance(approval_ref, Mapping)
         and approval_ref.get("object_type") == "LifecycleOwnerDecisionRecord"
         and str(approval_ref.get("object_id") or "").strip()
@@ -408,6 +515,8 @@ def invoke_registered_structure_builder(
             "implementation_sha256": implementation_sha,
             "parameter_schema_sha256": pin["parameter_schema_sha256"],
             "owner_construction_decision": builder_recipe["owner_construction_decision"],
+            "model_recipe_sha256": builder_recipe["model_recipe_sha256"],
+            "construction_parameter_sources_sha256": _canonical_sha(validated_parameter_sources),
             "construction_parameters_sha256": hashlib.sha256(
                 json.dumps(dict(parameters), ensure_ascii=False, sort_keys=True, separators=(",", ":"), allow_nan=False).encode("utf-8")
             ).hexdigest(),
