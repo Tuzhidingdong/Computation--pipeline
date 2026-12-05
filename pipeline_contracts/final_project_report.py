@@ -11,6 +11,7 @@ from datetime import datetime, timezone
 import hashlib
 import json
 import math
+import shutil
 from pathlib import Path
 import uuid
 from typing import Any, Mapping, Sequence
@@ -822,6 +823,15 @@ def _run_visualizations(
                         "verified_readback": True,
                         "readback": readback.to_receipt(),
                     }
+                    if request.operation_id == "dft.pdos.plot" and request.parameters.get("plot_group"):
+                        original_name = str(record.get("original_name") or "")
+                        suffix = Path(original_name).suffix.lower()
+                        if suffix not in {".png", ".svg"}:
+                            suffix = ".svg" if readback.format_id.casefold() in {"svg", "svg_image", "svg_document"} else ".png"
+                        alias_name = str(request.parameters["plot_group"]) + suffix
+                        alias_path = visual_dir / alias_name
+                        shutil.copyfile(readback.resolved_path, alias_path)
+                        summary["output_alias"] = alias_name
                     summaries.append(summary)
                     registered.append(summary)
                 plot_warnings = list(execution.get("warnings") or ())
