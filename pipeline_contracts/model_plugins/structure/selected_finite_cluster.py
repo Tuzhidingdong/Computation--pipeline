@@ -962,7 +962,7 @@ def validate_selected_finite_cluster_candidate_readback(
         expected_composition = normalised["composition"]
         _check(checks, "exact_atom_count_and_composition",
                len(atoms) == sum(expected_composition.values()) and composition == expected_composition,
-               "Read-back atom count and exact unary composition match the selected candidate.",
+               "Read-back atom count and exact unary/alloy composition match the selected candidate.",
                {"atom_count": len(atoms), "composition": composition, "expected": expected_composition})
         positions = np.asarray(atoms.get_positions(), dtype=float)
         _check(checks, "finite_cartesian_coordinates",
