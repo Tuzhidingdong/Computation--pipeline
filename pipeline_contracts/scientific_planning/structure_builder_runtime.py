@@ -263,6 +263,7 @@ def _validate_construction_parameter_sources(
     recipe: Mapping[str, Any],
     parameters: Mapping[str, Any],
     source_rows: Any,
+    operation_descriptor_ref: Any = None,
 ) -> list[dict[str, Any]]:
     """Bind every Builder parameter to one exact Owner decision or same-Run evidence."""
     if not isinstance(source_rows, list):
@@ -334,6 +335,31 @@ def _validate_construction_parameter_sources(
             row["decision_subject"] = subject
             row["decision_record_sha256"] = decision_sha
             row["decision_record_ref"] = dict(approval_ref)
+        elif source_kind == "OPERATION_DEFAULT":
+            if name != "vacuum_padding_per_side_angstrom":
+                raise ValueError(f"Builder parameter {name!r} cannot use an operation default")
+            from pipeline_contracts.model_plugins.structure.operation_policy import (
+                load_operation_descriptor, operation_descriptor_ref as make_descriptor_ref,
+            )
+            descriptor_version = str(row.get("operation_descriptor_version") or "")
+            descriptor = load_operation_descriptor("build_finite_metal_cluster", descriptor_version)
+            registered_ref = make_descriptor_ref(descriptor)
+            default = (descriptor.get("default_parameters") or {}).get(name)
+            if not isinstance(default, Mapping):
+                raise ValueError("the pinned finite-cluster OperationDescriptor no longer defines the vacuum default")
+            if (
+                row.get("operation_descriptor_id") != registered_ref.get("descriptor_id")
+                or row.get("operation_descriptor_version") != registered_ref.get("descriptor_version")
+                or row.get("operation_descriptor_sha256") != registered_ref.get("descriptor_sha256")
+                or row.get("default_id") != default.get("default_id")
+                or default.get("provenance_class") != "OPERATION_DEFAULT"
+                or default.get("value") != parameters[name]
+                or row.get("value_sha256") != _canonical_sha(parameters[name])
+            ):
+                raise ValueError("finite-cluster vacuum operation default does not match the exact pinned descriptor and value SHA-256")
+            if not isinstance(operation_descriptor_ref, Mapping) or dict(operation_descriptor_ref) != registered_ref:
+                raise ValueError("ModelRecipe operation_descriptor_ref does not pin the exact Builder default descriptor")
+            row["operation_descriptor_ref"] = registered_ref
         elif source_kind in {"MANIFEST_EVIDENCE", "PROJECT_PROFILE", "ARTIFACT_METADATA"}:
             evidence_ids = row.get("evidence_ids")
             if not isinstance(evidence_ids, list) or not evidence_ids:
@@ -410,8 +436,13 @@ def invoke_registered_structure_builder(
     builder_recipe["construction_parameters"] = dict(parameters)
     validated_parameter_sources = _validate_construction_parameter_sources(
         recipe, parameters, step.get("parameter_sources"),
+        step.get("operation_descriptor_ref"),
     )
     builder_recipe["construction_parameter_sources"] = validated_parameter_sources
+    builder_recipe["operation_descriptor_ref"] = (
+        dict(step["operation_descriptor_ref"])
+        if isinstance(step.get("operation_descriptor_ref"), Mapping) else None
+    )
     canonical_recipe_sha = _canonical_sha(dict(recipe))
     declared_recipe_sha = str(step.get("recipe_sha256") or canonical_recipe_sha).lower()
     if declared_recipe_sha != canonical_recipe_sha:
