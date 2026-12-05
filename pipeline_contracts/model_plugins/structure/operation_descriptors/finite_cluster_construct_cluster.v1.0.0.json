@@ -9,27 +9,83 @@
   ],
   "parameter_contract": {
     "vacuum_padding_per_side_angstrom": {
-      "builder_parameter": "vacuum_angstrom",
+      "builder_parameter": "vacuum_padding_per_side_angstrom",
       "unit": "angstrom",
-      "semantics": "Canonical Recipe parameter vacuum_padding_per_side_angstrom is mapped by the pinned structure-generation adapter to the existing Builder keyword vacuum_angstrom; the Builder passes this per-side value to ASE Atoms.center(vacuum=value)."
+      "semantics": "The explicit Owner/ModelRecipe per-side vacuum parameter is passed unchanged to ASE Atoms.center(vacuum=value)."
     }
   },
   "default_parameters": {
     "vacuum_padding_per_side_angstrom": {
       "default_id": "finite_cluster.vacuum_padding_per_side_angstrom",
-      "value": 15.0,
+      "value": 15,
       "unit": "angstrom",
       "semantics": "15.0 Å is added beyond both negative and positive coordinate extrema on each Cartesian axis; each resulting cell dimension is the atom-position extent plus 30.0 Å.",
       "default_source": "Checked-in, versioned Pipeline operation descriptor; generic operational fallback.",
-      "rationale": "Operational geometry default for isolated finite-cluster construction, not Manifest Evidence, scientific claim, CORR-specific setting, or user-approved DecisionRecord. The current CORR project profile has no finite-cluster padding value. It must not be reused as periodic-cell, slab-vacuum, CP2K CELL, or CP2K MT electrostatic-boundary setting."
+      "rationale": "Operational geometry default for isolated finite-cluster construction, not Manifest Evidence, scientific claim, CORR-specific setting, or user-approved DecisionRecord. The current CORR project profile has no finite-cluster padding value. It must not be reused as periodic-cell, slab-vacuum, CP2K CELL, or CP2K MT electrostatic-boundary setting.",
+      "provenance_class": "OPERATION_DEFAULT"
     }
   },
-  "scope": "Unary isolated finite-metal-cluster geometry construction only.",
+  "scope": "Parameterized isolated finite-cluster geometry construction for any ASE chemical element and explicit unary or alloy composition.",
   "excluded_scopes": [
     "Periodic bulk/supercell cell dimensions",
     "Surface/slab vacuum thickness",
     "CP2K CELL dimensions",
     "CP2K POISSON/PERIODIC or POISSON_SOLVER settings, including MT",
     "Electrostatic boundary convergence or scientific approval"
-  ]
+  ],
+  "capability_id": "structure.finite_cluster.ase_builder",
+  "capability_version": "1.0.0",
+  "operation_version": "2.0.0",
+  "operation_type": "structure_construction",
+  "provider_id": "ase_finite_metal_cluster",
+  "provider": "ASE native parameterized finite-cluster constructors with explicit alloy site ordering",
+  "input_contract": [
+    {
+      "input_name": "model_recipe",
+      "data_type": "model_recipe",
+      "accepted_data_types": [
+        "model_recipe"
+      ],
+      "required": true
+    },
+    {
+      "input_name": "owner_decision_records",
+      "data_type": "owner_decision_record_collection",
+      "accepted_data_types": [
+        "owner_decision_record_collection"
+      ],
+      "required": true
+    },
+    {
+      "input_name": "project_run_binding",
+      "data_type": "project_run_binding",
+      "accepted_data_types": [
+        "project_run_binding"
+      ],
+      "required": true
+    }
+  ],
+  "output_contract": [
+    {
+      "output_name": "candidate_structure",
+      "data_type": "structure_candidate",
+      "format_id": "application/vnd.pipeline.structure-candidate+extxyz",
+      "schema_version": "1.0.0",
+      "validator_operation_id": "validate_finite_cluster_build_readback",
+      "validator_status": "VERIFIED",
+      "provenance_requirements": [
+        "model_recipe_sha256",
+        "owner_decision_record_ids",
+        "owner_decision_record_sha256s",
+        "constructor_parameters",
+        "composition_readback",
+        "actual_atom_count",
+        "output_structure_sha256",
+        "independent_validation_receipt"
+      ]
+    }
+  ],
+  "integration_status": "VERIFIED_FOR_SCOPE",
+  "execution_status": "AVAILABLE",
+  "reason": "Execution requires one exact Project/Run/target-bound Owner construction DecisionRecord. Every element, composition count, geometry, size, lattice scale, alloy occupancy and vacuum parameter is explicit and auditable; independent read-back checks exact bytes, SHA-256, composition, finite coordinates and non-periodic boundary conditions. Builder output does not grant scientific approval."
 }

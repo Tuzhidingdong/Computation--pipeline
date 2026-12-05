@@ -26,6 +26,13 @@ PREPARE_PROVIDER = "pipeline_typed_build_request_serializer"
 PREPARE_OUTPUT = "build_request"
 PREPARE_DATA_TYPE = "selected_finite_cluster_parameter_build_request"
 PREPARE_SCHEMA = "selected_finite_cluster_parameter_build_request/1.0.0"
+
+
+def _ase_chemical_symbols() -> tuple[str, ...]:
+    from ase.data import chemical_symbols
+    return tuple(symbol for symbol in chemical_symbols if symbol)
+
+
 BUILDER_OPERATION = "build_selected_finite_cluster_candidate"
 BUILDER_VALIDATOR = "validate_selected_finite_cluster_candidate_readback"
 BUILDER_OUTPUT = "candidate_structure"
@@ -45,8 +52,11 @@ def _prepare_descriptor() -> dict[str, Any]:
         "provider_id": PREPARE_PROVIDER,
         "provider": "Pipeline-owned canonical build-request serializer",
         "model_families": ["FINITE_CLUSTER"],
-        "supported_elements": {"status": "VERIFIED", "elements": ["Cu"]},
-        "geometry_types": ["icosahedron"],
+        "supported_elements": {
+            "status": "VERIFIED",
+            "elements": list(_ase_chemical_symbols()),
+        },
+        "geometry_types": ["icosahedron", "decahedron", "octahedron", "wulff"],
         "geometry_applicability_status": "VERIFIED",
         "platform_applicability_status": "VERIFIED",
         "input_contract": [],
@@ -152,14 +162,36 @@ def _validate_build_request(build_request: Mapping[str, Any]) -> dict[str, Any]:
     if not isinstance(resolver_hashes, Mapping) or resolver_hashes.get(selected_id) != candidate.get("candidate_sha256"):
         raise ValueError("Resolver did not pin the selected candidate content SHA")
     composition_hypothesis = candidate.get("composition_hypothesis")
-    if (
-        composition_hypothesis != {"Cu": 13}
-        or candidate.get("atom_count") != 13
-        or candidate.get("geometry_family") != "icosahedron"
-    ):
-        raise ValueError("the production Builder DAG currently supports only the verified Cu13 icosahedron scope")
-    if candidate.get("constructor") != "ase.cluster.Icosahedron":
-        raise ValueError("selected candidate does not name the verified ASE Cu13 icosahedron constructor")
+    if not isinstance(composition_hypothesis, Mapping) or not composition_hypothesis:
+        raise ValueError("selected candidate requires an explicit element-count composition mapping")
+    normalized_composition = {}
+    for symbol, count in composition_hypothesis.items():
+        if (
+            not isinstance(symbol, str) or not symbol.strip()
+            or isinstance(count, bool) or not isinstance(count, int) or count < 1
+        ):
+            raise ValueError("selected candidate composition requires element symbols and positive integer counts")
+        normalized_composition[symbol] = count
+    expected_atom_count = sum(normalized_composition.values())
+    if candidate.get("atom_count") != expected_atom_count:
+        raise ValueError("selected candidate atom_count must equal its exact composition total")
+    geometry_constructors = {
+        "icosahedron": "ase.cluster.Icosahedron",
+        "decahedron": "ase.cluster.Decahedron",
+        "octahedron": "ase.cluster.Octahedron",
+        "wulff": "ase.cluster.wulff.wulff_construction",
+    }
+    geometry_family = candidate.get("geometry_family")
+    if geometry_family not in geometry_constructors:
+        raise ValueError("selected candidate geometry is not a registered ASE finite-cluster constructor")
+    if candidate.get("constructor") != geometry_constructors[geometry_family]:
+        raise ValueError("selected candidate constructor does not match its registered ASE geometry family")
+    try:
+        from ase.data import atomic_numbers
+    except Exception as exc:
+        raise RuntimeError(f"ASE periodic-table metadata is unavailable: {type(exc).__name__}: {exc}") from exc
+    if not set(normalized_composition).issubset(set(atomic_numbers)):
+        raise ValueError("selected candidate contains an element symbol not recognized by ASE")
     request_sha = canonical_sha256(request)
     return {
         "request": request,
@@ -298,7 +330,7 @@ def run_selected_finite_cluster_builder_dag(
             "expected_schema_version": PREPARE_SCHEMA,
         }],
         "output_bindings": [builder_output_binding],
-        "parameters": {"max_atoms": 13, "max_output_bytes": 1048576},
+        "parameters": {"max_output_bytes": 1048576},
         "parameter_sources": evidence_sources + decision_sources + [{
             "source_kind": "OPERATION_DESCRIPTOR",
             "operation_id": BUILDER_OPERATION,

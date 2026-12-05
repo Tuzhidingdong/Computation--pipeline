@@ -137,6 +137,18 @@
     "description": {
       "type": "string",
       "minLength": 1
+    },
+    "element_scope": {
+      "enum": [
+        "ENUMERATED",
+        "ASE_PERIODIC_TABLE"
+      ]
+    },
+    "composition_scope": {
+      "enum": [
+        "ENUMERATED",
+        "ANY_VALID_COMPOSITION"
+      ]
     }
   },
   "allOf": [
@@ -197,9 +209,7 @@
           "model_types": {
             "minItems": 1
           },
-          "supported_elements": {
-            "minItems": 1
-          },
+          "supported_elements": {},
           "geometry_types": {
             "minItems": 1
           },

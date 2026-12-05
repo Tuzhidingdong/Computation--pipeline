@@ -444,8 +444,8 @@ def test_owner_intake_cu13_reaches_component_plan_candidate_pool_and_model_recip
         if row["parameter_path"] == "vacuum_padding_per_side_angstrom"
     )
     assert default_row["source_kind"] == "OPERATION_DEFAULT"
-    assert default_row["operation_descriptor_version"] == "1.0.1"
-    assert build_step["operation_descriptor_ref"]["descriptor_version"] == "1.0.1"
+    assert default_row["operation_descriptor_version"] == "1.0.2"
+    assert build_step["operation_descriptor_ref"]["descriptor_version"] == "1.0.2"
     assert result["candidate_pipeline_result"]["selected_candidate_ids"] == []
     assert result["candidate_pipeline_result"]["execution_status"] == "NOT_EXECUTED"
     descriptors = structure_operation_descriptors("FINITE_CLUSTER")
@@ -649,8 +649,8 @@ def test_project_neutral_owner_intake_finite_cluster_fixtures_reach_modelrecipe_
         if row["parameter_path"] == "vacuum_padding_per_side_angstrom"
     )
     assert default_row["source_kind"] == "OPERATION_DEFAULT"
-    assert default_row["operation_descriptor_version"] == "1.0.1"
-    assert build_step["operation_descriptor_ref"]["descriptor_version"] == "1.0.1"
+    assert default_row["operation_descriptor_version"] == "1.0.2"
+    assert build_step["operation_descriptor_ref"]["descriptor_version"] == "1.0.2"
     descriptors = structure_operation_descriptors("FINITE_CLUSTER")
     validate_model_recipe_dag(recipe, capability_descriptors=descriptors)
     assert recipe["validation_contract"]["scientific_approval"] is False

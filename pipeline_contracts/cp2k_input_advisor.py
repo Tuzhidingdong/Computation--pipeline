@@ -238,8 +238,29 @@ def _closed_shell_nonmetal(geometry: Mapping[str, Any], symbols: Sequence[str]) 
     band_gap = _number(geometry.get("band_gap_ev", geometry.get("band_gap")))
     if band_gap is not None and band_gap <= 0.5:
         return False
-    atomic_numbers = [_ATOMIC_NUMBERS.get(symbol.strip().capitalize()) for symbol in symbols]
-    if any(number is None or number >= 21 for number in atomic_numbers):
+    normalized_symbols = [str(symbol).strip().capitalize() for symbol in symbols]
+    if any(not symbol for symbol in normalized_symbols):
+        return False
+    # Prefer the maintained periodic-table classifier so heavy main-group
+    # nonmetals are not rejected by an arbitrary atomic-number cutoff.
+    try:
+        from pymatgen.core import Element
+        if any(Element(symbol).is_metal for symbol in normalized_symbols):
+            return False
+    except Exception:
+        nonmetal_symbols = {
+            "H", "He", "B", "C", "N", "O", "F", "Ne",
+            "Si", "P", "S", "Cl", "Ar", "Ge", "As", "Se", "Br", "Kr",
+            "Sb", "Te", "I", "Xe", "At", "Rn", "Ts", "Og",
+        }
+        if any(symbol not in nonmetal_symbols for symbol in normalized_symbols):
+            return False
+    atomic_numbers = [_ATOMIC_NUMBERS.get(symbol) for symbol in normalized_symbols]
+    if any(number is None for number in atomic_numbers):
+        return False
+    system_type = str(geometry.get("system_type") or "").casefold()
+    finite_cluster = system_type in {"finite_cluster", "finite metal cluster", "cluster"}
+    if finite_cluster and (band_gap is None or band_gap <= 0.5):
         return False
     charge = _number(geometry.get("charge", 0)) or 0.0
     electron_count = sum(int(number) for number in atomic_numbers if number is not None) - charge
@@ -583,10 +604,11 @@ def audit_cp2k_draft(
         geometry_map.get("strict_diagonalization") is True
         or (isinstance(group_policy, Mapping) and group_policy.get("strict_diagonalization") is True)
     )
+    explicit_large_gap = band_gap is not None and band_gap > 0.5
     molecular_ot_eligible = (
         _is_isolated(geometry_map, text)
         and _closed_shell_nonmetal(geometry_map, symbols)
-        and (atom_count is None or atom_count <= 20)
+        and ((atom_count is None or atom_count <= 20) or explicit_large_gap)
         and not strict_diagonalization
     )
     prefer_molecular_ot = molecular_ot_eligible

@@ -38,9 +38,9 @@ _FAMILY_ALIASES = {
     "TRANSITION_STATE_PATH": "transition-state initial path",
 }
 _REQUIRED_PARAMETERS = {
-    "FINITE_CLUSTER": ("shape", "lattice_constant_angstrom", "vacuum_angstrom"),
-    "FINITE_METAL_CLUSTER": ("shape", "lattice_constant_angstrom", "vacuum_angstrom"),
-    "CLUSTER": ("shape", "lattice_constant_angstrom", "vacuum_angstrom"),
+    "FINITE_CLUSTER": ("shape", "composition", "vacuum_padding_per_side_angstrom"),
+    "FINITE_METAL_CLUSTER": ("shape", "composition", "vacuum_padding_per_side_angstrom"),
+    "CLUSTER": ("shape", "composition", "vacuum_padding_per_side_angstrom"),
     "MOLECULE": ("smiles", "random_seed"),
     "CONFORMER": ("smiles", "random_seed"),
     "CRYSTAL": ("source_artifact_ref", "supercell_matrix"),

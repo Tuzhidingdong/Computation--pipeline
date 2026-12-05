@@ -433,8 +433,127 @@ class CP2KCalculationInputBackend:
 
     capability = _CAPABILITY
 
+    @staticmethod
+    def _effective_method(plan: Any, stage: Mapping[str, Any]) -> dict[str, Any]:
+        method = dict(getattr(plan, "method", {}) or {})
+        overrides = stage.get("method_overrides")
+        if overrides is None:
+            return method
+        if not isinstance(overrides, Mapping):
+            raise CalculationInputError(
+                "Calculation stage method_overrides must be a mapping",
+                code="CP2K_STAGE_METHOD_OVERRIDE_INVALID",
+            )
+        allowed = {
+            "charge", "multiplicity", "uks", "open_shell", "is_metal",
+            "strict_diagonalization", "band_gap_ev", "scf", "smearing", "added_mos",
+        }
+        unknown = sorted(set(overrides) - allowed)
+        if unknown:
+            raise CalculationInputError(
+                "Calculation stage contains unsupported scientific method override(s): "
+                + ", ".join(unknown),
+                code="CP2K_STAGE_METHOD_OVERRIDE_INVALID",
+            )
+        for key, value in overrides.items():
+            if key == "scf":
+                if not isinstance(value, Mapping):
+                    raise CalculationInputError(
+                        "stage method_overrides.scf must be a mapping",
+                        code="CP2K_STAGE_METHOD_OVERRIDE_INVALID",
+                    )
+                unknown_scf = sorted(set(value) - {"method", "eps_scf", "max_scf"})
+                if unknown_scf:
+                    raise CalculationInputError(
+                        "stage SCF override contains unsupported fields: " + ", ".join(unknown_scf),
+                        code="CP2K_STAGE_METHOD_OVERRIDE_INVALID",
+                    )
+                method["scf"] = {**dict(method.get("scf") or {}), **dict(value)}
+            elif key == "smearing":
+                method["smearing_enabled"] = bool(value)
+            elif key == "smearing":
+                method["smearing_enabled"] = bool(value)
+            else:
+                method[key] = value
+        return method
+
     def validate_plan(self, plan: Any) -> list[str]:
         issues: list[str] = []
+        metadata = dict(getattr(plan, "metadata", {}) or {})
+        spin_contract = metadata.get("spin_branch_contract")
+        spin_contract_valid = isinstance(spin_contract, Mapping)
+        declared_branches = {
+            str(item.get("spin_branch_id")): item
+            for item in (spin_contract.get("branches") or [])
+            if isinstance(item, Mapping) and item.get("spin_branch_id")
+        } if spin_contract_valid else {}
+        branch_stage_operations: dict[str, list[str]] = {}
+        if spin_contract_valid:
+            cycle_id = str(spin_contract.get("cycle_id") or "")
+            multiplicities = spin_contract.get("multiplicities")
+            if (
+                not cycle_id
+                or not isinstance(multiplicities, list)
+                or len(multiplicities) < 2
+                or len(set(multiplicities)) != len(multiplicities)
+                or set(declared_branches) != {f"multiplicity-{value}" for value in multiplicities}
+            ):
+                issues.append("spin_branch_contract must declare a unique cycle_id and one branch for each approved multiplicity")
+            for branch_id, branch in declared_branches.items():
+                multiplicity = branch.get("multiplicity")
+                if isinstance(multiplicity, bool) or not isinstance(multiplicity, int) or multiplicity < 1:
+                    issues.append(f"spin_branch_contract branch {branch_id!r} has an invalid multiplicity")
+        base_charge = (getattr(plan, "method", {}) or {}).get("charge")
+        for stage in calculations:
+            overrides = stage.get("method_overrides")
+            branch_id = str(stage.get("spin_branch_id") or "")
+            if overrides is not None:
+                if not spin_contract_valid:
+                    issues.append(f"{stage.get('id')}: method_overrides require a verified spin_branch_contract")
+                else:
+                    branch = declared_branches.get(branch_id, {})
+                    branch_scf_method = str(branch.get("scf_method") or "").upper()
+                    branch_smearing = branch.get("smearing")
+                    expected_added_mos = branch.get("added_mos")
+                    overrides_valid = (
+                        str(stage.get("adsorption_cycle_id") or "") == str(spin_contract.get("cycle_id") or "")
+                        and stage.get("spin_multiplicity") == branch.get("multiplicity")
+                        and isinstance(overrides, Mapping)
+                        and overrides.get("multiplicity") == stage.get("spin_multiplicity")
+                        and overrides.get("charge") == base_charge
+                        and overrides.get("uks") is branch.get("open_shell")
+                        and overrides.get("is_metal") is branch.get("is_metal")
+                        and overrides.get("strict_diagonalization") is branch.get("strict_diagonalization")
+                        and overrides.get("open_shell") is branch.get("open_shell")
+                        and overrides.get("smearing") is branch_smearing
+                        and isinstance(overrides.get("scf"), Mapping)
+                        and str(overrides["scf"].get("method") or "").upper() == branch_scf_method
+                        and (
+                            branch_scf_method != "DIAGONALIZATION"
+                            or (
+                                isinstance(expected_added_mos, int) and expected_added_mos > 0
+                                and overrides.get("added_mos") == expected_added_mos
+                            )
+                        )
+                    )
+                    if not overrides_valid:
+                        issues.append(f"{stage.get('id')}: spin branch is not bound to its Owner-approved electronic-state/solver route")
+                    else:
+                        branch_stage_operations.setdefault(branch_id, []).append(
+                            str(stage.get("operation") or "")
+                        )
+            elif spin_contract_valid and stage.get("spin_branch_id"):
+                issues.append(f"{stage.get('id')}: spin branch stage is missing its Owner-bound method_overrides")
+        if spin_contract_valid:
+            for branch_id, operations in branch_stage_operations.items():
+                if (
+                    operations.count("cp2k.geo_opt") != 1
+                    or operations.count("cp2k.energy") != 1
+                    or any(operation not in {"cp2k.geo_opt", "cp2k.energy", "cp2k.vibrational_analysis"} for operation in operations)
+                ):
+                    issues.append(f"spin branch {branch_id!r} must contain exactly one GEO_OPT and one ENERGY operation; only optional VIBRATIONAL_ANALYSIS stages may be additional")
+            if set(branch_stage_operations) != set(declared_branches):
+                issues.append("spin_branch_contract does not cover every declared branch stage")
         analysis = dict(getattr(plan, "analysis", {}) or {})
         if not analysis.get("operation"):
             issues.append("analysis.operation is required for a full CP2K plan")
@@ -944,7 +1063,7 @@ class CP2KCalculationInputBackend:
                 "builder_arguments overrides are disabled; deck parameters must come from CalculationPlan",
                 code="CP2K_BUILDER_OPTIONS_UNSAFE",
             )
-        method = dict(getattr(plan, "method", {}) or {})
+        method = self._effective_method(plan, stage)
         run_type = self._stage_run_type(stage)
         # The pinned chem-scitoolkit Builder deliberately supports only
         # ENERGY/ENERGY_FORCE/GEO_OPT. Build a stationary ENERGY base deck for
@@ -1071,6 +1190,9 @@ class CP2KCalculationInputBackend:
                 "charge": method.get("charge", 0),
                 "multiplicity": method.get("multiplicity", 1),
                 "is_metallic": method.get("is_metal"),
+                "open_shell": method.get("open_shell", method.get("uks")),
+                "band_gap_ev": method.get("band_gap_ev", method.get("band_gap")),
+                "smearing_requested": method.get("smearing_enabled"),
                 "psolver": method.get("poisson_solver"),
             }
         policy = context.get("advisor_group_policy", context.get("group_policy"))
@@ -1090,61 +1212,104 @@ class CP2KCalculationInputBackend:
     def compile_initial_tasks(
         self, plan: Any, input_identity: Mapping[str, Any] | None = None
     ) -> list[dict[str, Any]]:
-        stage = next((
+        root_stages = [
             item for item in plan.calculations
             if item.get("operation") in self.capability.operations
             and not item.get("depends_on", item.get("dependencies", []))
-        ), None)
-        if stage is None:
+        ]
+        # GEO_OPT roots take priority so dependent energy/vibrational stages
+        # are not submitted before the optimized structure exists. All
+        # same-cycle Owner spin branches are compiled independently.
+        geo_opt_roots = [
+            item for item in root_stages
+            if item.get("operation") == "cp2k.geo_opt"
+        ]
+        stages = geo_opt_roots or root_stages
+        if not stages:
             raise CalculationInputError(
                 "CP2K workflow has no supported initial stage without dependencies",
                 code="CP2K_INITIAL_STAGE_MISSING",
             )
-        operation = str(stage["operation"])
-        task_prefix = {
-            "cp2k.geo_opt": "geo-opt",
-            "cp2k.energy": "energy",
-            "cp2k.vibrational_analysis": "vib",
-        }[operation]
-        default_outputs = {
-            "cp2k.geo_opt": ["cp2k_output", "optimized_structure"],
-            "cp2k.energy": ["cp2k_output"],
-            "cp2k.vibrational_analysis": ["cp2k_output", "vibrational_analysis"],
-        }[operation]
-        params = {
-            "method": dict(plan.method),
-            "stage": dict(stage),
-            "resources": dict(plan.execution["resources"]),
-        }
         from ..calculation_plan import canonical_hash
-        task_id = task_prefix + "-" + canonical_hash(
-            {"plan": plan.sha256, "parameters": params}
-        )[:16]
-        return [{
-            "task_id": task_id,
-            "stage_id": str(stage["id"]),
-            "operation": operation,
-            "dependencies": [],
-            "input": dict(input_identity or plan.structure),
-            "parameters": params,
-            "parameter_hash": canonical_hash(params),
-            "input_hash": canonical_hash(input_identity or plan.structure),
-            "tool_version": str(stage["tool_version"]),
-            "backend": str(plan.execution["backend"]),
-            "input_backend_id": self.capability.backend_id,
-            "resources": dict(plan.execution["resources"]),
-            "expected_outputs": list(stage.get("outputs") or default_outputs),
-            "status": "PENDING",
-        }]
+        tasks = []
+        for stage in stages:
+            operation = str(stage["operation"])
+            method = self._effective_method(plan, stage)
+            params = {
+                "method": method,
+                "stage": dict(stage),
+                "resources": dict(plan.execution["resources"]),
+            }
+            task_prefix = {
+                "cp2k.geo_opt": "geo-opt",
+                "cp2k.energy": "energy",
+                "cp2k.vibrational_analysis": "vib",
+            }[operation]
+            default_outputs = {
+                "cp2k.geo_opt": ["cp2k_output", "optimized_structure"],
+                "cp2k.energy": ["cp2k_output"],
+                "cp2k.vibrational_analysis": ["cp2k_output", "vibrational_analysis"],
+            }[operation]
+            task_id = task_prefix + "-" + canonical_hash({
+                "plan": plan.sha256,
+                "stage_id": str(stage["id"]),
+                "spin_branch_id": stage.get("spin_branch_id"),
+                "parameters": params,
+            })[:16]
+            tasks.append({
+                "task_id": task_id,
+                "stage_id": str(stage["id"]),
+                "operation": operation,
+                "dependencies": [],
+                "input": dict(input_identity or plan.structure),
+                "parameters": params,
+                "parameter_hash": canonical_hash(params),
+                "input_hash": canonical_hash(input_identity or plan.structure),
+                "tool_version": str(stage["tool_version"]),
+                "backend": str(plan.execution["backend"]),
+                "input_backend_id": self.capability.backend_id,
+                "resources": dict(plan.execution["resources"]),
+                "expected_outputs": list(stage.get("outputs") or default_outputs),
+                "spin_branch_id": stage.get("spin_branch_id"),
+                "adsorption_cycle_id": stage.get("adsorption_cycle_id"),
+                "status": "PENDING",
+            })
+        return tasks
 
     def compile_dependent_task(
         self, plan: Any, geo_task: Mapping[str, Any],
         optimized_artifact: Mapping[str, Any],
     ) -> dict[str, Any]:
-        stage = next(
-            (item for item in plan.calculations if item.get("operation") == "cp2k.energy"),
-            None,
-        )
+        geo_stage_id = str(geo_task.get("stage_id") or "")
+        geo_branch_id = geo_task.get("spin_branch_id")
+        energy_stages = [
+            item for item in plan.calculations
+            if item.get("operation") == "cp2k.energy"
+            and item.get("spin_branch_id") == geo_branch_id
+        ]
+        candidates = [
+            item for item in energy_stages
+            if geo_stage_id in [
+                str(value) for value in item.get("depends_on", item.get("dependencies", []))
+            ]
+        ]
+        unbranched_geo_stages = [
+            item for item in plan.calculations
+            if item.get("operation") == "cp2k.geo_opt"
+            and item.get("spin_branch_id") is None
+        ]
+        if (
+            not candidates
+            and geo_branch_id is None
+            and len(unbranched_geo_stages) == 1
+            and len(energy_stages) == 1
+        ):
+            # Backward compatibility for older single-branch plans that rely
+            # on the workflow's implicit GEO_OPT -> unique ENERGY relationship.
+            # Multiple GEO_OPT roots must declare explicit dependencies or
+            # branch IDs; never fan one ENERGY stage out across several geometries.
+            candidates = energy_stages
+        stage = candidates[0] if len(candidates) == 1 else None
         if stage is None:
             raise CalculationInputError(
                 "converged CP2K GEO_OPT has no declared cp2k.energy stage",
@@ -1152,7 +1317,7 @@ class CP2KCalculationInputBackend:
             )
         from ..calculation_plan import canonical_hash
         params = {
-            "method": dict(plan.method),
+            "method": self._effective_method(plan, stage),
             "stage": dict(stage),
             "resources": dict(plan.execution["resources"]),
         }
@@ -1177,6 +1342,8 @@ class CP2KCalculationInputBackend:
             "input_backend_id": self.capability.backend_id,
             "resources": dict(plan.execution["resources"]),
             "expected_outputs": list(stage.get("outputs", ["cp2k_output", "energy"])),
+            "spin_branch_id": stage.get("spin_branch_id"),
+            "adsorption_cycle_id": stage.get("adsorption_cycle_id"),
             "status": "PENDING",
         }
 

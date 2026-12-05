@@ -323,296 +323,181 @@ def _fragment_first_operation_descriptors() -> list[dict[str, Any]]:
 
 
 def _finite_cluster_operation_descriptors() -> list[dict[str, Any]]:
-    """Versioned finite-cluster contracts; only source-backed Cu13 icosahedron is executable.
+    """Data-driven ASE finite-cluster construction and independent validation contracts."""
+    try:
+        from ase.data import chemical_symbols
+        elements = [symbol for symbol in chemical_symbols if isinstance(symbol, str) and symbol]
+        element_status = "VERIFIED"
+    except Exception:
+        elements = []
+        element_status = "NOT_ASSESSED"
 
-    Candidate enumeration remains planning-only. The source-backed Cartesian
-    Cu13 Builder and its independent read-back validator have a deliberately
-    narrow, separately declared verified scope.
-    """
-    rows = [
-        {
-            "schema_version": "1.0.0",
-            "capability_id": "structure.finite_cluster.ase_candidate_enumerator",
-            "capability_version": "1.0.0",
-            "operation_id": "enumerate_ase_cluster_candidates",
-            "operation_version": "1.0.0",
-            "operation_type": "geometry_candidate_enumeration",
-            "provider_id": "pymatgen_ase_candidate_engine",
-            "provider": "pymatgen Composition + ASE Icosahedron/Decahedron/Octahedron/Wulff count engine",
-            "model_families": ["FINITE_CLUSTER"],
-            "supported_elements": {"status": "NOT_ASSESSED", "elements": []},
-            "geometry_types": ["icosahedron", "decahedron", "octahedron", "wulff"],
-            "geometry_applicability_status": "NOT_ASSESSED",
-            "platform_applicability_status": "NOT_ASSESSED",
-            "input_contract": [
-                {
-                    "input_name": "cluster_formula_evidence",
-                    "data_type": "source_evidence_ref",
-                    "accepted_data_types": ["source_evidence_ref"],
-                    "required": True,
-                }
-            ],
-            "output_contract": [
-                {
-                    "output_name": "geometry_candidate_set",
-                    "data_type": "finite_cluster_candidate_set",
-                    "format_id": "application/vnd.pipeline.finite-cluster-candidate-set+json",
-                    "schema_version": "finite_cluster_candidate_set/1.0.0",
-                    "validator_operation_id": "validate_finite_cluster_candidate_set",
-                    "validator_status": "VERIFIED",
-                    "provenance_requirements": [
-                        "composition_source_sha256",
-                        "composition_evidence_id",
-                        "ase_version",
-                        "pymatgen_version",
-                        "constructor_parameters",
-                        "actual_atom_count",
-                        "candidate_sha256",
-                        "candidate_set_sha256",
-                    ],
-                }
-            ],
-            "dependencies": [
-                {"name": "ASE", "version": "3.30.0", "required": True, "status": "VERIFIED"},
-                {"name": "pymatgen", "version": "2026.10.24", "required": True, "status": "VERIFIED"},
-            ],
-            "source_evidence_refs": [],
-            "source_evidence_status": "NOT_PINNED",
-            "license_status": "VERIFIED",
-            "applicability_status": "NOT_ASSESSED",
-            "platforms": ["NOT_ASSESSED"],
-            "invariants": ["EXACT_REQUESTED_ATOM_COUNT", "EXACT_UNARY_COMPOSITION", "NO_AUTO_SELECTION"],
-            "limits": {"status": "BOUNDED_BY_FINITE_CLUSTER_CANDIDATE_SET_LIMITS"},
-            "required_limit_fields": ["max_target_atoms", "max_candidates", "max_constructor_calls"],
-            "known_failure_modes": ["FORMULA_EVIDENCE_MISSING", "ALLOY_ORDERING_UNRESOLVED", "OPTIONAL_DEPENDENCY_UNAVAILABLE"],
-            "integration_status": "PLANNABLE_ONLY",
-            "execution_status": "PLANNABLE_ONLY",
-            "reason": "The source-scoped candidate engine is integrated for planning. A geometry remains unselected; this operation never materializes coordinates or implies scientific approval.",
+    parameter_schema = {
+        "type": "object",
+        "required": ["shape", "composition", "vacuum_padding_per_side_angstrom"],
+        "properties": {
+            "shape": {"enum": ["icosahedron", "decahedron", "octahedron", "wulff"]},
+            "composition": {"type": "object", "minProperties": 1, "additionalProperties": {"type": "integer", "minimum": 1}},
+            "element": {"type": "string", "minLength": 1},
+            "lattice_constant_angstrom": {"type": "number", "exclusiveMinimum": 0},
+            "nearest_neighbor_distance_angstrom": {"type": "number", "exclusiveMinimum": 0},
+            "lattice_structure": {"enum": ["fcc", "bcc", "sc"]},
+            "vacuum_padding_per_side_angstrom": {"type": "number", "minimum": 0},
+            "number_of_shells": {"type": "integer", "minimum": 1},
+            "noshells": {"type": "integer", "minimum": 1},
+            "layers": {"type": "integer", "minimum": 1},
+            "p": {"type": "integer", "minimum": 1},
+            "q": {"type": "integer", "minimum": 1},
+            "r": {"type": "integer", "minimum": 0},
+            "length": {"type": "integer", "minimum": 1},
+            "cutoff": {"type": "integer", "minimum": 0},
+            "surfaces": {"type": "array", "minItems": 1},
+            "surface_energies_ev_angstrom2": {"type": "array", "minItems": 1, "items": {"type": "number", "exclusiveMinimum": 0}},
+            "target_atom_count": {"type": "integer", "minimum": 1},
+            "rounding": {"enum": ["closest", "above", "below"]},
+            "alloy_site_ordering": {"type": "array", "items": {"type": "string", "minLength": 1}},
+            "alloy_ordering_method": {"enum": ["RANDOM_SEEDED"]},
+            "random_seed": {"type": "integer", "minimum": 0},
         },
+        "additionalProperties": False,
+        "allOf": [
+            {"anyOf": [
+                {"required": ["lattice_constant_angstrom"]},
+                {"required": ["nearest_neighbor_distance_angstrom", "lattice_structure"]},
+            ]},
+            {"if": {"properties": {"shape": {"const": "icosahedron"}}, "required": ["shape"]},
+             "then": {"anyOf": [
+                 {"required": ["number_of_shells"]},
+                 {"required": ["noshells"]},
+                 {"required": ["layers"]},
+             ]}},
+            {"if": {"properties": {"shape": {"const": "decahedron"}}, "required": ["shape"]},
+             "then": {"required": ["p", "q", "r"]}},
+            {"if": {"properties": {"shape": {"const": "octahedron"}}, "required": ["shape"]},
+             "then": {"required": ["length", "cutoff"]}},
+            {"if": {"properties": {"shape": {"const": "wulff"}}, "required": ["shape"]},
+             "then": {"required": ["surfaces", "surface_energies_ev_angstrom2", "target_atom_count", "lattice_structure", "rounding"]}},
+            {"if": {"properties": {"composition": {"minProperties": 2}}, "required": ["composition"]},
+             "then": {"anyOf": [
+                 {"required": ["alloy_site_ordering"]},
+                 {"required": ["alloy_ordering_method", "random_seed"]},
+             ]}},
+            {"if": {"properties": {"alloy_ordering_method": {"const": "RANDOM_SEEDED"}}, "required": ["alloy_ordering_method"]},
+             "then": {"required": ["random_seed"]}},
+        ],
+    }
+    geometry_types = ["icosahedron", "decahedron", "octahedron", "wulff"]
+    return [
         {
             "schema_version": "1.0.0",
             "capability_id": "structure.finite_cluster.ase_builder",
-            "capability_version": "1.0.0",
+            "capability_version": "2.0.0",
             "operation_id": "build_finite_metal_cluster",
-            "operation_version": "1.0.0",
+            "operation_version": "2.0.0",
             "operation_type": "structure_construction",
             "provider_id": "ase_finite_metal_cluster",
-            "provider": "ASE 3.30.0 Cartesian seed adapter (strict Cu13 icosahedron scope)",
+            "provider": "Registered ASE native cluster constructors with explicit unary/alloy ordering parameters",
             "model_families": ["FINITE_CLUSTER"],
-            "supported_elements": {"status": "VERIFIED", "elements": ["Cu"]},
-            "supported_compositions": [{"Cu": 13}],
-            "composition_applicability_status": "VERIFIED_FOR_SCOPE",
-            "geometry_types": ["icosahedron"],
-            "geometry_applicability_status": "VERIFIED_FOR_SCOPE",
-            "platform_applicability_status": "NOT_ASSESSED",
+            "supported_elements": {"status": element_status, "elements": elements},
+            "geometry_types": geometry_types,
+            "geometry_applicability_status": element_status,
+            "platform_applicability_status": "VERIFIED",
+            "parameter_schema": parameter_schema,
             "input_contract": [
-                {
-                    "input_name": "geometry_candidate_set",
-                    "data_type": "finite_cluster_candidate_set",
-                    "accepted_data_types": ["finite_cluster_candidate_set"],
-                    "required": True
-                }
+                {"input_name": "model_recipe", "data_type": "model_recipe", "accepted_data_types": ["model_recipe"], "required": True},
+                {"input_name": "owner_decision_records", "data_type": "owner_decision_record_collection", "accepted_data_types": ["owner_decision_record_collection"], "required": True},
+                {"input_name": "project_run_binding", "data_type": "project_run_binding", "accepted_data_types": ["project_run_binding"], "required": True},
             ],
-            "output_contract": [
-                {
-                    "output_name": "candidate_structure",
-                    "data_type": "structure_candidate",
-                    "format_id": "application/vnd.pipeline.structure-candidate+json",
-                    "schema_version": "1.0.0",
-                    "validator_operation_id": "validate_finite_cluster_build_readback",
-                    "validator_status": "VERIFIED",
-                    "provenance_requirements": [
-                        "candidate_set_sha256", "selected_geometry_candidate_id", "project_run_id",
-                        "manifest_sha256", "inventory_sha256", "selection_sha256",
-                        "source_evidence_refs", "construction_parameters",
-                        "output_structure_sha256", "actual_atom_count", "composition_readback",
-                        "independent_validation_receipt"
-                    ]
-                }
-            ],
+            "output_contract": [{
+                "output_name": "candidate_structure",
+                "data_type": "structure_candidate",
+                "format_id": "application/vnd.pipeline.structure-candidate+extxyz",
+                "schema_version": "1.0.0",
+                "validator_operation_id": "validate_finite_cluster_build_readback",
+                "validator_status": "VERIFIED",
+                "provenance_requirements": [
+                    "model_recipe_sha256", "owner_decision_record_ids",
+                    "owner_decision_record_sha256s", "constructor_parameters",
+                    "output_structure_sha256", "actual_atom_count",
+                    "composition_readback", "independent_validation_receipt",
+                ],
+            }],
             "validation_receipt_contract": {
                 "operation_id": "validate_finite_cluster_build_readback",
                 "data_type": "validation_report",
                 "format_id": "application/vnd.pipeline.structure-validation-report+json",
-                "schema_version": "StructureValidationReport/1.0.0"
+                "schema_version": "StructureValidationReport/1.0.0",
             },
-            "dependencies": [
-                {"name": "ASE", "version": "3.30.0", "required": True, "status": "VERIFIED"}
-            ],
+            "dependencies": [{"name": "ASE", "version": "runtime", "required": True, "status": element_status}],
             "source_evidence_refs": [],
-            "source_evidence_status": "REQUIRED_AT_INVOCATION",
+            "source_evidence_status": "EVIDENCE_OR_EXPLICIT_OWNER_APPROVAL_REQUIRED",
             "license_status": "VERIFIED",
-            "applicability_status": "VERIFIED_FOR_SCOPE",
-            "platforms": ["NOT_ASSESSED"],
-            "invariants": ["EXACT_CU13", "EXACT_ICOSAHEDRON", "SOURCE_BACKED_DISTANCES", "NO_LATTICE_CONSTANT", "NO_RELAXATION", "NO_SCIENTIFIC_APPROVAL"],
-            "limits": {"max_atoms": 13, "geometry": "icosahedron", "element": "Cu", "ase_version": "3.30.0"},
-            "required_limit_fields": ["center_shell_distance_angstrom", "shell_nearest_neighbor_distance_angstrom", "distance_tolerance_angstrom", "vacuum_padding_per_side_angstrom"],
-            "known_failure_modes": ["SOURCE_EVIDENCE_MISSING", "RUN_BINDING_MISMATCH", "CANDIDATE_NOT_SELECTED", "GEOMETRY_PARAMETER_MISMATCH", "ASE_VERSION_UNSUPPORTED"],
-            "integration_status": "VERIFIED_FOR_SCOPE",
-            "execution_status": "AVAILABLE",
-            "reason": "Only a source-bound unary Cu13 icosahedral unrelaxed Cartesian seed is executable. Other elements, sizes, shapes, lattice-derived coordinates, relaxation and scientific approval remain unsupported."
+            "applicability_status": "VERIFIED_FOR_SCOPE" if element_status == "VERIFIED" else "NOT_ASSESSED",
+            "platforms": ["linux", "win32", "darwin"],
+            "invariants": [
+                "EXACT_COMPOSITION_READBACK", "EXPLICIT_GEOMETRY_AND_SIZE",
+                "EXPLICIT_ALLOY_SITE_ORDERING", "PBC_FALSE", "FINITE_COORDINATES",
+                "NO_RELAXATION", "NO_SCIENTIFIC_APPROVAL",
+            ],
+            "limits": {"output_format": "extxyz", "readback_coordinate_tolerance_angstrom": 1e-8},
+            "required_limit_fields": [],
+            "known_failure_modes": [
+                "OWNER_CONSTRUCTION_DECISION_MISSING", "COMPOSITION_INVALID",
+                "ALLOY_ORDERING_UNRESOLVED", "GEOMETRY_PARAMETERS_INVALID",
+                "OUTPUT_SHA_MISMATCH", "READBACK_MISMATCH",
+            ],
+            "integration_status": "VERIFIED_FOR_SCOPE" if element_status == "VERIFIED" else "NOT_REGISTERED",
+            "execution_status": "AVAILABLE" if element_status == "VERIFIED" else "UNAVAILABLE",
+            "reason": "Geometry and atom occupancy are supplied as explicit, audited parameters; the Builder does not infer composition, site ordering, physical validity or scientific approval.",
         },
         {
             "schema_version": "1.0.0",
-            "capability_id": "structure.finite_cluster.cu13_build_readback_validator",
-            "capability_version": "1.0.0",
+            "capability_id": "structure.finite_cluster.ase_readback_validator",
+            "capability_version": "2.0.0",
             "operation_id": "validate_finite_cluster_build_readback",
-            "operation_version": "1.0.0",
+            "operation_version": "2.0.0",
             "operation_type": "independent_validation",
             "provider_id": "ase_extxyz_independent_readback",
-            "provider": "ASE raw-byte reopen and Cu13 icosahedral geometry validator",
+            "provider": "Independent extxyz byte, SHA-256, composition, periodicity and coordinate read-back",
             "model_families": ["FINITE_CLUSTER"],
-            "supported_elements": {"status": "VERIFIED", "elements": ["Cu"]},
-            "supported_compositions": [{"Cu": 13}],
-            "composition_applicability_status": "VERIFIED_FOR_SCOPE",
-            "geometry_types": ["icosahedron"],
-            "geometry_applicability_status": "VERIFIED_FOR_SCOPE",
-            "platform_applicability_status": "NOT_ASSESSED",
+            "supported_elements": {"status": element_status, "elements": elements},
+            "geometry_types": geometry_types,
+            "geometry_applicability_status": element_status,
+            "platform_applicability_status": "VERIFIED",
             "input_contract": [
                 {"input_name": "output_record", "data_type": "builder_output_record", "accepted_data_types": ["builder_output_record"], "required": True},
-                {"input_name": "geometry_candidate_set", "data_type": "finite_cluster_candidate_set", "accepted_data_types": ["finite_cluster_candidate_set"], "required": True},
-                {"input_name": "selected_candidate_id", "data_type": "string", "accepted_data_types": ["string"], "required": True},
+                {"input_name": "expected_composition", "data_type": "element_count_mapping", "accepted_data_types": ["element_count_mapping"], "required": True},
+                {"input_name": "owner_decision_records", "data_type": "owner_decision_record_collection", "accepted_data_types": ["owner_decision_record_collection"], "required": True},
                 {"input_name": "project_run_binding", "data_type": "project_run_binding", "accepted_data_types": ["project_run_binding"], "required": True},
-                {"input_name": "construction_parameters", "data_type": "finite_cluster_cartesian_seed_parameters", "accepted_data_types": ["finite_cluster_cartesian_seed_parameters"], "required": True},
-                {"input_name": "source_evidence_refs", "data_type": "source_evidence_ref_collection", "accepted_data_types": ["source_evidence_ref_collection"], "required": True}
             ],
-            "output_contract": [
-                {
-                    "output_name": "validation_receipt",
-                    "data_type": "validation_report",
-                    "format_id": "application/vnd.pipeline.structure-validation-report+json",
-                    "schema_version": "StructureValidationReport/1.0.0",
-                    "validator_operation_id": "validate_finite_cluster_build_readback",
-                    "validator_status": "VERIFIED",
-                    "provenance_requirements": [
-                        "candidate_id", "project_run_id", "manifest_sha256", "inventory_sha256",
-                        "selection_sha256", "source_evidence_refs", "construction_parameters",
-                        "builder_structure_sha256", "independent_geometry_checks"
-                    ]
-                }
-            ],
-            "dependencies": [
-                {"name": "ASE", "version": "3.30.0", "required": True, "status": "VERIFIED"}
-            ],
+            "output_contract": [{
+                "output_name": "validation_receipt",
+                "data_type": "validation_report",
+                "format_id": "application/vnd.pipeline.structure-validation-report+json",
+                "schema_version": "StructureValidationReport/1.0.0",
+                "validator_operation_id": "self",
+                "validator_status": "VERIFIED",
+                "provenance_requirements": [
+                    "output_sha256", "expected_composition", "composition_readback",
+                    "finite_coordinates", "pbc_false", "owner_decision_record_sha256s",
+                    "report_sha256",
+                ],
+            }],
+            "dependencies": [{"name": "ASE", "version": "runtime", "required": True, "status": element_status}],
             "source_evidence_refs": [],
-            "source_evidence_status": "REQUIRED_AT_INVOCATION",
+            "source_evidence_status": "EVIDENCE_OR_EXPLICIT_OWNER_APPROVAL_REQUIRED",
             "license_status": "VERIFIED",
-            "applicability_status": "VERIFIED_FOR_SCOPE",
-            "platforms": ["NOT_ASSESSED"],
-            "invariants": ["REOPEN_BUILDER_BYTES", "VERIFY_RAW_SHA256", "VERIFY_CU13", "VERIFY_PBC_FALSE", "VERIFY_ICOSAHEDRAL_DISTANCES", "VERIFY_RUN_AND_SOURCE_LINEAGE"],
-            "limits": {"max_atoms": 13, "geometry": "icosahedron", "element": "Cu", "ase_version": "3.30.0"},
-            "required_limit_fields": ["distance_tolerance_angstrom"],
-            "known_failure_modes": ["OUTPUT_SHA_MISMATCH", "ATOM_COUNT_MISMATCH", "COMPOSITION_MISMATCH", "PBC_MISMATCH", "GEOMETRY_MISMATCH", "LINEAGE_MISMATCH"],
-            "integration_status": "VERIFIED_FOR_SCOPE",
-            "execution_status": "AVAILABLE",
-            "reason": "Independently reopens the exact extxyz bytes and validates composition, atom identity, non-periodic geometry, distance scale and immutable source/Run lineage."
+            "applicability_status": "VERIFIED_FOR_SCOPE" if element_status == "VERIFIED" else "NOT_ASSESSED",
+            "platforms": ["linux", "win32", "darwin"],
+            "invariants": ["REOPEN_EXACT_OUTPUT_BYTES", "RECOMPUTE_SHA256", "EXACT_COMPOSITION", "FINITE_COORDINATES", "PBC_FALSE", "OWNER_LINEAGE"],
+            "limits": {"output_format": "extxyz"},
+            "required_limit_fields": [],
+            "known_failure_modes": ["OUTPUT_SHA_MISMATCH", "COMPOSITION_MISMATCH", "PBC_MISMATCH", "LINEAGE_MISMATCH"],
+            "integration_status": "VERIFIED_FOR_SCOPE" if element_status == "VERIFIED" else "NOT_REGISTERED",
+            "execution_status": "AVAILABLE" if element_status == "VERIFIED" else "UNAVAILABLE",
+            "reason": "The validator reopens exact output bytes and independently verifies SHA-256, composition, coordinates and non-periodic boundary conditions.",
         },
     ]
-    rows.extend([
-        {
-            "schema_version": "1.0.0",
-            "capability_id": "structure.finite_cluster.selected_candidate_builder",
-            "capability_version": "1.0.0",
-            "operation_id": "build_selected_finite_cluster_candidate",
-            "operation_version": "1.0.0",
-            "operation_type": "structure_construction",
-            "provider_id": "ase_finite_metal_cluster",
-            "provider": "Typed selected-candidate adapter over the existing ASE native Builder",
-            "model_families": ["FINITE_CLUSTER"],
-            "supported_elements": {"status": "VERIFIED", "elements": ["Cu", "Au"]},
-            "geometry_types": ["icosahedron", "cuboctahedron"],
-            "geometry_applicability_status": "VERIFIED",
-            "platform_applicability_status": "VERIFIED",
-            "verified_scopes": [
-                {"element": "Cu", "composition": {"Cu": 13}, "geometry": "icosahedron", "constructor": "ase.cluster.Icosahedron"},
-                {"element": "Au", "composition": {"Au": 13}, "geometry": "cuboctahedron", "constructor": "ase.cluster.Octahedron"},
-            ],
-            "input_contract": [
-                {"input_name": "build_request", "data_type": "selected_finite_cluster_build_request", "accepted_data_types": ["selected_finite_cluster_build_request", "selected_finite_cluster_parameter_build_request"], "required": True}
-            ],
-            "output_contract": [
-                {
-                    "output_name": "candidate_structure",
-                    "data_type": "structure_candidate",
-                    "format_id": "application/vnd.pipeline.structure-candidate+extxyz",
-                    "schema_version": "1.0.0",
-                    "validator_operation_id": "validate_selected_finite_cluster_candidate_readback",
-                    "validator_status": "VERIFIED",
-                    "provenance_requirements": [
-                        "candidate_set_id", "candidate_set_sha256", "selected_candidate_id",
-                        "selected_candidate_sha256", "constructor_parameters",
-                        "constructor_parameter_sources", "scale_parameter_evidence_ref",
-                        "vacuum_operation_descriptor_ref", "source_evidence_refs",
-                        "output_structure_sha256", "ase_version", "pbc",
-                    ],
-                }
-            ],
-            "dependencies": [{"name": "ASE", "version": "3.30.0", "required": True, "status": "VERIFIED"}],
-            "source_evidence_refs": [],
-            "source_evidence_status": "RUNTIME_TYPED_EVIDENCE_REFS_REQUIRED",
-            "license_status": "VERIFIED",
-            "applicability_status": "VERIFIED_FOR_SCOPE",
-            "platforms": ["linux", "win32"],
-            "invariants": ["EXACT_SELECTED_CANDIDATE", "EXACT_CANDIDATE_SHA256", "UNARY_ONLY", "PBC_FALSE", "NO_SCIENTIFIC_APPROVAL"],
-            "limits": {"max_atoms": 13, "max_output_bytes": 1048576, "max_candidates": 128},
-            "required_limit_fields": ["max_atoms", "max_output_bytes"],
-            "known_failure_modes": ["NO_APPROVED_SELECTION", "CANDIDATE_SHA_MISMATCH", "UNSUPPORTED_SCOPE", "MISSING_SCALE_EVIDENCE"],
-            "integration_status": "VERIFIED_FOR_SCOPE",
-            "execution_status": "AVAILABLE",
-            "reason": "The registered operation retains its two CI-verified scopes. The typed finite-cluster parameter-candidate v2 ModelRecipe path is restricted to Cu13 icosahedron; Au13 cuboctahedron remains a separate legacy request scope.",
-            "upstream_parameter_candidate_adapter_status": "VERIFIED_FOR_CU13_ICOSAHEDRON_PARAMETER_SET_V1",
-        },
-        {
-            "schema_version": "1.0.0",
-            "capability_id": "structure.finite_cluster.selected_candidate_validator",
-            "capability_version": "1.0.0",
-            "operation_id": "validate_selected_finite_cluster_candidate_readback",
-            "operation_version": "1.0.0",
-            "operation_type": "independent_structure_validation",
-            "provider_id": "ase_extxyz_independent_readback_validator",
-            "provider": "Independent exact-byte extxyz read-back and finite-cluster integrity checks",
-            "model_families": ["FINITE_CLUSTER"],
-            "supported_elements": {"status": "VERIFIED", "elements": ["Cu", "Au"]},
-            "geometry_types": ["icosahedron", "cuboctahedron"],
-            "geometry_applicability_status": "VERIFIED",
-            "platform_applicability_status": "VERIFIED",
-            "verified_scopes": [
-                {"element": "Cu", "composition": {"Cu": 13}, "geometry": "icosahedron", "constructor": "ase.cluster.Icosahedron"},
-                {"element": "Au", "composition": {"Au": 13}, "geometry": "cuboctahedron", "constructor": "ase.cluster.Octahedron"},
-            ],
-            "input_contract": [
-                {"input_name": "build_request", "data_type": "selected_finite_cluster_build_request", "accepted_data_types": ["selected_finite_cluster_build_request"], "required": True},
-                {"input_name": "output_record", "data_type": "structure_artifact_record", "accepted_data_types": ["structure_artifact_record"], "required": True},
-            ],
-            "output_contract": [
-                {
-                    "output_name": "validation_report",
-                    "data_type": "structure_validation_report",
-                    "format_id": "application/vnd.pipeline.structure-validation-report+json",
-                    "schema_version": "structure_validation_report/1.0.0",
-                    "validator_operation_id": "self",
-                    "validator_status": "VERIFIED",
-                    "provenance_requirements": ["output_sha256", "candidate_set_sha256", "selected_candidate_sha256", "per_check_results", "report_sha256"],
-                }
-            ],
-            "dependencies": [{"name": "ASE", "version": "3.30.0", "required": True, "status": "VERIFIED"}],
-            "source_evidence_refs": [],
-            "source_evidence_status": "RUNTIME_TYPED_EVIDENCE_REFS_REQUIRED",
-            "license_status": "VERIFIED",
-            "applicability_status": "VERIFIED_FOR_SCOPE",
-            "platforms": ["linux", "win32"],
-            "invariants": ["REOPEN_EXACT_OUTPUT_BYTES", "RECOMPUTE_SHA256", "EXACT_COMPOSITION", "FINITE_COORDINATES", "PBC_FALSE", "CANDIDATE_LINEAGE"],
-            "limits": {"max_atoms": 13, "max_output_bytes": 1048576, "max_candidates": 128},
-            "required_limit_fields": ["max_atoms", "max_output_bytes"],
-            "known_failure_modes": ["OUTPUT_SHA_MISMATCH", "FORMAT_MISMATCH", "COMPOSITION_MISMATCH", "LINEAGE_MISMATCH"],
-            "integration_status": "VERIFIED_FOR_SCOPE",
-            "execution_status": "AVAILABLE",
-            "reason": "Independent exact-byte read-back retains the two CI-verified registry scopes; the typed parameter-candidate v2 ModelRecipe path uses only Cu13 icosahedron.",
-            "upstream_parameter_candidate_adapter_status": "VERIFIED_FOR_CU13_ICOSAHEDRON_PARAMETER_SET_V1",
-        },
-    ])
-    return rows
-
 
 def _molecule_conformer_operation_descriptor(*, rdkit_available: bool, ase_available: bool) -> dict[str, Any]:
     """Versioned ModelPlugin capability for the existing RDKit ETKDG callable."""
@@ -709,24 +594,18 @@ def plugin_routes() -> dict[str, dict[str, Any]]:
         "finite metal cluster": {
             "status": "SUPPORTED" if ase_available else "UNSUPPORTED",
             "plugin_id": "ase_finite_metal_cluster",
-            "provider": "ASE native ase.cluster constructors (unary isolated clusters only)",
+            "provider": "ASE native parameterized finite-cluster constructors",
             "entrypoint": "build_finite_metal_cluster",
             "builder_operation_id": "build_finite_metal_cluster",
             "parameter_fields": [
-                "shape", "element", "lattice_constant_angstrom", "vacuum_angstrom",
-                "number_of_shells", "p", "q", "r", "length", "cutoff",
-                "surfaces", "surface_energies_ev_angstrom2", "target_atom_count",
-                "lattice_structure", "rounding",
+                "shape", "composition", "expected_composition", "element",
+                "lattice_constant_angstrom", "nearest_neighbor_distance_angstrom",
+                "lattice_structure", "vacuum_padding_per_side_angstrom", "vacuum_angstrom",
+                "number_of_shells", "noshells", "layers", "p", "q", "r", "length", "cutoff",
+                "surfaces", "surface_energies_ev_angstrom2", "target_atom_count", "rounding",
+                "alloy_site_ordering", "alloy_ordering_method", "random_seed",
             ],
-            "required_parameters": ["shape", "lattice_constant_angstrom", "vacuum_angstrom"],
-            "conditional_required_parameters": {
-                "shape": {
-                    "icosahedron": ["number_of_shells"],
-                    "decahedron": ["p", "q", "r"],
-                    "octahedron": ["length", "cutoff"],
-                    "wulff": ["surfaces", "surface_energies_ev_angstrom2", "target_atom_count", "lattice_structure", "rounding"],
-                },
-            },
+            "required_parameters": ["shape", "composition", "vacuum_padding_per_side_angstrom"],
             "structure_import": dict(structure_import),
             "dependencies": ["ase>=3.23"],
             "reason": None if ase_available else "ASE is not installed.",
@@ -1364,110 +1243,158 @@ def build_finite_metal_cluster(
     *,
     output_path: str | Path,
 ) -> dict[str, Any]:
-    """Call ASE's native cluster constructors; no geometry algorithm is implemented here."""
+    """Generate a parameterized finite cluster with ASE and exact byte read-back.
+
+    Geometry, size, composition and alloy site ordering are request data. This
+    function does not infer an alloy arrangement, optimize coordinates or
+    grant scientific approval.
+    """
     plugin = "ase_finite_metal_cluster"
     if not isinstance(recipe, Mapping):
         return decision_result("finite-cluster parameters must be a Mapping", plugin=plugin)
 
-    if "geometry_candidate_set" in recipe or "construction_parameters" in recipe:
-        from .finite_cluster_cartesian_seed import build_source_backed_cu13_icosahedron
-        return build_source_backed_cu13_icosahedron(recipe, output_path=output_path)
+    import hashlib
+    import json
+    import numpy as np
 
-    values = dict(recipe)
-    shape = values.get("shape")
-    shape = shape.strip().lower() if isinstance(shape, str) else ""
-    element = values.get("element")
+    envelope = dict(recipe)
+    raw_parameters = envelope.get("construction_parameters")
+    values = dict(raw_parameters) if isinstance(raw_parameters, Mapping) else dict(envelope)
+    for metadata_key in (
+        "owner_construction_decision", "project_id", "project_run_id", "target_id",
+    ):
+        if metadata_key in envelope:
+            values[metadata_key] = envelope[metadata_key]
+    if values.get("composition") is None and isinstance(envelope.get("composition"), Mapping):
+        values["composition"] = dict(envelope["composition"])
+    if values.get("shape") is None:
+        geometry = values.get("geometry_type", values.get("geometry"))
+        if geometry is not None:
+            values["shape"] = geometry
+    shape = str(values.get("shape") or "").strip().lower()
+    if shape not in {"icosahedron", "decahedron", "octahedron", "wulff"}:
+        return decision_result("shape must name a registered ASE finite-cluster constructor", plugin=plugin)
+
+    raw_composition = values.get("composition", values.get("expected_composition"))
+    if raw_composition is None and isinstance(values.get("element"), str):
+        raw_composition = {str(values["element"]): values.get("target_atom_count")}
+    if not isinstance(raw_composition, Mapping) or not raw_composition:
+        return decision_result("composition must be an explicit element-symbol to positive-integer count mapping", plugin=plugin)
+    composition: dict[str, int] = {}
+    for symbol, count in raw_composition.items():
+        if (
+            not isinstance(symbol, str) or not symbol.strip()
+            or isinstance(count, bool) or not isinstance(count, int) or count < 1
+        ):
+            return decision_result("composition requires element symbols and positive integer counts", plugin=plugin)
+        composition[symbol.strip()] = int(count)
+    if len(composition) != len(raw_composition):
+        return decision_result("composition contains duplicate normalized element symbols", plugin=plugin)
+
+    seed_element = values.get("element")
+    if seed_element is None:
+        seed_element = sorted(composition)[0]
+    if not isinstance(seed_element, str) or seed_element not in composition:
+        return decision_result("element, when supplied, must be one of the explicitly requested composition elements", plugin=plugin)
+
     lattice = values.get("lattice_constant_angstrom")
+    nearest_neighbor = values.get("nearest_neighbor_distance_angstrom")
+    lattice_structure = values.get("lattice_structure")
+    if lattice is not None and nearest_neighbor is not None:
+        return decision_result("provide either lattice_constant_angstrom or nearest_neighbor_distance_angstrom, not both", plugin=plugin)
+    if lattice is None and nearest_neighbor is not None:
+        if isinstance(nearest_neighbor, bool) or not isinstance(nearest_neighbor, (int, float)) or not math.isfinite(float(nearest_neighbor)) or float(nearest_neighbor) <= 0:
+            return decision_result("nearest_neighbor_distance_angstrom must be a positive finite number", plugin=plugin)
+        conversions = {
+            "fcc": math.sqrt(2.0),
+            "bcc": 2.0 / math.sqrt(3.0),
+            "sc": 1.0,
+        }
+        if lattice_structure not in conversions:
+            return decision_result("nearest-neighbor conversion requires explicit lattice_structure=fcc, bcc or sc", plugin=plugin)
+        lattice = float(nearest_neighbor) * conversions[str(lattice_structure)]
+    if isinstance(lattice, bool) or not isinstance(lattice, (int, float)) or not math.isfinite(float(lattice)) or float(lattice) <= 0:
+        return decision_result("lattice_constant_angstrom or a convertible characteristic bond length is required", plugin=plugin)
+
     legacy_vacuum = values.get("vacuum_angstrom")
     canonical_vacuum = values.get("vacuum_padding_per_side_angstrom")
     if legacy_vacuum is not None and canonical_vacuum is not None and legacy_vacuum != canonical_vacuum:
         return decision_result("vacuum_angstrom conflicts with vacuum_padding_per_side_angstrom", plugin=plugin)
     vacuum = canonical_vacuum if canonical_vacuum is not None else legacy_vacuum
-    values.pop("vacuum_angstrom", None)
-    if vacuum is not None:
-        values["vacuum_padding_per_side_angstrom"] = vacuum
-    if shape not in {"icosahedron", "decahedron", "octahedron", "wulff"}:
-        return decision_result("shape must explicitly be icosahedron, decahedron, octahedron, or wulff", plugin=plugin)
-    if not isinstance(element, str) or not element.strip():
-        return decision_result("one explicit chemical element symbol is required; alloy composition is not inferred", plugin=plugin)
-    if isinstance(lattice, bool) or not isinstance(lattice, (int, float)) or not math.isfinite(float(lattice)) or float(lattice) <= 0:
-        return decision_result("lattice_constant_angstrom must be an explicit positive finite number", plugin=plugin)
+    if vacuum is None:
+        return decision_result("vacuum_padding_per_side_angstrom must be explicit", plugin=plugin)
     if isinstance(vacuum, bool) or not isinstance(vacuum, (int, float)) or not math.isfinite(float(vacuum)) or float(vacuum) < 0:
         return decision_result("vacuum_padding_per_side_angstrom must be a finite non-negative number", plugin=plugin)
 
-    shape_fields = {
+    shell_values = [
+        values[key] for key in ("number_of_shells", "noshells", "layers")
+        if values.get(key) is not None
+    ]
+    if shell_values and any(item != shell_values[0] for item in shell_values):
+        return decision_result("number_of_shells, noshells and layers aliases conflict", plugin=plugin)
+    if shell_values:
+        if isinstance(shell_values[0], bool) or not isinstance(shell_values[0], int) or shell_values[0] < 1:
+            return decision_result("shell/layer count must be a positive integer", plugin=plugin)
+        values["number_of_shells"] = int(shell_values[0])
+
+    required_by_shape = {
         "icosahedron": {"number_of_shells"},
         "decahedron": {"p", "q", "r"},
         "octahedron": {"length", "cutoff"},
-        "wulff": {
-            "surfaces", "surface_energies_ev_angstrom2", "target_atom_count",
-            "lattice_structure", "rounding",
-        },
+        "wulff": {"surfaces", "surface_energies_ev_angstrom2", "target_atom_count", "lattice_structure", "rounding"},
     }
-    common_fields = {"shape", "element", "lattice_constant_angstrom", "vacuum_padding_per_side_angstrom", "expected_composition"}
-    allowed = common_fields | shape_fields[shape]
-    unknown = sorted(set(values) - allowed)
-    missing = sorted(shape_fields[shape] - set(values))
-    if unknown:
-        return decision_result(f"unsupported {shape} parameters: {unknown}", plugin=plugin)
-    if missing:
-        return decision_result(f"{shape} requires explicit parameters: {missing}", plugin=plugin)
-
-    def positive_int(name: str, minimum: int = 1) -> bool:
+    for name in required_by_shape[shape]:
         value = values.get(name)
-        return isinstance(value, int) and not isinstance(value, bool) and value >= minimum
+        if value is None or value == "":
+            return decision_result(f"{shape} requires explicit parameter {name}", plugin=plugin)
 
-    if shape == "icosahedron" and not positive_int("number_of_shells"):
-        return decision_result("number_of_shells must be an explicit positive integer", plugin=plugin)
-    if shape == "decahedron" and not (
-        positive_int("p") and positive_int("q") and positive_int("r", minimum=0)
-    ):
-        return decision_result("decahedron p/q must be positive integers and r a non-negative integer", plugin=plugin)
-    if shape == "octahedron" and not (
-        positive_int("length") and positive_int("cutoff", minimum=0)
-    ):
-        return decision_result("octahedron length must be positive and cutoff a non-negative integer", plugin=plugin)
-
-    surfaces = values.get("surfaces")
-    energies = values.get("surface_energies_ev_angstrom2")
+    if shape == "decahedron":
+        for name, minimum in (("p", 1), ("q", 1), ("r", 0)):
+            value = values[name]
+            if isinstance(value, bool) or not isinstance(value, int) or value < minimum:
+                return decision_result(f"decahedron {name} must be an integer >= {minimum}", plugin=plugin)
+    if shape == "octahedron":
+        for name, minimum in (("length", 1), ("cutoff", 0)):
+            value = values[name]
+            if isinstance(value, bool) or not isinstance(value, int) or value < minimum:
+                return decision_result(f"octahedron {name} must be an integer >= {minimum}", plugin=plugin)
     if shape == "wulff":
-        if values.get("lattice_structure") not in {"fcc", "bcc", "sc"}:
-            return decision_result("Wulff lattice_structure must be explicitly fcc, bcc, or sc", plugin=plugin)
-        if values.get("rounding") not in {"closest", "above", "below"}:
-            return decision_result("Wulff rounding must be explicitly closest, above, or below", plugin=plugin)
-        if not positive_int("target_atom_count"):
-            return decision_result("target_atom_count must be an explicit positive integer", plugin=plugin)
+        if values["lattice_structure"] not in {"fcc", "bcc", "sc"}:
+            return decision_result("Wulff lattice_structure must be fcc, bcc or sc", plugin=plugin)
+        if values["rounding"] not in {"closest", "above", "below"}:
+            return decision_result("Wulff rounding must be closest, above or below", plugin=plugin)
+        if isinstance(values["target_atom_count"], bool) or not isinstance(values["target_atom_count"], int) or values["target_atom_count"] < 1:
+            return decision_result("Wulff target_atom_count must be a positive integer", plugin=plugin)
+        surfaces = values["surfaces"]
+        energies = values["surface_energies_ev_angstrom2"]
         if not isinstance(surfaces, list) or not surfaces or not isinstance(energies, list) or len(energies) != len(surfaces):
-            return decision_result("Wulff requires matching, explicit non-empty surfaces and surface energies", plugin=plugin)
-        for surface in surfaces:
-            if (
-                not isinstance(surface, (list, tuple)) or len(surface) != 3
-                or any(not isinstance(x, int) or isinstance(x, bool) for x in surface)
-                or all(x == 0 for x in surface)
-            ):
-                return decision_result("each Wulff surface must be an explicit non-zero integer Miller triplet", plugin=plugin)
+            return decision_result("Wulff surfaces and surface energies must be matching non-empty lists", plugin=plugin)
         if any(
-            isinstance(x, bool) or not isinstance(x, (int, float))
-            or not math.isfinite(float(x)) or float(x) <= 0
-            for x in energies
+            not isinstance(surface, (list, tuple)) or len(surface) != 3
+            or any(isinstance(item, bool) or not isinstance(item, int) for item in surface)
+            or all(item == 0 for item in surface)
+            for surface in surfaces
         ):
-            return decision_result("Wulff surface energies must be positive finite eV/angstrom^2 values", plugin=plugin)
+            return decision_result("each Wulff surface must be a non-zero integer Miller triplet", plugin=plugin)
+        if any(
+            isinstance(item, bool) or not isinstance(item, (int, float))
+            or not math.isfinite(float(item)) or float(item) <= 0
+            for item in energies
+        ):
+            return decision_result("Wulff surface energies must be positive finite values", plugin=plugin)
 
-    expected = values.get("expected_composition")
-    if expected is not None:
-        if not isinstance(expected, Mapping) or not expected:
-            return decision_result("expected_composition must be a non-empty element/count Mapping", plugin=plugin)
-        normalised = {}
-        for symbol, count in expected.items():
-            if not isinstance(symbol, str) or not isinstance(count, int) or isinstance(count, bool) or count < 1:
-                return decision_result("expected_composition requires element symbols and positive integer counts", plugin=plugin)
-            normalised[symbol] = count
-        if set(normalised) != {element}:
-            return decision_result(
-                "this ASE route currently builds unary clusters only; multi-element occupancy needs a separately approved ordering route",
-                plugin=plugin,
-            )
-        expected = normalised
+    allowed = {
+        "shape", "composition", "expected_composition", "element",
+        "lattice_constant_angstrom", "nearest_neighbor_distance_angstrom",
+        "lattice_structure", "vacuum_angstrom", "vacuum_padding_per_side_angstrom",
+        "number_of_shells", "noshells", "layers", "p", "q", "r", "length", "cutoff",
+        "surfaces", "surface_energies_ev_angstrom2", "target_atom_count", "rounding",
+        "alloy_site_ordering", "alloy_ordering_method", "random_seed",
+        "project_id", "project_run_id", "target_id", "owner_construction_decision",
+    }
+    unknown = sorted(set(values) - allowed)
+    if unknown:
+        return decision_result(f"unsupported {shape} parameter(s): {unknown}", plugin=plugin)
 
     target = Path(output_path).expanduser().resolve()
     temporary = target.with_name(f".{target.name}.ase-building")
@@ -1480,52 +1407,81 @@ def build_finite_metal_cluster(
         from ase.data import atomic_numbers
         from ase.io import read, write
 
-        if element not in atomic_numbers or atomic_numbers[element] <= 0:
-            return decision_result(f"unknown ASE chemical symbol: {element!r}", plugin=plugin)
+        unknown_symbols = sorted(symbol for symbol in composition if symbol not in atomic_numbers or atomic_numbers[symbol] <= 0)
+        if unknown_symbols:
+            return decision_result(f"unknown ASE chemical symbol(s): {unknown_symbols}", plugin=plugin)
 
         if shape == "icosahedron":
             api = "ase.cluster.Icosahedron"
-            atoms = Icosahedron(element, int(values["number_of_shells"]), latticeconstant=float(lattice))
+            atoms = Icosahedron(str(seed_element), int(values["number_of_shells"]), latticeconstant=float(lattice))
         elif shape == "decahedron":
             api = "ase.cluster.Decahedron"
-            atoms = Decahedron(
-                element, int(values["p"]), int(values["q"]), int(values["r"]),
-                latticeconstant=float(lattice),
-            )
+            atoms = Decahedron(str(seed_element), int(values["p"]), int(values["q"]), int(values["r"]), latticeconstant=float(lattice))
         elif shape == "octahedron":
             api = "ase.cluster.Octahedron"
-            atoms = Octahedron(
-                element, int(values["length"]), cutoff=int(values["cutoff"]),
-                latticeconstant=float(lattice), alloy=False,
-            )
+            atoms = Octahedron(str(seed_element), int(values["length"]), cutoff=int(values["cutoff"]), latticeconstant=float(lattice), alloy=False)
         else:
             api = "ase.cluster.wulff.wulff_construction"
             atoms = wulff_construction(
-                element,
-                surfaces=[tuple(int(x) for x in surface) for surface in surfaces],
-                energies=[float(x) for x in energies],
+                str(seed_element),
+                surfaces=[tuple(int(x) for x in surface) for surface in values["surfaces"]],
+                energies=[float(x) for x in values["surface_energies_ev_angstrom2"]],
                 size=int(values["target_atom_count"]),
-                structure=values["lattice_structure"],
-                rounding=values["rounding"],
+                structure=str(values["lattice_structure"]),
+                rounding=str(values["rounding"]),
                 latticeconstant=float(lattice),
             )
 
-        if len(atoms) == 0:
+        if len(atoms) < 1:
             return decision_result("ASE returned an empty cluster", plugin=plugin)
-        atoms.set_pbc(False)
-        atoms.center(vacuum=float(vacuum))
-        symbols = atoms.get_chemical_symbols()
-        composition = {symbol: symbols.count(symbol) for symbol in sorted(set(symbols))}
-        if set(composition) != {element}:
-            return decision_result("ASE returned a composition inconsistent with the explicit unary element request", plugin=plugin)
-        if expected is not None and composition != expected:
+        requested_atom_count = sum(composition.values())
+        if len(atoms) != requested_atom_count:
             return decision_result(
-                f"ASE-generated composition {composition} does not match ModelRecipe expected_composition {expected}",
+                f"ASE constructor produced {len(atoms)} atoms but explicit composition requires {requested_atom_count}",
                 plugin=plugin,
             )
 
+        # A unary composition is fully specified by its element. For alloys,
+        # atom-site occupancy must be explicitly supplied or deterministically
+        # generated by a separately approved seeded ordering decision.
+        if len(composition) == 1:
+            unary_symbol, unary_count = next(iter(composition.items()))
+            assigned_symbols = [unary_symbol] * unary_count
+        elif isinstance(values.get("alloy_site_ordering"), list):
+            assigned_symbols = list(values["alloy_site_ordering"])
+            if len(assigned_symbols) != len(atoms):
+                return decision_result("alloy_site_ordering length must equal the generated atom count", plugin=plugin)
+        elif values.get("alloy_ordering_method") == "RANDOM_SEEDED":
+            seed = values.get("random_seed")
+            if isinstance(seed, bool) or not isinstance(seed, int) or seed < 0:
+                return decision_result("RANDOM_SEEDED alloy ordering requires an explicit non-negative integer random_seed", plugin=plugin)
+            assigned_symbols = [
+                symbol for symbol, count in sorted(composition.items())
+                for _ in range(count)
+            ]
+            assigned_symbols = np.random.default_rng(seed).permutation(assigned_symbols).tolist()
+        else:
+            return decision_result(
+                "multi-element composition requires explicit alloy_site_ordering or Owner-approved RANDOM_SEEDED ordering",
+                plugin=plugin,
+            )
+        assigned_counts: dict[str, int] = {}
+        for symbol in assigned_symbols:
+            if not isinstance(symbol, str) or symbol not in composition:
+                return decision_result("alloy_site_ordering contains an element outside the explicit composition", plugin=plugin)
+            assigned_counts[symbol] = assigned_counts.get(symbol, 0) + 1
+        if assigned_counts != dict(composition):
+            return decision_result("alloy site ordering counts do not match the exact requested composition", plugin=plugin)
+        atoms.set_chemical_symbols(assigned_symbols)
+
+        atoms.set_pbc(False)
+        atoms.center(vacuum=float(vacuum))
+        symbols = atoms.get_chemical_symbols()
+        composition_readback = {symbol: symbols.count(symbol) for symbol in sorted(set(symbols))}
+        if composition_readback != dict(sorted(composition.items())):
+            return decision_result("ASE returned a composition inconsistent with the explicit occupancy request", plugin=plugin)
         positions = atoms.get_positions()
-        if not all(math.isfinite(float(x)) for row in positions for x in row):
+        if not all(math.isfinite(float(value)) for row in positions for value in row):
             return decision_result("ASE returned non-finite cluster coordinates", plugin=plugin)
 
         target.parent.mkdir(parents=True, exist_ok=True)
@@ -1535,95 +1491,120 @@ def build_finite_metal_cluster(
             len(readback) != len(atoms)
             or readback.get_chemical_symbols() != symbols
             or readback.pbc.tolist() != [False, False, False]
-            or not all(math.isfinite(float(x)) for row in readback.get_positions() for x in row)
+            or not all(math.isfinite(float(value)) for row in readback.get_positions() for value in row)
         ):
             temporary.unlink(missing_ok=True)
             return {
-                "schema_version": PLUGIN_SCHEMA_VERSION,
-                "plugin": plugin,
-                "status": "FAILED",
-                "errors": ["ASE extxyz read-back did not preserve atom count, elements, finite coordinates, or non-periodic boundary conditions"],
-                "artifacts": [],
-                "provenance": {"ase_version": dependency_version("ase", "ase"), "builder_api": api},
+                "schema_version": PLUGIN_SCHEMA_VERSION, "plugin": plugin, "status": "FAILED",
+                "errors": ["ASE extxyz read-back did not preserve atom count, composition, finite coordinates or non-periodic boundary conditions"],
+                "artifacts": [], "provenance": {"ase_version": dependency_version("ase", "ase"), "builder_api": api},
             }
-        import numpy as np
-        # ASE extxyz serializes Cartesian coordinates to eight decimal places.
-        # Permit only that known text-format rounding; still reject larger changes.
         coordinate_tolerance = 1e-8
         coordinate_delta = np.abs(readback.get_positions() - positions)
         max_coordinate_delta = float(np.max(coordinate_delta)) if coordinate_delta.size else 0.0
         if max_coordinate_delta > coordinate_tolerance:
             temporary.unlink(missing_ok=True)
             return {
-                "schema_version": PLUGIN_SCHEMA_VERSION,
-                "plugin": plugin,
-                "status": "FAILED",
+                "schema_version": PLUGIN_SCHEMA_VERSION, "plugin": plugin, "status": "FAILED",
                 "errors": ["ASE extxyz read-back changed Cartesian coordinates"],
-                "artifacts": [],
-                "provenance": {"ase_version": dependency_version("ase", "ase"), "builder_api": api},
+                "artifacts": [], "provenance": {"ase_version": dependency_version("ase", "ase"), "builder_api": api},
             }
         temporary.replace(target)
         from .core import sha256_file
-        record = artifact_record(target, target.parent)
+        output_sha256 = sha256_file(target)
+        output_size = target.stat().st_size
+        record = {
+            **artifact_record(target, target.parent),
+            "path": str(target.resolve()),
+            "format": "extxyz",
+            "format_id": "extxyz",
+            "sha256": output_sha256,
+            "size_bytes": output_size,
+        }
+        owner_decision = values.get("owner_construction_decision")
+        if not isinstance(owner_decision, Mapping):
+            return decision_result("exact Owner construction DecisionRecord provenance is required", plugin=plugin)
+        approval_ref = owner_decision.get("approval_ref")
+        owner_sha = str(owner_decision.get("decision_sha256") or "").lower()
+        if (
+            owner_decision.get("subject") != "model_recipe.construction_mode"
+            or owner_decision.get("selected_value") != "OWNER_APPROVED_BUILDER_GENERATION"
+            or owner_decision.get("project_id") != values.get("project_id")
+            or owner_decision.get("project_run_id") != values.get("project_run_id")
+            or owner_decision.get("target_id") != values.get("target_id")
+            or not str(owner_decision.get("owner_identity") or "").strip()
+            or owner_decision.get("owner_authority") not in {"PROJECT_OWNER", "AUTHORIZED_DELEGATE"}
+            or owner_decision.get("requires_user_approval") is not False
+            or not isinstance(approval_ref, Mapping)
+            or approval_ref.get("object_type") != "LifecycleOwnerDecisionRecord"
+            or not isinstance(approval_ref.get("sha256"), str)
+            or approval_ref.get("sha256").lower() != owner_sha
+            or len(owner_sha) != 64
+            or any(char not in "0123456789abcdef" for char in owner_sha)
+        ):
+            temporary.unlink(missing_ok=True)
+            return decision_result("Owner construction receipt is invalid or does not match its audited SHA-256", plugin=plugin)
         metadata = {
             "builder_api": api,
             "shape": shape,
+            "composition": composition_readback,
             "vacuum_padding_per_side_angstrom": float(vacuum),
             "vacuum_padding_semantics": "Equal Cartesian padding on both faces of every axis via ASE Atoms.center(vacuum=value).",
-            "explicit_parameters": {key: value for key, value in values.items() if key != "expected_composition"},
-            "expected_composition": expected,
+            "explicit_parameters": {
+                key: value for key, value in values.items()
+                if key not in {"project_id", "project_run_id", "target_id", "owner_construction_decision"}
+            },
+            "owner_construction_decision": {
+                "decision_id": owner_decision.get("decision_id"),
+                "subject": owner_decision.get("subject"),
+                "decision_sha256": owner_sha,
+                "approval_ref": dict(approval_ref),
+            },
+            "model_recipe_sha256": envelope.get("model_recipe_sha256"),
+            "construction_parameters_sha256": envelope.get("construction_parameters_sha256"),
+            "construction_parameter_sources_sha256": envelope.get("construction_parameter_sources_sha256"),
+            "construction_parameter_sources": envelope.get("construction_parameter_sources"),
+            "operation_descriptor_ref": envelope.get("operation_descriptor_ref"),
+            "construction_step_id": envelope.get("construction_step_id"),
             "topology_status": "NOT_EVALUATED_BY_BUILDER",
             "relaxation_status": "NOT_PERFORMED",
             "scientific_approval": False,
-            "atom_id_semantics": "The outer T3 adapter assigns builder-local deterministic indices; these are not source atom IDs.",
-            "readback_coordinate_tolerance_angstrom": 1e-8,
+            "atom_id_semantics": "The outer adapter assigns builder-local deterministic indices; these are not source atom IDs.",
+            "readback_coordinate_tolerance_angstrom": coordinate_tolerance,
         }
         return {
             "schema_version": PLUGIN_SCHEMA_VERSION,
             "plugin": plugin,
             "status": "STRUCTURE_BUILT_FOR_REVIEW",
-            "structure": ase_structure_mapping(
-                atoms,
-                structure_type="finite_metal_cluster",
-                metadata=metadata,
-            ),
+            "structure": ase_structure_mapping(atoms, structure_type="finite_metal_cluster", metadata=metadata),
             "artifacts": [record],
+            "output_record": record,
             "validation": {
-                "status": "PASS",
-                "readback": "PASS",
+                "status": "PASS", "readback": "PASS",
                 "cartesian_coordinate_tolerance_angstrom": coordinate_tolerance,
                 "max_cartesian_coordinate_delta_angstrom": max_coordinate_delta,
-                "atom_count_match": True,
-                "composition_match": True,
-                "pbc_match": True,
-                "finite_coordinates": True,
+                "atom_count_match": True, "composition_match": True,
+                "pbc_match": True, "finite_coordinates": True,
             },
             "provenance": {
                 "builder_api": api,
                 "ase_version": dependency_version("ase", "ase"),
                 "ase_license": "GNU Lesser General Public License (LGPL)",
-                "output_sha256": sha256_file(target),
+                "output_sha256": output_sha256,
                 "atom_count": len(atoms),
-                "composition": composition,
+                "composition": composition_readback,
                 "cell_angstrom": atoms.cell.array.tolist(),
                 "pbc": atoms.pbc.tolist(),
-                "scientific_boundary": (
-                    "Synthetic/initial geometry only. No topology inference, alloy ordering, support placement, "
-                    "calculator, relaxation, DFT validation, or scientific approval is performed."
-                ),
+                "scientific_boundary": "Initial finite geometry only; no topology inference, calculator, relaxation, DFT validation or scientific approval is performed.",
             },
         }
     except Exception as exc:
         temporary.unlink(missing_ok=True)
         return {
-            "schema_version": PLUGIN_SCHEMA_VERSION,
-            "plugin": plugin,
-            "status": "FAILED",
+            "schema_version": PLUGIN_SCHEMA_VERSION, "plugin": plugin, "status": "FAILED",
             "errors": [f"{type(exc).__name__}: {exc}"],
-            "artifacts": [],
-            "provenance": {"ase_version": dependency_version("ase", "ase")},
+            "artifacts": [], "provenance": {"ase_version": dependency_version("ase", "ase")},
         }
-
 
 def build_molecule_conformer_from_smiles(
     smiles: str,

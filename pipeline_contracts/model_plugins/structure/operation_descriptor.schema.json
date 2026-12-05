@@ -58,7 +58,10 @@
           ],
           "properties": {
             "builder_parameter": {
-              "const": "vacuum_angstrom"
+              "enum": [
+                "vacuum_angstrom",
+                "vacuum_padding_per_side_angstrom"
+              ]
             },
             "unit": {
               "const": "angstrom"
@@ -270,71 +273,6 @@
     "reason": {
       "type": "string",
       "minLength": 1
-    },
-    "scoped_execution_contract": {
-      "type": "object",
-      "required": [
-        "scope_id",
-        "model_family",
-        "composition",
-        "geometry",
-        "coordinate_source",
-        "seed_status",
-        "required_inputs"
-      ],
-      "properties": {
-        "scope_id": {
-          "const": "cu13_icosahedron_cartesian_seed"
-        },
-        "model_family": {
-          "const": "FINITE_CLUSTER"
-        },
-        "composition": {
-          "type": "object",
-          "properties": {
-            "Cu": {
-              "const": 13
-            }
-          },
-          "required": [
-            "Cu"
-          ],
-          "additionalProperties": false
-        },
-        "geometry": {
-          "const": "icosahedron"
-        },
-        "coordinate_source": {
-          "const": "source_backed_cartesian_distances"
-        },
-        "seed_status": {
-          "const": "IDEALIZED_UNRELAXED_NOT_APPROVED"
-        },
-        "required_inputs": {
-          "type": "array",
-          "minItems": 4,
-          "uniqueItems": true,
-          "items": {
-            "type": "object",
-            "required": [
-              "input_name",
-              "data_type"
-            ],
-            "properties": {
-              "input_name": {
-                "type": "string",
-                "minLength": 1
-              },
-              "data_type": {
-                "type": "string",
-                "minLength": 1
-              }
-            },
-            "additionalProperties": false
-          }
-        }
-      },
-      "additionalProperties": false
     }
   },
   "additionalProperties": false,

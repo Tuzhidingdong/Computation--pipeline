@@ -9,15 +9,15 @@
   ],
   "parameter_contract": {
     "vacuum_padding_per_side_angstrom": {
-      "builder_parameter": "vacuum_angstrom",
+      "builder_parameter": "vacuum_padding_per_side_angstrom",
       "unit": "angstrom",
-      "semantics": "Legacy ASE constructor callers map this value to Atoms.center(vacuum=value). The source-backed Cu13 Cartesian seed path requires the same named value explicitly inside finite_cluster_cartesian_seed_parameters and computes its cell padding without a bulk lattice constant."
+      "semantics": "The explicit Owner/ModelRecipe per-side vacuum parameter is passed unchanged to ASE Atoms.center(vacuum=value)."
     }
   },
   "default_parameters": {
     "vacuum_padding_per_side_angstrom": {
       "default_id": "finite_cluster.vacuum_padding_per_side_angstrom",
-      "value": 15.0,
+      "value": 15,
       "unit": "angstrom",
       "semantics": "15.0 Å is added beyond both negative and positive coordinate extrema on each Cartesian axis; each resulting cell dimension is the atom-position extent plus 30.0 Å.",
       "default_source": "Checked-in, versioned Pipeline operation descriptor; generic operational fallback.",
@@ -25,7 +25,7 @@
       "provenance_class": "OPERATION_DEFAULT"
     }
   },
-  "scope": "Unary isolated finite-metal-cluster geometry construction only.",
+  "scope": "Parameterized isolated finite-cluster geometry construction for any ASE chemical element and explicit unary or alloy composition.",
   "excluded_scopes": [
     "Periodic bulk/supercell cell dimensions",
     "Surface/slab vacuum thickness",
@@ -35,16 +35,32 @@
   ],
   "capability_id": "structure.finite_cluster.ase_builder",
   "capability_version": "1.0.0",
-  "operation_version": "1.0.0",
+  "operation_version": "2.0.0",
   "operation_type": "structure_construction",
   "provider_id": "ase_finite_metal_cluster",
-  "provider": "ASE native unary finite-metal-cluster constructors",
+  "provider": "ASE native parameterized finite-cluster constructors with explicit alloy site ordering",
   "input_contract": [
     {
-      "input_name": "geometry_candidate_set",
-      "data_type": "finite_cluster_candidate_set",
+      "input_name": "model_recipe",
+      "data_type": "model_recipe",
       "accepted_data_types": [
-        "finite_cluster_candidate_set"
+        "model_recipe"
+      ],
+      "required": true
+    },
+    {
+      "input_name": "owner_decision_records",
+      "data_type": "owner_decision_record_collection",
+      "accepted_data_types": [
+        "owner_decision_record_collection"
+      ],
+      "required": true
+    },
+    {
+      "input_name": "project_run_binding",
+      "data_type": "project_run_binding",
+      "accepted_data_types": [
+        "project_run_binding"
       ],
       "required": true
     }
@@ -53,55 +69,23 @@
     {
       "output_name": "candidate_structure",
       "data_type": "structure_candidate",
-      "format_id": "application/vnd.pipeline.structure-candidate+json",
+      "format_id": "application/vnd.pipeline.structure-candidate+extxyz",
       "schema_version": "1.0.0",
       "validator_operation_id": "validate_finite_cluster_build_readback",
       "validator_status": "VERIFIED",
       "provenance_requirements": [
-        "candidate_set_sha256",
-        "selected_geometry_candidate_id",
-        "project_run_id",
-        "manifest_sha256",
-        "inventory_sha256",
-        "selection_sha256",
-        "source_evidence_refs",
-        "construction_parameters",
-        "output_structure_sha256",
-        "actual_atom_count",
+        "model_recipe_sha256",
+        "owner_decision_record_ids",
+        "owner_decision_record_sha256s",
+        "constructor_parameters",
         "composition_readback",
+        "actual_atom_count",
+        "output_structure_sha256",
         "independent_validation_receipt"
       ]
     }
   ],
   "integration_status": "VERIFIED_FOR_SCOPE",
   "execution_status": "AVAILABLE",
-  "reason": "Only a source-bound unary Cu13 icosahedral unrelaxed Cartesian seed is executable. The selected two-shell candidate and all Project Run, Manifest, Inventory, Selection and EvidenceRef bindings are mandatory. No bulk lattice constant, other element, composition, shape, relaxation or scientific approval is inferred.",
-  "scoped_execution_contract": {
-    "scope_id": "cu13_icosahedron_cartesian_seed",
-    "model_family": "FINITE_CLUSTER",
-    "composition": {
-      "Cu": 13
-    },
-    "geometry": "icosahedron",
-    "coordinate_source": "source_backed_cartesian_distances",
-    "seed_status": "IDEALIZED_UNRELAXED_NOT_APPROVED",
-    "required_inputs": [
-      {
-        "input_name": "selected_candidate_id",
-        "data_type": "string"
-      },
-      {
-        "input_name": "project_run_binding",
-        "data_type": "project_run_binding"
-      },
-      {
-        "input_name": "construction_parameters",
-        "data_type": "finite_cluster_cartesian_seed_parameters"
-      },
-      {
-        "input_name": "source_evidence_refs",
-        "data_type": "source_evidence_ref_collection"
-      }
-    ]
-  }
+  "reason": "Execution requires one exact Project/Run/target-bound Owner construction DecisionRecord. Every element, composition count, geometry, size, lattice scale, alloy occupancy and vacuum parameter is explicit and auditable; independent read-back checks exact bytes, SHA-256, composition, finite coordinates and non-periodic boundary conditions. Builder output does not grant scientific approval."
 }
