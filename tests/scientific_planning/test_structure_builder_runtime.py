@@ -249,7 +249,52 @@ def test_exact_registry_scope_keeps_cu13_narrow_and_does_not_substitute(tmp_path
         "icosahedron",
         platform="linux",
     )
-    assert [row["plugin_id"] for row in exact] == ["cu13_icosahedron_cartesian_seed"]
+    assert {row["plugin_id"] for row in exact} == {
+        "cu13_icosahedron_cartesian_seed",
+        "owner_approved_cu13_icosahedron",
+    }
+
+    owner_parameters = {
+        "shape": "icosahedron",
+        "element": "Cu",
+        "lattice_constant_angstrom": 3.615,
+        "number_of_shells": 2,
+        "vacuum_padding_per_side_angstrom": 5.0,
+    }
+    owner_descriptor, owner_ref = select_structure_builder(
+        STRUCTURE_PLUGIN_REGISTRY,
+        model_type="FINITE_CLUSTER",
+        composition={"Cu": 13},
+        geometry="icosahedron",
+        parameters=owner_parameters,
+        platform="linux",
+    )
+    assert owner_descriptor["plugin_id"] == "owner_approved_cu13_icosahedron"
+    assert owner_ref["capability_id"] == "structure.builder.owner_approved_cu13_icosahedron"
+
+    source_backed_parameters = {
+        "geometry": "icosahedron",
+        "element": "Cu",
+        "coordinate_unit": "angstrom",
+        "number_of_shells": 2,
+        "center_shell_distance_angstrom": 2.322,
+        "shell_nearest_neighbor_distance_angstrom": 2.441,
+        "distance_tolerance_angstrom": 0.001,
+        "vacuum_padding_per_side_angstrom": 10.0,
+        "distance_evidence_refs": {
+            "center_shell_distance": {"source_sha256": "a" * 64},
+            "shell_nearest_neighbor_distance": {"source_sha256": "b" * 64},
+        },
+    }
+    legacy_descriptor, _ = select_structure_builder(
+        STRUCTURE_PLUGIN_REGISTRY,
+        model_type="FINITE_CLUSTER",
+        composition={"Cu": 13},
+        geometry="icosahedron",
+        parameters=source_backed_parameters,
+        platform="linux",
+    )
+    assert legacy_descriptor["plugin_id"] == "cu13_icosahedron_cartesian_seed"
 
     assert builder_scope_candidates(
         STRUCTURE_PLUGIN_REGISTRY,

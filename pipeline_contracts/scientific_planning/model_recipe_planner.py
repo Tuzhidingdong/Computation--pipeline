@@ -1060,9 +1060,11 @@ def plan_model_recipe_from_context(
         and str(construction_mode_decision.get("project_id") or "") == project_id
         and str(construction_mode_decision.get("project_run_id") or "") == project_run_id
         and str(construction_mode_decision.get("owner_identity") or "").strip()
-        and str(construction_mode_decision.get("owner_authority") or "").strip()
-        and str(construction_mode_decision.get("authorization_ref") or "").strip()
-        and str(construction_mode_decision.get("rationale") or "").strip()
+        and construction_mode_decision.get("owner_authority") in {
+            "PROJECT_OWNER", "AUTHORIZED_DELEGATE",
+        }
+        and str(construction_mode_decision["approval_ref"].get("object_id") or "").strip()
+        and _is_sha256(construction_mode_decision["approval_ref"].get("sha256"))
     )
 
     def apply_approval(field_path: str, options: list[dict[str, Any]]) -> tuple[Any | None, list[dict[str, Any]]]:
@@ -1717,6 +1719,31 @@ def plan_model_recipe_from_context(
                 "decision_id": str(element_decision.get("decision_id") or ""),
                 "value_sha256": canonical_sha256(params["element"]),
             }]
+    if owner_approved_builder_generation and "vacuum_angstrom" in params:
+        legacy_vacuum = params.pop("vacuum_angstrom")
+        canonical_vacuum = params.get("vacuum_padding_per_side_angstrom")
+        if canonical_vacuum is not None and canonical_vacuum != legacy_vacuum:
+            evidence_gaps.append(evidence_gap(
+                "OWNER_BUILDER_PARAMETER_ALIAS_CONFLICT",
+                "model_recipe.construction_steps.parameters.vacuum_padding_per_side_angstrom",
+                "Owner-approved legacy and canonical vacuum parameter values disagree.",
+                "Reconcile the two values and retain one exact Owner DecisionRecord before planning.",
+                evidence_refs,
+            ))
+        else:
+            params["vacuum_padding_per_side_angstrom"] = legacy_vacuum
+            old_rows = parameter_source_rows.pop("vacuum_angstrom", [])
+            for row in old_rows:
+                row["parameter_path"] = "vacuum_padding_per_side_angstrom"
+                row["decision_subject"] = (
+                    "model_recipe.construction_steps.parameters.vacuum_angstrom"
+                )
+            if old_rows:
+                parameter_source_rows["vacuum_padding_per_side_angstrom"] = old_rows
+            old_refs = parameter_sources.pop("vacuum_angstrom", [])
+            if old_refs:
+                parameter_sources["vacuum_padding_per_side_angstrom"] = old_refs
+
     if owner_approved_builder_generation and isinstance(params.get("shape"), str):
         structure_geometry_value = str(params["shape"])
         structure_geometry_options = [{
