@@ -10,7 +10,7 @@ import shutil
 import sys
 import uuid
 from pathlib import Path, PurePosixPath
-from typing import Any, Callable, Mapping
+from typing import Any, Callable, Mapping, Sequence
 
 from .hpc_callable import (
     BackendCallableHpcAdapter, BackendCallableBlocked, BackendCallableError,
