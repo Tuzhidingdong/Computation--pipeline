@@ -4634,6 +4634,49 @@ class ProjectPipeline:
                         str(route.get("plugin_id") or model_type), route_property,
                     ))
 
+            # Some generic ModelPlugin routes declare their executable parameter
+            # schemas on versioned operation descriptors rather than at route
+            # level. Admit only an exact model-family, executable construction
+            # descriptor from the trusted route; a bare parameter_fields list is
+            # not sufficient authority to accept an Owner-supplied value.
+            route_operations = route.get("operations") or []
+            if isinstance(route_operations, Sequence) and not isinstance(route_operations, (str, bytes)):
+                for operation_descriptor in route_operations:
+                    if not isinstance(operation_descriptor, Mapping):
+                        continue
+                    operation_families = {
+                        str(item).upper()
+                        for item in (operation_descriptor.get("model_families") or [])
+                        if isinstance(item, str)
+                    }
+                    if (
+                        model_type.upper() not in operation_families
+                        or operation_descriptor.get("operation_type") != "structure_construction"
+                        or operation_descriptor.get("integration_status") != "VERIFIED_FOR_SCOPE"
+                        or operation_descriptor.get("execution_status") != "AVAILABLE"
+                    ):
+                        continue
+                    operation_schema = operation_descriptor.get("parameter_schema")
+                    operation_properties = (
+                        operation_schema.get("properties")
+                        if isinstance(operation_schema, Mapping) else None
+                    )
+                    if not isinstance(operation_properties, Mapping):
+                        continue
+                    registered_fields.update(
+                        str(name) for name in operation_properties if isinstance(name, str)
+                    )
+                    operation_property = operation_properties.get(parameter_name)
+                    if isinstance(operation_property, Mapping):
+                        declared_schemas.append((
+                            str(
+                                operation_descriptor.get("capability_id")
+                                or operation_descriptor.get("operation_id")
+                                or model_type
+                            ),
+                            operation_property,
+                        ))
+
             # The ModelPlugin route and the versioned StructurePlugin registry
             # are two views of the same Builder surface. A new scoped Builder
             # may expose a canonical parameter name that an older compatibility
@@ -4707,8 +4750,8 @@ class ProjectPipeline:
 
             if parameter_name not in registered_fields or not declared_schemas:
                 raise ValueError(
-                    f"Owner parameter {parameter_name!r} is not declared by an available, verified registered capability "
-                    f"for model type {model_type!r}"
+                    f"Owner parameter {parameter_name!r} is not declared by registered capability "
+                    f"(available and verified for model type {model_type!r})"
                 )
             try:
                 import jsonschema
