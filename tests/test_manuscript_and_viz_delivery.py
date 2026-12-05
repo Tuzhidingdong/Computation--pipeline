@@ -927,6 +927,7 @@ def test_unregistered_dft_plot_is_reported_unavailable_without_placeholder(
         data_analysis_api=api,
         project_root=root,
         visualization_executor=executor,
+        auto_discover_visualizations=True,
     )
 
     records = result.visualization_bundle["requests"]
@@ -1154,6 +1155,7 @@ def test_end_to_end_postprocess_recovery_reuse_visualization_and_four_deliverabl
             data_analysis_api=api,
             project_root=root,
             visualization_executor=executor,
+            auto_discover_visualizations=True,
         )
         assert report.status == "COMPLETED"
         assert set(report.deliverables) == {
