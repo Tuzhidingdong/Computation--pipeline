@@ -1257,7 +1257,20 @@ def build_finite_metal_cluster(
     import json
     import numpy as np
 
-    values = dict(recipe)
+    envelope = dict(recipe)
+    raw_parameters = envelope.get("construction_parameters")
+    values = dict(raw_parameters) if isinstance(raw_parameters, Mapping) else dict(envelope)
+    for metadata_key in (
+        "owner_construction_decision", "project_id", "project_run_id", "target_id",
+    ):
+        if metadata_key in envelope:
+            values[metadata_key] = envelope[metadata_key]
+    if values.get("composition") is None and isinstance(envelope.get("composition"), Mapping):
+        values["composition"] = dict(envelope["composition"])
+    if values.get("shape") is None:
+        geometry = values.get("geometry_type", values.get("geometry"))
+        if geometry is not None:
+            values["shape"] = geometry
     shape = str(values.get("shape") or "").strip().lower()
     if shape not in {"icosahedron", "decahedron", "octahedron", "wulff"}:
         return decision_result("shape must name a registered ASE finite-cluster constructor", plugin=plugin)
@@ -1377,6 +1390,7 @@ def build_finite_metal_cluster(
         "number_of_shells", "noshells", "layers", "p", "q", "r", "length", "cutoff",
         "surfaces", "surface_energies_ev_angstrom2", "target_atom_count", "rounding",
         "alloy_site_ordering", "alloy_ordering_method", "random_seed",
+        "project_id", "project_run_id", "target_id", "owner_construction_decision",
     }
     unknown = sorted(set(values) - allowed)
     if unknown:
@@ -1535,7 +1549,10 @@ def build_finite_metal_cluster(
             "composition": composition_readback,
             "vacuum_padding_per_side_angstrom": float(vacuum),
             "vacuum_padding_semantics": "Equal Cartesian padding on both faces of every axis via ASE Atoms.center(vacuum=value).",
-            "explicit_parameters": {key: value for key, value in values.items() if key not in {"model_recipe"}},
+            "explicit_parameters": {
+                key: value for key, value in values.items()
+                if key not in {"project_id", "project_run_id", "target_id", "owner_construction_decision"}
+            },
             "owner_construction_decision": {
                 "decision_id": owner_decision.get("decision_id"),
                 "subject": owner_decision.get("subject"),
