@@ -74,7 +74,7 @@
       ],
       "max_candidates": 48,
       "bond_length_angstrom": 1.85,
-      "coordination_cutoff_angstrom": 3.2,
+      "coordination_cutoff_angstrom": 2.37,
       "interface_height_angstrom": 2.6,
       "interface_contact_angstrom": 2.8,
       "top_height_tolerance_angstrom": 1,

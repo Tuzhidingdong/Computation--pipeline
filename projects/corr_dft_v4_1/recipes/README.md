@@ -28,7 +28,10 @@ or `skills/`.
 - WP2 requires exactly three `fragment_id` slices, unchanged Cartesian
   coordinates, non-periodic cells, and one identical MGRID contract.
 - WP3/WP4 include the HCCO template, top/edge stratification, two distinct
-  hydrogenation targets, and gas-phase H2/H2CCO build data.
+  hydrogenation targets, and gas-phase H2/H2CCO build data. The Cu13 site
+  classifier uses a 2.37 Å coordination cutoff, between the Builder geometry's
+  first-neighbour shell (maximum 1.8102 Å) and next shell (minimum 2.9290 Å),
+  so the first shell defines coordination without counting second-shell pairs.
 
 These recipes are declarative inputs. They do not claim candidate approval,
 geometry convergence, adsorption-energy convergence, or a ready-to-submit

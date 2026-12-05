@@ -444,6 +444,12 @@ def test_v41_recipe_data_drives_registry_wp1_wp2_wp3_wp4_chain(tmp_path):
         )
         if key in adsorption_parameters
     }
+    assert last_neighbour < classifier_parameters["coordination_cutoff_angstrom"] < first_non_neighbour, (
+        "project coordination cutoff must include the complete Builder first-neighbour shell "
+        "but exclude the next shell: "
+        f"cutoff={classifier_parameters['coordination_cutoff_angstrom']:.6f}, "
+        f"first_shell_max={last_neighbour:.6f}, next_shell_min={first_non_neighbour:.6f}"
+    )
     builder_positions = np.asarray(cluster_mapping["positions_angstrom"], dtype=float)
     builder_center = builder_positions.mean(axis=0)
     support_positions = np.asarray(support.get_positions(), dtype=float)
@@ -464,20 +470,17 @@ def test_v41_recipe_data_drives_registry_wp1_wp2_wp3_wp4_chain(tmp_path):
     site_classes = {record["site_class"] for record in site_records}
     required_site_classes = set(adsorption_parameters["required_site_classes"])
     assert required_site_classes.issubset(site_classes), (
-        f"required={sorted(required_site_classes)}, classes={dict(Counter(record['site_class'] for record in site_records))}, "
-        f"coordination_histogram={dict(Counter(record['coordination_number'] for record in site_records))}, "
-        f"recipe_coordination_cutoff={classifier_parameters['coordination_cutoff_angstrom']:.6f}, "
-        f"edge_max_coordination={classifier_parameters['edge_max_coordination']}, "
-        f"first_shell=[{ranked_distances[0]:.6f}, {last_neighbour:.6f}], "
-        f"next_shell_min={first_non_neighbour:.6f}, shell_boundary={bond_cutoff:.6f}, "
-        f"fixture_center_separation={fixture_center_separation:.6f}"
+        f"required={sorted(required_site_classes)}, "
+        f"classes={dict(Counter(record['site_class'] for record in site_records))}, "
+        f"coordination_histogram={dict(Counter(record['coordination_number'] for record in site_records))}"
     )
-    assert min(
+    minimum_support_separation = float(np.min(
         np.linalg.norm(
             fixture_cluster_positions[:, None, :] - support_positions[None, :, :],
             axis=2,
-        ).ravel()
-    ) > 0.0
+        )
+    ))
+    assert minimum_support_separation > classifier_parameters["interface_contact_angstrom"]
     adsorption_parameters["required_site_classes"] = sorted(required_site_classes)
     adsorbed = _invoke_structure_operation(
         "adsorb_on_supported_cluster",
