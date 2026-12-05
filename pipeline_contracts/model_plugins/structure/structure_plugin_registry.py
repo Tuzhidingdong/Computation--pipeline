@@ -229,13 +229,8 @@ class StructurePluginRegistry:
             row for row in self.descriptors("BUILDER", include_model_neutral=True)
             if str(row.get("entrypoint") or "").rsplit(":", 1)[-1] == operation_id
         ]
-        if isinstance(capability_ref, Mapping):
-            capability_id = capability_ref.get("capability_id")
-            capability_version = capability_ref.get("capability_version")
-            if capability_id:
-                rows = [row for row in rows if row.get("capability_id") == capability_id]
-            if capability_version:
-                rows = [row for row in rows if row.get("capability_version") == capability_version]
+        # Capability-ref compatibility is checked by invoke_operation(), where
+        # a mismatch is a hard error rather than a silent ModelPlugin fallback.
         return len(rows) == 1
 
     def invoke_operation(
