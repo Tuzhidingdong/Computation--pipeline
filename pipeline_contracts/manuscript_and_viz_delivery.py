@@ -502,12 +502,17 @@ class DefaultDataAnalysisVisualizationExecutor:
             if not isinstance(details, Mapping):
                 raise RuntimeError("Data_analysis PDOS plot did not return its result descriptor")
             warnings.extend(details.get("warnings") or ())
-            candidates = details.get("figure_artifacts") or ()
+            candidates = (
+                details.get("figure_outputs")
+                or details.get("figure_artifacts")
+                or result.get("outputs")
+                or ()
+            )
             if not isinstance(candidates, (list, tuple)):
-                raise RuntimeError("Data_analysis PDOS figure_artifacts must be an array")
+                raise RuntimeError("Data_analysis PDOS figure_outputs/figure_artifacts must be an array")
             for item in candidates:
                 artifact_id = self._artifact_id(item)
-                if artifact_id:
+                if artifact_id and self._is_image_artifact(artifact_id, project_root):
                     image_ids.append(artifact_id)
 
         elif operation_id == "dft.cube.slice.plot":
