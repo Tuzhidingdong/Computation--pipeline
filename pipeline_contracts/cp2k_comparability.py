@@ -349,6 +349,15 @@ def _normalise_target_spec(spec: Mapping[str, Any], index: int) -> dict[str, Any
             nested = _flatten_mapping(value, "transition_state")
             flat.update({path: item for path, item in nested.items()
                          if path != "transition_state.path_parameters" and not path.startswith("transition_state.path_parameters.")})
+        elif (
+            key in {"periodic", "pbc", "periodicity"}
+            and isinstance(spec.get("electrostatics"), Mapping)
+            and "periodic" in spec["electrostatics"]
+        ):
+            # The nested electrostatics.periodic declaration is canonical and
+            # wins over redundant top-level PBC aliases; raw metadata remains
+            # available for target classification above.
+            continue
         elif key in {"basis.by_element", "potential.by_element", "basis_set", "basis_sets", "pseudopotential", "pseudopotentials"} and isinstance(value, Mapping):
             canonical[_canonical_path(str(key))] = dict(value)
         elif isinstance(value, Mapping):
