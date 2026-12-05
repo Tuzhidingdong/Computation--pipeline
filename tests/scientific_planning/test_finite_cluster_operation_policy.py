@@ -81,13 +81,13 @@ def test_missing_descriptor_is_pending_and_does_not_invent_default(monkeypatch):
 
 def test_descriptor_change_changes_default_and_pinned_recipe_identity(monkeypatch):
  from pipeline_contracts.model_plugins.structure import operation_policy
- v1=load_operation_descriptor("build_finite_metal_cluster","1.0.0")
+ v1=load_operation_descriptor("build_finite_metal_cluster","1.0.2")
  latest=load_operation_descriptor("build_finite_metal_cluster","1.0.2")
  v2=deepcopy(latest); v2["descriptor_version"]="1.0.3"
  v2["default_parameters"]["vacuum_padding_per_side_angstrom"]["value"]=16.0
  def load(op,version=None):
   if version=="1.0.3": return deepcopy(v2)
-  if version=="1.0.0": return deepcopy(v1)
+  if version=="1.0.2": return deepcopy(v1)
   return deepcopy(latest)
  monkeypatch.setattr(operation_policy,"load_operation_descriptor",load)
  a=operation_policy.materialize_operation_parameters("build_finite_metal_cluster",{}, {})
