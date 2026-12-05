@@ -303,12 +303,16 @@ def test_v41_recipe_data_drives_registry_wp1_wp2_wp3_wp4_chain(tmp_path):
     assert cluster_build["provenance"]["builder_api"] == "ase.cluster.Icosahedron"
     cluster_mapping = deepcopy(cluster_build["structure"])
     cluster_mapping["arrays"] = dict(cluster_mapping.get("arrays") or {})
-    atom_ids = list(cluster_recipe["structure_mapping"]["arrays"]["atom_id"])
-    assert len(atom_ids) == len(cluster_mapping["species"]) == 13
+    assert len(cluster_mapping["species"]) == 13
+    # A generic ASE constructor owns its own atom ordering. Do not paste the
+    # source recipe's atom IDs onto a potentially different Builder ordering.
+    # The test assigns deterministic Builder-local IDs; source-graph lineage is
+    # validated separately by the ModelRecipe Builder handoff.
+    atom_ids = [f"builder-cluster:atom:{index:06d}" for index in range(len(cluster_mapping["species"]))]
     cluster_mapping["arrays"].update({
         "atom_id": atom_ids,
         "role": ["cluster"] * len(atom_ids),
-        "fragment_id": ["cu13_cluster"] * len(atom_ids),
+        "fragment_id": ["builder-cluster"] * len(atom_ids),
     })
     dock_parameters = dict(wp1["supported_cluster_docking"]["operation_chain"][0]["parameters"])
     docked = _invoke_structure_operation(
@@ -323,24 +327,35 @@ def test_v41_recipe_data_drives_registry_wp1_wp2_wp3_wp4_chain(tmp_path):
     assert docked["parameters"]["forbidden_pair_min_distance"][0]["min_angstrom"] == 2.8
 
     atom_ids = cluster_mapping["arrays"]["atom_id"]
+    cluster_positions = np.asarray(cluster_mapping["positions_angstrom"], dtype=float)
+    bond_range = [2.30, 2.80]
+    generated_bonds = [
+        (i, j)
+        for i in range(len(atom_ids))
+        for j in range(i + 1, len(atom_ids))
+        if bond_range[0] <= float(np.linalg.norm(cluster_positions[i] - cluster_positions[j])) <= bond_range[1]
+    ]
+    recipe_bond_count = (
+        len(cluster_recipe["center_shell_bonds"]) + len(cluster_recipe["bonds"])
+    )
+    assert len(generated_bonds) == recipe_bond_count, (
+        "generic Builder geometry must reproduce the recipe's declared "
+        "nearest-neighbour edge count without assuming source atom ordering"
+    )
     topology = {
         "scope": {"role": ["support", "cluster"]},
         "bonds": [
             {
-                "atom1_id": atom_ids[int(bond["atom1"]) - 1],
-                "atom2_id": atom_ids[int(bond["atom2"]) - 1],
-                "distance_range_angstrom": [2.30, 2.80],
+                "atom1_id": atom_ids[i],
+                "atom2_id": atom_ids[j],
+                "distance_range_angstrom": bond_range,
             }
-            for bond in [
-                *cluster_recipe["center_shell_bonds"],
-                *cluster_recipe["bonds"],
-            ]
+            for i, j in generated_bonds
         ],
-        # Rigid docking is non-covalent. The explicit Cu-Sn 2.8 Å rule is
-        # enforced by the docking operation above; this topology guard only
-        # rejects atom overlap/new contacts below the hard separation floor.
+        # Rigid docking is non-covalent. The explicit pair-separation policy is
+        # applied above; this guard rejects only atom overlap/new contacts.
         "new_bond_cutoffs_angstrom": {
-            "Cu-Cu": 0.30, "Cu-Sn": 0.30, "Cu-C": 0.30, "default": 0.30,
+            "default": 0.30,
         },
     }
 
