@@ -347,7 +347,11 @@ def _descriptor_blockers(
     requested_elements = set(composition) if isinstance(composition, Mapping) else set()
     if not isinstance(supported, Mapping) or supported.get("status") != "VERIFIED":
         blockers.append("element coverage is not verified")
-    elif requested_elements and not requested_elements.issubset(set(supported.get("elements") or [])):
+    elif (
+        requested_elements
+        and "*" not in set(supported.get("elements") or [])
+        and not requested_elements.issubset(set(supported.get("elements") or []))
+    ):
         blockers.append("one or more requested elements are outside the verified provider domain")
     dependencies = descriptor.get("dependencies")
     if not isinstance(dependencies, list) or any(
