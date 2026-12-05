@@ -118,6 +118,18 @@ def validate_prepared_input_handoff(value: Mapping[str, Any]) -> PreparedInputHa
                     normalized_overrides[key] = raw_value
         item["resource_overrides"] = normalized_overrides
 
+    authorization_source = item.get("authorization_source")
+    if authorization_source is not None:
+        if not isinstance(authorization_source, str) or not authorization_source.strip():
+            raise PreparedInputHandoffError("authorization_source must be a non-empty string")
+        authorization = item.get("authorization")
+        if isinstance(authorization, Mapping):
+            nested_source = authorization.get("authorization_source")
+            if nested_source is not None and nested_source != authorization_source:
+                raise PreparedInputHandoffError(
+                    "authorization_source differs from the nested authorization provenance"
+                )
+
     if item.get("input_format_id") != "cp2k_input":
         raise PreparedInputHandoffError("prepared input Artifact format must be cp2k_input")
     if item.get("backend_id") not in {"ucas", "beilong"}:

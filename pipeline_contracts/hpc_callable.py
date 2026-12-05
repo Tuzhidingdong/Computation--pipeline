@@ -326,7 +326,7 @@ class BackendCallableClient:
                         raise BackendCallableBlocked("BeiLong resource_overrides.memory must be positive")
                     if isinstance(memory_value, str):
                         if not re.fullmatch(
-                            r"[0-9]+(?:\\.[0-9]+)?\\s*[KMGTP]?(?:B)?",
+                            r"[0-9]+(?:\.[0-9]+)?\s*[KMGTP]?(?:B)?",
                             memory_value.strip(),
                             re.IGNORECASE,
                         ):
@@ -336,7 +336,7 @@ class BackendCallableClient:
                         overrides["memory"] = memory_value.strip()
                     elif (
                         not isinstance(memory_value, (int, float))
-                        or not math.isfinite(float(memory_value))
+                        or (isinstance(memory_value, float) and not math.isfinite(memory_value))
                         or memory_value <= 0
                     ):
                         raise BackendCallableBlocked("BeiLong resource_overrides.memory must be positive")
