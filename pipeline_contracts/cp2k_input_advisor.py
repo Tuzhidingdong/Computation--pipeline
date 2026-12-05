@@ -558,7 +558,11 @@ def audit_cp2k_draft(
             and re.search(r"(?im)^[ \t]*PRECONDITIONER\s+FULL_ALL\b", ot_body.group("body"))
             and re.search(r"(?im)^[ \t]*&OUTER_SCF\b", text)
         )
-        if not ot_configured:
+        if (
+            not ot_configured
+            or smear_on
+            or re.search(r"(?im)^\\s*ADDED_MOS\\s+\\S+", text)
+        ):
             diagnostics.append({
                 "code": "VARIATIONAL_EQUIVALENT_CLOSED_SHELL_OT",
                 "severity": "recommendation",
