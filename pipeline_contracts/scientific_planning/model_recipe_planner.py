@@ -1369,6 +1369,8 @@ def plan_model_recipe_from_context(
             evidence_refs,
         ))
 
+    structure_geometry_value, structure_geometry_options, _ = _unique_confirmed(fields, "geometry_type")
+
     construction_mode_decision = approved_by_subject.get("model_recipe.construction_mode")
     construction_mode_approval_ref = (
         construction_mode_decision.get("approval_ref")
