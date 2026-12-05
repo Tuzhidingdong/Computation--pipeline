@@ -1,0 +1,88 @@
+{
+  "schema_version": "1.1.0",
+  "descriptor_id": "pipeline.structure.build_explicit_coordination_complex",
+  "descriptor_version": "1.0.0",
+  "operation_id": "build_explicit_coordination_complex",
+  "operation_name": "build_explicit_coordination_complex",
+  "model_families": [
+    "COORDINATION_COMPLEX",
+    "FINITE_CLUSTER"
+  ],
+  "parameter_contract": {},
+  "default_parameters": {},
+  "scope": "Build one explicit coordination complex from a caller-supplied atom-mapped STK recipe and evidence references.",
+  "excluded_scopes": [
+    "Scientific approval, Owner approval or execution authorization",
+    "Automatic chemical-bond inference beyond the explicit operation contract",
+    "Artifact registration unless a separate authorized handoff is supplied"
+  ],
+  "capability_id": "structure.coordination_complex.stk_explicit_build",
+  "capability_version": "1.0.0",
+  "operation_version": "1.0.0",
+  "operation_type": "structure_construction",
+  "provider_id": "stk_explicit_coordination_complex_builder",
+  "provider": "Pipeline generic structure provider dispatched through the registered Structure capability.",
+  "input_contract": [
+    {
+      "input_name": "coordination_recipe",
+      "data_type": "coordination_complex_recipe",
+      "accepted_data_types": [
+        "object"
+      ],
+      "required": true
+    }
+  ],
+  "platforms": [
+    "linux",
+    "win32",
+    "darwin"
+  ],
+  "output_contract": [
+    {
+      "output_name": "build_result",
+      "data_type": "coordination_complex_build_result",
+      "format_id": "application/vnd.pipeline.structure-operation-result+json",
+      "schema_version": "1.0.0",
+      "validator_operation_id": "validate_structure_operation_output",
+      "validator_status": "VERIFIED",
+      "provenance_requirements": [
+        "output_adapter_id",
+        "operation_id",
+        "operation_result_sha256",
+        "source_input_sha256s",
+        "verification_parameters_sha256",
+        "scientific_approval",
+        "artifact_registration"
+      ],
+      "output_adapter_id": "json_operation_result.v1"
+    }
+  ],
+  "integration_status": "VERIFIED",
+  "execution_status": "VERIFIED",
+  "applicability_status": "VERIFIED",
+  "license_status": "VERIFIED",
+  "source_evidence_status": "RUNTIME_TYPED_EVIDENCE_REFS_REQUIRED",
+  "platform_applicability_status": "VERIFIED",
+  "geometry_applicability_status": "VERIFIED",
+  "geometry_types": [
+    "explicit_coordination_complex_recipe",
+    "non_periodic_supported_cluster",
+    "optimized_adsorbate_complex",
+    "role_tagged_atomistic_fragments"
+  ],
+  "supported_elements": {
+    "status": "VERIFIED",
+    "elements": [
+      "*"
+    ]
+  },
+  "dependencies": [
+    {
+      "dependency_id": "pipeline-runtime",
+      "status": "VERIFIED"
+    }
+  ],
+  "required_limit_fields": [],
+  "limits": {},
+  "reason": "The generic operation is executable through the shared StructurePluginRegistry and ModelPluginRegistry dispatch path. Caller-supplied inputs remain SHA-bound; the declared independent validator and existing scientific/authorization gates remain mandatory."
+}
