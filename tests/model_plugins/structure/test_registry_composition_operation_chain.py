@@ -347,6 +347,7 @@ def test_v41_recipe_data_drives_registry_wp1_wp2_wp3_wp4_chain(tmp_path):
             "fmax": relax_parameters["fmax"],
             "max_steps": relax_parameters["max_steps"],
             "n_keep": relax_parameters["n_keep"],
+            "minimum_selected_candidates": relax_parameters["minimum_selected_candidates"],
             "selection_policy": relax_parameters["selection_policy"],
             "rmsd_threshold_angstrom": relax_parameters["rmsd_threshold_angstrom"],
             "topology_failure_policy": relax_parameters["topology_failure_policy"],
