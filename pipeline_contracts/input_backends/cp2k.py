@@ -471,14 +471,13 @@ class CP2KCalculationInputBackend:
                 method["scf"] = {**dict(method.get("scf") or {}), **dict(value)}
             elif key == "smearing":
                 method["smearing_enabled"] = bool(value)
-            elif key == "smearing":
-                method["smearing_enabled"] = bool(value)
             else:
                 method[key] = value
         return method
 
     def validate_plan(self, plan: Any) -> list[str]:
         issues: list[str] = []
+        calculations = tuple(getattr(plan, "calculations", ()) or ())
         metadata = dict(getattr(plan, "metadata", {}) or {})
         spin_contract = metadata.get("spin_branch_contract")
         spin_contract_valid = isinstance(spin_contract, Mapping)
