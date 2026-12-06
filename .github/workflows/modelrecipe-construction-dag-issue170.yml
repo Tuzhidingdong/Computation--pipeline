@@ -151,6 +151,7 @@ jobs:
       - name: Run SQLite workflow controller tests on native Windows
         shell: pwsh
         run: |
+          $PSNativeCommandUseErrorActionPreference = $false
           python -X utf8=0 tests/run_windows_sqlite_workflow_tests.py
           $sqlitePythonExitCode = $LASTEXITCODE
           Write-Host "WINDOWS_SQLITE_NATIVE_PYTHON_EXIT_CODE=$sqlitePythonExitCode"
