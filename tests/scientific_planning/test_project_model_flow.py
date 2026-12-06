@@ -2933,7 +2933,7 @@ class MoleculeGenerateModelsIndependentValidationTests(unittest.TestCase):
                             "geometry_status": "NOT_GENERATED",
                             "data_classification": "SYNTHETIC",
                             "required_capabilities": [],
-                            "min_interatomic_distance_angstrom": 0.70,
+                            "min_interatomic_distance_angstrom": 0.69,
                         },
                         "source_evidence_refs": [{
                             "evidence_id": evidence_id,

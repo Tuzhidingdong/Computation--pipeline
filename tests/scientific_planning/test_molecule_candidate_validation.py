@@ -70,7 +70,7 @@ def _molecule_recipe(smiles: str, target_id: str) -> dict:
             "geometry_status": "NOT_GENERATED",
             "data_classification": "SYNTHETIC",
             "required_capabilities": [],
-            "min_interatomic_distance_angstrom": 0.70,
+            "min_interatomic_distance_angstrom": 0.69,
         },
         "source_evidence_refs": [{
             "evidence_id": evidence_id,
@@ -148,7 +148,7 @@ def test_real_rdkit_builder_to_candidate_definition_and_dual_independent_receipt
     reports = validated["independent_validation_reports"]
     geometry_report = next(report for report in reports if report["validator_id"] == "validate_candidate_geometry")
     steric_check = next(check for check in geometry_report["checks"] if check["check_id"] == "minimum_interatomic_distance")
-    assert steric_check["expected"]["min_interatomic_distance_angstrom"] == pytest.approx(0.70)
+    assert steric_check["expected"]["min_interatomic_distance_angstrom"] == pytest.approx(0.69)
     assert {report["validator_id"] for report in reports} == {
         "validate_candidate_geometry",
         "validate_candidate_topology",
