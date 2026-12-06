@@ -481,12 +481,17 @@ def _merge_source_resolutions_into_planning_input(
                 or not isinstance(locator, Mapping)
                 or not str(locator.get("kind") or "").strip()
                 or not str(locator.get("value") or "").strip()
-                or not str(ref.get("source_uri") or "").strip()
                 or not str(ref.get("source_type") or "").strip()
             ):
                 raise ValueError(
-                    f"source_resolutions[{index}].source_evidence_refs[{ref_index}] lacks an EvidenceRef ID, source type/URI, SHA-256 or precise locator"
+                    f"source_resolutions[{index}].source_evidence_refs[{ref_index}] lacks an EvidenceRef ID, source type, SHA-256 or precise locator"
                 )
+            try:
+                validate_object(ref, "EvidenceRef")
+            except Exception as exc:
+                raise ValueError(
+                    f"source_resolutions[{index}].source_evidence_refs[{ref_index}] violates the EvidenceRef schema: {exc}"
+                ) from exc
             existing = evidence_by_id.get(evidence_id)
             if existing is not None and canonical_sha256(existing) != canonical_sha256(ref):
                 raise ValueError(f"source EvidenceRef {evidence_id!r} conflicts with the current Run's frozen EvidenceRef")
