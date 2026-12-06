@@ -432,7 +432,10 @@ def _finite_cluster_preflight_error(arguments: Mapping[str, Any], recipe: Mappin
     elif isinstance(lattice, bool) or not isinstance(lattice, (int, float)) or not math.isfinite(float(lattice)) or float(lattice) <= 0:
         return "a positive lattice_constant_angstrom or explicit convertible nearest-neighbor distance is required"
 
-    vacuum = arguments.get("vacuum_padding_per_side_angstrom")
+    legacy_vacuum = arguments.get("vacuum_angstrom")
+    vacuum = arguments.get("vacuum_padding_per_side_angstrom", legacy_vacuum)
+    if legacy_vacuum is not None and arguments.get("vacuum_padding_per_side_angstrom") is not None and legacy_vacuum != arguments.get("vacuum_padding_per_side_angstrom"):
+        return "vacuum_angstrom conflicts with vacuum_padding_per_side_angstrom"
     if isinstance(vacuum, bool) or not isinstance(vacuum, (int, float)) or not math.isfinite(float(vacuum)) or float(vacuum) < 0:
         return "vacuum_padding_per_side_angstrom must be explicit, finite and non-negative"
 
@@ -757,10 +760,6 @@ def _preflight(
             diagnostics.append({"code": "BUILDER_INPUTS_INCOMPLETE", "message": f"{step_id}: missing explicit inputs {missing!r}."})
             continue
         if operation == "build_finite_metal_cluster":
-            expected_composition = _expected_composition(recipe)
-            if isinstance(expected_composition, Mapping):
-                args = dict(args)
-                args["expected_composition"] = dict(expected_composition)
             issue = _finite_cluster_preflight_error(args, recipe)
             if issue:
                 diagnostics.append({"code": "FINITE_CLUSTER_INPUTS_INVALID", "message": f"{step_id}: {issue}."})
@@ -821,6 +820,10 @@ def _preflight(
             ),
             "arguments": dict(args), "inputs": list(raw_step.get("inputs") or []),
             "parameter_sources": _jsonable(raw_step.get("parameter_sources") or []),
+            **(
+                {"operation_descriptor_ref": _jsonable(raw_step.get("operation_descriptor_ref"))}
+                if isinstance(raw_step.get("operation_descriptor_ref"), Mapping) else {}
+            ),
             "expected_artifacts": list(raw_step.get("expected_artifacts") or []),
             "route": {
                 "provider": route.get("provider"), "entrypoint": route.get("entrypoint"),
@@ -1363,6 +1366,18 @@ def execute_model_recipe(
                     "project_run_id": model_recipe.get("project_run_id"),
                     "target_id": model_recipe.get("target_id"),
                     "composition": plugin_arguments.get("composition") or _expected_composition(model_recipe),
+                    "model_recipe": dict(model_recipe),
+                    "model_recipe_sha256": recipe_sha256,
+                    "construction_parameters": dict(step["arguments"]),
+                    "construction_parameters_sha256": __import__(
+                        "pipeline_contracts.scientific_planning.bundle", fromlist=["canonical_sha256"]
+                    ).canonical_sha256(dict(step["arguments"])),
+                    "construction_parameter_sources": list(step.get("parameter_sources") or []),
+                    "construction_parameter_sources_sha256": __import__(
+                        "pipeline_contracts.scientific_planning.bundle", fromlist=["canonical_sha256"]
+                    ).canonical_sha256(list(step.get("parameter_sources") or [])),
+                    "operation_descriptor_ref": step.get("operation_descriptor_ref"),
+                    "construction_step_id": step["step_id"],
                     "owner_construction_decision": {
                         "decision_id": mode_record.get("decision_id"),
                         "subject": mode_record.get("subject"),
