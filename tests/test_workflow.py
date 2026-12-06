@@ -3,6 +3,7 @@ import json, tempfile, unittest
 from contextlib import redirect_stdout
 from io import StringIO
 from pathlib import Path
+from unittest.mock import patch
 from pipeline_contracts.calculation_plan import CalculationPlan, compile_initial_tasks
 from pipeline_contracts.workflow import ExecutionResult, MockCP2KWorkflowAdapter, WorkflowController, WorkflowStore
 from pipeline_contracts.cli import main as cli_main
@@ -106,16 +107,21 @@ class WorkflowTests(unittest.TestCase):
 
         class InterruptedWorkflowTest(WorkflowTests):
             def test_interrupted(self):
-                temp = tempfile.TemporaryDirectory()
-                self.temp_path = Path(temp.name)
-                self.store = WorkflowStore(self.temp_path / "state.sqlite")
-                self.addCleanup(temp.cleanup)
-                self.addCleanup(self.store.close)
-                raise SimulatedTestInterrupt
+                self.fail("the patched TestCase.run must escape before calling the test body")
 
         interrupted = InterruptedWorkflowTest("test_interrupted")
-        with self.assertRaises(SimulatedTestInterrupt):
-            interrupted.run(unittest.TestResult())
+        temp = tempfile.TemporaryDirectory()
+        interrupted.temp_path = Path(temp.name)
+        interrupted.store = WorkflowStore(interrupted.temp_path / "state.sqlite")
+        interrupted.addCleanup(temp.cleanup)
+        interrupted.addCleanup(interrupted.store.close)
+
+        # Simulate unittest's run() being interrupted before it can reach its
+        # normal doCleanups() call. This exercises WorkflowTests.run() directly
+        # without raising a real KeyboardInterrupt inside pytest's own runner.
+        with patch.object(unittest.TestCase, "run", side_effect=SimulatedTestInterrupt):
+            with self.assertRaises(SimulatedTestInterrupt):
+                interrupted.run(unittest.TestResult())
 
         self.assertIsNone(interrupted.store._db)
         self.assertFalse(interrupted.temp_path.exists())
