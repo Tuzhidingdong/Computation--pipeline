@@ -322,8 +322,27 @@ def _validate_construction_parameter_sources(
     }
     if not isinstance(source_rows, list):
         raise ValueError("construction-step parameter_sources must be an explicit list")
-    if set(parameters) - {str(row.get("parameter_path") or "") for row in source_rows if isinstance(row, Mapping)}:
-        raise ValueError("every Builder parameter requires explicit source provenance")
+    if not source_rows:
+        raise ValueError("construction-step parameter_sources must not be empty")
+    source_paths = [
+        str(row.get("parameter_path") or "")
+        for row in source_rows if isinstance(row, Mapping)
+    ]
+    uncovered = [
+        key for key in parameters
+        if not any(path == key or path.startswith(key + ".") for path in source_paths)
+    ]
+    if uncovered:
+        raise ValueError(f"every Builder parameter requires explicit source provenance: {sorted(uncovered)}")
+
+    def resolve_parameter_path(path: str) -> Any:
+        value: Any = parameters
+        for segment in path.split("."):
+            if not segment or not isinstance(value, Mapping) or segment not in value:
+                raise ValueError(f"Builder source parameter path {path!r} does not resolve through exact mapping keys")
+            value = value[segment]
+        return value
+
     owner_records = [
         row for row in (recipe.get("decision_records") or [])
         if isinstance(row, Mapping) and row.get("decision_id")
@@ -353,10 +372,11 @@ def _validate_construction_parameter_sources(
             raise ValueError(f"construction parameter source row {index} must be an object")
         row = dict(raw)
         name = str(row.get("parameter_path") or "")
-        if not name or name not in parameters or name in seen_paths:
+        if not name or name in seen_paths:
             raise ValueError(f"construction parameter source row {index} has an absent or duplicate parameter_path")
+        parameter_value = resolve_parameter_path(name)
         seen_paths.add(name)
-        if row.get("value_sha256") != _canonical_sha(parameters[name]):
+        if row.get("value_sha256") != _canonical_sha(parameter_value):
             raise ValueError(f"construction parameter source {name!r} does not match its exact value SHA-256")
         source_kind = str(row.get("source_kind") or "").upper()
         if source_kind == "APPROVED_DECISION":
@@ -366,14 +386,17 @@ def _validate_construction_parameter_sources(
                 raise ValueError(f"Builder parameter {name!r} must resolve to exactly one Owner DecisionRecord")
             record = matches[0]
             subject = str(record.get("subject") or "")
-            expected_subject = f"model_recipe.construction_steps.parameters.{name}"
+            expected_subject = str(
+                row.get("decision_subject")
+                or f"model_recipe.construction_steps.parameters.{name}"
+            )
             approval_ref = _exact_owner_decision_object_ref(record)
             decision_sha = str(approval_ref.get("sha256") or "").lower() if isinstance(approval_ref, Mapping) else ""
             source_refs = row.get("source_refs")
             if (
                 subject not in ({expected_subject, "model_recipe.composition"} if name == "composition" else {expected_subject})
                 or record.get("status") != "APPROVED_BY_USER"
-                or record.get("selected_value") != parameters[name]
+                or record.get("selected_value") != parameter_value
                 or record.get("project_id") != project_id
                 or record.get("project_run_id") != project_run_id
                 or record.get("target_id") != target_id
@@ -382,13 +405,17 @@ def _validate_construction_parameter_sources(
                 or record.get("requires_user_approval") is not False
                 or not isinstance(approval_ref, Mapping)
                 or (
-                    source_refs is not None
+                    row.get("decision_subject") is not None
                     and (
                         not isinstance(source_refs, list)
                         or len(source_refs) != 1
                         or not isinstance(source_refs[0], Mapping)
                         or dict(source_refs[0]) != dict(approval_ref)
                     )
+                )
+                or (
+                    record.get("decision_record_id") is not None
+                    and str(record.get("decision_record_id")) != str(approval_ref.get("object_id"))
                 )
                 or len(decision_sha) != 64
                 or any(char not in "0123456789abcdef" for char in decision_sha)
@@ -415,8 +442,8 @@ def _validate_construction_parameter_sources(
                 or row.get("operation_descriptor_sha256") != registered_ref.get("descriptor_sha256")
                 or row.get("default_id") != default.get("default_id")
                 or default.get("provenance_class") != "OPERATION_DEFAULT"
-                or default.get("value") != parameters[name]
-                or row.get("value_sha256") != _canonical_sha(parameters[name])
+                or default.get("value") != parameter_value
+                or row.get("value_sha256") != _canonical_sha(parameter_value)
             ):
                 raise ValueError("finite-cluster vacuum operation default does not match the exact pinned descriptor and value SHA-256")
             if not isinstance(operation_descriptor_ref, Mapping) or dict(operation_descriptor_ref) != registered_ref:
@@ -424,8 +451,10 @@ def _validate_construction_parameter_sources(
             row["operation_descriptor_ref"] = registered_ref
         elif source_kind in {"MANIFEST_EVIDENCE", "PROJECT_PROFILE", "ARTIFACT_METADATA"}:
             evidence_ids = row.get("evidence_ids")
-            if not isinstance(evidence_ids, list) or not evidence_ids:
-                raise ValueError(f"Builder parameter {name!r} has no exact evidence identifiers")
+            if not isinstance(evidence_ids, list) or not evidence_ids or any(
+                not isinstance(value, str) or not value.strip() for value in evidence_ids
+            ) or len(evidence_ids) != len(set(evidence_ids)):
+                raise ValueError(f"Builder parameter {name!r} has no unique exact evidence identifiers")
             if source_kind == "ARTIFACT_METADATA":
                 for artifact_id in evidence_ids:
                     if not artifact_by_id.get(str(artifact_id)):
@@ -434,15 +463,40 @@ def _validate_construction_parameter_sources(
                 for evidence_id in evidence_ids:
                     if not evidence_by_id.get(str(evidence_id)):
                         raise ValueError(f"Builder parameter {name!r} references Evidence outside this Project Run")
-            row["evidence_refs"] = [
-                dict(evidence_by_id[str(evidence_id)])
-                for evidence_id in evidence_ids if str(evidence_id) in evidence_by_id
-            ]
+                expected_refs = [dict(evidence_by_id[str(evidence_id)]) for evidence_id in evidence_ids]
+                source_refs = row.get("source_refs")
+                if source_refs is not None and (
+                    not isinstance(source_refs, list)
+                    or [_canonical_sha(item) for item in source_refs]
+                    != [_canonical_sha(item) for item in expected_refs]
+                ):
+                    raise ValueError(f"Builder parameter {name!r} source_refs do not exactly match same-Run EvidenceRefs")
+                if name.endswith(".source_evidence_refs"):
+                    actual_ids = [
+                        str(item.get("evidence_id") or "")
+                        for item in parameter_value if isinstance(item, Mapping)
+                    ] if isinstance(parameter_value, list) else []
+                    if (
+                        not isinstance(parameter_value, list)
+                        or actual_ids != evidence_ids
+                        or [_canonical_sha(item) for item in parameter_value]
+                        != [_canonical_sha(item) for item in expected_refs]
+                        or not isinstance(source_refs, list)
+                    ):
+                        raise ValueError("the complete build request EvidenceRef collection is not exactly pinned to current same-Run source EvidenceRefs")
+            row["evidence_refs"] = (
+                [dict(evidence_by_id[str(evidence_id)]) for evidence_id in evidence_ids]
+                if source_kind != "ARTIFACT_METADATA" else []
+            )
         else:
             raise ValueError(f"Builder parameter {name!r} has unsupported or unresolved source_kind {source_kind!r}")
         normalized.append(row)
-    if seen_paths != set(parameters):
-        missing = sorted(set(parameters) - seen_paths)
+    covered_parameters = {
+        key for key in parameters
+        if any(path == key or path.startswith(key + ".") for path in seen_paths)
+    }
+    if covered_parameters != set(parameters):
+        missing = sorted(set(parameters) - covered_parameters)
         raise ValueError(f"Builder parameters lack source provenance rows: {missing}")
     return normalized
 

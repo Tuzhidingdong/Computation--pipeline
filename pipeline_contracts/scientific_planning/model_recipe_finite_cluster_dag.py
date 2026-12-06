@@ -324,6 +324,7 @@ def run_selected_finite_cluster_builder_dag(
         "parameter_path": "build_request.selected_candidate_id",
         "source_kind": "APPROVED_DECISION",
         "decision_id": checked["decision_id"],
+        "decision_subject": "finite_cluster_candidate_selection",
         "source_refs": [{
             "object_type": checked["decision_object_type"],
             "object_id": checked["decision_record_id"],
@@ -373,10 +374,11 @@ def run_selected_finite_cluster_builder_dag(
             "expected_schema_version": PREPARE_SCHEMA,
         }],
         "output_bindings": [builder_output_binding],
-        # The validated build request arrives through the SHA-pinned STEP_OUTPUT
-        # binding. No duplicate or unused Builder parameters are declared here.
-        "parameters": {},
-        "parameter_sources": [],
+        # Keep the exact content-addressed input visible to schema validation;
+        # the runtime binding still overwrites it with the byte-identical SHA-pinned
+        # STEP_OUTPUT produced by the preparation step.
+        "parameters": {"build_request": request},
+        "parameter_sources": evidence_sources + decision_sources,
         "execution_policy": {"max_attempts": 1, "retryable_error_codes": []},
     }
     recipe = {
@@ -385,6 +387,9 @@ def run_selected_finite_cluster_builder_dag(
         "model_type": "FINITE_CLUSTER",
         "plugin_id": "selected_finite_cluster_candidate_builder",
         "status": "READY_FOR_REVIEW",
+        "project_id": str(request.get("project_id") or ""),
+        "project_run_id": str(request.get("project_run_id") or ""),
+        "target_id": str(request.get("target_id") or ""),
         "input_artifact_refs": [],
         "source_artifact_refs": [],
         "target_definition": {
