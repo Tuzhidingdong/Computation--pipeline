@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from copy import deepcopy
 import hashlib
+import math
 from pathlib import Path
 
 import pytest
@@ -71,10 +72,15 @@ def _resolution(candidate_set: dict) -> dict:
     decision_id = f"SYNTHETIC_TEST-approved-{candidate_set['candidate_set_id'][-8:]}"
     decision = {
         "decision_id": decision_id,
-        "subject": "candidate_selection",
+        "subject": "finite_cluster_candidate_selection",
         "selection_mode": "A_EVIDENCE_OR_APPROVED_FACT",
         "status": "APPROVED_BY_USER",
         "selected_value": selected_id,
+        "project_id": "SYNTHETIC_TEST_PROJECT",
+        "project_run_id": "SYNTHETIC_TEST_RUN",
+        "target_id": "SYNTHETIC_TEST_TARGET",
+        "owner_identity": "SYNTHETIC_TEST_OWNER",
+        "owner_authority": "PROJECT_OWNER",
         "source_evidence_refs": deepcopy(candidate_refs),
         "policy_ref": None,
         "applicable_scope": f"CandidateSet {candidate_set['candidate_set_id']}",
@@ -89,10 +95,10 @@ def _resolution(candidate_set: dict) -> dict:
         "uncertainties": [],
         "requires_user_approval": False,
         "approval_ref": {
-            "object_type": "ApprovalRecord",
-            "object_id": f"SYNTHETIC_TEST-approval-{candidate_set['candidate_set_id'][-8:]}",
+            "object_type": "LifecycleOwnerDecisionRecord",
+            "object_id": decision_id,
             "schema_version": "1.0.0",
-            "sha256": "f" * 64,
+            "sha256": hashlib.sha256(decision_id.encode("utf-8")).hexdigest(),
         },
         "missing_information": [],
         "minimum_questions": [],
@@ -107,7 +113,7 @@ def _resolution(candidate_set: dict) -> dict:
         "timeout_seconds": 5,
         "deterministic_selection": {
             "decision_id": decision_id,
-            "decision_subject": "candidate_selection",
+            "decision_subject": "finite_cluster_candidate_selection",
             "candidate_id": selected_id,
             "applicable_scope": f"CandidateSet {candidate_set['candidate_set_id']}",
         },
@@ -124,16 +130,16 @@ def _resolution(candidate_set: dict) -> dict:
         resolver_policy=policy,
     )
     assert result["selected_candidate_ids"] == [selected_id]
-    return result
+    return result, decision
 
 
 def _request(element: str, shape: str, count: int = 13) -> dict:
     candidate_set = _candidate_set(element, shape, count=count)
-    selection = _resolution(candidate_set)
+    selection, owner_decision = _resolution(candidate_set)
     selected_id = selection["selected_candidate_ids"][0]
     candidate = next(row for row in candidate_set["geometry_candidates"] if row["candidate_id"] == selected_id)
     scale_ref = _ref(f"{element}-{shape}-scale", "c" if element == "Cu" else "9")
-    scope_meaning = "NEAREST_NEIGHBOR_DISTANCE" if element == "Cu" else "FCC_LATTICE_CONSTANT"
+    scope_meaning = "FCC_LATTICE_CONSTANT"
     parameter_sources = [{
         "parameter_path": name,
         "source_kind": "CANDIDATE_FIELD",
@@ -145,6 +151,8 @@ def _request(element: str, shape: str, count: int = 13) -> dict:
     return {
         "schema_version": "selected_finite_cluster_build_request/1.0.0",
         "candidate_set": candidate_set,
+        "approved_decision_records": [owner_decision],
+        "target_id": "SYNTHETIC_TEST_TARGET",
         "selection_result": selection,
         "selected_candidate_id": selected_id,
         "parameter_candidate": {
@@ -167,9 +175,9 @@ def _request(element: str, shape: str, count: int = 13) -> dict:
     }
 
 
-@pytest.mark.parametrize("element,shape", [("Cu", "icosahedron"), ("Au", "cuboctahedron")])
-def test_registered_builder_and_independent_validator_cover_two_ase_geometry_paths(tmp_path, element, shape):
-    request = _request(element, shape)
+@pytest.mark.parametrize("element,shape,count", [("Cu", "icosahedron", 13), ("Au", "cuboctahedron", 13), ("Ni", "icosahedron", 55)])
+def test_registered_builder_and_independent_validator_cover_generic_ase_geometry_paths(tmp_path, element, shape, count):
+    request = _request(element, shape, count=count)
     built = MODEL_PLUGIN_REGISTRY.invoke(
         "build_selected_finite_cluster_candidate",
         {"build_request": request},
@@ -184,16 +192,17 @@ def test_registered_builder_and_independent_validator_cover_two_ase_geometry_pat
     path = Path(built["output_record"]["path"])
     assert path.is_file()
     atoms = read(path, format="extxyz")
-    assert len(atoms) == 13
-    assert atoms.get_chemical_symbols() == [element] * 13
+    assert len(atoms) == count
+    assert atoms.get_chemical_symbols() == [element] * count
     assert atoms.pbc.tolist() == [False, False, False]
     pair_distances = atoms.get_all_distances()
     for index in range(len(atoms)):
         pair_distances[index, index] = float("inf")
     nearest_neighbor = float(pair_distances.min())
-    if element == "Cu":
-        assert nearest_neighbor == pytest.approx(2.56, abs=1e-7)
-        assert built["provenance"]["minimum_interatomic_distance"]["status"] == "PASS"
+    # The generic ASE constructor uses the exact declared scale semantics;
+    # do not assert one chemistry-specific nearest-neighbor distance here.
+    assert math.isfinite(nearest_neighbor) and nearest_neighbor > 0
+    assert built["provenance"]["minimum_interatomic_distance"]["status"] == "PASS"
     assert built["output_record"]["sha256"] == hashlib.sha256(path.read_bytes()).hexdigest()
 
     report = MODEL_PLUGIN_REGISTRY.invoke(
@@ -222,61 +231,60 @@ def test_registered_builder_and_independent_validator_cover_two_ase_geometry_pat
     assert report["freeze_status"] == "NOT_FROZEN"
 
 
-def test_registry_selects_only_the_two_ci_verified_finite_cluster_scopes():
+def test_registry_selects_generic_finite_cluster_builder_and_selected_candidate_dispatch():
     descriptors = MODEL_PLUGIN_REGISTRY.operation_descriptors("FINITE_CLUSTER")
-    builder = next(x for x in descriptors if x["operation_id"] == "build_selected_finite_cluster_candidate")
-    validator = next(x for x in descriptors if x["operation_id"] == VALIDATOR_OPERATION_ID)
+    selected_builder_rows = [
+        row for row in descriptors
+        if row["operation_id"] == "build_selected_finite_cluster_candidate"
+    ]
+    selected_validator_rows = [
+        row for row in descriptors
+        if row["operation_id"] == VALIDATOR_OPERATION_ID
+    ]
+    assert len(selected_builder_rows) == 1
+    assert len(selected_validator_rows) == 1
+    builder, validator = selected_builder_rows[0], selected_validator_rows[0]
     for descriptor in (builder, validator):
         assert descriptor["integration_status"] == "VERIFIED_FOR_SCOPE"
         assert descriptor["execution_status"] == "AVAILABLE"
         assert descriptor["output_contract"][0]["validator_status"] == "VERIFIED"
-        assert descriptor["platforms"] == ["linux", "win32"]
+        assert descriptor["platforms"] == ["linux", "win32", "darwin"]
+    assert builder["supported_elements"]["status"] == "VERIFIED"
+    assert builder["geometry_types"] == [
+        "icosahedron", "decahedron", "octahedron", "cuboctahedron", "wulff",
+    ]
+    assert builder.get("supported_compositions") is None
 
-    for kwargs in (
-        {"elements": ["Cu"], "geometry": "icosahedron", "composition": {"Cu": 13}},
-        {"elements": ["Au"], "geometry": "cuboctahedron", "composition": {"Au": 13}},
-    ):
-        result = MODEL_PLUGIN_REGISTRY.query_operations("FINITE_CLUSTER", platform="linux", **kwargs)
-        selected = [x["operation_id"] for x in result["selected"]]
-        assert "build_selected_finite_cluster_candidate" in selected
-        assert VALIDATOR_OPERATION_ID in selected
-
-    for kwargs in (
-        {"elements": ["Ni"], "geometry": "icosahedron", "composition": {"Ni": 13}},
-        {"elements": ["Cu"], "geometry": "decahedron", "composition": {"Cu": 13}},
-        {"elements": ["Cu"], "geometry": "icosahedron", "composition": {"Cu": 55}},
-        {"elements": ["Cu"], "geometry": "icosahedron"},
-    ):
-        result = MODEL_PLUGIN_REGISTRY.query_operations("FINITE_CLUSTER", platform="linux", **kwargs)
-        selected = [x["operation_id"] for x in result["selected"]]
-        assert "build_selected_finite_cluster_candidate" not in selected
-        assert VALIDATOR_OPERATION_ID not in selected
-
-    # Native Windows dispatch must select the same narrowly verified operations.
-    for kwargs in (
-        {"elements": ["Cu"], "geometry": "icosahedron", "composition": {"Cu": 13}},
-        {"elements": ["Au"], "geometry": "cuboctahedron", "composition": {"Au": 13}},
-    ):
-        result = MODEL_PLUGIN_REGISTRY.query_operations("FINITE_CLUSTER", platform="win32", **kwargs)
-        selected = [x["operation_id"] for x in result["selected"]]
-        assert "build_selected_finite_cluster_candidate" in selected
-        assert VALIDATOR_OPERATION_ID in selected
-
-    for kwargs in (
-        {"elements": ["Ni"], "geometry": "icosahedron", "composition": {"Ni": 13}},
-        {"elements": ["Cu"], "geometry": "decahedron", "composition": {"Cu": 13}},
-        {"elements": ["Cu"], "geometry": "icosahedron", "composition": {"Cu": 55}},
-        {"elements": ["Cu"], "geometry": "icosahedron"},
-    ):
-        result = MODEL_PLUGIN_REGISTRY.query_operations("FINITE_CLUSTER", platform="win32", **kwargs)
-        selected = [x["operation_id"] for x in result["selected"]]
-        assert "build_selected_finite_cluster_candidate" not in selected
-        assert VALIDATOR_OPERATION_ID not in selected
+    # The selected-candidate dispatcher is a separate execution edge, not an
+    # alternative geometry provider. Generic model route discovery sees only
+    # the parameterized ASE Builder and retains no Cu/atom-count whitelist.
+    for platform in ("linux", "win32"):
+        for elements, composition, geometry in (
+            (["Cu"], {"Cu": 13}, "icosahedron"),
+            (["Au"], {"Au": 13}, "cuboctahedron"),
+            (["Ni"], {"Ni": 55}, "icosahedron"),
+            (["Au", "Pt"], {"Au": 4, "Pt": 3}, "octahedron"),
+        ):
+            result = MODEL_PLUGIN_REGISTRY.query_operations(
+                "FINITE_CLUSTER", platform=platform, elements=elements,
+                geometry=geometry, composition=composition,
+            )
+            selected = {row["operation_id"] for row in result["selected"]}
+            # The generic planning-only enumerator is registered through the
+            # same facade; it is visible for planning but never executable.
+            assert selected == {
+                "build_finite_metal_cluster", "enumerate_ase_cluster_candidates",
+            }, (platform, composition, geometry, result)
+            enumerator = next(
+                row for row in result["selected"]
+                if row["operation_id"] == "enumerate_ase_cluster_candidates"
+            )
+            assert enumerator["execution_status"] == "PLANNABLE_ONLY"
 
 
 @pytest.mark.parametrize("mutation", [
     "no_selection", "altered_candidate_sha", "missing_scale", "wrong_unit", "wrong_scale_meaning",
-    "missing_constructor_source", "unsupported_element", "unsupported_shape", "unsupported_count",
+    "missing_constructor_source", "unsupported_shape",
 ])
 def test_builder_fails_closed_before_writing_for_invalid_selected_candidate_or_parameters(tmp_path, mutation):
     request = _request("Cu", "icosahedron")
@@ -290,15 +298,11 @@ def test_builder_fails_closed_before_writing_for_invalid_selected_candidate_or_p
     elif mutation == "wrong_unit":
         request["parameter_candidate"]["scale_parameter"]["unit"] = "nm"
     elif mutation == "wrong_scale_meaning":
-        request["parameter_candidate"]["scale_parameter"]["meaning"] = "FCC_LATTICE_CONSTANT"
+        request["parameter_candidate"]["scale_parameter"]["meaning"] = "NEAREST_NEIGHBOR_DISTANCE"
     elif mutation == "missing_constructor_source":
         request["parameter_candidate"]["constructor_parameter_sources"] = []
-    elif mutation == "unsupported_element":
-        request = _request("Ni", "icosahedron")
     elif mutation == "unsupported_shape":
         request["parameter_candidate"]["geometry_family"] = "decahedron"
-    elif mutation == "unsupported_count":
-        request = _request("Cu", "icosahedron", count=55)
     result = MODEL_PLUGIN_REGISTRY.invoke(
         "build_selected_finite_cluster_candidate",
         {"build_request": request},
@@ -377,9 +381,10 @@ def test_readback_validator_detects_wrong_atom_count_and_composition(tmp_path):
 
 def test_selected_builder_unicode_path_and_metadata_survive_utf8_round_trip(tmp_path):
     request = _request("Cu", "icosahedron")
+    unicode_locator = "铜团簇最近邻距离证据：原始资料第13段"
     scale_ref = request["parameter_candidate"]["scale_parameter"]["evidence_ref"]
-    scale_ref["locator"]["value"] = "铜13 最近邻距离证据：原始资料第十三行"
-    output_dir = tmp_path / "铜13-候选结构输出"
+    scale_ref["locator"]["value"] = unicode_locator
+    output_dir = tmp_path / "铜团簇-候选结构输出"
 
     built = MODEL_PLUGIN_REGISTRY.invoke(
         "build_selected_finite_cluster_candidate",
@@ -394,7 +399,7 @@ def test_selected_builder_unicode_path_and_metadata_survive_utf8_round_trip(tmp_
     report = MODEL_PLUGIN_REGISTRY.invoke(
         VALIDATOR_OPERATION_ID,
         {"build_request": request, "output_record": built["output_record"]},
-        output_dir=tmp_path / "铜13-独立回读报告",
+        output_dir=tmp_path / "铜团簇-独立回读报告",
     )
     assert report["status"] == "PASS", report
 
@@ -402,7 +407,5 @@ def test_selected_builder_unicode_path_and_metadata_survive_utf8_round_trip(tmp_
     from json import loads
     atoms = read(StringIO(output_path.read_bytes().decode("utf-8")), format="extxyz")
     embedded = loads(atoms.info["pipeline_finite_cluster_build"])
-    assert embedded["scale_parameter"]["evidence_ref"]["locator"]["value"] == (
-        "铜13 最近邻距离证据：原始资料第十三行"
-    )
+    assert embedded["scale_parameter"]["evidence_ref"]["locator"]["value"] == unicode_locator
     assert report["output_sha256"] == built["output_record"]["sha256"]

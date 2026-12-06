@@ -398,7 +398,9 @@ class ModelPluginRegistry:
         for descriptor in descriptors:
             # Independent validators are invokable by operation ID but are not
             # alternative geometry providers and must not appear as build routes.
-            if descriptor.get("operation_type") == "independent_validation":
+            if descriptor.get("operation_type") in {
+                "independent_validation", "selected_candidate_execution",
+            }:
                 continue
             reasons = []
             families = descriptor.get("model_families") or []
@@ -449,6 +451,14 @@ class ModelPluginRegistry:
                 declared = [dict(item) for item in supported_compositions if isinstance(item, Mapping)]
                 if requested is not None and requested not in declared:
                     reasons.append("exact composition is not in the verified supported-composition set")
+            # An element selector must describe exactly the requested
+            # composition; never let a different element inherit another
+            # element's verified scope.
+            if (
+                elements and isinstance(composition, Mapping)
+                and set(elements) != set(composition)
+            ):
+                reasons.append("element selector does not match the exact composition")
             platforms = descriptor.get("platforms") or []
             if platform and (platforms == ["NOT_ASSESSED"] or platform not in platforms):
                 reasons.append(f"platform applicability for {platform!r} is not verified")

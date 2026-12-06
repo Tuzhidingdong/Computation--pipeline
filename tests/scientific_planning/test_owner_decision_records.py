@@ -355,7 +355,11 @@ def test_planner_exposes_pending_owner_requirements_and_applies_only_exact_targe
     )
     assert accepted["model_recipe"]["model_type"] == "FINITE_CLUSTER"
     assert accepted["model_recipe"]["target_definition"]["scientific_role"] == "SYNTHETIC_TEST target role"
-    assert accepted["owner_decision_requirements"] == []
+    # A FINITE_CLUSTER recipe still requires the mandatory construction-mode
+    # Owner decision; earlier model-family/target decisions do not satisfy it.
+    assert [
+        item["decision_key"] for item in accepted["owner_decision_requirements"]
+    ] == ["model_recipe.construction_mode"]
 
 
 

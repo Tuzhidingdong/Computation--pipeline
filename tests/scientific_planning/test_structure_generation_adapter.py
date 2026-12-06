@@ -78,10 +78,133 @@ def _schema_recipe(step: dict, *, model_type: str, plugin_id: str) -> dict:
     return recipe
 
 
+def _finite_cluster_builder_request(recipe: dict) -> dict:
+    """Flatten an exact Owner-bound Recipe into the direct Builder envelope.
+
+    The generic finite-cluster Builder requires the frozen ModelRecipe, exact
+    parameter SHA bindings and per-parameter source provenance; supplying bare
+    parameters plus an Owner receipt is deliberately rejected.
+    """
+    from pipeline_contracts.scientific_planning.bundle import canonical_sha256
+
+    step = recipe["construction_steps"][0]
+    parameters = dict(step["parameters"])
+    sources = list(step.get("parameter_sources") or [])
+    mode = next(
+        row for row in recipe["decision_records"]
+        if row.get("subject") == "model_recipe.construction_mode"
+    )
+    approval = mode["approval_ref"]
+    return {
+        **parameters,
+        "project_id": recipe["project_id"],
+        "project_run_id": recipe["project_run_id"],
+        "target_id": recipe["target_id"],
+        "composition": dict(recipe["composition"]),
+        "model_recipe": dict(recipe),
+        "model_recipe_sha256": canonical_sha256(dict(recipe)),
+        "construction_parameters": parameters,
+        "construction_parameters_sha256": canonical_sha256(parameters),
+        "construction_parameter_sources": sources,
+        "construction_parameter_sources_sha256": canonical_sha256(sources),
+        "operation_descriptor_ref": dict(step["operation_descriptor_ref"]),
+        "construction_step_id": step["step_id"],
+        "owner_construction_decision": {
+            "decision_id": mode["decision_id"],
+            "subject": mode["subject"],
+            "status": mode["status"],
+            "selected_value": mode["selected_value"],
+            "project_id": mode["project_id"],
+            "project_run_id": mode["project_run_id"],
+            "target_id": mode["target_id"],
+            "owner_identity": mode["owner_identity"],
+            "owner_authority": mode["owner_authority"],
+            "requires_user_approval": mode["requires_user_approval"],
+            "applicable_scope": mode["applicable_scope"],
+            "decision_sha256": approval["sha256"],
+            "approval_ref": dict(approval),
+        },
+    }
+
+
 def _finite_cluster_recipe(parameters: dict, expected_composition: dict | None = None) -> dict:
-    target = {
-        "scientific_role": "synthetic isolated unary metal-cluster API fixture",
-        "model_origin": "GENERATED",
+    """Build a synthetic but fully Owner- and parameter-provenance-bound Recipe."""
+    from pipeline_contracts.model_plugins.structure.operation_policy import (
+        load_operation_descriptor,
+        operation_descriptor_ref,
+    )
+    from pipeline_contracts.scientific_planning.bundle import canonical_sha256
+
+    project_id = "SYNTHETIC_TEST-project"
+    project_run_id = "SYNTHETIC_TEST-run"
+    target_id = "SYNTHETIC_TEST-target"
+    params = dict(parameters)
+    if "vacuum_angstrom" in params:
+        legacy = params.pop("vacuum_angstrom")
+        if (
+            "vacuum_padding_per_side_angstrom" in params
+            and params["vacuum_padding_per_side_angstrom"] != legacy
+        ):
+            raise ValueError("test fixture vacuum aliases conflict")
+        params["vacuum_padding_per_side_angstrom"] = legacy
+    composition = expected_composition or params.get("composition")
+    if composition is None and isinstance(params.get("element"), str) and isinstance(params.get("target_atom_count"), int):
+        composition = {params["element"]: params["target_atom_count"]}
+    if isinstance(composition, dict):
+        params["composition"] = dict(composition)
+
+    def make_owner_record(subject: str, selected_value, suffix: str) -> dict:
+        decision_id = f"SYNTHETIC_TEST-owner-{suffix}"
+        digest = hashlib.sha256(f"{subject}|{suffix}".encode("utf-8")).hexdigest()
+        return {
+            "decision_id": decision_id,
+            "subject": subject,
+            "status": "APPROVED_BY_USER",
+            "selected_value": selected_value,
+            "project_id": project_id,
+            "project_run_id": project_run_id,
+            "target_id": target_id,
+            "owner_identity": "SYNTHETIC_TEST-owner",
+            "owner_authority": "PROJECT_OWNER",
+            "requires_user_approval": False,
+            "applicable_scope": target_id,
+            "approval_ref": {
+                "object_type": "LifecycleOwnerDecisionRecord",
+                "object_id": decision_id,
+                "schema_version": "1.0.0",
+                "sha256": digest,
+            },
+        }
+
+    mode_record = make_owner_record(
+        "model_recipe.construction_mode",
+        "OWNER_APPROVED_BUILDER_GENERATION",
+        "construction-mode",
+    )
+    decisions = [mode_record]
+    source_rows = []
+    for name, value in params.items():
+        subject = f"model_recipe.construction_steps.parameters.{name}"
+        record = make_owner_record(subject, value, f"parameter-{name}")
+        decisions.append(record)
+        source_rows.append({
+            "parameter_path": name,
+            "source_kind": "APPROVED_DECISION",
+            "decision_id": record["decision_id"],
+            "decision_subject": subject,
+            "value_sha256": canonical_sha256(value),
+        })
+
+    descriptor = load_operation_descriptor("build_finite_metal_cluster", "1.0.2")
+    descriptor_ref = operation_descriptor_ref(descriptor)
+    step = {
+        "step_id": "synthetic-metal-cluster",
+        "operation_id": "build_finite_metal_cluster",
+        "inputs": ["confirmed_high_level_requirements"],
+        "parameters": params,
+        "parameter_sources": source_rows,
+        "operation_descriptor_ref": descriptor_ref,
+        "expected_artifacts": ["candidate_structure", "builder_provenance", "readback_validation"],
     }
     return {
         "schema_version": "1.0.0",
@@ -91,20 +214,20 @@ def _finite_cluster_recipe(parameters: dict, expected_composition: dict | None =
         "plugin_version": "1.0.0",
         "input_artifact_refs": [],
         "source_artifact_refs": [],
-        "target_definition": target,
-        "composition": expected_composition,
+        "target_definition": {
+            "scientific_role": "synthetic isolated finite-cluster API fixture",
+            "model_origin": "GENERATED",
+        },
+        "composition": dict(composition) if isinstance(composition, dict) else composition,
+        "project_id": project_id,
+        "project_run_id": project_run_id,
+        "target_id": target_id,
         "topology": None,
         "electronic_state": {
             "charge": None, "multiplicity": None, "spin_label": None,
             "source_evidence_refs": [],
         },
-        "construction_steps": [{
-            "step_id": "synthetic-metal-cluster",
-            "operation_id": "build_finite_metal_cluster",
-            "inputs": ["confirmed_high_level_requirements"],
-            "parameters": parameters,
-            "expected_artifacts": ["candidate_structure", "builder_provenance", "readback_validation"],
-        }],
+        "construction_steps": [step],
         "constraints": [],
         "validation_contract": {
             "execution_status": "NOT_EXECUTED",
@@ -117,7 +240,7 @@ def _finite_cluster_recipe(parameters: dict, expected_composition: dict | None =
             }],
         },
         "source_evidence_refs": [],
-        "decision_records": [],
+        "decision_records": decisions,
         "evidence_gaps": [],
         "status": "READY_FOR_REVIEW",
         "provenance": {
@@ -536,7 +659,7 @@ class TestStructureGenerationAdapter(unittest.TestCase):
             self.assertEqual(_sha(Path(candidate["path"])), candidate["sha256"])
             self.assertIn("ase_version=", candidate["builder_version"])
             self.assertEqual(result["provenance"]["builder_executions"][0]["route"]["provider"],
-                             "ASE native ase.cluster constructors (unary isolated clusters only)")
+                             "Registered ASE native cluster constructors with explicit unary/alloy ordering parameters")
             warnings.warn(
                 f"SYNTHETIC_CLUSTER_OUTPUT_SHA256={candidate['sha256']} "
                 f"ATOM_COUNT={candidate['atom_count']} COMPOSITION={candidate['composition']}",
@@ -591,43 +714,62 @@ class TestStructureGenerationAdapter(unittest.TestCase):
             self.assertFalse(root.exists())
 
     def test_native_ase_decahedron_octahedron_and_wulff_apis_are_callable(self):
+        from ase.cluster import Decahedron, Octahedron
+        from ase.cluster.wulff import wulff_construction
         from pipeline_contracts.model_plugins.structure import build_finite_metal_cluster
 
+        lattice = 3.615
+        surfaces = [[1, 0, 0], [1, 1, 0], [1, 1, 1]]
+        energies = [1.0, 1.2, 1.4]
+        decahedron_count = len(Decahedron("Cu", 2, 1, 0, latticeconstant=lattice))
+        octahedron_count = len(Octahedron("Cu", 3, cutoff=0, latticeconstant=lattice, alloy=False))
+        wulff_count = len(wulff_construction(
+            "Cu", surfaces=[tuple(item) for item in surfaces], energies=energies,
+            size=13, structure="fcc", rounding="closest", latticeconstant=lattice,
+        ))
         cases = [
             ("decahedron", {
-                "shape": "decahedron", "element": "Cu",
-                "lattice_constant_angstrom": 3.615, "vacuum_angstrom": 5.0,
+                "shape": "decahedron", "element": "Cu", "composition": {"Cu": decahedron_count},
+                "lattice_constant_angstrom": lattice, "vacuum_padding_per_side_angstrom": 5.0,
                 "p": 2, "q": 1, "r": 0,
             }),
             ("octahedron", {
-                "shape": "octahedron", "element": "Cu",
-                "lattice_constant_angstrom": 3.615, "vacuum_angstrom": 5.0,
+                "shape": "octahedron", "element": "Cu", "composition": {"Cu": octahedron_count},
+                "lattice_constant_angstrom": lattice, "vacuum_padding_per_side_angstrom": 5.0,
                 "length": 3, "cutoff": 0,
             }),
             ("wulff", {
-                "shape": "wulff", "element": "Cu",
-                "lattice_constant_angstrom": 3.615, "vacuum_angstrom": 5.0,
-                "surfaces": [[1, 0, 0], [1, 1, 0], [1, 1, 1]],
-                "surface_energies_ev_angstrom2": [1.0, 1.2, 1.4],
+                "shape": "wulff", "element": "Cu", "composition": {"Cu": wulff_count},
+                "lattice_constant_angstrom": lattice, "vacuum_padding_per_side_angstrom": 5.0,
+                "surfaces": surfaces, "surface_energies_ev_angstrom2": energies,
                 "target_atom_count": 13, "lattice_structure": "fcc", "rounding": "closest",
             }),
         ]
         with tempfile.TemporaryDirectory() as temp:
             for name, parameters in cases:
                 with self.subTest(shape=name):
+                    # The generic Builder requires a frozen ModelRecipe and
+                    # exact per-parameter provenance, not bare parameters with
+                    # an Owner receipt.
+                    recipe = _finite_cluster_recipe(
+                        parameters, expected_composition=parameters["composition"]
+                    )
+                    request = _finite_cluster_builder_request(recipe)
                     output = Path(temp) / f"{name}.extxyz"
-                    result = build_finite_metal_cluster(parameters, output_path=output)
+                    result = build_finite_metal_cluster(request, output_path=output)
                     self.assertEqual(result["status"], "STRUCTURE_BUILT_FOR_REVIEW", result)
                     self.assertTrue(output.is_file())
                     self.assertEqual(result["provenance"]["pbc"], [False, False, False])
-                    self.assertEqual(result["provenance"]["composition"], {"Cu": result["provenance"]["atom_count"]})
+                    self.assertEqual(
+                        result["provenance"]["composition"],
+                        {"Cu": result["provenance"]["atom_count"]},
+                    )
                     self.assertTrue(result["provenance"]["output_sha256"])
                     warnings.warn(
                         f"SYNTHETIC_{name.upper()}_OUTPUT_SHA256={result['provenance']['output_sha256']} "
                         f"ATOM_COUNT={result['provenance']['atom_count']}",
                         UserWarning,
                     )
-
 
     def test_unapproved_draft_finite_cluster_recipe_is_blocked_without_output(self):
         with tempfile.TemporaryDirectory() as temp:

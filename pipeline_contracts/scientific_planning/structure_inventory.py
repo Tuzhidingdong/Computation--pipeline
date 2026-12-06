@@ -38,9 +38,9 @@ _FAMILY_ALIASES = {
     "TRANSITION_STATE_PATH": "transition-state initial path",
 }
 _REQUIRED_PARAMETERS = {
-    "FINITE_CLUSTER": ("shape", "lattice_constant_angstrom", "vacuum_angstrom"),
-    "FINITE_METAL_CLUSTER": ("shape", "lattice_constant_angstrom", "vacuum_angstrom"),
-    "CLUSTER": ("shape", "lattice_constant_angstrom", "vacuum_angstrom"),
+    "FINITE_CLUSTER": ("shape", "composition", "vacuum_padding_per_side_angstrom"),
+    "FINITE_METAL_CLUSTER": ("shape", "composition", "vacuum_padding_per_side_angstrom"),
+    "CLUSTER": ("shape", "composition", "vacuum_padding_per_side_angstrom"),
     "MOLECULE": ("smiles", "random_seed"),
     "CONFORMER": ("smiles", "random_seed"),
     "CRYSTAL": ("source_artifact_ref", "supercell_matrix"),
@@ -359,7 +359,8 @@ def _atom_count(raw: Mapping[str, Any], composition: Mapping[str, int] | None) -
 def _direct_facts(raw: Mapping[str, Any]) -> dict[str, Any]:
     values = {}
     keys = (
-        "shape", "element", "lattice_constant_angstrom", "vacuum_angstrom",
+        "shape", "composition", "element", "lattice_constant_angstrom",
+        "vacuum_padding_per_side_angstrom", "vacuum_angstrom",
         "number_of_shells", "p", "q", "r", "length", "cutoff",
         "surfaces", "surface_energies_ev_angstrom2", "target_atom_count",
         "lattice_structure", "rounding", "smiles", "random_seed",

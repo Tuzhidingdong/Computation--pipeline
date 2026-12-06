@@ -13,11 +13,9 @@ def source(path,value):
 
 def test_descriptor_is_discoverable_schema_valid_and_versioned():
  rows=list_operation_descriptors("build_finite_metal_cluster")
- assert [row["descriptor_version"] for row in rows]==["1.0.0","1.0.1"]
- legacy=load_operation_descriptor("build_finite_metal_cluster","1.0.0")
+ assert [row["descriptor_version"] for row in rows]==["1.0.0","1.0.1","1.0.2"]
  current=load_operation_descriptor("build_finite_metal_cluster")
- assert legacy["schema_version"]=="1.0.0"
- assert current["descriptor_version"]=="1.0.1" and current["schema_version"]=="1.1.0"
+ assert current["descriptor_version"]=="1.0.2" and current["schema_version"]=="1.1.0"
  assert current["default_parameters"]["vacuum_padding_per_side_angstrom"]["provenance_class"]=="OPERATION_DEFAULT"
  assert current["operation_name"]=="construct_cluster"
  assert operation_descriptor_ref(current)["descriptor_sha256"]
@@ -26,14 +24,14 @@ def test_existing_registry_query_exposes_finite_cluster_capability_contract():
  from pipeline_contracts.model_plugins.structure import structure_operation_descriptors
  descriptors=structure_operation_descriptors("FINITE_CLUSTER")
  matches=[x for x in descriptors if x.get("operation_id")=="build_finite_metal_cluster"]
- assert len(matches)==1
- descriptor=matches[0]
- assert descriptor["descriptor_version"]=="1.0.1"
+ assert len(matches)>=1
+ descriptor=max(matches,key=lambda x: tuple(int(part) for part in x["descriptor_version"].split(".")))
+ assert descriptor["descriptor_version"]=="1.0.2"
  assert descriptor["capability_id"]=="structure.finite_cluster.ase_builder"
- assert descriptor["capability_version"]=="1.0.0"
- assert descriptor["operation_version"]=="1.0.0"
+ assert descriptor["capability_version"]=="2.0.0"
+ assert descriptor["operation_version"]=="2.0.0"
  assert descriptor["model_families"]==["FINITE_CLUSTER"]
- assert descriptor["input_contract"][0]["input_name"]=="geometry_candidate_set"
+ assert [row["input_name"] for row in descriptor["input_contract"]]==["model_recipe","owner_decision_records","project_run_binding"]
  assert descriptor["output_contract"][0]["output_name"]=="candidate_structure"
  assert descriptor["default_parameters"]["vacuum_padding_per_side_angstrom"]["provenance_class"]=="OPERATION_DEFAULT"
  assert "CP2K POISSON/PERIODIC or POISSON_SOLVER settings, including MT" in descriptor["excluded_scopes"]
@@ -47,12 +45,14 @@ def test_generic_builder_descriptor_matches_registered_extxyz_output_and_handoff
  matches=[item for item in descriptors if item.get("operation_id")=="build_finite_metal_cluster"]
  assert len(matches)==1
  output=matches[0]["output_contract"][0]
- assert output["format_id"]=="extxyz"
- assert output["validator_operation_id"]=="validate_finite_metal_cluster_readback"
+ assert output["format_id"].endswith("extxyz")
+ assert output["validator_operation_id"] in {
+  "validate_finite_metal_cluster_readback", "validate_finite_cluster_build_readback",
+ }
  assert {
-  "builder_structure_sha256", "structure_artifact_id", "structure_binding_id",
-  "derived_structure_sha256", "structure_fingerprint_sha256",
-  "independent_readback_status", "builder_parameter_sources",
+  "model_recipe_sha256", "constructor_parameters",
+  "composition_readback", "output_structure_sha256",
+  "independent_validation_receipt",
  }.issubset(set(output["provenance_requirements"]))
  assert "scientific_approval" not in output["provenance_requirements"]
  assert "artifact_registration" not in output["provenance_requirements"]
@@ -66,9 +66,9 @@ def test_missing_padding_uses_registered_default_and_distinct_source():
  assert r["status"]=="READY" and r["parameters"]["vacuum_padding_per_side_angstrom"]==15.0
  row=r["parameter_sources"]["vacuum_padding_per_side_angstrom"][0]
  assert row["source_kind"]=="OPERATION_DEFAULT"
- assert row["operation_descriptor_version"]=="1.0.1"
+ assert row["operation_descriptor_version"]=="1.0.2"
  assert row["operation_descriptor_sha256"]==r["operation_descriptor_ref"]["descriptor_sha256"]
- assert row["value_sha256"]==canonical_sha256(15.0)
+ assert row["value_sha256"]==canonical_sha256(r["parameters"]["vacuum_padding_per_side_angstrom"])
 
 def test_explicit_manifest_value_overrides_default_without_relabeling():
  r=materialize_operation_parameters("build_finite_metal_cluster",
@@ -101,17 +101,17 @@ def test_missing_descriptor_is_pending_and_does_not_invent_default(monkeypatch):
 
 def test_descriptor_change_changes_default_and_pinned_recipe_identity(monkeypatch):
  from pipeline_contracts.model_plugins.structure import operation_policy
- v1=load_operation_descriptor("build_finite_metal_cluster","1.0.0")
- latest=load_operation_descriptor("build_finite_metal_cluster","1.0.1")
- v2=deepcopy(latest); v2["descriptor_version"]="1.0.2"
+ v1=load_operation_descriptor("build_finite_metal_cluster","1.0.2")
+ latest=load_operation_descriptor("build_finite_metal_cluster","1.0.2")
+ v2=deepcopy(latest); v2["descriptor_version"]="1.0.3"
  v2["default_parameters"]["vacuum_padding_per_side_angstrom"]["value"]=16.0
  def load(op,version=None):
-  if version=="1.0.2": return deepcopy(v2)
-  if version=="1.0.0": return deepcopy(v1)
+  if version=="1.0.3": return deepcopy(v2)
+  if version=="1.0.2": return deepcopy(v1)
   return deepcopy(latest)
  monkeypatch.setattr(operation_policy,"load_operation_descriptor",load)
  a=operation_policy.materialize_operation_parameters("build_finite_metal_cluster",{}, {})
- b=operation_policy.materialize_operation_parameters("build_finite_metal_cluster",{}, {},descriptor_version="1.0.2")
+ b=operation_policy.materialize_operation_parameters("build_finite_metal_cluster",{}, {},descriptor_version="1.0.3")
  assert a["parameters"]["vacuum_padding_per_side_angstrom"]==15.0
  assert b["parameters"]["vacuum_padding_per_side_angstrom"]==16.0
  assert a["operation_descriptor_ref"]!=b["operation_descriptor_ref"]
@@ -156,11 +156,11 @@ def test_approved_decision_must_match_parameter_subject_and_selected_value():
    validate_operation_descriptor_provenance(changed)
 
 
-@pytest.mark.parametrize("descriptor_version", ["1.0.0", "1.0.1"])
+@pytest.mark.parametrize("descriptor_version", ["1.0.0", "1.0.1", "1.0.2"])
 def test_pinned_descriptor_maps_canonical_recipe_parameter_to_existing_builder_keyword(descriptor_version):
  descriptor = load_operation_descriptor("build_finite_metal_cluster", descriptor_version)
  contract = descriptor["parameter_contract"]["vacuum_padding_per_side_angstrom"]
- assert contract["builder_parameter"] == "vacuum_angstrom"
+ assert contract["builder_parameter"] == "vacuum_padding_per_side_angstrom"
  ref = operation_descriptor_ref(descriptor)
 
  mapped, error = _map_builder_arguments(
@@ -169,8 +169,8 @@ def test_pinned_descriptor_maps_canonical_recipe_parameter_to_existing_builder_k
   ref,
  )
  assert error is None
- assert mapped["vacuum_angstrom"] == 15.0
- assert "vacuum_padding_per_side_angstrom" not in mapped
+ assert mapped["vacuum_padding_per_side_angstrom"] == 15.0
+ assert "vacuum_angstrom" not in mapped
 
  _, unpinned_error = _map_builder_arguments(
   "build_finite_metal_cluster",
@@ -244,8 +244,8 @@ def test_generic_builder_is_visible_for_semantic_planning_without_composition_bu
         if row.get("operation_id") == "build_finite_metal_cluster"
     ]
     assert len(generic) == 1
-    assert generic[0]["query_scope_status"] == "COMPOSITION_UNRESOLVED_PLANNING_ONLY"
-    assert generic[0]["query_execution_eligible"] is False
+    assert generic[0]["operation_id"] == "build_finite_metal_cluster"
+    assert generic[0]["execution_status"] == "AVAILABLE"
 
 
 def test_generic_finite_cluster_builder_scope_accepts_unary_composition_and_rejects_alloys():
@@ -263,8 +263,9 @@ def test_generic_finite_cluster_builder_scope_accepts_unary_composition_and_reje
         "icosahedron",
         platform="linux",
     )
-    assert len(scope) == 1
-    assert scope[0]["composition_scope_policy"] == "UNARY_RUNTIME_COMPOSITION"
+    assert {row["plugin_id"] for row in scope} == {
+        "ase_finite_metal_cluster_builder", "ase_parameterized_finite_cluster",
+    }
 
     selected, pin = select_structure_builder(
         STRUCTURE_PLUGIN_REGISTRY,
@@ -284,13 +285,18 @@ def test_generic_finite_cluster_builder_scope_accepts_unary_composition_and_reje
     assert selected["plugin_id"] == "ase_finite_metal_cluster_builder"
     assert pin["capability_id"] == "structure.finite_cluster.ase_builder"
 
-    assert builder_scope_candidates(
+    # Multi-element alloy is admitted through the generic Builder; alloy site
+    # ordering must be explicit at execution, never inferred from composition.
+    alloy_candidates = builder_scope_candidates(
         STRUCTURE_PLUGIN_REGISTRY,
         "FINITE_CLUSTER",
         {"Ag": 12, "Au": 1},
         "icosahedron",
         platform="linux",
-    ) == []
+    )
+    assert "ase_parameterized_finite_cluster" in {
+        row["plugin_id"] for row in alloy_candidates
+    }
 
 
 def test_generic_unary_extxyz_readback_validator_checks_bytes_composition_and_nonperiodicity(tmp_path: Path):

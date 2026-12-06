@@ -242,7 +242,44 @@ def test_wp1_cu13_recipe_builds_fcc_icosahedron_with_physical_first_shell(tmp_pa
     parameters = recipe["supported_cluster_docking"]["cluster_construction"]["parameters"]
     output = tmp_path / "cu13.extxyz"
 
-    result = build_finite_metal_cluster(parameters, output_path=output)
+    # The generic Builder requires the exact Owner receipt and frozen recipe
+    # provenance; the recipe data supplies the scientific parameters only.
+    from pipeline_contracts.scientific_planning.bundle import canonical_sha256
+
+    decision = {
+        "decision_id": "v41-wp1-owner-mode", "subject": "model_recipe.construction_mode",
+        "selected_value": "OWNER_APPROVED_BUILDER_GENERATION", "project_id": "v41",
+        "project_run_id": "v41-run", "target_id": "v41-cluster", "owner_identity": "owner",
+        "owner_authority": "PROJECT_OWNER", "requires_user_approval": False,
+        "applicable_scope": "v41-cluster", "decision_sha256": "a" * 64,
+        "approval_ref": {"object_type": "LifecycleOwnerDecisionRecord",
+                         "object_id": "v41-wp1-owner-mode", "schema_version": "1.0.0",
+                         "sha256": "a" * 64},
+    }
+    ref = {"evidence_id": "v41-wp1-scale", "source_type": "owner_intake",
+           "source_uri": "synthetic://v41/wp1", "source_sha256": "b" * 64,
+           "locator": {"kind": "record", "value": "wp1.cluster"}}
+    recipe_envelope = {
+        "model_type": "FINITE_CLUSTER", "project_id": "v41", "project_run_id": "v41-run",
+        "target_id": "v41-cluster", "composition": parameters.get("expected_composition"),
+        "construction_parameters": parameters, "decision_records": [decision],
+        "source_evidence_refs": [ref],
+    }
+    sources = [{
+        "parameter_path": name, "source_kind": "MANIFEST_EVIDENCE",
+        "evidence_ids": [ref["evidence_id"]], "value_sha256": canonical_sha256(value),
+    } for name, value in parameters.items()]
+    request = {
+        **parameters,
+        "project_id": "v41", "project_run_id": "v41-run", "target_id": "v41-cluster",
+        "owner_construction_decision": decision,
+        "model_recipe": recipe_envelope, "model_recipe_sha256": canonical_sha256(recipe_envelope),
+        "construction_parameters": parameters,
+        "construction_parameters_sha256": canonical_sha256(parameters),
+        "construction_parameter_sources": sources,
+        "construction_parameter_sources_sha256": canonical_sha256(sources),
+    }
+    result = build_finite_metal_cluster(request, output_path=output)
     assert result["status"] == "STRUCTURE_BUILT_FOR_REVIEW", result.get("errors")
     atoms = read(str(output), format="extxyz")
     assert len(atoms) == 13

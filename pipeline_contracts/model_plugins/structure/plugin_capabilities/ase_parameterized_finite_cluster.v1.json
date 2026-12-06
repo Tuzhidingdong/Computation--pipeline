@@ -1,0 +1,323 @@
+{
+  "schema_version": "structure_plugin_capability/1.0.0",
+  "plugin_id": "ase_parameterized_finite_cluster",
+  "plugin_type": "BUILDER",
+  "capability_id": "structure.builder.parameterized_finite_cluster",
+  "capability_version": "1.0.0",
+  "model_type_scope": "MODEL_SCOPED",
+  "model_types": [
+    "FINITE_CLUSTER"
+  ],
+  "element_scope": "ASE_PERIODIC_TABLE",
+  "supported_elements": [],
+  "composition_scope": "ANY_VALID_COMPOSITION",
+  "supported_compositions": [],
+  "geometry_types": [
+    "icosahedron",
+    "decahedron",
+    "octahedron",
+    "wulff",
+    "cuboctahedron"
+  ],
+  "supported_formats": [],
+  "output_format": "extxyz",
+  "parameter_schema": {
+    "type": "object",
+    "required": [
+      "shape",
+      "composition",
+      "vacuum_padding_per_side_angstrom"
+    ],
+    "properties": {
+      "shape": {
+        "enum": [
+          "icosahedron",
+          "decahedron",
+          "octahedron",
+          "wulff",
+          "cuboctahedron"
+        ]
+      },
+      "composition": {
+        "type": "object",
+        "minProperties": 1,
+        "additionalProperties": {
+          "type": "integer",
+          "minimum": 1
+        }
+      },
+      "element": {
+        "type": "string",
+        "minLength": 1
+      },
+      "lattice_constant_angstrom": {
+        "type": "number",
+        "exclusiveMinimum": 0
+      },
+      "nearest_neighbor_distance_angstrom": {
+        "type": "number",
+        "exclusiveMinimum": 0
+      },
+      "lattice_structure": {
+        "enum": [
+          "fcc",
+          "bcc",
+          "sc"
+        ]
+      },
+      "vacuum_padding_per_side_angstrom": {
+        "type": "number",
+        "minimum": 0
+      },
+      "number_of_shells": {
+        "type": "integer",
+        "minimum": 1
+      },
+      "noshells": {
+        "type": "integer",
+        "minimum": 1
+      },
+      "layers": {
+        "type": "integer",
+        "minimum": 1
+      },
+      "p": {
+        "type": "integer",
+        "minimum": 1
+      },
+      "q": {
+        "type": "integer",
+        "minimum": 1
+      },
+      "r": {
+        "type": "integer",
+        "minimum": 0
+      },
+      "length": {
+        "type": "integer",
+        "minimum": 1
+      },
+      "cutoff": {
+        "type": "integer",
+        "minimum": 0
+      },
+      "surfaces": {
+        "type": "array",
+        "minItems": 1
+      },
+      "surface_energies_ev_angstrom2": {
+        "type": "array",
+        "minItems": 1,
+        "items": {
+          "type": "number",
+          "exclusiveMinimum": 0
+        }
+      },
+      "target_atom_count": {
+        "type": "integer",
+        "minimum": 1
+      },
+      "rounding": {
+        "enum": [
+          "closest",
+          "above",
+          "below"
+        ]
+      },
+      "alloy_site_ordering": {
+        "type": "array",
+        "items": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "alloy_ordering_method": {
+        "enum": [
+          "RANDOM_SEEDED"
+        ]
+      },
+      "random_seed": {
+        "type": "integer",
+        "minimum": 0
+      }
+    },
+    "additionalProperties": false,
+    "allOf": [
+      {
+        "anyOf": [
+          {
+            "required": [
+              "lattice_constant_angstrom"
+            ]
+          },
+          {
+            "required": [
+              "nearest_neighbor_distance_angstrom",
+              "lattice_structure"
+            ]
+          }
+        ]
+      },
+      {
+        "if": {
+          "properties": {
+            "shape": {
+              "const": "icosahedron"
+            }
+          },
+          "required": [
+            "shape"
+          ]
+        },
+        "then": {
+          "anyOf": [
+            {
+              "required": [
+                "number_of_shells"
+              ]
+            },
+            {
+              "required": [
+                "noshells"
+              ]
+            },
+            {
+              "required": [
+                "layers"
+              ]
+            }
+          ]
+        }
+      },
+      {
+        "if": {
+          "properties": {
+            "shape": {
+              "const": "decahedron"
+            }
+          },
+          "required": [
+            "shape"
+          ]
+        },
+        "then": {
+          "required": [
+            "p",
+            "q",
+            "r"
+          ]
+        }
+      },
+      {
+        "if": {
+          "properties": {
+            "shape": {
+              "const": "octahedron"
+            }
+          },
+          "required": [
+            "shape"
+          ]
+        },
+        "then": {
+          "required": [
+            "length",
+            "cutoff"
+          ]
+        }
+      },
+      {
+        "if": {
+          "properties": {
+            "shape": {
+              "const": "wulff"
+            }
+          },
+          "required": [
+            "shape"
+          ]
+        },
+        "then": {
+          "required": [
+            "surfaces",
+            "surface_energies_ev_angstrom2",
+            "target_atom_count",
+            "lattice_structure",
+            "rounding"
+          ]
+        }
+      },
+      {
+        "if": {
+          "properties": {
+            "composition": {
+              "minProperties": 2
+            }
+          },
+          "required": [
+            "composition"
+          ]
+        },
+        "then": {
+          "anyOf": [
+            {
+              "required": [
+                "alloy_site_ordering"
+              ]
+            },
+            {
+              "required": [
+                "alloy_ordering_method",
+                "random_seed"
+              ]
+            }
+          ]
+        }
+      },
+      {
+        "if": {
+          "properties": {
+            "alloy_ordering_method": {
+              "const": "RANDOM_SEEDED"
+            }
+          },
+          "required": [
+            "alloy_ordering_method"
+          ]
+        },
+        "then": {
+          "required": [
+            "random_seed"
+          ]
+        }
+      },
+      {
+        "if": {
+          "properties": {
+            "shape": {
+              "const": "cuboctahedron"
+            }
+          },
+          "required": [
+            "shape"
+          ]
+        },
+        "then": {
+          "required": [
+            "length",
+            "cutoff"
+          ]
+        }
+      }
+    ]
+  },
+  "platforms": [
+    "linux",
+    "win32",
+    "darwin"
+  ],
+  "applicability_status": "VERIFIED_FOR_SCOPE",
+  "execution_status": "AVAILABLE",
+  "entrypoint": "pipeline_contracts.model_plugins.structure.adapters:build_finite_metal_cluster",
+  "description": "Generic ASE finite-cluster construction. Any valid element-count composition is admitted through the ASE periodic-table scope; alloy occupancy must be explicit or generated by an explicitly seeded ordering decision. Geometry, size, lattice scale and vacuum are explicit parameters; Builder output is review-only."
+}

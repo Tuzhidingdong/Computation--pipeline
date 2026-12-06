@@ -156,7 +156,7 @@ def parse_source_formula_claim(
     if not _FORMULA_RE.fullmatch(literal):
         return {**_pending_claim(
             scope, raw_formula, evidence_ref, "FORMULA_SYNTAX_INVALID",
-            "Formula must be a contiguous element/count literal (for example Cu13); prose, charges, decimals, and separators are not accepted.",
+            "Formula must be a contiguous sequence of element symbols and positive integer counts; prose, charges, decimals, and separators are not accepted.",
             source_field=source_field), "status": "INVALID"}
     if not _COUNT_RE.search(literal):
         return _pending_claim(scope, raw_formula, evidence_ref, "ATOM_COUNT_NOT_EXPLICIT",

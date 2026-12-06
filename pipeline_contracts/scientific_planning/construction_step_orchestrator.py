@@ -272,27 +272,117 @@ def _positive_limit(value: Any) -> bool:
 
 
 def _descriptor_verified_scope_matches(descriptor: Mapping[str, Any], recipe: Mapping[str, Any]) -> bool:
-    """Accept VERIFIED_FOR_SCOPE only when the request exactly matches a published scope row."""
-    scopes = descriptor.get("verified_scopes")
+    """Accept VERIFIED_FOR_SCOPE only against a published, verifiable scope.
+
+    Providers may publish either exact scope rows (composition/geometry/constructor)
+    or a complete generic scope domain. A generic claim is accepted only when every
+    scope axis is independently VERIFIED and the exact request stays inside the
+    declared domain. An absent or malformed declaration is never treated as a scope.
+    """
     target = recipe.get("target_definition")
     composition = recipe.get("composition")
-    if not isinstance(scopes, list) or not isinstance(target, Mapping) or not isinstance(composition, Mapping):
+    if not isinstance(target, Mapping) or not isinstance(composition, Mapping) or not composition:
         return False
     geometry = target.get("geometry_type")
     constructor = target.get("constructor")
-    if not isinstance(geometry, str) or not isinstance(constructor, str):
+    if (
+        not isinstance(geometry, str) or not geometry.strip()
+        or not isinstance(constructor, str) or not constructor.strip()
+    ):
         return False
-    for scope in scopes:
-        if not isinstance(scope, Mapping):
-            continue
+    scopes = descriptor.get("verified_scopes")
+    if isinstance(scopes, list):
+        for scope in scopes:
+            if not isinstance(scope, Mapping):
+                continue
+            if (
+                scope.get("composition") == dict(composition)
+                and scope.get("geometry") == geometry
+                and scope.get("constructor") == constructor
+                and set(composition) == {str(scope.get("element") or "")}
+            ):
+                return True
+        return False
+    if scopes is not None:
+        return False
+    # Generic published domain: no per-composition rows, so the provider must
+    # declare every scope axis explicitly as VERIFIED and pin its implementation.
+    supported = descriptor.get("supported_elements")
+    if (
+        not isinstance(supported, Mapping) or supported.get("status") != "VERIFIED"
+        or not isinstance(supported.get("elements"), list) or not supported["elements"]
+        or not set(composition).issubset(set(supported["elements"]))
+    ):
+        return False
+    families = descriptor.get("model_families")
+    geometry_types = descriptor.get("geometry_types")
+    platforms = descriptor.get("platforms")
+    return (
+        isinstance(families, list) and recipe.get("model_type") in families
+        and isinstance(geometry_types, list) and geometry in geometry_types
+        and descriptor.get("geometry_applicability_status") == "VERIFIED"
+        and descriptor.get("platform_applicability_status") == "VERIFIED"
+        and isinstance(platforms, list) and bool(platforms)
+    )
+
+
+def _valid_approved_owner_decisions(recipe: Mapping[str, Any], step: Mapping[str, Any]) -> bool:
+    """Require same-Run, SHA-pinned Owner DecisionRecords for approved step parameters."""
+    sources = step.get("parameter_sources")
+    if not isinstance(sources, list):
+        return False
+    decision_ids = [
+        str(row.get("decision_id"))
+        for row in sources
+        if isinstance(row, Mapping)
+        and row.get("source_kind") == "APPROVED_DECISION"
+        and str(row.get("decision_id") or "").strip()
+    ]
+    if not decision_ids:
+        return False
+    records = recipe.get("decision_records")
+    if not isinstance(records, list) or not records:
+        return False
+    recipe_refs = {
+        str(ref.get("evidence_id")): dict(ref)
+        for ref in (recipe.get("source_evidence_refs") or [])
+        if isinstance(ref, Mapping) and str(ref.get("evidence_id") or "").strip()
+    }
+    for decision_id in decision_ids:
+        matches = [
+            row for row in records
+            if isinstance(row, Mapping) and str(row.get("decision_id")) == decision_id
+        ]
+        if len(matches) != 1:
+            return False
+        record = matches[0]
+        if str(record.get("status")) not in {"APPROVED", "APPROVED_BY_USER", "USER_APPROVED"}:
+            return False
+        if any(not str(record.get(key) or "").strip() for key in ("project_id", "project_run_id", "target_id", "owner_identity")):
+            return False
+        if record.get("owner_authority") not in {"PROJECT_OWNER", "AUTHORIZED_DELEGATE"}:
+            return False
+        if record.get("requires_user_approval") is not False:
+            return False
+        approval_ref = record.get("approval_ref")
         if (
-            scope.get("composition") == dict(composition)
-            and scope.get("geometry") == geometry
-            and scope.get("constructor") == constructor
-            and set(composition) == {str(scope.get("element") or "")}
+            not isinstance(approval_ref, Mapping)
+            or approval_ref.get("object_type") != "LifecycleOwnerDecisionRecord"
+            or str(approval_ref.get("object_id") or "") != decision_id
+            or not isinstance(approval_ref.get("sha256"), str)
+            or not _SHA256.fullmatch(approval_ref["sha256"])
         ):
-            return True
-    return False
+            return False
+        decision_refs = record.get("source_evidence_refs")
+        if not isinstance(decision_refs, list) or not decision_refs:
+            return False
+        for ref in decision_refs:
+            if (
+                not isinstance(ref, Mapping)
+                or recipe_refs.get(str(ref.get("evidence_id"))) != dict(ref)
+            ):
+                return False
+    return True
 
 
 def _descriptor_blockers(
@@ -325,6 +415,12 @@ def _descriptor_blockers(
     if source_evidence_status not in {"VERIFIED", "PINNED"} and not (
         source_evidence_status == "RUNTIME_TYPED_EVIDENCE_REFS_REQUIRED"
         and _valid_evidence_refs(recipe)
+    ) and not (
+        # Stronger generic lineage claim: same-Run typed EvidenceRefs plus an
+        # exact, SHA-pinned Owner DecisionRecord for every approved parameter.
+        source_evidence_status == "SAME_RUN_EVIDENCE_AND_OWNER_SELECTION_REQUIRED"
+        and _valid_evidence_refs(recipe)
+        and _valid_approved_owner_decisions(recipe, step)
     ):
         blockers.append("provider source evidence is not pinned or supplied as validated runtime EvidenceRefs")
     if descriptor.get("platform_applicability_status") != "VERIFIED":

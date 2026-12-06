@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from copy import deepcopy
 from pathlib import Path
+from typing import Mapping
 
 import pytest
 
@@ -74,6 +75,7 @@ def _cu13_plan() -> dict:
     formula_ref = _ref("ev-cu13-formula", 11)
     shape_ref = _ref("ev-cu13-shape", 12)
     scale_ref = _ref("ev-cu13-scale", 13)
+    lattice_ref = _ref("ev-cu13-lattice-structure", 14)
     return _plan([
         {
             "field_path": "composition.cluster_formula",
@@ -97,6 +99,14 @@ def _cu13_plan() -> dict:
             "unit": "angstrom",
             "evidence_ids": [scale_ref["evidence_id"]],
             "evidence_ref": scale_ref,
+        },
+        {
+            # An explicit, source-backed lattice family is required to convert
+            # the nearest-neighbor distance; the Builder must never assume FCC.
+            "field_path": "construction.lattice_structure",
+            "value": "fcc",
+            "evidence_ids": [lattice_ref["evidence_id"]],
+            "evidence_ref": lattice_ref,
         },
     ])
 
@@ -195,6 +205,13 @@ def _approved_candidate_selection(candidate_set: dict, plan: dict) -> dict:
         "selected_value": selected_id,
         "source_evidence_refs": refs,
         "policy_ref": None,
+        # Exact same-Run Owner lineage required by the registered
+        # selected-candidate Builder and the construction-step provenance gate.
+        "owner_identity": "owner@synthetic-project.invalid",
+        "owner_authority": "PROJECT_OWNER",
+        "project_id": plan["provenance"]["project_id"],
+        "project_run_id": plan["provenance"]["project_run_id"],
+        "target_id": "synthetic-cu13-target",
         "applicable_scope": f"CandidateSet {candidate_set['candidate_set_id']}",
         "candidates": [{
             "candidate_id": row["candidate_id"],
@@ -207,8 +224,8 @@ def _approved_candidate_selection(candidate_set: dict, plan: dict) -> dict:
         "uncertainties": [],
         "requires_user_approval": False,
         "approval_ref": {
-            "object_type": "ApprovalRecord",
-            "object_id": "approval-" + candidate_set["candidate_set_id"][-12:],
+            "object_type": "LifecycleOwnerDecisionRecord",
+            "object_id": "decision-approved-" + candidate_set["candidate_set_id"][-12:],
             "schema_version": "1.0.0",
             "sha256": "9" * 64,
         },
@@ -229,7 +246,9 @@ def test_approved_cu13_selection_invokes_registered_builder_and_independent_vali
         row for row in candidate_set["geometry_candidates"]
         if row["candidate_id"] == approval["selected_value"]
     )
-    assert selected_row["constructor_parameters"] == {"number_of_shells": 2}
+    assert selected_row["constructor_parameters"] == {
+        "number_of_shells": 2, "lattice_structure": "fcc",
+    }
 
     result = run_finite_cluster_parameter_pipeline(
         _planning_input(),
@@ -298,12 +317,25 @@ def test_parent_run_candidate_approval_rebinds_only_when_exact_ids_and_evidence_
     })
     child_input = _planning_input()
     child_input["project"]["project_run_id"] = "synthetic-child-run"
+    # Rebind the exact selection decision to the child Run and its CandidateSet;
+    # candidate IDs and same-Run EvidenceRefs survive, so the approval remains
+    # auditable and still pinned to the exact selected candidate.
+    probe = run_finite_cluster_parameter_pipeline(
+        child_input, child_plan, semantic_transport=_unavailable_transport,
+    )
+    child_set_id = probe["parameter_candidate_set"]["candidate_set_id"]
+    child_approval = deepcopy(approval)
+    record = child_approval.get("decision_record") if isinstance(
+        child_approval.get("decision_record"), Mapping
+    ) else child_approval
+    record["project_run_id"] = "synthetic-child-run"
+    record["applicable_scope"] = f"CandidateSet {child_set_id}"
 
     child = run_finite_cluster_parameter_pipeline(
         child_input,
         child_plan,
         semantic_transport=_unavailable_transport,
-        approved_decision_records=[approval],
+        approved_decision_records=[child_approval],
         builder_output_dir=tmp_path / "child-cu13",
     )
 

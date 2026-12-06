@@ -61,7 +61,12 @@ _REQUIRED_ARGUMENTS = {
     "build_adsorbate_candidates": ("slab_source", "adsorbate_mapping", "recipe"),
     "build_explicit_solvent_box": ("recipe",),
     "build_neb_initial_path": ("initial_structure", "final_structure", "recipe"),
-    "build_finite_metal_cluster": ("shape", "element", "lattice_constant_angstrom", "vacuum_angstrom"),
+    # The geometry selector must be explicit in the construction step. The
+    # remaining finite-cluster inputs are resolved from the exact ModelRecipe
+    # (composition) and the pinned operation descriptor/provenance (vacuum),
+    # and are validated by _finite_cluster_preflight_error so that every
+    # missing input is reported with a typed diagnostic.
+    "build_finite_metal_cluster": ("shape",),
 }
 _VALID_PLUGIN_STATUSES = {
     "STRUCTURE_BUILT_FOR_REVIEW",
@@ -282,11 +287,20 @@ def _map_builder_arguments(
                         f"Builder keyword {builder_parameter!r}"
                     )
                 values[builder_parameter] = recipe_value
-        elif "vacuum_padding_per_side_angstrom" in values:
-            return None, (
-                "canonical vacuum_padding_per_side_angstrom requires a pinned "
-                "operation_descriptor_ref to resolve its Builder keyword"
-            )
+        else:
+            if "vacuum_angstrom" in values:
+                legacy_value = values.pop("vacuum_angstrom")
+                if (
+                    "vacuum_padding_per_side_angstrom" in values
+                    and values["vacuum_padding_per_side_angstrom"] != legacy_value
+                ):
+                    return None, "legacy vacuum_angstrom conflicts with canonical vacuum_padding_per_side_angstrom"
+                values["vacuum_padding_per_side_angstrom"] = legacy_value
+            elif "vacuum_padding_per_side_angstrom" in values:
+                return None, (
+                    "canonical vacuum_padding_per_side_angstrom requires a pinned "
+                    "operation_descriptor_ref to resolve its Builder keyword"
+                )
 
     def take(primary: str, alternate: str) -> Any:
         if primary in values:
@@ -362,84 +376,178 @@ def _is_resolved_source(value: Any) -> bool:
 
 
 def _finite_cluster_preflight_error(arguments: Mapping[str, Any], recipe: Mapping[str, Any]) -> str | None:
-    """Validate the explicit ASE constructor contract before creating output directories."""
+    """Validate generic ASE constructor inputs and exact Owner authorization lineage."""
+    mode_rows = [
+        item for item in (recipe.get("decision_records") or [])
+        if isinstance(item, Mapping) and item.get("subject") == "model_recipe.construction_mode"
+    ]
+    if len(mode_rows) != 1:
+        return "one exact Owner construction-mode DecisionRecord is required before finite-cluster generation"
+    mode = mode_rows[0]
+    approval = mode.get("approval_ref")
+    digest = str(approval.get("sha256") or "").lower() if isinstance(approval, Mapping) else ""
+    if not (
+        mode.get("status") == "APPROVED_BY_USER"
+        and mode.get("selected_value") == "OWNER_APPROVED_BUILDER_GENERATION"
+        and mode.get("project_id") == recipe.get("project_id")
+        and mode.get("project_run_id") == recipe.get("project_run_id")
+        and mode.get("target_id") == recipe.get("target_id")
+        and str(mode.get("owner_identity") or "").strip()
+        and mode.get("owner_authority") in {"PROJECT_OWNER", "AUTHORIZED_DELEGATE"}
+        and isinstance(approval, Mapping)
+        and approval.get("object_type") == "LifecycleOwnerDecisionRecord"
+        and approval.get("object_id") == mode.get("decision_id")
+        and len(digest) == 64
+        and all(char in "0123456789abcdef" for char in digest)
+    ):
+        return "finite-cluster construction approval must be an exact Project/Run/target-bound Owner DecisionRecord with SHA-256 receipt"
+
     shape = arguments.get("shape")
     if not isinstance(shape, str) or shape.strip().lower() not in {
-        "icosahedron", "decahedron", "octahedron", "wulff"
+        "icosahedron", "decahedron", "octahedron", "cuboctahedron", "wulff"
     }:
-        return "shape must explicitly select icosahedron, decahedron, octahedron, or wulff"
+        return "shape must explicitly select a registered ASE finite-cluster constructor"
     shape = shape.strip().lower()
-    element = arguments.get("element")
-    if not isinstance(element, str) or not element.strip():
-        return "one explicit element symbol is required; this route does not infer alloy occupancy"
+
+    # Composition is read only from the exact construction step or the exact
+    # ModelRecipe identity fields; it is never inferred from geometry/element.
+    recipe_composition = _expected_composition(recipe)
+    composition = arguments.get("composition", arguments.get("expected_composition"))
+    if composition is None:
+        composition = recipe_composition
+    if not isinstance(composition, Mapping) or not composition:
+        return "composition must be an explicit element-symbol to positive-integer count mapping"
+    if any(
+        not isinstance(symbol, str) or not symbol.strip()
+        or isinstance(count, bool) or not isinstance(count, int) or count < 1
+        for symbol, count in composition.items()
+    ):
+        return "composition must contain valid element symbols and positive integer counts"
+    if not isinstance(recipe_composition, Mapping) or dict(recipe_composition) != dict(composition):
+        return "Builder composition must exactly match ModelRecipe.composition"
+
     lattice = arguments.get("lattice_constant_angstrom")
+    nearest = arguments.get("nearest_neighbor_distance_angstrom")
+    lattice_structure = arguments.get("lattice_structure")
+    if lattice is not None and nearest is not None:
+        return "provide either lattice_constant_angstrom or nearest_neighbor_distance_angstrom, not both"
+    if nearest is not None:
+        if isinstance(nearest, bool) or not isinstance(nearest, (int, float)) or not math.isfinite(float(nearest)) or float(nearest) <= 0:
+            return "nearest_neighbor_distance_angstrom must be positive and finite"
+        if lattice_structure not in {"fcc", "bcc", "sc"}:
+            return "nearest-neighbor conversion requires explicit lattice_structure=fcc, bcc or sc"
+    elif isinstance(lattice, bool) or not isinstance(lattice, (int, float)) or not math.isfinite(float(lattice)) or float(lattice) <= 0:
+        return "a positive lattice_constant_angstrom or explicit convertible nearest-neighbor distance is required"
+
     legacy_vacuum = arguments.get("vacuum_angstrom")
-    canonical_vacuum = arguments.get("vacuum_padding_per_side_angstrom")
-    if legacy_vacuum is not None and canonical_vacuum is not None and legacy_vacuum != canonical_vacuum:
+    vacuum = arguments.get("vacuum_padding_per_side_angstrom", legacy_vacuum)
+    if legacy_vacuum is not None and arguments.get("vacuum_padding_per_side_angstrom") is not None and legacy_vacuum != arguments.get("vacuum_padding_per_side_angstrom"):
         return "vacuum_angstrom conflicts with vacuum_padding_per_side_angstrom"
-    vacuum = canonical_vacuum if canonical_vacuum is not None else legacy_vacuum
-    if isinstance(lattice, bool) or not isinstance(lattice, (int, float)) or not math.isfinite(float(lattice)) or float(lattice) <= 0:
-        return "lattice_constant_angstrom must be explicit and positive"
     if isinstance(vacuum, bool) or not isinstance(vacuum, (int, float)) or not math.isfinite(float(vacuum)) or float(vacuum) < 0:
-        return "vacuum_padding_per_side_angstrom must be explicit or materialized by the registered descriptor"
+        return "vacuum_padding_per_side_angstrom must be explicit, finite and non-negative"
 
-    shape_fields = {
-        "icosahedron": {"number_of_shells"},
-        "decahedron": {"p", "q", "r"},
-        "octahedron": {"length", "cutoff"},
-        "wulff": {"surfaces", "surface_energies_ev_angstrom2", "target_atom_count", "lattice_structure", "rounding"},
-    }
-    allowed = {"shape", "element", "lattice_constant_angstrom", "vacuum_angstrom", "vacuum_padding_per_side_angstrom"} | shape_fields[shape]
-    unknown = sorted(set(arguments) - allowed - {"expected_composition"})
-    if unknown:
-        return f"unsupported {shape} parameters: {unknown}"
-    missing = sorted(shape_fields[shape] - set(arguments))
-    if missing:
-        return f"{shape} requires explicit parameters: {missing}"
-
-    def integer_at_least(name: str, minimum: int) -> bool:
-        value = arguments.get(name)
-        return isinstance(value, int) and not isinstance(value, bool) and value >= minimum
-
-    if shape == "icosahedron" and not integer_at_least("number_of_shells", 1):
-        return "number_of_shells must be a positive integer"
-    if shape == "decahedron" and not all((
-        integer_at_least("p", 1), integer_at_least("q", 1), integer_at_least("r", 0)
-    )):
-        return "decahedron p/q must be positive integers and r non-negative"
-    if shape == "octahedron" and not all((
-        integer_at_least("length", 1), integer_at_least("cutoff", 0)
-    )):
-        return "octahedron length must be positive and cutoff non-negative"
+    shell_values = [
+        arguments[key] for key in ("number_of_shells", "noshells", "layers")
+        if arguments.get(key) is not None
+    ]
+    if shell_values and any(value != shell_values[0] for value in shell_values):
+        return "number_of_shells, noshells and layers aliases conflict"
+    if shape == "icosahedron" and (
+        not shell_values or isinstance(shell_values[0], bool)
+        or not isinstance(shell_values[0], int) or shell_values[0] < 1
+    ):
+        return "icosahedron requires one explicit positive shell/layer count"
+    if shape == "decahedron" and not all(
+        isinstance(arguments.get(key), int) and not isinstance(arguments.get(key), bool)
+        and arguments[key] >= minimum
+        for key, minimum in (("p", 1), ("q", 1), ("r", 0))
+    ):
+        return "decahedron requires positive integer p/q and non-negative integer r"
+    if shape in {"octahedron", "cuboctahedron"} and not all(
+        isinstance(arguments.get(key), int) and not isinstance(arguments.get(key), bool)
+        and arguments[key] >= minimum
+        for key, minimum in (("length", 1), ("cutoff", 0))
+    ):
+        return f"{shape} requires positive length and non-negative cutoff"
+    if shape == "cuboctahedron" and arguments.get("cutoff") != arguments.get("length") - 2:
+        return "cuboctahedron requires the explicit ASE Octahedron relation cutoff=length-2"
     if shape == "wulff":
         surfaces = arguments.get("surfaces")
         energies = arguments.get("surface_energies_ev_angstrom2")
-        if arguments.get("lattice_structure") not in {"fcc", "bcc", "sc"}:
-            return "Wulff lattice_structure must be explicitly fcc, bcc, or sc"
-        if arguments.get("rounding") not in {"closest", "above", "below"}:
-            return "Wulff rounding must be explicitly closest, above, or below"
-        if not integer_at_least("target_atom_count", 1):
-            return "Wulff target_atom_count must be a positive integer"
-        if not isinstance(surfaces, list) or not surfaces or not isinstance(energies, list) or len(energies) != len(surfaces):
-            return "Wulff requires matching, explicit non-empty surfaces and surface energies"
-        for surface in surfaces:
-            if not isinstance(surface, (list, tuple)) or len(surface) != 3 or any(
-                not isinstance(x, int) or isinstance(x, bool) for x in surface
-            ) or all(x == 0 for x in surface):
-                return "Wulff surfaces must be non-zero integer Miller triplets"
-        for energy in energies:
-            if isinstance(energy, bool) or not isinstance(energy, (int, float)) or not math.isfinite(float(energy)) or float(energy) <= 0:
-                return "Wulff surface energies must be positive finite values in eV/angstrom^2"
+        if (
+            not isinstance(surfaces, list) or not surfaces
+            or not isinstance(energies, list) or len(energies) != len(surfaces)
+            or arguments.get("lattice_structure") not in {"fcc", "bcc", "sc"}
+            or arguments.get("rounding") not in {"closest", "above", "below"}
+            or isinstance(arguments.get("target_atom_count"), bool)
+            or not isinstance(arguments.get("target_atom_count"), int)
+            or arguments["target_atom_count"] < 1
+        ):
+            return "Wulff requires explicit surfaces, matching positive energies, target atom count, lattice and rounding"
+        if any(
+            not isinstance(surface, (list, tuple)) or len(surface) != 3
+            or any(isinstance(value, bool) or not isinstance(value, int) for value in surface)
+            or all(value == 0 for value in surface)
+            for surface in surfaces
+        ):
+            return "Wulff surfaces must be non-zero integer Miller triplets"
+        if any(
+            isinstance(value, bool) or not isinstance(value, (int, float))
+            or not math.isfinite(float(value)) or float(value) <= 0
+            for value in energies
+        ):
+            return "Wulff surface energies must be positive finite values"
 
-    expected = _expected_composition(recipe)
-    if expected is None and shape != "wulff":
-        return "target_definition.expected_composition must explicitly state the unary element/count for this shape"
-    if expected is not None:
-        if not isinstance(expected, Mapping) or set(expected) != {element}:
-            return "ModelRecipe expected_composition must match the explicitly selected unary element; alloy routes are not registered"
-        count = expected.get(element)
-        if not isinstance(count, int) or isinstance(count, bool) or count < 1:
-            return "ModelRecipe expected_composition must contain a positive integer atom count"
+    if len(composition) > 1:
+        ordering = arguments.get("alloy_site_ordering")
+        method = arguments.get("alloy_ordering_method")
+        seed = arguments.get("random_seed")
+        if ordering is not None:
+            if (
+                not isinstance(ordering, list)
+                or len(ordering) != sum(composition.values())
+                or any(not isinstance(symbol, str) or symbol not in composition for symbol in ordering)
+                or {symbol: ordering.count(symbol) for symbol in set(ordering)} != dict(composition)
+            ):
+                return "alloy_site_ordering must exactly match the explicit composition and atom count"
+        elif method == "RANDOM_SEEDED":
+            if isinstance(seed, bool) or not isinstance(seed, int) or seed < 0:
+                return "RANDOM_SEEDED alloy occupancy requires an explicit non-negative integer random_seed"
+        else:
+            return "multi-element composition requires explicit alloy_site_ordering or RANDOM_SEEDED ordering"
+
+    return None
+
+
+def _finite_cluster_provenance_error(
+    arguments: Mapping[str, Any],
+    step: Mapping[str, Any],
+    recipe: Mapping[str, Any],
+) -> str | None:
+    """Bind every generic-generation parameter to exact same-Run provenance.
+
+    The Builder repeats this check, but the adapter must reject absent or
+    mismatched parameter_sources *before* an output directory is created and
+    classify it as FINITE_CLUSTER_INPUTS_INVALID. Operation-default vacuum
+    values are accepted only when they match the pinned descriptor and its
+    audited value SHA-256. Source-coordinate replay of an already Owner-selected
+    candidate is a distinct registered route and never bypasses the Owner
+    construction-mode receipt required by _finite_cluster_preflight_error.
+    """
+    rows = step.get("parameter_sources")
+    if not isinstance(rows, list):
+        return "construction-step parameter_sources must be an explicit list"
+    try:
+        from .structure_builder_runtime import _validate_construction_parameter_sources
+
+        _validate_construction_parameter_sources(
+            recipe,
+            dict(arguments),
+            rows,
+            step.get("operation_descriptor_ref"),
+        )
+    except Exception as exc:
+        return f"finite-cluster parameter provenance is incomplete: {type(exc).__name__}: {exc}"
     return None
 
 
@@ -533,7 +641,7 @@ def _preflight(
                 from .structure_builder_runtime import select_structure_builder
                 registry = structure_plugin_registry or STRUCTURE_PLUGIN_REGISTRY
                 expected_composition = _expected_composition(recipe)
-                geometry = raw_parameters.get("geometry_type", raw_parameters.get("geometry"))
+                geometry = raw_parameters.get("geometry_type", raw_parameters.get("geometry", raw_parameters.get("shape")))
                 descriptor, verified_ref = select_structure_builder(
                     registry,
                     model_type=model_type,
@@ -549,6 +657,11 @@ def _preflight(
                     "capability": str(descriptor["capability_id"]),
                     "builder_id": str(descriptor["plugin_id"]),
                     "arguments": dict(raw_parameters),
+                    "parameter_sources": _jsonable(raw_step.get("parameter_sources") or []),
+                    **(
+                        {"operation_descriptor_ref": _jsonable(raw_step.get("operation_descriptor_ref"))}
+                        if isinstance(raw_step.get("operation_descriptor_ref"), Mapping) else {}
+                    ),
                     "builder_capability_ref": verified_ref,
                     "descriptor": descriptor,
                     "inputs": list(raw_step.get("inputs") or []),
@@ -687,11 +800,9 @@ def _preflight(
             diagnostics.append({"code": "BUILDER_INPUTS_INCOMPLETE", "message": f"{step_id}: missing explicit inputs {missing!r}."})
             continue
         if operation == "build_finite_metal_cluster":
-            expected_composition = _expected_composition(recipe)
-            if isinstance(expected_composition, Mapping):
-                args = dict(args)
-                args["expected_composition"] = dict(expected_composition)
             issue = _finite_cluster_preflight_error(args, recipe)
+            if not issue:
+                issue = _finite_cluster_provenance_error(args, raw_step, recipe)
             if issue:
                 diagnostics.append({"code": "FINITE_CLUSTER_INPUTS_INVALID", "message": f"{step_id}: {issue}."})
                 continue
@@ -751,6 +862,10 @@ def _preflight(
             ),
             "arguments": dict(args), "inputs": list(raw_step.get("inputs") or []),
             "parameter_sources": _jsonable(raw_step.get("parameter_sources") or []),
+            **(
+                {"operation_descriptor_ref": _jsonable(raw_step.get("operation_descriptor_ref"))}
+                if isinstance(raw_step.get("operation_descriptor_ref"), Mapping) else {}
+            ),
             "expected_artifacts": list(raw_step.get("expected_artifacts") or []),
             "route": {
                 "provider": route.get("provider"), "entrypoint": route.get("entrypoint"),
@@ -1163,6 +1278,8 @@ def execute_model_recipe(
                     {
                         "step_id": step["step_id"],
                         "parameters": step["arguments"],
+                        "parameter_sources": step.get("parameter_sources") or [],
+                        "operation_descriptor_ref": step.get("operation_descriptor_ref"),
                         "builder_capability_ref": step["builder_capability_ref"],
                     },
                     output_dir=step_dir,
@@ -1216,10 +1333,13 @@ def execute_model_recipe(
                     "validation": {
                         "status": "PASS",
                         "readback": "PASS",
+                        "pbc": _jsonable(validation_report.get("periodic_boundary_conditions")),
+                        "cell_angstrom": _jsonable(validation_report.get("cell_angstrom")),
                         "independent_report": _jsonable(validation_report),
                         "scientific_approval": False,
                     },
                     "data_analysis_artifact_ref": _jsonable(data_analysis_ref),
+                    "data_classification": _data_classification(model_recipe),
                 }
                 records.append(candidate)
                 executions.append({
@@ -1271,7 +1391,50 @@ def execute_model_recipe(
             })
             continue
         try:
-            plugin_result = MODEL_PLUGIN_REGISTRY.invoke(operation, step["arguments"], output_dir=step_dir)
+            plugin_arguments = dict(step["arguments"])
+            if operation == "build_finite_metal_cluster":
+                # The Builder receives the exact construction inputs plus the
+                # audit envelope. Missing owner approval is still rejected by
+                # both preflight and the Builder itself.
+                mode_records = [
+                    row for row in (model_recipe.get("decision_records") or [])
+                    if isinstance(row, Mapping)
+                    and row.get("subject") == "model_recipe.construction_mode"
+                ]
+                if len(mode_records) != 1:
+                    raise ValueError("exactly one Owner construction-mode DecisionRecord is required")
+                mode_record = dict(mode_records[0])
+                approval_ref = mode_record.get("approval_ref")
+                approval_sha = str(approval_ref.get("sha256") or "").lower() if isinstance(approval_ref, Mapping) else ""
+                from pipeline_contracts.scientific_planning.bundle import canonical_sha256
+                plugin_arguments.update({
+                    "project_id": model_recipe.get("project_id"),
+                    "project_run_id": model_recipe.get("project_run_id"),
+                    "target_id": model_recipe.get("target_id"),
+                    "composition": plugin_arguments.get("composition") or _expected_composition(model_recipe),
+                    "model_recipe": dict(model_recipe),
+                    "model_recipe_sha256": canonical_sha256(dict(model_recipe)),
+                    "construction_parameters": dict(step["arguments"]),
+                    "construction_parameters_sha256": canonical_sha256(dict(step["arguments"])),
+                    "construction_parameter_sources": list(step.get("parameter_sources") or []),
+                    "construction_parameter_sources_sha256": canonical_sha256(list(step.get("parameter_sources") or [])),
+                    "operation_descriptor_ref": step.get("operation_descriptor_ref"),
+                    "construction_step_id": step["step_id"],
+                    "owner_construction_decision": {
+                        "decision_id": mode_record.get("decision_id"),
+                        "subject": mode_record.get("subject"),
+                        "selected_value": mode_record.get("selected_value"),
+                        "project_id": mode_record.get("project_id"),
+                        "project_run_id": mode_record.get("project_run_id"),
+                        "target_id": mode_record.get("target_id"),
+                        "owner_identity": mode_record.get("owner_identity"),
+                        "owner_authority": mode_record.get("owner_authority"),
+                        "requires_user_approval": mode_record.get("requires_user_approval"),
+                        "decision_sha256": approval_sha,
+                        "approval_ref": dict(approval_ref) if isinstance(approval_ref, Mapping) else None,
+                    },
+                })
+            plugin_result = MODEL_PLUGIN_REGISTRY.invoke(operation, plugin_arguments, output_dir=step_dir)
             if not isinstance(plugin_result, Mapping):
                 raise TypeError("registered Builder returned a non-Mapping result")
             if operation == "load_structure_model" and "status" not in plugin_result:

@@ -19,6 +19,7 @@ from pipeline_contracts.scientific_planning.model_recipe_planner import (
     plan_model_recipe_from_context,
 )
 from pipeline_contracts.scientific_planning.structure_builder_runtime import (
+    _canonical_sha,
     builder_scope_candidates,
     make_builder_capability_ref,
     select_structure_builder,
@@ -96,6 +97,24 @@ def _valid_recipe(descriptor: dict, pin: dict | None = None) -> dict:
         "geometry_type": "synthetic_pair",
         "bond_distance_angstrom": 2.1,
     }
+    # The registered dispatch requires every exact Builder parameter to resolve
+    # to a same-Run source fact; the synthetic fixture supplies that provenance.
+    evidence_id = "SYNTHETIC_TEST-mixed-pair-parameters"
+    evidence_ref = {
+        "evidence_id": evidence_id,
+        "source_type": "document",
+        "source_uri": "synthetic://mixed-pair-parameters",
+        "source_sha256": "a" * 64,
+        "locator": {"kind": "fixture", "value": "synthetic mixed pair"},
+    }
+    parameter_sources = [{
+        "parameter_path": name,
+        "source_kind": "MANIFEST_EVIDENCE",
+        "evidence_ids": [evidence_id],
+        "value_sha256": hashlib.sha256(
+            json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8")
+        ).hexdigest(),
+    } for name, value in parameters.items()]
     reference = pin or make_builder_capability_ref(descriptor)
     recipe = {
         "schema_version": "1.0.0",
@@ -125,7 +144,7 @@ def _valid_recipe(descriptor: dict, pin: dict | None = None) -> dict:
             "operation_id": "invoke_registered_structure_builder",
             "inputs": ["confirmed_high_level_requirements"],
             "parameters": parameters,
-            "parameter_sources": [],
+            "parameter_sources": deepcopy(parameter_sources),
             "builder_capability_ref": deepcopy(reference),
             "expected_artifacts": ["candidate_structure", "builder_provenance", "readback_validation"],
         }],
@@ -140,8 +159,32 @@ def _valid_recipe(descriptor: dict, pin: dict | None = None) -> dict:
                 "entrypoint": "invoke_registered_structure_builder",
             }],
         },
-        "source_evidence_refs": [],
-        "decision_records": [],
+        "source_evidence_refs": [evidence_ref],
+        "decision_records": [{
+            "decision_id": "synthetic-owner-construction-mode",
+            "subject": "model_recipe.construction_mode",
+            "status": "APPROVED_BY_USER",
+            "selected_value": "OWNER_APPROVED_BUILDER_GENERATION",
+            "project_id": "synthetic-project",
+            "project_run_id": "synthetic-run-255",
+            "target_id": "synthetic-target-255",
+            "owner_identity": "synthetic-owner",
+            "owner_authority": "PROJECT_OWNER",
+            "requires_user_approval": False,
+            "applicable_scope": "synthetic-target-255",
+            "selection_mode": "C_MISSING_DECISIVE_INFORMATION",
+            "source_evidence_refs": [evidence_ref],
+            "candidates": [],
+            "excluded_candidates": [],
+            "assumptions": [],
+            "uncertainties": [],
+            "approval_ref": {
+                "object_type": "LifecycleOwnerDecisionRecord",
+                "object_id": "synthetic-owner-construction-mode",
+                "schema_version": "1.0.0",
+                "sha256": "c" * 64,
+            },
+        }],
         "evidence_gaps": [],
         "status": "READY_FOR_REVIEW",
         "provenance": {
@@ -187,9 +230,33 @@ def test_planner_selects_and_pins_synthetic_multi_element_builder_from_manifest(
 
 def test_selected_synthetic_builder_is_invoked_and_output_is_independently_read_back(tmp_path):
     registry = _registry()
+    owner_decision = {
+        "decision_id": "synthetic-owner-construction-mode",
+        "subject": "model_recipe.construction_mode",
+        "status": "APPROVED_BY_USER",
+        "selected_value": "OWNER_APPROVED_BUILDER_GENERATION",
+        "project_id": "synthetic-project",
+        "project_run_id": "synthetic-run-255",
+        "target_id": "synthetic-target-255",
+        "owner_identity": "synthetic-owner",
+        "owner_authority": "PROJECT_OWNER",
+        "requires_user_approval": False,
+        "applicable_scope": "synthetic-target-255",
+        "selection_mode": "C_MISSING_DECISIVE_INFORMATION",
+        "source_evidence_refs": [],
+        "candidates": [], "excluded_candidates": [],
+        "assumptions": [], "uncertainties": [],
+        "approval_ref": {
+            "object_type": "LifecycleOwnerDecisionRecord",
+            "object_id": "synthetic-owner-construction-mode",
+            "schema_version": "1.0.0",
+            "sha256": "c" * 64,
+        },
+    }
     result = plan_model_recipe_from_context(
         _planning_input(),
         target_id="synthetic-target-255",
+        approved_decisions=[owner_decision],
         structure_plugin_registry=registry,
     )
     recipe = result["model_recipe"]
@@ -249,28 +316,37 @@ def test_exact_registry_scope_keeps_cu13_narrow_and_does_not_substitute(tmp_path
         "icosahedron",
         platform="linux",
     )
+    # The Cu13-specific capability was deliberately removed. The generic
+    # registered Builder covers any valid element/composition and every
+    # declared geometry, while unsupported geometry still has no candidate.
     exact_plugin_ids = {row["plugin_id"] for row in exact}
-    assert exact_plugin_ids == {
-        "ase_finite_metal_cluster_builder",
-        "cu13_icosahedron_cartesian_seed",
-    }
+    assert {"ase_finite_metal_cluster_builder", "ase_parameterized_finite_cluster"}.issubset(exact_plugin_ids)
     generic_builder = next(row for row in exact if row["plugin_id"] == "ase_finite_metal_cluster_builder")
-    assert generic_builder["composition_scope_policy"] == "UNARY_RUNTIME_COMPOSITION"
-    exact_seed = next(row for row in exact if row["plugin_id"] == "cu13_icosahedron_cartesian_seed")
-    assert exact_seed["supported_compositions"] == [{"Cu": 13}]
+    assert generic_builder["composition_scope_policy"] == "ANY_VALID_COMPOSITION"
+    assert "cu13_icosahedron_cartesian_seed" not in exact_plugin_ids
 
-    assert builder_scope_candidates(
+    assert [row["plugin_id"] for row in builder_scope_candidates(
         STRUCTURE_PLUGIN_REGISTRY,
         "FINITE_CLUSTER",
         {"Cu": 12, "Ni": 1},
         "icosahedron",
         platform="linux",
-    ) == []
+    )] == ["ase_finite_metal_cluster_builder", "ase_parameterized_finite_cluster"]
+    cuboctahedron_candidates = [
+        row["plugin_id"] for row in builder_scope_candidates(
+            STRUCTURE_PLUGIN_REGISTRY,
+            "FINITE_CLUSTER",
+            {"Cu": 13},
+            "cuboctahedron",
+            platform="linux",
+        )
+    ]
+    assert "ase_parameterized_finite_cluster" in cuboctahedron_candidates
     assert builder_scope_candidates(
         STRUCTURE_PLUGIN_REGISTRY,
         "FINITE_CLUSTER",
         {"Cu": 13},
-        "cuboctahedron",
+        "unsupported_geometry",
         platform="linux",
     ) == []
 
@@ -488,21 +564,15 @@ def test_real_cu13_plugin_is_invoked_only_through_its_exact_registered_scope(tmp
         "source_sha256": "d" * 64,
         "locator": {"kind": "table", "value": "table=3,row=8"},
     }
+    # The Cu13-specific Cartesian-seed capability was removed. This regression
+    # now verifies exact dispatch through the generic registered ASE Builder.
     construction_parameters = {
-        "schema_version": "finite_cluster_cartesian_seed/1.0.0",
-        "geometry": "icosahedron",
+        "shape": "icosahedron",
         "element": "Cu",
-        "coordinate_unit": "angstrom",
+        "composition": {"Cu": 13},
+        "lattice_constant_angstrom": 3.615,
         "number_of_shells": 2,
-        "center_shell_distance_angstrom": 2.322,
-        "shell_nearest_neighbor_distance_angstrom": 2.441,
-        "distance_tolerance_angstrom": 0.001,
         "vacuum_padding_per_side_angstrom": 10.0,
-        "seed_status": "IDEALIZED_UNRELAXED_NOT_APPROVED",
-        "distance_evidence_refs": {
-            "center_shell_distance": center_ref,
-            "shell_nearest_neighbor_distance": edge_ref,
-        },
     }
     recipe = {
         "schema_version": "1.0.0",
@@ -523,15 +593,41 @@ def test_real_cu13_plugin_is_invoked_only_through_its_exact_registered_scope(tmp
         "project_run_binding": run_binding,
         "construction_parameters": construction_parameters,
         "source_evidence_refs": [formula_ref, shape_ref, center_ref, edge_ref],
+        "decision_records": [{
+            "decision_id": "synthetic-cu13-construction-mode",
+            "subject": "model_recipe.construction_mode",
+            "status": "APPROVED_BY_USER",
+            "selected_value": "OWNER_APPROVED_BUILDER_GENERATION",
+            "project_id": "synthetic-project-cu13",
+            "project_run_id": run_id,
+            "target_id": target_id,
+            "owner_identity": "synthetic-owner",
+            "owner_authority": "PROJECT_OWNER",
+            "requires_user_approval": False,
+            "applicable_scope": target_id,
+            "selection_mode": "C_MISSING_DECISIVE_INFORMATION",
+            "source_evidence_refs": [formula_ref],
+            "candidates": [], "excluded_candidates": [],
+            "assumptions": [], "uncertainties": [],
+            "approval_ref": {
+                "object_type": "LifecycleOwnerDecisionRecord",
+                "object_id": "synthetic-cu13-construction-mode",
+                "schema_version": "1.0.0",
+                "sha256": "e" * 64,
+            },
+        }],
     }
     descriptor = next(
         row for row in STRUCTURE_PLUGIN_REGISTRY.descriptors("BUILDER")
-        if row["plugin_id"] == "cu13_icosahedron_cartesian_seed"
+        if row["plugin_id"] == "ase_parameterized_finite_cluster"
     )
-    step_parameters = {
-        **construction_parameters,
-        "geometry_type": "icosahedron",
-    }
+    step_parameters = dict(construction_parameters)
+    parameter_sources = [{
+        "parameter_path": name,
+        "source_kind": "MANIFEST_EVIDENCE",
+        "evidence_ids": [shape_ref["evidence_id"] if name in {"shape", "geometry_type"} else formula_ref["evidence_id"]],
+        "value_sha256": _canonical_sha(value),
+    } for name, value in step_parameters.items()]
     pin = make_builder_capability_ref(descriptor)
     outcome = invoke_registered_structure_builder(
         recipe,
@@ -539,14 +635,15 @@ def test_real_cu13_plugin_is_invoked_only_through_its_exact_registered_scope(tmp
             "step_id": "build-cu13-from-registered-structure-plugin",
             "parameters": step_parameters,
             "builder_capability_ref": pin,
+            "parameter_sources": parameter_sources,
         },
         output_dir=tmp_path / "registered-cu13",
         registry=STRUCTURE_PLUGIN_REGISTRY,
     )
 
     artifact = outcome["artifact"]
-    assert outcome["descriptor"]["plugin_id"] == "cu13_icosahedron_cartesian_seed"
-    assert outcome["descriptor"]["capability_id"] == "structure.builder.cu13_icosahedron_cartesian_seed"
+    assert outcome["descriptor"]["plugin_id"] == "ase_parameterized_finite_cluster"
+    assert outcome["descriptor"]["capability_id"] == "structure.builder.parameterized_finite_cluster"
     assert artifact["source_type"] == "PIPELINE_GENERATED"
     assert artifact["format"] == "extxyz"
     assert outcome["validation_report"]["composition"] == {"Cu": 13}
@@ -555,13 +652,15 @@ def test_real_cu13_plugin_is_invoked_only_through_its_exact_registered_scope(tmp
     assert outcome["binding"]["project_run_id"] == run_id
     assert outcome["binding"]["target_id"] == target_id
     assert outcome["validation_report"]["schema_version"] == "structure_validation_report/1.0.0"
-    assert outcome["validation_report"]["builder_provenance"]["plugin_id"] == "cu13_icosahedron_cartesian_seed"
+    assert outcome["validation_report"]["builder_provenance"]["plugin_id"] == "ase_parameterized_finite_cluster"
     assert outcome["validation_report"]["status"] == "PASS"
     assert outcome["validation_report"]["project_id"] == "synthetic-project-cu13"
     assert outcome["validation_report"]["project_run_id"] == run_id
     assert outcome["validation_report"]["target_id"] == target_id
-    assert outcome["builder_result"]["provenance"]["project_run_id"] == run_id
-    assert outcome["builder_result"]["provenance"]["scientific_approval"] is False
+    # The generic Builder records its ASE entrypoint and never grants approval;
+    # run binding is asserted through the custody report above.
+    assert outcome["builder_result"]["provenance"]["builder_api"]
+    assert outcome["builder_result"]["provenance"].get("scientific_approval", False) is False
 
 
 def test_typed_dag_operation_runner_uses_the_same_pinned_registry_dispatch(tmp_path):
@@ -587,7 +686,9 @@ def test_typed_dag_operation_runner_uses_the_same_pinned_registry_dispatch(tmp_p
             "bond_distance_angstrom": 2.1,
         },
         "builder_capability_ref": recipe["construction_steps"][0]["builder_capability_ref"],
-        "parameter_sources": [],
+        "parameter_sources": deepcopy(
+            recipe["construction_steps"][0]["parameter_sources"]
+        ),
         "output_bindings": [{
             "output_name": "candidate_structure",
             "data_type": "structure_candidate",
@@ -649,7 +750,9 @@ def test_typed_dag_registers_builder_custody_report_not_the_public_validator_rep
             "bond_distance_angstrom": 2.1,
         },
         "builder_capability_ref": recipe["construction_steps"][0]["builder_capability_ref"],
-        "parameter_sources": [],
+        "parameter_sources": deepcopy(
+            recipe["construction_steps"][0]["parameter_sources"]
+        ),
         "output_bindings": [{
             "output_name": "candidate_structure",
             "data_type": "structure_candidate",

@@ -48,9 +48,10 @@ def _target(target_id: str, name: str, element: str, evidence_id: str) -> dict:
         "atom_count": 13,
         "parameters": {
             "shape": "icosahedron",
+            "composition": {element: 13},
             "number_of_shells": 2,
             "lattice_constant_angstrom": 3.615,
-            "vacuum_angstrom": 8.0,
+            "vacuum_padding_per_side_angstrom": 8.0,
         },
         "evidence_ids": [evidence_id],
     }
@@ -552,8 +553,9 @@ def test_profile_only_targets_are_visible_but_not_misrepresented_as_verified():
             "role": "isolated_fragment", "model_type": "FINITE_CLUSTER",
             "composition": {"Cu": 13}, "atom_count": 13,
             "parameters": {
-                "shape": "icosahedron", "number_of_shells": 2,
-                "lattice_constant_angstrom": 3.615, "vacuum_angstrom": 8.0,
+                "shape": "icosahedron", "composition": {"Cu": 13},
+                "number_of_shells": 2, "lattice_constant_angstrom": 3.615,
+                "vacuum_padding_per_side_angstrom": 8.0,
             },
         }],
     }

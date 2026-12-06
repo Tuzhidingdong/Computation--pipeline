@@ -38,24 +38,27 @@ VALIDATOR_OPERATION_ID = "validate_selected_finite_cluster_candidate_readback"
 BUILDER_OPERATION_ID = "build_selected_finite_cluster_candidate"
 UPSTREAM_PARAMETER_ADAPTER_STATUS = "PENDING_UPSTREAM_SCHEMA_PUBLICATION"
 
-# These are implementation/serialization scopes, not scientific endorsements.
-# Each tested scope is tied to a real ASE constructor and exact unary composition.
-_VERIFIED_SCOPES = {
-    ("Cu", 13, "icosahedron", "ase.cluster.Icosahedron"): {
-        "builder_shape": "icosahedron",
-        "scale_meaning": "NEAREST_NEIGHBOR_DISTANCE",
-        "lattice_structure": "fcc",
-        "shell_neighbor_degree": 5,
-        "shell_edge_count": 30,
-    },
-    ("Au", 13, "cuboctahedron", "ase.cluster.Octahedron"): {
-        "builder_shape": "octahedron",
-        "scale_meaning": "FCC_LATTICE_CONSTANT",
-        "lattice_structure": "fcc",
-        "shell_neighbor_degree": 4,
-        "shell_edge_count": 24,
-    },
+_ASE_CONSTRUCTORS = {
+    "icosahedron": "ase.cluster.Icosahedron",
+    "decahedron": "ase.cluster.Decahedron",
+    "octahedron": "ase.cluster.Octahedron",
+    "cuboctahedron": "ase.cluster.Octahedron",
+    "wulff": "ase.cluster.wulff.wulff_construction",
 }
+
+
+def _generic_scope(geometry: Any, constructor: Any) -> dict[str, Any]:
+    geometry_name = str(geometry or "").strip().lower()
+    expected = _ASE_CONSTRUCTORS.get(geometry_name)
+    if expected is None or str(constructor or "") != expected:
+        raise SelectedFiniteClusterBuildError(
+            "candidate geometry and constructor must match a registered ASE finite-cluster constructor"
+        )
+    return {
+        "builder_shape": "octahedron" if geometry_name == "cuboctahedron" else geometry_name,
+        "scale_meaning": "NEAREST_NEIGHBOR_DISTANCE",
+        "topology_check": "CONNECTED_NONDEGENERATE_3D",
+    }
 
 
 class SelectedFiniteClusterBuildError(ValueError):
@@ -99,6 +102,25 @@ def _validate_evidence_ref(value: Any, field: str) -> dict[str, Any]:
     return ref
 
 
+# The checked-in build-request schemas keep additionalProperties=false. The
+# Owner decision receipts and the exact Project/Run/target binding are
+# legitimate, fail-closed audit inputs consumed by this adapter, so declare
+# them explicitly here rather than relaxing the schema or bypassing validation.
+# setdefault() preserves any stricter declaration already published by a
+# schema document.
+_BUILD_REQUEST_AUDIT_PROPERTIES: dict[str, dict[str, Any]] = {
+    "approved_decision_records": {
+        "type": "array",
+        "minItems": 1,
+        "items": {"type": "object", "minProperties": 1},
+    },
+    "target_id": {"type": "string", "minLength": 1},
+    "project_id": {"type": "string", "minLength": 1},
+    "project_run_id": {"type": "string", "minLength": 1},
+    "component_plan": {"type": "object", "minProperties": 1},
+}
+
+
 def _validate_request_schema(request: Mapping[str, Any]) -> None:
     schema_name = (
         "selected-finite-cluster-parameter-build-request.schema.json"
@@ -115,6 +137,9 @@ def _validate_request_schema(request: Mapping[str, Any]) -> None:
     except ImportError as exc:
         raise RuntimeError("jsonschema is required for selected finite-cluster build validation") from exc
     schema = json.loads(schema_path.read_text(encoding="utf-8"))
+    properties = schema.setdefault("properties", {})
+    for field, declaration in _BUILD_REQUEST_AUDIT_PROPERTIES.items():
+        properties.setdefault(field, deepcopy(declaration))
     errors = sorted(
         jsonschema.Draft202012Validator(schema).iter_errors(dict(request)),
         key=lambda error: (list(error.absolute_path), error.message),
@@ -275,6 +300,16 @@ def _normalise_parameter_request(request: Mapping[str, Any]) -> dict[str, Any]:
                 "C_MISSING_DECISIVE_INFORMATION",
             }
             and decision.get("requires_user_approval") is False
+            and str(decision.get("decision_id") or "").strip()
+            and str(decision.get("owner_identity") or "").strip()
+            and decision.get("owner_authority") in {"PROJECT_OWNER", "AUTHORIZED_DELEGATE"}
+            and str(decision.get("project_id") or "").strip()
+            and str(decision.get("project_run_id") or "").strip()
+            and str(decision.get("target_id") or "").strip()
+            and isinstance(decision.get("approval_ref"), Mapping)
+            and decision["approval_ref"].get("object_type") == "LifecycleOwnerDecisionRecord"
+            and decision["approval_ref"].get("object_id") == decision.get("decision_id")
+            and _is_sha256(decision["approval_ref"].get("sha256"))
         ):
             approved.append(decision)
     if len(approved) != 1:
@@ -295,24 +330,45 @@ def _normalise_parameter_request(request: Mapping[str, Any]) -> dict[str, Any]:
         for ref in approved_decision.get("source_evidence_refs", [])
         if isinstance(ref, Mapping) and ref.get("evidence_id")
     }
-    if not set(request_refs).issubset(decision_refs):
-        raise SelectedFiniteClusterBuildError("approved DecisionRecord does not cite all source EvidenceRefs supplied to Builder")
+    candidate_source_refs = {
+        str(ref.get("evidence_id")): dict(ref)
+        for ref in candidate_set.get("source_evidence_refs", [])
+        if isinstance(ref, Mapping) and ref.get("evidence_id")
+    }
+    if not set(candidate_source_refs).issubset(decision_refs) or any(
+        decision_refs.get(evidence_id) != ref
+        for evidence_id, ref in candidate_source_refs.items()
+    ):
+        raise SelectedFiniteClusterBuildError(
+            "approved DecisionRecord must cite the exact same-Run EvidenceRefs used to generate this CandidateSet"
+        )
 
     composition = candidate.get("composition_hypothesis")
-    if not isinstance(composition, Mapping) or len(composition) != 1:
-        raise SelectedFiniteClusterBuildError("selected parameter candidate must be explicitly unary")
-    element, count = next(iter(composition.items()))
+    if not isinstance(composition, Mapping) or not composition:
+        raise SelectedFiniteClusterBuildError("selected parameter candidate must declare an exact element-count composition")
+    normalized_composition = {}
+    for symbol, amount in composition.items():
+        if (
+            not isinstance(symbol, str) or not symbol.strip()
+            or isinstance(amount, bool) or not isinstance(amount, int) or amount < 1
+        ):
+            raise SelectedFiniteClusterBuildError("composition must contain element symbols and positive integer counts")
+        normalized_composition[symbol] = amount
+    expected_atom_count = sum(normalized_composition.values())
+    count = expected_atom_count
     if (
-        not isinstance(element, str) or not element
-        or isinstance(count, bool) or not isinstance(count, int) or count < 1
-        or candidate.get("atom_count") != count
-        or candidate.get("actual_atom_count") != count
+        candidate.get("atom_count") != expected_atom_count
+        or candidate.get("actual_atom_count") != expected_atom_count
     ):
-        raise SelectedFiniteClusterBuildError("selected parameter candidate count/composition is inconsistent")
+        raise SelectedFiniteClusterBuildError("selected parameter candidate count does not equal the exact composition total")
+    element = str(candidate.get("element") or sorted(normalized_composition)[0])
+    if element not in normalized_composition:
+        raise SelectedFiniteClusterBuildError("constructor seed element must be present in the exact composition")
 
     source_composition = candidate_set.get("source_composition") or {}
-    if source_composition.get("element") != element or source_composition.get("is_alloy") is not False:
-        raise SelectedFiniteClusterBuildError("candidate element is not the exact source-backed unary element")
+    source_value = source_composition.get("composition")
+    if source_value is not None and dict(source_value) != normalized_composition:
+        raise SelectedFiniteClusterBuildError("candidate composition differs from its source-backed composition record")
     count_provenance = candidate.get("atom_count_provenance")
     if not isinstance(count_provenance, Mapping):
         raise SelectedFiniteClusterBuildError("atom-count provenance is missing")
@@ -352,24 +408,27 @@ def _normalise_parameter_request(request: Mapping[str, Any]) -> dict[str, Any]:
 
     geometry = candidate.get("geometry_family")
     constructor = candidate.get("constructor")
-    scope = _VERIFIED_SCOPES.get((element, count, geometry, constructor))
-    # v2 integration deliberately enables only the already-verified Cu13 icosahedron
-    # whose scale is a source-backed nearest-neighbour distance.
-    if not (element == "Cu" and count == 13 and geometry == "icosahedron" and constructor == "ase.cluster.Icosahedron"):
-        raise SelectedFiniteClusterBuildError("parameter-candidate Builder adapter is not verified for this exact element/count/geometry/constructor")
-    if scope is None or candidate.get("constructor_shape") != scope["builder_shape"]:
-        raise SelectedFiniteClusterBuildError("selected parameter candidate does not match a registered VERIFIED Builder/Validator scope")
+    scope = _generic_scope(geometry, constructor)
+    if candidate.get("constructor_shape") != scope["builder_shape"]:
+        raise SelectedFiniteClusterBuildError("selected parameter candidate constructor shape differs from its registered ASE geometry family")
     if candidate.get("constructor_version") != candidate_set.get("generation", {}).get("ase_version"):
         raise SelectedFiniteClusterBuildError("candidate constructor version differs from parameter candidate-set generation")
     if (candidate.get("count_probe") or {}).get("coordinates_exported") is not False:
         raise SelectedFiniteClusterBuildError("non-physical count-probe must not be exported as physical coordinates")
     constructor_parameters = candidate.get("constructor_parameters")
-    if not isinstance(constructor_parameters, Mapping) or set(constructor_parameters) != {"number_of_shells"} or constructor_parameters.get("number_of_shells") != 2:
-        raise SelectedFiniteClusterBuildError(
-            "verified 13-atom Cu icosahedron requires the exact ASE number_of_shells=2 candidate field; "
-            f"observed={constructor_parameters!r}, actual_atom_count={candidate.get('actual_atom_count')!r}, "
-            f"candidate_shape={candidate.get('geometry_family')!r}"
-        )
+    if not isinstance(constructor_parameters, Mapping) or not constructor_parameters:
+        raise SelectedFiniteClusterBuildError("selected parameter candidate requires explicit constructor parameters")
+    shape_required = {
+        # The pinned parameter schema admits any one of these registered ASE
+        # size aliases; requiring all three would reject the exact candidate
+        # the ParameterEngine emits.
+        "icosahedron": ({"number_of_shells"}, {"noshells"}, {"layers"}),
+        "decahedron": ({"p", "q", "r"},),
+        "octahedron": ({"length", "cutoff"},),
+        "wulff": ({"surfaces", "surface_energies_ev_angstrom2", "target_atom_count", "lattice_structure", "rounding"},),
+    }[scope["builder_shape"]]
+    if not any(required.issubset(constructor_parameters) for required in shape_required):
+        raise SelectedFiniteClusterBuildError(f"{scope['builder_shape']} candidate lacks its registered ASE size parameters")
 
     scale_claims = (candidate_set.get("geometry_scale_resolution") or {}).get("claims")
     if not isinstance(scale_claims, list):
@@ -379,7 +438,7 @@ def _normalise_parameter_request(request: Mapping[str, Any]) -> dict[str, Any]:
         if isinstance(row, Mapping) and row.get("kind") == "nearest_neighbor_distance"
     ]
     if len(matching_scale) != 1:
-        raise SelectedFiniteClusterBuildError("verified Cu13 icosahedron requires exactly one source-backed nearest_neighbor_distance claim")
+        raise SelectedFiniteClusterBuildError("the selected candidate requires exactly one source-backed nearest-neighbor scale claim")
     scale_claim = matching_scale[0]
     scale_ref = _validate_evidence_ref(scale_claim.get("evidence_ref"), "nearest_neighbor_distance.evidence_ref")
     if request_refs.get(scale_ref["evidence_id"]) != scale_ref:
@@ -403,7 +462,7 @@ def _normalise_parameter_request(request: Mapping[str, Any]) -> dict[str, Any]:
         isinstance(vacuum, bool) or not isinstance(vacuum, (int, float))
         or not math.isfinite(float(vacuum)) or float(vacuum) < 0
         or len(vacuum_sources) != 1 or vacuum_sources[0].get("source_kind") != "OPERATION_DEFAULT"
-        or vacuum_ref.get("descriptor_version") != "1.0.1"
+        or vacuum_ref.get("descriptor_version") != "1.0.2"
     ):
         raise SelectedFiniteClusterBuildError("per-side vacuum default lacks pinned descriptor provenance")
 
@@ -450,6 +509,7 @@ def _normalise_parameter_request(request: Mapping[str, Any]) -> dict[str, Any]:
         "selected_candidate_id": selected_id,
         "candidate_sha256": candidate_sha,
         "candidate_set_sha256": candidate_set_sha,
+        "owner_selection_decision": deepcopy(approved_decision),
         "element": element,
         "composition": dict(composition),
         "geometry_family": geometry,
@@ -478,7 +538,7 @@ def _normalise_parameter_request(request: Mapping[str, Any]) -> dict[str, Any]:
         "operation_descriptor_ref": deepcopy(vacuum_ref),
         "verified_scope": deepcopy(scope),
         "ase_version": dependency_version("ase", "ase"),
-        "upstream_parameter_candidate_adapter_status": "VERIFIED_FOR_CU13_ICOSAHEDRON_PARAMETER_SET_V1",
+        "upstream_parameter_candidate_adapter_status": "GENERIC_ASE_CONSTRUCTOR_PARAMETERS_VALIDATED",
     }
 
 
@@ -545,29 +605,33 @@ def _normalise_request(request: Mapping[str, Any]) -> dict[str, Any]:
         raise SelectedFiniteClusterBuildError("resolver provenance candidate hash does not match the selected candidate")
 
     composition = candidate.get("composition")
-    if not isinstance(composition, Mapping) or len(composition) != 1:
-        raise SelectedFiniteClusterBuildError("only explicitly unary finite-cluster candidates are accepted")
-    element, count = next(iter(composition.items()))
-    if isinstance(count, bool) or not isinstance(count, int) or count < 1:
-        raise SelectedFiniteClusterBuildError("candidate composition must contain a positive integer atom count")
+    if not isinstance(composition, Mapping) or not composition:
+        raise SelectedFiniteClusterBuildError("candidate requires an explicit element-count composition mapping")
+    normalized_composition: dict[str, int] = {}
+    for symbol, amount in composition.items():
+        if (
+            not isinstance(symbol, str) or not symbol.strip()
+            or isinstance(amount, bool) or not isinstance(amount, int) or amount < 1
+        ):
+            raise SelectedFiniteClusterBuildError("candidate composition requires valid symbols and positive integer counts")
+        normalized_composition[symbol] = amount
+    count = sum(normalized_composition.values())
+    element = str(candidate.get("element") or sorted(normalized_composition)[0])
+    if element not in normalized_composition:
+        raise SelectedFiniteClusterBuildError("candidate constructor seed element must be part of its explicit composition")
     if (
         candidate.get("actual_atom_count") != count
         or candidate.get("requested_atom_count") != count
         or candidate_set.get("requested_atom_count") != count
-        or candidate_set.get("composition") != dict(composition)
-        or candidate_set.get("is_alloy") is not False
+        or candidate_set.get("composition") != dict(normalized_composition)
     ):
-        raise SelectedFiniteClusterBuildError("candidate count/composition does not match its source-bound candidate set")
+        raise SelectedFiniteClusterBuildError("candidate atom count/composition does not match its exact source-bound candidate set")
 
     geometry = candidate.get("geometry_family")
     constructor = candidate.get("constructor")
-    scope = _VERIFIED_SCOPES.get((element, count, geometry, constructor))
-    if scope is None:
-        raise SelectedFiniteClusterBuildError(
-            f"unsupported finite-cluster scope: element={element}, count={count}, geometry={geometry}, constructor={constructor}"
-        )
+    scope = _generic_scope(geometry, constructor)
     if candidate.get("constructor_shape") != scope["builder_shape"]:
-        raise SelectedFiniteClusterBuildError("candidate constructor shape is inconsistent with its verified geometry family")
+        raise SelectedFiniteClusterBuildError("candidate constructor shape is inconsistent with its registered ASE geometry family")
     if candidate.get("constructor_version") != candidate_set.get("generation", {}).get("ase_version"):
         raise SelectedFiniteClusterBuildError("candidate constructor version differs from candidate-set generation version")
     if candidate.get("count_probe", {}).get("coordinates_exported") is not False:
@@ -614,16 +678,17 @@ def _normalise_request(request: Mapping[str, Any]) -> dict[str, Any]:
     if scale.get("parameter_name") != "ase_length_scale_angstrom" or scale.get("unit") != "angstrom":
         raise SelectedFiniteClusterBuildError("the explicit ASE length-scale parameter must use angstrom units")
     scale_value = _finite_positive(scale.get("value"), "scale_parameter.value")
-    if scale.get("meaning") != scope["scale_meaning"] or scale.get("source_kind") != "EVIDENCE_REF":
-        raise SelectedFiniteClusterBuildError("geometry scale meaning/source kind is not valid for the selected constructor path")
-    lattice_structure = str(scale.get("lattice_structure") or scope["lattice_structure"]).strip().lower()
-    if lattice_structure != scope["lattice_structure"]:
-        raise SelectedFiniteClusterBuildError(
-            f"selected ASE constructor requires lattice_structure={scope['lattice_structure']!r}, got {lattice_structure!r}"
+    if scale.get("meaning") not in {"NEAREST_NEIGHBOR_DISTANCE", "FCC_LATTICE_CONSTANT", "LATTICE_CONSTANT"} or scale.get("source_kind") != "EVIDENCE_REF":
+        raise SelectedFiniteClusterBuildError("geometry scale must be a source-backed lattice or nearest-neighbor length")
+    lattice_structure = str(scale.get("lattice_structure") or "").strip().lower()
+    if lattice_structure and lattice_structure not in {"fcc", "bcc", "sc"}:
+        raise SelectedFiniteClusterBuildError("lattice_structure must be one of fcc, bcc or sc when declared")
+    try:
+        lattice_constant = resolve_ase_lattice_constant_angstrom(
+            scale_value, scale_meaning=str(scale["meaning"]), lattice_structure=lattice_structure or None
         )
-    lattice_constant = resolve_ase_lattice_constant_angstrom(
-        scale_value, scale_meaning=str(scale["meaning"]), lattice_structure=lattice_structure
-    )
+    except ValueError as exc:
+        raise SelectedFiniteClusterBuildError(str(exc)) from exc
     scale_ref = _validate_evidence_ref(scale.get("evidence_ref"), "scale_parameter.evidence_ref")
 
     evidence_refs = [_validate_evidence_ref(item, f"source_evidence_refs[{index}]")
@@ -655,7 +720,7 @@ def _normalise_request(request: Mapping[str, Any]) -> dict[str, Any]:
         or not math.isfinite(float(vacuum)) or float(vacuum) < 0
         or len(vacuum_source_rows) != 1
         or vacuum_source_rows[0].get("source_kind") != "OPERATION_DEFAULT"
-        or vacuum_ref.get("descriptor_version") != "1.0.1"
+        or vacuum_ref.get("descriptor_version") != "1.0.2"
     ):
         raise SelectedFiniteClusterBuildError("versioned per-side vacuum default provenance is incomplete or unexpected")
 
@@ -667,6 +732,18 @@ def _normalise_request(request: Mapping[str, Any]) -> dict[str, Any]:
         "selected_candidate_id": selected_id,
         "candidate_sha256": candidate_sha,
         "candidate_set_sha256": candidate_set["candidate_set_sha256"],
+        "owner_selection_decision": deepcopy(next(
+            (
+                record.get("decision_record") if isinstance(record.get("decision_record"), Mapping) else record
+                for record in (request.get("approved_decision_records") or [])
+                if isinstance(record, Mapping)
+                and (
+                    (record.get("decision_record") if isinstance(record.get("decision_record"), Mapping) else record)
+                    .get("decision_id") in (selection.get("provenance", {}).get("approved_decision_ids") or [])
+                )
+            ),
+            {},
+        )),
         "element": element,
         "composition": dict(composition),
         "geometry_family": geometry,
@@ -737,6 +814,13 @@ def _embedded_metadata(normalised: Mapping[str, Any]) -> dict[str, Any]:
             "operation_descriptor_ref": normalised["operation_descriptor_ref"],
         },
         "source_evidence_refs": normalised["source_evidence_refs"],
+        "owner_selection_decision": deepcopy(normalised.get("owner_selection_decision") or {}),
+        "selected_candidate_binding": {
+            "candidate_set_id": normalised["candidate_set"]["candidate_set_id"],
+            "candidate_set_sha256": normalised["candidate_set_sha256"],
+            "selected_candidate_id": normalised["selected_candidate_id"],
+            "selected_candidate_sha256": normalised["candidate_sha256"],
+        },
         "build_request_sha256": request_sha,
         "ase_version": normalised["ase_version"],
         "output_format": "extxyz",
@@ -783,18 +867,92 @@ def build_selected_finite_cluster_candidate(
     if target.exists() or metadata_tmp.exists():
         return _blocked("selected finite-cluster output path already exists; existing outputs are never overwritten")
 
+    owner_record = normalised.get("owner_selection_decision")
+    approval_ref = owner_record.get("approval_ref") if isinstance(owner_record, Mapping) else None
+    if not isinstance(owner_record, Mapping) or not isinstance(approval_ref, Mapping):
+        return _blocked("exact Owner candidate-selection DecisionRecord and Lifecycle approval receipt are required")
+    owner_sha = str(approval_ref.get("sha256") or "").lower()
+    if (
+        owner_record.get("subject") != "finite_cluster_candidate_selection"
+        or owner_record.get("status") != "APPROVED_BY_USER"
+        or owner_record.get("selected_value") != normalised["selected_candidate_id"]
+        or owner_record.get("requires_user_approval") is not False
+        or not str(owner_record.get("owner_identity") or "").strip()
+        or owner_record.get("owner_authority") not in {"PROJECT_OWNER", "AUTHORIZED_DELEGATE"}
+        or approval_ref.get("object_type") != "LifecycleOwnerDecisionRecord"
+        or approval_ref.get("object_id") != owner_record.get("decision_id")
+        or len(owner_sha) != 64
+        or any(character not in "0123456789abcdef" for character in owner_sha)
+    ):
+        return _blocked("Owner selection DecisionRecord is not bound to an exact Lifecycle approval SHA")
+    plan_provenance = (
+        (normalised["request"].get("component_plan") or {}).get("provenance")
+        if isinstance(normalised["request"].get("component_plan"), Mapping) else {}
+    )
+    project_id = str(owner_record.get("project_id") or "")
+    project_run_id = str(owner_record.get("project_run_id") or "")
+    target_id = str(owner_record.get("target_id") or "")
+    plan_has_binding = bool(
+        str((plan_provenance or {}).get("project_id") or "").strip()
+        or str((plan_provenance or {}).get("project_run_id") or "").strip()
+    )
+    request_project_id = str(normalised["request"].get("project_id") or "")
+    request_project_run_id = str(normalised["request"].get("project_run_id") or "")
+    if not (
+        project_id and project_run_id and target_id
+        and target_id == str(normalised["request"].get("target_id") or "")
+        and (not request_project_id or request_project_id == project_id)
+        and (not request_project_run_id or request_project_run_id == project_run_id)
+        and (
+            not plan_has_binding
+            or (
+                project_id == str((plan_provenance or {}).get("project_id") or "")
+                and project_run_id == str((plan_provenance or {}).get("project_run_id") or "")
+            )
+        )
+    ):
+        return _blocked("Owner selection DecisionRecord must itself bind the exact Project/Run/target and match any supplied ComponentPlan")
     builder_recipe = {
+        "project_id": project_id,
+        "project_run_id": project_run_id,
+        "target_id": target_id,
+        "owner_construction_decision": {
+            "decision_id": owner_record.get("decision_id"),
+            "subject": owner_record.get("subject"),
+            "selected_value": owner_record.get("selected_value"),
+            "project_id": owner_record.get("project_id"),
+            "project_run_id": owner_record.get("project_run_id"),
+            "target_id": owner_record.get("target_id"),
+            "owner_identity": owner_record.get("owner_identity"),
+            "owner_authority": owner_record.get("owner_authority"),
+            "requires_user_approval": owner_record.get("requires_user_approval"),
+            "applicable_scope": owner_record.get("applicable_scope"),
+            "decision_sha256": owner_sha,
+            "approval_ref": deepcopy(dict(approval_ref)),
+        },
+        "selected_candidate_binding": {
+            "candidate_set_id": normalised["candidate_set"]["candidate_set_id"],
+            "candidate_set_sha256": normalised["candidate_set_sha256"],
+            "selected_candidate_id": normalised["selected_candidate_id"],
+            "selected_candidate_sha256": normalised["candidate_sha256"],
+        },
         "shape": normalised["constructor_shape"],
         "element": normalised["element"],
         **normalised["constructor_parameters"],
-        "lattice_constant_angstrom": normalised["lattice_constant_angstrom"],
+        # The builder accepts exactly one physical scale: either an explicit
+        # lattice constant or a nearest-neighbor distance with lattice family.
         "scale_value_angstrom": normalised["scale_value_angstrom"],
         "scale_meaning": normalised["scale_parameter"]["meaning"],
         "lattice_structure": normalised["lattice_structure"],
         "min_interatomic_distance_angstrom": normalised["min_interatomic_distance_angstrom"],
         "vacuum_padding_per_side_angstrom": normalised["vacuum_padding_per_side_angstrom"],
-        "expected_composition": normalised["composition"],
+        "composition": normalised["composition"],
     }
+    if normalised["scale_parameter"].get("meaning") == "NEAREST_NEIGHBOR_DISTANCE":
+        builder_recipe["nearest_neighbor_distance_angstrom"] = normalised["scale_value_angstrom"]
+        builder_recipe["lattice_structure"] = normalised["constructor_parameters"].get("lattice_structure")
+    else:
+        builder_recipe["lattice_constant_angstrom"] = normalised["scale_value_angstrom"]
     # This is the existing public ASE Builder; no alternate XYZ constructor exists here.
     builder_output_dir = root / ".ase-builder"
     from pipeline_contracts.scientific_planning.plugin_registry import MODEL_PLUGIN_REGISTRY
@@ -889,43 +1047,42 @@ def build_selected_finite_cluster_candidate(
 
 
 def _geometry_signature(atoms: Any, geometry_family: str, scope: Mapping[str, Any]) -> tuple[bool, dict[str, Any]]:
+    """Independent, size-agnostic finite-geometry sanity check.
+
+    The constructor/parameter tuple is pinned in the candidate and the ASE
+    version is read back separately. This check independently verifies finite
+    3-D coordinates and a connected nearest-neighbor graph; it never assumes a
+    fixed element, atom count, shell topology or coordination number.
+    """
     import numpy as np
 
     positions = np.asarray(atoms.get_positions(), dtype=float)
-    if positions.shape != (13, 3) or not np.isfinite(positions).all():
-        return False, {"reason": "expected a finite 13x3 Cartesian coordinate array"}
-    centroid = positions.mean(axis=0)
-    radii = np.linalg.norm(positions - centroid, axis=1)
-    center_index = int(np.argmin(radii))
-    shell = [index for index in range(len(positions)) if index != center_index]
-    if len(shell) != 12 or float(radii[center_index]) > 1e-6:
-        return False, {"reason": "one centered core atom and twelve shell atoms were not found"}
-    shell_radii = radii[shell]
-    radius_spread = float(shell_radii.max() - shell_radii.min())
-    if radius_spread > 1e-5:
-        return False, {"reason": "shell vertices are not on one centered radial shell", "radius_spread_angstrom": radius_spread}
-
-    shell_positions = positions[shell]
-    delta = shell_positions[:, None, :] - shell_positions[None, :, :]
-    distances = np.linalg.norm(delta, axis=2)
+    if positions.ndim != 2 or positions.shape[1:] != (3,) or len(positions) < 2 or not np.isfinite(positions).all():
+        return False, {"reason": "finite non-empty Nx3 Cartesian coordinates are required"}
+    centered = positions - positions.mean(axis=0)
+    if np.linalg.matrix_rank(centered, tol=1e-8) < 3:
+        return False, {"reason": "finite-cluster coordinates must span three-dimensional space"}
+    deltas = positions[:, None, :] - positions[None, :, :]
+    distances = np.linalg.norm(deltas, axis=2)
     distances[distances < 1e-10] = np.inf
-    nearest = float(np.min(distances))
-    adjacency = np.isclose(distances, nearest, rtol=1e-5, atol=1e-5)
-    degrees = adjacency.sum(axis=1).astype(int).tolist()
-    edge_count = int(adjacency.sum() // 2)
-    expected_degree = int(scope["shell_neighbor_degree"])
-    expected_edges = int(scope["shell_edge_count"])
-    passed = all(value == expected_degree for value in degrees) and edge_count == expected_edges
-    return passed, {
-        "center_atom_index": center_index,
-        "shell_atom_count": len(shell),
-        "shell_radius_spread_angstrom": radius_spread,
-        "nearest_shell_edge_angstrom": nearest,
-        "shell_neighbor_degrees": degrees,
-        "shell_edge_count": edge_count,
-        "expected_shell_neighbor_degree": expected_degree,
-        "expected_shell_edge_count": expected_edges,
+    nearest = np.min(distances, axis=1)
+    threshold = float(np.min(nearest)) * 1.05 + 1e-8
+    adjacency = np.isfinite(distances) & (distances <= threshold)
+    seen = {0}
+    frontier = [0]
+    while frontier:
+        current = frontier.pop()
+        for neighbor in np.flatnonzero(adjacency[current]).tolist():
+            if neighbor not in seen:
+                seen.add(int(neighbor))
+                frontier.append(int(neighbor))
+    connected = len(seen) == len(positions)
+    return connected, {
         "geometry_family": geometry_family,
+        "actual_atom_count": len(positions),
+        "minimum_neighbor_distance_angstrom": float(np.min(nearest)),
+        "connected_nearest_neighbor_graph": connected,
+        "coordinate_rank": int(np.linalg.matrix_rank(centered, tol=1e-8)),
     }
 
 
@@ -938,6 +1095,61 @@ def _check(checks: list[dict[str, Any]], check_id: str, passed: bool, message: s
     })
 
 
+def _require_owner_selection_receipt(normalised: Mapping[str, Any]) -> dict[str, Any]:
+    """Independently validate the exact Lifecycle Owner selection decision."""
+    owner = normalised.get("owner_selection_decision")
+    if not isinstance(owner, Mapping):
+        raise SelectedFiniteClusterBuildError("selected candidate requires its exact Owner selection DecisionRecord")
+    approval_ref = owner.get("approval_ref")
+    digest = str(approval_ref.get("sha256") or "").lower() if isinstance(approval_ref, Mapping) else ""
+    request = normalised.get("request") or {}
+    candidate_set = normalised.get("candidate_set") or {}
+    plan = request.get("component_plan") if isinstance(request, Mapping) else None
+    plan_provenance = plan.get("provenance") if isinstance(plan, Mapping) else None
+    project_id = str(owner.get("project_id") or "")
+    project_run_id = str(owner.get("project_run_id") or "")
+    target_id = str(owner.get("target_id") or "")
+    plan_has_binding = bool(
+        str((plan_provenance or {}).get("project_id") or "").strip()
+        or str((plan_provenance or {}).get("project_run_id") or "").strip()
+    )
+    if not (
+        owner.get("subject") == "finite_cluster_candidate_selection"
+        and owner.get("status") == "APPROVED_BY_USER"
+        and owner.get("selected_value") == normalised.get("selected_candidate_id")
+        and owner.get("applicable_scope") == f"CandidateSet {candidate_set.get('candidate_set_id')}"
+        and owner.get("requires_user_approval") is False
+        and project_id and project_run_id and target_id
+        and target_id == str(request.get("target_id") or "")
+        and str(owner.get("owner_identity") or "").strip()
+        and owner.get("owner_authority") in {"PROJECT_OWNER", "AUTHORIZED_DELEGATE"}
+        and isinstance(approval_ref, Mapping)
+        and approval_ref.get("object_type") == "LifecycleOwnerDecisionRecord"
+        and approval_ref.get("object_id") == owner.get("decision_id")
+        and len(digest) == 64
+        and all(char in "0123456789abcdef" for char in digest)
+        and (
+            not plan_has_binding
+            or (
+                project_id == str((plan_provenance or {}).get("project_id") or "")
+                and project_run_id == str((plan_provenance or {}).get("project_run_id") or "")
+            )
+        )
+        and (
+            not request.get("project_id")
+            or str(request.get("project_id")) == project_id
+        )
+        and (
+            not request.get("project_run_id")
+            or str(request.get("project_run_id")) == project_run_id
+        )
+    ):
+        raise SelectedFiniteClusterBuildError(
+            "Owner selection DecisionRecord must be Lifecycle-SHA-pinned and bound to this exact CandidateSet/Project/Run/target"
+        )
+    return dict(owner)
+
+
 def validate_selected_finite_cluster_candidate_readback(
     request: Mapping[str, Any],
     *,
@@ -948,6 +1160,15 @@ def validate_selected_finite_cluster_candidate_readback(
     violations: list[dict[str, str]] = []
     try:
         normalised = _normalise_request(request["build_request"])
+        owner_selection = _require_owner_selection_receipt(normalised)
+        _check(
+            checks, "owner_selection_decision_binding", True,
+            "Independent Validator verified the Lifecycle Owner DecisionRecord and exact Project/Run/target/CandidateSet binding.",
+            {
+                "decision_id": owner_selection.get("decision_id"),
+                "approval_sha256": owner_selection.get("approval_ref", {}).get("sha256"),
+            },
+        )
         output_record = request.get("output_record")
         if not isinstance(output_record, Mapping):
             raise SelectedFiniteClusterBuildError("output_record is required for independent validation")
@@ -981,7 +1202,7 @@ def validate_selected_finite_cluster_candidate_readback(
         expected_composition = normalised["composition"]
         _check(checks, "exact_atom_count_and_composition",
                len(atoms) == sum(expected_composition.values()) and composition == expected_composition,
-               "Read-back atom count and exact unary composition match the selected candidate.",
+               "Read-back atom count and exact unary/alloy composition match the selected candidate.",
                {"atom_count": len(atoms), "composition": composition, "expected": expected_composition})
         positions = np.asarray(atoms.get_positions(), dtype=float)
         atom_ids = (
@@ -1054,7 +1275,7 @@ def validate_selected_finite_cluster_candidate_readback(
                normalised["scale_parameter"].get("unit") == "angstrom"
                and all(row.get("unit") == "1" for row in normalised["constructor_parameter_sources"].values())
                and normalised["vacuum_parameter_source"].get("source_kind") == "OPERATION_DEFAULT"
-               and normalised["operation_descriptor_ref"].get("descriptor_version") == "1.0.1",
+               and normalised["operation_descriptor_ref"].get("descriptor_version") == "1.0.2",
                "Scale, constructor fields and per-side vacuum retain exact units and candidate/descriptor provenance.",
                {
                    "scale_unit": normalised["scale_parameter"].get("unit"),

@@ -283,6 +283,13 @@ def _registry_operation_runner(
                     "step_id": step["step_id"],
                     "parameters": arguments,
                     "builder_capability_ref": step["builder_capability_ref"],
+                    # Forward the step's exact source rows; dropping them would
+                    # either fail the provenance gate or silently lose lineage.
+                    "parameter_sources": step.get("parameter_sources", []),
+                    **(
+                        {"operation_descriptor_ref": step["operation_descriptor_ref"]}
+                        if isinstance(step.get("operation_descriptor_ref"), Mapping) else {}
+                    ),
                 },
                 output_dir=attempt_root,
                 registry=selected_registry,

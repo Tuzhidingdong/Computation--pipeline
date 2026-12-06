@@ -89,7 +89,9 @@ def materialize_operation_parameters(operation_id: str, parameters: Mapping[str,
         name=VACUUM_PADDING_PARAMETER
         if name in values:
             rows=sources.get(name,[])
-            if len(rows)!=1 or rows[0].get("source_kind") not in {"MANIFEST_EVIDENCE","PROJECT_PROFILE","APPROVED_DECISION"}:
+            if len(rows)!=1 or rows[0].get("source_kind") not in {
+                "MANIFEST_EVIDENCE","PROJECT_PROFILE","APPROVED_DECISION","OPERATION_DEFAULT"
+            }:
                 return {"status":"PENDING_PARAMETER_PROVENANCE","parameters":values,"parameter_sources":sources,
                         "operation_descriptor_ref":ref,"blockers":[f"{name} requires exactly one source-backed Manifest Evidence or approved DecisionRecord provenance row"]}
             source_row=rows[0]
@@ -101,6 +103,18 @@ def materialize_operation_parameters(operation_id: str, parameters: Mapping[str,
                 if not isinstance(evidence_ids,list) or not evidence_ids:
                     return {"status":"PENDING_PARAMETER_PROVENANCE","parameters":values,"parameter_sources":sources,
                             "operation_descriptor_ref":ref,"blockers":[f"{name} Manifest Evidence provenance has no evidence_ids"]}
+            elif source_row.get("source_kind")=="OPERATION_DEFAULT":
+                # An already materialized default row is valid only when it is
+                # pinned to this exact descriptor; otherwise the value could be
+                # a fabricated default and must fail closed.
+                if (
+                    source_row.get("operation_descriptor_id")!=ref["descriptor_id"]
+                    or source_row.get("operation_descriptor_version")!=ref["descriptor_version"]
+                    or source_row.get("operation_descriptor_sha256")!=ref["descriptor_sha256"]
+                    or not str(source_row.get("default_id") or "").strip()
+                ):
+                    return {"status":"PENDING_PARAMETER_PROVENANCE","parameters":values,"parameter_sources":sources,
+                            "operation_descriptor_ref":ref,"blockers":[f"{name} OPERATION_DEFAULT provenance is not pinned to the exact descriptor"]}
             elif not isinstance(source_row.get("decision_id"),str) or not source_row.get("decision_id").strip():
                 return {"status":"PENDING_PARAMETER_PROVENANCE","parameters":values,"parameter_sources":sources,
                         "operation_descriptor_ref":ref,"blockers":[f"{name} approved DecisionRecord provenance has no decision_id"]}

@@ -1434,7 +1434,7 @@ def validate_topology_report_lineage(
 def validate_finite_cluster_build_readback(
     request: Mapping[str, Any], *, output_dir: str | Path | None = None,
 ) -> dict[str, Any]:
-    """Independently reopen and validate a source-backed Cu13 Cartesian seed."""
+    """Independently validate generic finite-cluster bytes and Owner/Run lineage."""
     operation_id = "validate_finite_cluster_build_readback"
     checks: list[dict[str, Any]] = []
     violations: list[dict[str, Any]] = []
@@ -1442,376 +1442,356 @@ def validate_finite_cluster_build_readback(
     warnings: list[str] = []
     input_hashes: dict[str, str] = {}
     output_hashes: dict[str, str] = {}
-    candidate_id: str | None = None
-    source_ids: list[str] = []
     parser_versions: dict[str, str] = {}
-    parameters = _mapping(request.get("construction_parameters"))
-    binding = _mapping(request.get("project_run_binding"))
+    recipe = _mapping(request.get("model_recipe"))
     output_record = _mapping(request.get("output_record"))
-    candidate_set = _mapping(request.get("geometry_candidate_set"))
-    source_refs: list[dict[str, Any]] = []
-
-    def valid_sha(value: Any) -> bool:
-        return isinstance(value, str) and bool(_sha(value))
-
-    def evidence(value: Any, label: str) -> dict[str, Any]:
-        if not isinstance(value, Mapping):
-            raise _Blocked(f"{label} must be a complete EvidenceRef")
-        ref = dict(value)
-        if not isinstance(ref.get("evidence_id"), str) or not ref["evidence_id"].strip():
-            raise _Blocked(f"{label}.evidence_id is required")
-        if not isinstance(ref.get("source_type"), str) or not ref["source_type"].strip():
-            raise _Blocked(f"{label}.source_type is required")
-        if not isinstance(ref.get("source_uri"), str) or not ref["source_uri"].strip():
-            raise _Blocked(f"{label}.source_uri is required")
-        if not valid_sha(ref.get("source_sha256")):
-            raise _Blocked(f"{label}.source_sha256 must be a 64-character SHA-256")
-        locator = ref.get("locator")
-        if (
-            not isinstance(locator, Mapping)
-            or not isinstance(locator.get("kind"), str) or not locator.get("kind", "").strip()
-            or locator.get("value") in (None, "")
-        ):
-            raise _Blocked(f"{label}.locator must contain an explicit kind and value")
-        return ref
-
+    expected_composition = request.get("expected_composition", request.get("composition"))
+    binding = {
+        key: request.get(key, recipe.get(key))
+        for key in ("project_id", "project_run_id", "target_id")
+    }
+    if not all(isinstance(value, str) and value.strip() for value in binding.values()):
+        binding = {
+            "project_id": recipe.get("project_id"),
+            "project_run_id": recipe.get("project_run_id"),
+            "target_id": recipe.get("target_id"),
+        }
+    owner_rows = [
+        row for row in (recipe.get("decision_records") or request.get("owner_decision_records") or [])
+        if isinstance(row, Mapping) and row.get("subject") == "model_recipe.construction_mode"
+    ]
+    owner_row = owner_rows[0] if len(owner_rows) == 1 else None
+    approval = owner_row.get("approval_ref") if isinstance(owner_row, Mapping) else None
+    approval_sha = _sha(approval.get("sha256")) if isinstance(approval, Mapping) else None
     try:
         if output_dir is None:
             raise _Blocked("output_dir is required to persist the independent validation receipt")
-        if parameters.get("schema_version") != "finite_cluster_cartesian_seed/1.0.0":
-            raise _Blocked("unsupported or missing Cartesian seed parameter schema")
-        try:
-            from jsonschema import Draft202012Validator
-            parameter_schema_path = Path(__file__).resolve().parents[2] / "docs" / "architecture" / "schemas" / "finite-cluster-cartesian-seed-parameters.schema.json"
-            parameter_schema = json.loads(parameter_schema_path.read_text(encoding="utf-8"))
-            parameter_errors = list(Draft202012Validator(parameter_schema).iter_errors(dict(parameters)))
-            if parameter_errors:
-                detail = "; ".join(item.message for item in parameter_errors[:10])
-                raise _Blocked("construction_parameters schema validation failed: " + detail)
-        except _Blocked:
-            raise
-        except Exception as exc:
-            raise _Blocked("construction_parameters schema could not be verified: " + type(exc).__name__ + ": " + str(exc)) from exc
-        if parameters.get("geometry") != "icosahedron" or parameters.get("element") != "Cu":
-            raise _Blocked("validator is scoped only to Cu icosahedral seeds")
-        if parameters.get("coordinate_unit") != "angstrom" or parameters.get("number_of_shells") != 2:
-            raise _Blocked("Cartesian seed units or number_of_shells are not explicit")
-        if parameters.get("seed_status") != "IDEALIZED_UNRELAXED_NOT_APPROVED":
-            raise _Blocked("seed must remain explicitly unrelaxed and unapproved")
-        for key in (
-            "center_shell_distance_angstrom",
-            "shell_nearest_neighbor_distance_angstrom",
-            "distance_tolerance_angstrom",
+        if len(owner_rows) != 1 or not isinstance(owner_row, Mapping):
+            raise _Blocked("exactly one Owner construction-mode DecisionRecord is required")
+        if not (
+            owner_row.get("status") == "APPROVED_BY_USER"
+            and owner_row.get("selected_value") == "OWNER_APPROVED_BUILDER_GENERATION"
+            and owner_row.get("project_id") == binding.get("project_id")
+            and owner_row.get("project_run_id") == binding.get("project_run_id")
+            and owner_row.get("target_id") == binding.get("target_id")
+            and str(owner_row.get("owner_identity") or "").strip()
+            and owner_row.get("owner_authority") in {"PROJECT_OWNER", "AUTHORIZED_DELEGATE"}
+            and isinstance(approval, Mapping)
+            and approval.get("object_type") == "LifecycleOwnerDecisionRecord"
+            and approval.get("object_id") == owner_row.get("decision_id")
+            and approval_sha is not None
         ):
-            value = parameters.get(key)
-            if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(float(value)) or float(value) <= 0:
-                raise _Blocked(f"construction_parameters.{key} must be positive and finite")
-        tolerance = float(parameters["distance_tolerance_angstrom"])
-        if tolerance > 0.001:
-            raise _Blocked("distance_tolerance_angstrom exceeds the maximum permitted 0.001 Å")
-        if not math.isclose(float(parameters["center_shell_distance_angstrom"]), 2.322, rel_tol=0.0, abs_tol=1e-9):
-            raise _Blocked("center-shell distance must be the cited 2.322 Å Cu13 literature value")
-        if not math.isclose(float(parameters["shell_nearest_neighbor_distance_angstrom"]), 2.441, rel_tol=0.0, abs_tol=1e-9):
-            raise _Blocked("shell-neighbor distance must be the cited 2.441 Å Cu13 literature value")
-        vacuum = parameters.get("vacuum_padding_per_side_angstrom")
-        if isinstance(vacuum, bool) or not isinstance(vacuum, (int, float)) or not math.isfinite(float(vacuum)) or float(vacuum) < 0:
-            raise _Blocked("vacuum_padding_per_side_angstrom must be explicit and non-negative")
-
-        if candidate_set.get("scope") != "cluster" or candidate_set.get("formula") != "Cu13":
-            raise _Blocked("a source-backed Cu13 finite-cluster candidate set is required")
-        from .finite_cluster_candidates import validate_finite_cluster_candidate_set
-        try:
-            validate_finite_cluster_candidate_set(candidate_set)
-        except Exception as exc:
-            raise _Blocked(f"candidate-set schema/fingerprint verification failed: {type(exc).__name__}: {exc}") from exc
-        if candidate_set.get("composition") != {"Cu": 13} or candidate_set.get("element") != "Cu":
-            raise _Blocked("candidate-set composition must be exactly Cu13")
-        shape_resolution = _mapping(candidate_set.get("shape_resolution"))
-        if shape_resolution.get("explicit_shape") != "icosahedron":
-            raise _Blocked("candidate set lacks an explicit icosahedral source claim")
-        if shape_resolution.get("status") != "EXPLICIT_CONSTRAINT_ONLY_NOT_SELECTED":
-            raise _Blocked("candidate-set shape selection state is invalid")
-        selected_id = request.get("selected_candidate_id")
-        if not isinstance(selected_id, str) or not selected_id.strip():
-            raise _Blocked("selected_candidate_id is required")
-        candidate_id = selected_id
-        rows = candidate_set.get("geometry_candidates")
-        matches = [
-            row for row in (rows if isinstance(rows, list) else [])
-            if isinstance(row, Mapping) and row.get("candidate_id") == selected_id
-        ]
-        if len(matches) != 1:
-            raise _Blocked("selected_candidate_id must match exactly one candidate")
-        candidate = dict(matches[0])
-        if (
-            candidate.get("geometry_family") != "icosahedron"
-            or candidate.get("constructor_shape") != "icosahedron"
-            or candidate.get("constructor") != "ase.cluster.Icosahedron"
-            or candidate.get("parameters") != {"number_of_shells": 2}
-            or candidate.get("composition") != {"Cu": 13}
-            or candidate.get("actual_atom_count") != 13
-            or _mapping(candidate.get("count_probe")).get("coordinates_exported") is not False
-        ):
-            raise _Blocked("selected candidate is not the exact unmaterialized ASE Cu13 shell-count candidate")
-        set_digest = _sha(candidate_set.get("candidate_set_sha256"))
-        if not set_digest:
-            raise _Blocked("candidate_set_sha256 is invalid")
-        input_hashes["candidate_set"] = set_digest
-
-        run_id = binding.get("project_run_id")
-        if not isinstance(run_id, str) or not run_id.strip():
-            raise _Blocked("project_run_binding.project_run_id is required")
-        normalized_binding: dict[str, Any] = {"project_run_id": run_id}
-        for name, id_key in (
-            ("manifest", "manifest_id"), ("inventory", "inventory_id"), ("selection", "selection_id")
-        ):
-            record = binding.get(name)
-            if not isinstance(record, Mapping):
-                raise _Blocked(f"project_run_binding.{name} is required")
-            if not isinstance(record.get(id_key), str) or not record[id_key].strip() or not valid_sha(record.get("sha256")):
-                raise _Blocked(f"project_run_binding.{name} requires {id_key} and valid sha256")
-            if record.get("project_run_id") != run_id:
-                raise ValueError(f"{name} belongs to a different Project Run")
-            normalized_binding[name] = dict(record)
-            input_hashes[name] = str(record["sha256"]).lower()
-        target_id = normalized_binding["selection"].get("selected_target_id")
-        if (
-            not isinstance(target_id, str) or not target_id.strip()
-            or normalized_binding["inventory"].get("selected_target_id") != target_id
-        ):
-            raise ValueError("Inventory and Selection target binding does not match")
-        if normalized_binding["selection"].get("selected_candidate_id") != selected_id:
-            raise ValueError("Selection selected_candidate_id does not match the candidate being validated")
-
-        raw_refs = request.get("source_evidence_refs")
-        if not isinstance(raw_refs, list) or not raw_refs:
-            raise _Blocked("source_evidence_refs collection is required")
-        refs_by_id: dict[str, dict[str, Any]] = {}
-        for index, item in enumerate(raw_refs):
-            ref = evidence(item, f"source_evidence_refs[{index}]")
-            evidence_id = ref["evidence_id"]
-            if evidence_id in refs_by_id and refs_by_id[evidence_id] != ref:
-                raise ValueError(f"conflicting EvidenceRefs share evidence_id {evidence_id!r}")
-            refs_by_id[evidence_id] = ref
-        formula_ref = evidence(
-            _mapping(_mapping(candidate_set.get("source_composition")).get("source_evidence_ref")),
-            "source_composition.source_evidence_ref",
+            raise _Blocked("Owner construction decision is not approved and bound to this exact Project/Run/target with SHA-256 receipt")
+        owner_provenance = {
+            "decision_id": owner_row.get("decision_id"),
+            "subject": owner_row.get("subject"),
+            "decision_sha256": approval_sha,
+            "approval_ref": dict(approval),
+        }
+        _check(
+            checks, violations, "owner_construction_decision_binding", True,
+            "A single Owner construction-mode record is approved and matches the exact Project/Run/target.",
+            observed={"decision_id": owner_row.get("decision_id"), "approval_sha256": approval_sha},
         )
-        shape_ref = evidence(shape_resolution.get("evidence_ref"), "shape_resolution.evidence_ref")
-        candidate_refs = candidate_set.get("source_evidence_refs")
-        if not isinstance(candidate_refs, list) or not candidate_refs:
-            raise _Blocked("candidate set has no source_evidence_refs collection")
-        for index, raw_ref in enumerate(candidate_refs):
-            candidate_ref = evidence(raw_ref, f"geometry_candidate_set.source_evidence_refs[{index}]")
-            if candidate_ref["evidence_id"] not in refs_by_id:
-                raise _Blocked(f"candidate-set EvidenceRef {candidate_ref['evidence_id']!r} is missing from source_evidence_refs")
-            if refs_by_id.get(candidate_ref["evidence_id"]) != candidate_ref:
-                raise ValueError(f"candidate-set EvidenceRef {candidate_ref['evidence_id']!r} differs from the Run-scoped source evidence")
-        if formula_ref["evidence_id"] not in refs_by_id:
-            raise _Blocked("formula EvidenceRef is missing from source_evidence_refs")
-        if refs_by_id.get(formula_ref["evidence_id"]) != formula_ref:
-            raise ValueError("formula EvidenceRef differs from the supplied Run-scoped source evidence")
-        if shape_ref["evidence_id"] not in refs_by_id:
-            raise _Blocked("shape EvidenceRef is missing from source_evidence_refs")
-        if refs_by_id.get(shape_ref["evidence_id"]) != shape_ref:
-            raise ValueError("shape EvidenceRef differs from the supplied Run-scoped source evidence")
-        distance_refs = _mapping(parameters.get("distance_evidence_refs"))
-        verified_distance_refs = {}
-        for key in ("center_shell_distance", "shell_nearest_neighbor_distance"):
-            ref = evidence(distance_refs.get(key), f"distance_evidence_refs.{key}")
-            if ref["evidence_id"] not in refs_by_id:
-                raise _Blocked(f"{key} EvidenceRef is missing from source_evidence_refs")
-            if refs_by_id.get(ref["evidence_id"]) != ref:
-                raise ValueError(f"{key} EvidenceRef differs from the supplied Run-scoped source evidence")
-            verified_distance_refs[key] = ref
-        for index, ref in enumerate(refs_by_id.values()):
-            input_hashes[f"source_evidence_{index}"] = str(ref["source_sha256"]).lower()
-        source_refs = [refs_by_id[key] for key in sorted(refs_by_id)]
-        source_ids = sorted({
-            str(ref["artifact_id"]) for ref in source_refs
-            if isinstance(ref.get("artifact_id"), str) and ref.get("artifact_id")
-        })
 
-        if output_record.get("format_id") != "extxyz":
-            raise _Blocked("output_record.format_id must explicitly be extxyz")
-        path_value = output_record.get("path")
-        if not isinstance(path_value, str) or not path_value.strip():
+        if not all(isinstance(value, str) and value.strip() for value in binding.values()):
+            raise _Blocked("Project, Project Run and target identity are required for finite-cluster validation")
+        if not isinstance(expected_composition, Mapping) or not expected_composition:
+            raise _Blocked("expected_composition must be an explicit non-empty element-count mapping")
+        expected: dict[str, int] = {}
+        for symbol, count in expected_composition.items():
+            if (
+                not isinstance(symbol, str) or not symbol.strip()
+                or isinstance(count, bool) or not isinstance(count, int) or count < 1
+            ):
+                raise _Blocked("expected_composition must contain chemical symbols and positive integer counts")
+            expected[symbol] = count
+        try:
+            from ase.data import atomic_numbers
+            from ase.io import read as ase_read
+            ase_version = importlib.metadata.version("ase")
+        except Exception as exc:
+            raise _Blocked(f"ASE is required for independent finite-cluster read-back: {type(exc).__name__}: {exc}") from exc
+        unknown_symbols = sorted(symbol for symbol in expected if symbol not in atomic_numbers or atomic_numbers[symbol] <= 0)
+        if unknown_symbols:
+            raise _Blocked(f"expected_composition contains invalid ASE chemical symbols: {unknown_symbols}")
+
+        output_path_value = output_record.get("path")
+        if not isinstance(output_path_value, str) or not output_path_value.strip():
             raise _Blocked("output_record.path is required")
-        structure_path = Path(path_value).expanduser()
+        structure_path = Path(output_path_value).expanduser()
         if not structure_path.is_absolute():
             root = request.get("output_root") or request.get("project_root")
             if not isinstance(root, str) or not root.strip():
                 raise _Blocked("relative output_record.path requires output_root or project_root")
             structure_path = Path(root).expanduser() / structure_path
-        raw, actual_sha = _file_bytes(structure_path.resolve())
-        expected_file_sha = _sha(output_record.get("sha256"))
-        if expected_file_sha is None:
-            raise _Blocked("output_record.sha256 must be a valid 64-character SHA-256")
+        structure_path = structure_path.resolve(strict=True)
+        raw, actual_sha = _file_bytes(structure_path)
+        declared_sha = _sha(output_record.get("sha256"))
+        if declared_sha is None:
+            raise _Blocked("output_record.sha256 must be a valid SHA-256")
         output_hashes["builder_structure"] = actual_sha
+        input_hashes["owner_construction_decision"] = approval_sha
         _check(
-            checks, violations, "builder_structure_sha256", actual_sha == expected_file_sha,
+            checks, violations, "builder_structure_sha256",
+            actual_sha == declared_sha,
             "Exact Builder output bytes were reopened and SHA-256 recomputed.",
-            observed=actual_sha, expected=expected_file_sha,
+            observed=actual_sha, expected=declared_sha,
         )
-        expected_size = output_record.get("size_bytes")
-        if isinstance(expected_size, int) and not isinstance(expected_size, bool):
-            _check(
-                checks, violations, "builder_structure_size",
-                structure_path.stat().st_size == expected_size,
-                "Reopened Builder output size matches its output record.",
-                observed=structure_path.stat().st_size, expected=expected_size,
-            )
         if not raw:
-            raise ValueError("Builder extxyz output is empty")
+            raise _Blocked("Builder extxyz output is empty")
+        declared_size = output_record.get("size_bytes")
+        if isinstance(declared_size, bool) or not isinstance(declared_size, int) or declared_size != len(raw):
+            raise _Blocked("output_record.size_bytes does not match the exact Builder bytes")
+        format_id = output_record.get("format_id", output_record.get("format"))
+        if format_id not in {"extxyz", "application/vnd.pipeline.structure-candidate+extxyz"}:
+            raise _Blocked("finite-cluster Builder output must be extxyz")
         try:
-            from ase.io import read as ase_read
-            ase_version = importlib.metadata.version("ase")
-            # Reopen the exact Builder bytes with explicit UTF-8 rather than the
-            # Windows locale codec (commonly GBK), which cannot decode Å provenance.
             with structure_path.open("r", encoding="utf-8", newline="") as stream:
                 atoms = ase_read(stream, index=0, format="extxyz")
-        except (ImportError, importlib.metadata.PackageNotFoundError) as exc:
-            raise _Blocked("pinned ASE is required for independent extxyz read-back") from exc
         except Exception as exc:
-            raise ValueError(f"ASE failed to reopen Builder extxyz bytes: {type(exc).__name__}: {exc}") from exc
-        if ase_version != "3.30.0" or ase_version != str(_mapping(candidate_set.get("generation")).get("ase_version")):
-            raise _Blocked(f"independent read-back requires the candidate/runtime ASE version 3.30.0; found {ase_version}")
+            raise _Blocked(f"ASE could not independently parse exact extxyz bytes: {type(exc).__name__}: {exc}") from exc
         parser_versions["ASE"] = ase_version
-        _check(checks, violations, "extxyz_format", True, "Output bytes were parsed independently as extxyz.")
         symbols = atoms.get_chemical_symbols()
+        observed: dict[str, int] = {}
+        for symbol in symbols:
+            observed[symbol] = observed.get(symbol, 0) + 1
+        observed = dict(sorted(observed.items()))
+        expected = dict(sorted(expected.items()))
         _check(
-            checks, violations, "exact_cu13_composition",
-            len(atoms) == 13 and symbols == ["Cu"] * 13,
-            "Independent read-back confirms exactly thirteen Cu atoms.",
-            observed={"atom_count": len(atoms), "composition": {symbol: symbols.count(symbol) for symbol in sorted(set(symbols))}},
-            expected={"atom_count": 13, "composition": {"Cu": 13}},
+            checks, violations, "exact_composition_readback",
+            observed == expected,
+            "Independent extxyz read-back exactly matches the approved element-count composition.",
+            observed=observed, expected=expected,
         )
         import numpy as np
         positions = np.asarray(atoms.get_positions(), dtype=float)
         _check(
             checks, violations, "finite_cartesian_coordinates",
-            positions.shape == (13, 3) and bool(np.isfinite(positions).all()),
-            "All thirteen Cartesian coordinate triples are finite.",
+            positions.shape == (sum(expected.values()), 3) and bool(np.isfinite(positions).all()),
+            "All returned Cartesian coordinates are finite and atom count matches the composition.",
+            observed={"shape": list(positions.shape), "finite": bool(np.isfinite(positions).all()) if positions.size else False},
+            expected={"atom_count": sum(expected.values())},
         )
-        actual_pbc = [bool(item) for item in atoms.pbc.tolist()]
+        pbc = [bool(value) for value in atoms.pbc.tolist()]
         _check(
             checks, violations, "isolated_nonperiodic_cluster",
-            actual_pbc == [False, False, False],
-            "The reopened Cu13 cluster has PBC disabled on all axes.",
-            observed=actual_pbc, expected=[False, False, False],
-        )
-        expected_atom_ids = ["Cu13:center"] + [f"Cu13:shell:{index:02d}" for index in range(1, 13)]
-        actual_atom_ids = atoms.arrays.get("atom_id")
-        actual_atom_ids = [str(item) for item in actual_atom_ids.tolist()] if actual_atom_ids is not None else None
-        _check(
-            checks, violations, "stable_atom_identity_and_order",
-            actual_atom_ids == expected_atom_ids,
-            "The explicit center/shell atom identities and ordering survive file serialization.",
-            observed=actual_atom_ids, expected=expected_atom_ids,
-        )
-
-        center_distance = float(parameters["center_shell_distance_angstrom"])
-        edge_distance = float(parameters["shell_nearest_neighbor_distance_angstrom"])
-        phi = (1.0 + math.sqrt(5.0)) / 2.0
-        scale = center_distance / math.sqrt(1.0 + phi * phi)
-        ideal = np.asarray([
-            [0.0, 0.0, 0.0],
-            [0.0, scale, phi * scale], [0.0, scale, -phi * scale],
-            [0.0, -scale, phi * scale], [0.0, -scale, -phi * scale],
-            [scale, phi * scale, 0.0], [scale, -phi * scale, 0.0],
-            [-scale, phi * scale, 0.0], [-scale, -phi * scale, 0.0],
-            [phi * scale, 0.0, scale], [phi * scale, 0.0, -scale],
-            [-phi * scale, 0.0, scale], [-phi * scale, 0.0, -scale],
-        ], dtype=float)
-        vacuum = float(parameters["vacuum_padding_per_side_angstrom"])
-        expected_positions = ideal + (vacuum - ideal.min(axis=0))
-        coordinate_match = positions.shape == (13, 3) and bool(
-            np.allclose(positions, expected_positions, rtol=0.0, atol=1e-7)
-        )
-        _check(
-            checks, violations, "cartesian_seed_coordinates",
-            coordinate_match,
-            "Reopened coordinates match the deterministic idealized Cartesian seed, without lattice-derived scaling.",
-            observed={"max_abs_delta_angstrom": float(np.max(np.abs(positions - expected_positions))) if positions.shape == (13, 3) else None},
-            expected="source-backed ideal Cu13 icosahedral Cartesian seed",
-        )
-        center_distances = [
-            float(np.linalg.norm(positions[index] - positions[0])) for index in range(1, 13)
-        ] if positions.shape == (13, 3) else []
-        center_ok = len(center_distances) == 12 and all(abs(value - center_distance) <= tolerance for value in center_distances)
-        _check(
-            checks, violations, "center_shell_distance",
-            center_ok,
-            "All twelve center-to-shell distances match the source-backed value within the declared tolerance.",
-            observed=center_distances, expected={"distance_angstrom": center_distance, "tolerance_angstrom": tolerance},
-        )
-        shell_pairs = [
-            (left, right, float(np.linalg.norm(positions[left] - positions[right])))
-            for left in range(1, 13) for right in range(left + 1, 13)
-        ] if positions.shape == (13, 3) else []
-        close_edges = [row for row in shell_pairs if abs(row[2] - edge_distance) <= tolerance]
-        degrees = {
-            index: sum(1 for left, right, distance in shell_pairs
-                       if index in (left, right) and abs(distance - edge_distance) <= tolerance)
-            for index in range(1, 13)
-        }
-        edge_ok = len(close_edges) == 30 and all(degree == 5 for degree in degrees.values())
-        _check(
-            checks, violations, "icosahedral_shell_edge_network",
-            edge_ok,
-            "The twelve shell atoms form exactly thirty nearest-neighbor edges with degree five at every vertex.",
-            observed={"matching_edges": len(close_edges), "vertex_degrees": degrees},
-            expected={"matching_edges": 30, "vertex_degree": 5, "distance_angstrom": edge_distance, "tolerance_angstrom": tolerance},
+            pbc == [False, False, False],
+            "The independent read-back confirms a non-periodic finite cluster.",
+            observed=pbc, expected=[False, False, False],
         )
         cell = np.asarray(atoms.cell.array, dtype=float)
-        expected_cell = np.diag(ideal.max(axis=0) - ideal.min(axis=0) + (2.0 * vacuum))
-        cell_ok = cell.shape == (3, 3) and bool(np.isfinite(cell).all()) and bool(
-            np.allclose(cell, expected_cell, rtol=0.0, atol=1e-8)
-        )
         _check(
-            checks, violations, "isolated_cell_padding",
-            cell_ok,
-            "Non-periodic extxyz cell matches the explicitly requested per-side padding.",
-            observed=cell.tolist(), expected=expected_cell.tolist(),
+            checks, violations, "finite_cell",
+            cell.shape == (3, 3) and bool(np.isfinite(cell).all()),
+            "The extxyz cell is a finite 3x3 matrix.",
+            observed={"shape": list(cell.shape)},
         )
-
-        embedded = atoms.info.get("pipeline_finite_cluster_provenance_json")
-        if not isinstance(embedded, str):
-            raise ValueError("extxyz lacks embedded finite-cluster provenance JSON")
-        try:
-            embedded_provenance = json.loads(embedded)
-        except json.JSONDecodeError as exc:
-            raise ValueError("embedded finite-cluster provenance is not valid JSON") from exc
-        expected_provenance = {
-            "schema_version": "finite_cluster_build_provenance/1.0.0",
-            "builder_operation_id": "build_finite_metal_cluster",
-            "validator_operation_id": operation_id,
-            "model_family": "FINITE_CLUSTER",
-            "candidate_set_id": candidate_set.get("candidate_set_id"),
-            "candidate_set_sha256": candidate_set.get("candidate_set_sha256"),
-            "selected_candidate_id": selected_id,
-            "composition": {"Cu": 13},
-            "geometry": "icosahedron",
-            "project_run_binding": dict(binding),
-            "source_evidence_refs": source_refs,
-            "construction_parameters": dict(parameters),
-            "ase_version": ase_version,
-            "coordinate_generation": "idealized_cartesian_icosahedron_from_source_backed_distance_scale",
-            "atom_ids": expected_atom_ids,
-            "seed_status": "IDEALIZED_UNRELAXED_NOT_APPROVED",
-            "scientific_approval": False,
+        embedded = atoms.info.get("pipeline_finite_cluster_build")
+        embedded_metadata = None
+        if isinstance(embedded, str):
+            try:
+                embedded_metadata = json.loads(embedded)
+            except json.JSONDecodeError:
+                embedded_metadata = None
+        _check(
+            checks, violations, "embedded_builder_parameters",
+            isinstance(embedded_metadata, Mapping)
+            and embedded_metadata.get("shape") == request.get("shape", embedded_metadata.get("shape"))
+            and embedded_metadata.get("composition") == expected,
+            "Embedded output metadata preserves the exact geometry and composition values.",
+            observed=embedded_metadata if isinstance(embedded_metadata, Mapping) else None,
+        )
+        expected_embedded_owner = {
+            "decision_id": owner_row.get("decision_id"),
+            "subject": owner_row.get("subject"),
+            "selected_value": owner_row.get("selected_value"),
+            "applicable_scope": owner_row.get("applicable_scope"),
+            "project_id": owner_row.get("project_id"),
+            "project_run_id": owner_row.get("project_run_id"),
+            "target_id": owner_row.get("target_id"),
+            "owner_identity": owner_row.get("owner_identity"),
+            "owner_authority": owner_row.get("owner_authority"),
+            "requires_user_approval": owner_row.get("requires_user_approval"),
+            "decision_sha256": approval_sha,
+            "approval_ref": dict(approval) if isinstance(approval, Mapping) else None,
         }
+        if isinstance(embedded_metadata, Mapping):
+            observed_embedded_owner = embedded_metadata.get("owner_construction_decision")
+            _check(
+                checks, violations, "embedded_owner_decision_lineage",
+                isinstance(observed_embedded_owner, Mapping)
+                and dict(observed_embedded_owner) == expected_embedded_owner,
+                "Builder bytes preserve the exact Owner DecisionRecord fields and Lifecycle SHA/approval reference.",
+                observed=observed_embedded_owner,
+                expected=expected_embedded_owner,
+            )
+        else:
+            _check(
+                checks, violations, "embedded_owner_decision_lineage", False,
+                "Builder bytes contain parseable provenance with the Owner construction decision.",
+            )
+
+        construction_parameters = request.get("construction_parameters")
+        construction_sources = request.get("construction_parameter_sources")
+        if not isinstance(construction_parameters, Mapping) or not construction_parameters:
+            raise _Blocked("exact construction_parameters mapping is required for independent parameter provenance validation")
+        if not isinstance(construction_sources, list) or not construction_sources:
+            raise _Blocked("construction_parameter_sources is required for independent parameter provenance validation")
+        recipe_sha = canonical_sha256(dict(recipe))
+        expected_recipe_sha = str(request.get("model_recipe_sha256") or "").lower()
         _check(
-            checks, violations, "embedded_run_candidate_evidence_lineage",
-            embedded_provenance == expected_provenance
-            and atoms.info.get("pipeline_finite_cluster_state") == "IDEALIZED_UNRELAXED_NOT_APPROVED",
-            "Embedded provenance preserves the selected candidate, Project Run/Manifest/Inventory/Selection, all EvidenceRefs and exact construction parameters.",
-            observed={
-                "candidate_id": embedded_provenance.get("selected_candidate_id") if isinstance(embedded_provenance, Mapping) else None,
-                "project_run_id": _mapping(embedded_provenance.get("project_run_binding")).get("project_run_id") if isinstance(embedded_provenance, Mapping) else None,
-                "seed_status": atoms.info.get("pipeline_finite_cluster_state"),
-            },
-            expected={"candidate_id": selected_id, "project_run_id": run_id, "seed_status": "IDEALIZED_UNRELAXED_NOT_APPROVED"},
+            checks, violations, "model_recipe_sha256_binding",
+            bool(expected_recipe_sha)
+            and expected_recipe_sha == recipe_sha
+            and isinstance(embedded_metadata, Mapping)
+            and embedded_metadata.get("model_recipe_sha256") == recipe_sha,
+            "Embedded structure provenance is bound to the exact frozen ModelRecipe mapping.",
+            observed=embedded_metadata.get("model_recipe_sha256") if isinstance(embedded_metadata, Mapping) else None,
+            expected=recipe_sha,
+        )
+        parameters_sha = canonical_sha256(dict(construction_parameters))
+        _check(
+            checks, violations, "construction_parameters_sha256_binding",
+            isinstance(embedded_metadata, Mapping)
+            and embedded_metadata.get("construction_parameters_sha256") == parameters_sha,
+            "Embedded structure provenance preserves the exact registered Builder parameter payload.",
+            observed=embedded_metadata.get("construction_parameters_sha256") if isinstance(embedded_metadata, Mapping) else None,
+            expected=parameters_sha,
+        )
+        sources_sha = canonical_sha256(construction_sources)
+        _check(
+            checks, violations, "construction_parameter_sources_sha256_binding",
+            isinstance(embedded_metadata, Mapping)
+            and embedded_metadata.get("construction_parameter_sources_sha256") == sources_sha
+            and embedded_metadata.get("construction_parameter_sources") == construction_sources,
+            "Embedded structure provenance preserves the exact parameter-source rows and their SHA-256.",
+            observed=embedded_metadata.get("construction_parameter_sources_sha256") if isinstance(embedded_metadata, Mapping) else None,
+            expected=sources_sha,
+        )
+        by_path: dict[str, Mapping[str, Any]] = {}
+        for source_row in construction_sources:
+            if not isinstance(source_row, Mapping):
+                raise _Blocked("construction_parameter_sources entries must be objects")
+            parameter_path = str(source_row.get("parameter_path") or "")
+            if not parameter_path or parameter_path in by_path:
+                raise _Blocked("construction_parameter_sources must contain unique parameter_path rows")
+            by_path[parameter_path] = source_row
+        # The typed DAG dispatcher adds internal execution context that is not
+        # a scientific Builder parameter and never carries a source row.
+        _internal_parameter_keys = {"model_recipe_context", "calculator", "calculator_provenance"}
+        if set(by_path) != (set(construction_parameters) - _internal_parameter_keys):
+            raise _Blocked("construction_parameter_sources must cover every and only exact construction parameters")
+        decision_by_id: dict[str, list[Mapping[str, Any]]] = {}
+        for decision in recipe.get("decision_records") or []:
+            if isinstance(decision, Mapping) and decision.get("decision_id"):
+                decision_by_id.setdefault(str(decision["decision_id"]), []).append(decision)
+        same_run_evidence = {
+            str(row.get("evidence_id")): dict(row)
+            for row in (recipe.get("source_evidence_refs") or [])
+            if isinstance(row, Mapping) and row.get("evidence_id")
+        }
+        provenance_results = []
+        for parameter_path, source_row in by_path.items():
+            if source_row.get("value_sha256") != canonical_sha256(construction_parameters[parameter_path]):
+                raise _Blocked(f"construction parameter {parameter_path!r} source value SHA-256 does not match the exact value")
+            source_kind = str(source_row.get("source_kind") or "").upper()
+            if source_kind == "APPROVED_DECISION":
+                decision_id = str(source_row.get("decision_id") or "")
+                records = decision_by_id.get(decision_id) or []
+                if len(records) != 1:
+                    raise _Blocked(f"construction parameter {parameter_path!r} must resolve to exactly one Owner DecisionRecord")
+                decision = records[0]
+                decision_ref = decision.get("approval_ref")
+                decision_sha = _sha(decision_ref.get("sha256")) if isinstance(decision_ref, Mapping) else None
+                expected_subject = f"model_recipe.construction_steps.parameters.{parameter_path}"
+                if not (
+                    decision.get("subject") in ({expected_subject, "model_recipe.composition"} if parameter_path == "composition" else {expected_subject})
+                    and decision.get("status") == "APPROVED_BY_USER"
+                    and decision.get("selected_value") == construction_parameters[parameter_path]
+                    and decision.get("project_id") == binding.get("project_id")
+                    and decision.get("project_run_id") == binding.get("project_run_id")
+                    and decision.get("target_id") == binding.get("target_id")
+                    and str(decision.get("owner_identity") or "").strip()
+                    and decision.get("owner_authority") in {"PROJECT_OWNER", "AUTHORIZED_DELEGATE"}
+                    and decision.get("requires_user_approval") is False
+                    and isinstance(decision_ref, Mapping)
+                    and decision_ref.get("object_type") == "LifecycleOwnerDecisionRecord"
+                    and decision_ref.get("object_id") == decision.get("decision_id")
+                    and decision_sha == source_row.get("decision_record_sha256")
+                    and dict(decision_ref) == source_row.get("decision_record_ref")
+                ):
+                    raise _Blocked(f"construction parameter {parameter_path!r} is not bound to its exact approved Owner DecisionRecord")
+                provenance_results.append({
+                    "parameter_path": parameter_path,
+                    "source_kind": source_kind,
+                    "decision_id": decision_id,
+                    "decision_record_sha256": decision_sha,
+                    "status": "PASS",
+                })
+            elif source_kind == "OPERATION_DEFAULT":
+                if parameter_path != "vacuum_padding_per_side_angstrom":
+                    raise _Blocked(f"construction parameter {parameter_path!r} cannot use an operation default")
+                from pipeline_contracts.model_plugins.structure.operation_policy import (
+                    load_operation_descriptor, operation_descriptor_ref as make_descriptor_ref,
+                )
+                descriptor_version = str(source_row.get("operation_descriptor_version") or "")
+                descriptor = load_operation_descriptor("build_finite_metal_cluster", descriptor_version)
+                descriptor_ref = make_descriptor_ref(descriptor)
+                default = (descriptor.get("default_parameters") or {}).get(parameter_path)
+                declared_ref = request.get("operation_descriptor_ref")
+                if not isinstance(declared_ref, Mapping) or dict(declared_ref) != descriptor_ref:
+                    raise _Blocked("operation default is not bound to the exact ModelRecipe operation_descriptor_ref")
+                if (
+                    source_row.get("operation_descriptor_id") != descriptor_ref.get("descriptor_id")
+                    or source_row.get("operation_descriptor_version") != descriptor_ref.get("descriptor_version")
+                    or source_row.get("operation_descriptor_sha256") != descriptor_ref.get("descriptor_sha256")
+                    or not isinstance(default, Mapping)
+                    or default.get("default_id") != source_row.get("default_id")
+                    or default.get("provenance_class") != "OPERATION_DEFAULT"
+                    or default.get("value") != construction_parameters[parameter_path]
+                    or source_row.get("value_sha256") != canonical_sha256(construction_parameters[parameter_path])
+                    or not isinstance(embedded_metadata, Mapping)
+                    or embedded_metadata.get("operation_descriptor_ref") != descriptor_ref
+                ):
+                    raise _Blocked(f"construction parameter {parameter_path!r} operation default does not match the pinned descriptor and output provenance")
+                provenance_results.append({
+                    "parameter_path": parameter_path,
+                    "source_kind": source_kind,
+                    "operation_descriptor_ref": descriptor_ref,
+                    "default_id": source_row.get("default_id"),
+                    "status": "PASS",
+                })
+            elif source_kind in {"MANIFEST_EVIDENCE", "PROJECT_PROFILE", "ARTIFACT_METADATA"}:
+                evidence_ids = source_row.get("evidence_ids")
+                evidence_rows = source_row.get("evidence_refs")
+                if not isinstance(evidence_ids, list) or not evidence_ids or not isinstance(evidence_rows, list):
+                    raise _Blocked(f"construction parameter {parameter_path!r} lacks exact same-Run EvidenceRefs")
+                refs_by_id = {
+                    str(ref.get("evidence_id")): dict(ref)
+                    for ref in evidence_rows if isinstance(ref, Mapping) and ref.get("evidence_id")
+                }
+                if set(refs_by_id) != {str(item) for item in evidence_ids}:
+                    raise _Blocked(f"construction parameter {parameter_path!r} EvidenceRef IDs do not match their source row")
+                for evidence_id, ref in refs_by_id.items():
+                    if same_run_evidence.get(evidence_id) != ref:
+                        raise _Blocked(f"construction parameter {parameter_path!r} references evidence outside this exact Project Run")
+                provenance_results.append({
+                    "parameter_path": parameter_path,
+                    "source_kind": source_kind,
+                    "evidence_ids": list(evidence_ids),
+                    "status": "PASS",
+                })
+            else:
+                raise _Blocked(f"construction parameter {parameter_path!r} uses unresolved or unsupported source_kind {source_kind!r}")
+        _check(
+            checks, violations, "all_construction_parameter_sources_verified",
+            len(provenance_results) == len(
+                set(construction_parameters) - _internal_parameter_keys
+            ),
+            "Every exact Builder parameter is traceable to a verified same-Run Owner DecisionRecord or EvidenceRef.",
+            observed=provenance_results,
+            expected={"parameter_paths": sorted(construction_parameters)},
         )
     except _Blocked as exc:
         blockers.append({"code": "FINITE_CLUSTER_READBACK_BLOCKED", "message": str(exc)})
@@ -1821,21 +1801,34 @@ def validate_finite_cluster_build_readback(
     report = _report(
         operation_id, request, checks, violations, blockers, warnings,
         input_sha256s=input_hashes, output_sha256s=output_hashes,
-        candidate_id=candidate_id, source_artifact_ids=source_ids,
-        policy=parameters, parser_versions=parser_versions,
+        policy={
+            "expected_composition": expected_composition,
+            "owner_construction_decision": (
+                {
+                    "decision_id": owner_row.get("decision_id"),
+                    "approval_sha256": approval_sha,
+                } if isinstance(owner_row, Mapping) else None
+            ),
+        },
+        parser_versions=parser_versions,
     )
-    report["input_ids"].update({
-        "project_run_id": binding.get("project_run_id"),
-        "manifest_id": _mapping(binding.get("manifest")).get("manifest_id"),
-        "inventory_id": _mapping(binding.get("inventory")).get("inventory_id"),
-        "selection_id": _mapping(binding.get("selection")).get("selection_id"),
-    })
     report["provenance"].update({
-        "project_run_binding": dict(binding),
-        "source_evidence_refs": source_refs,
-        "construction_parameters": dict(parameters),
-        "seed_status": "IDEALIZED_UNRELAXED_NOT_APPROVED",
-        "scientific_approval": False,
+        "project_id": binding.get("project_id"),
+        "project_run_id": binding.get("project_run_id"),
+        "target_id": binding.get("target_id"),
+        "owner_construction_decision": owner_provenance if isinstance(owner_row, Mapping) else None,
+        "expected_composition": dict(expected_composition) if isinstance(expected_composition, Mapping) else None,
+        "model_recipe_sha256": (
+            canonical_sha256(dict(recipe)) if isinstance(recipe, Mapping) else None
+        ),
+        "construction_parameters_sha256": (
+            canonical_sha256(dict(request.get("construction_parameters")))
+            if isinstance(request.get("construction_parameters"), Mapping) else None
+        ),
+        "construction_parameter_sources_sha256": (
+            canonical_sha256(request.get("construction_parameter_sources"))
+            if isinstance(request.get("construction_parameter_sources"), list) else None
+        ),
     })
     report["report_id"] = f"validation-report-{canonical_sha256({key: value for key, value in report.items() if key not in {'report_id', 'output_report_sha256'}})[:24]}"
     report["output_report_sha256"] = canonical_sha256({

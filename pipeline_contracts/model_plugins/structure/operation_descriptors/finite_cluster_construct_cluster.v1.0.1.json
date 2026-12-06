@@ -9,15 +9,15 @@
   ],
   "parameter_contract": {
     "vacuum_padding_per_side_angstrom": {
-      "builder_parameter": "vacuum_angstrom",
+      "builder_parameter": "vacuum_padding_per_side_angstrom",
       "unit": "angstrom",
-      "semantics": "Per-side vacuum padding passed to the selected ASE finite-cluster constructor; this is a geometric boundary parameter, not a periodic-cell or electrostatic-boundary setting."
+      "semantics": "The explicit Owner/ModelRecipe per-side vacuum parameter is passed unchanged to ASE Atoms.center(vacuum=value)."
     }
   },
   "default_parameters": {
     "vacuum_padding_per_side_angstrom": {
       "default_id": "finite_cluster.vacuum_padding_per_side_angstrom",
-      "value": 15.0,
+      "value": 15,
       "unit": "angstrom",
       "semantics": "15.0 Å is added beyond both negative and positive coordinate extrema on each Cartesian axis; each resulting cell dimension is the atom-position extent plus 30.0 Å.",
       "default_source": "Checked-in, versioned Pipeline operation descriptor; generic operational fallback.",
@@ -25,7 +25,7 @@
       "provenance_class": "OPERATION_DEFAULT"
     }
   },
-  "scope": "Unary isolated finite-metal-cluster geometry construction only.",
+  "scope": "Parameterized isolated finite-cluster geometry construction for any ASE chemical element and explicit unary or alloy composition.",
   "excluded_scopes": [
     "Periodic bulk/supercell cell dimensions",
     "Surface/slab vacuum thickness",
@@ -34,188 +34,67 @@
     "Electrostatic boundary convergence or scientific approval"
   ],
   "capability_id": "structure.finite_cluster.ase_builder",
-  "capability_version": "1.0.0",
-  "operation_version": "1.0.0",
+  "capability_version": "2.0.0",
+  "operation_version": "2.0.0",
   "operation_type": "structure_construction",
   "provider_id": "ase_finite_metal_cluster",
-  "provider": "ASE native unary finite-metal-cluster constructors",
+  "provider": "ASE native parameterized finite-cluster constructors with explicit alloy site ordering",
   "input_contract": [
     {
-      "input_name": "geometry_candidate_set",
-      "data_type": "finite_cluster_candidate_set",
+      "input_name": "model_recipe",
+      "data_type": "model_recipe",
       "accepted_data_types": [
-        "finite_cluster_candidate_set"
-      ],
-      "required": false
-    },
-    {
-      "input_name": "shape",
-      "data_type": "string",
-      "accepted_data_types": [
-        "string"
+        "model_recipe"
       ],
       "required": true
     },
     {
-      "input_name": "element",
-      "data_type": "chemical_element",
+      "input_name": "owner_decision_records",
+      "data_type": "owner_decision_record_collection",
       "accepted_data_types": [
-        "chemical_element"
+        "owner_decision_record_collection"
       ],
       "required": true
     },
     {
-      "input_name": "lattice_constant_angstrom",
-      "data_type": "positive_number",
+      "input_name": "project_run_binding",
+      "data_type": "project_run_binding",
       "accepted_data_types": [
-        "positive_number"
+        "project_run_binding"
       ],
       "required": true
-    },
-    {
-      "input_name": "vacuum_padding_per_side_angstrom",
-      "data_type": "non_negative_number",
-      "accepted_data_types": [
-        "non_negative_number"
-      ],
-      "required": true
-    },
-    {
-      "input_name": "expected_composition",
-      "data_type": "element_count_mapping",
-      "accepted_data_types": [
-        "element_count_mapping"
-      ],
-      "required": false
-    },
-    {
-      "input_name": "number_of_shells",
-      "data_type": "positive_integer",
-      "accepted_data_types": [
-        "positive_integer"
-      ],
-      "required": false
-    },
-    {
-      "input_name": "p",
-      "data_type": "positive_integer",
-      "accepted_data_types": [
-        "positive_integer"
-      ],
-      "required": false
-    },
-    {
-      "input_name": "q",
-      "data_type": "positive_integer",
-      "accepted_data_types": [
-        "positive_integer"
-      ],
-      "required": false
-    },
-    {
-      "input_name": "r",
-      "data_type": "non_negative_integer",
-      "accepted_data_types": [
-        "non_negative_integer"
-      ],
-      "required": false
-    },
-    {
-      "input_name": "length",
-      "data_type": "positive_integer",
-      "accepted_data_types": [
-        "positive_integer"
-      ],
-      "required": false
-    },
-    {
-      "input_name": "cutoff",
-      "data_type": "non_negative_integer",
-      "accepted_data_types": [
-        "non_negative_integer"
-      ],
-      "required": false
-    },
-    {
-      "input_name": "surfaces",
-      "data_type": "miller_surface_list",
-      "accepted_data_types": [
-        "miller_surface_list"
-      ],
-      "required": false
-    },
-    {
-      "input_name": "surface_energies_ev_angstrom2",
-      "data_type": "positive_number_list",
-      "accepted_data_types": [
-        "positive_number_list"
-      ],
-      "required": false
-    },
-    {
-      "input_name": "target_atom_count",
-      "data_type": "positive_integer",
-      "accepted_data_types": [
-        "positive_integer"
-      ],
-      "required": false
-    },
-    {
-      "input_name": "lattice_structure",
-      "data_type": "string",
-      "accepted_data_types": [
-        "string"
-      ],
-      "required": false
-    },
-    {
-      "input_name": "rounding",
-      "data_type": "string",
-      "accepted_data_types": [
-        "string"
-      ],
-      "required": false
     }
   ],
   "output_contract": [
     {
       "output_name": "candidate_structure",
       "data_type": "structure_candidate",
-      "format_id": "extxyz",
+      "format_id": "application/vnd.pipeline.structure-candidate+extxyz",
       "schema_version": "1.0.0",
-      "validator_operation_id": "validate_finite_metal_cluster_readback",
+      "validator_operation_id": "validate_finite_cluster_build_readback",
       "validator_status": "VERIFIED",
       "provenance_requirements": [
-        "output_sha256",
-        "atom_count",
-        "composition",
-        "pbc",
-        "builder_plugin_id",
-        "builder_capability_id",
-        "builder_capability_version",
-        "builder_implementation_sha256",
-        "builder_parameter_schema_sha256",
-        "builder_structure_sha256",
-        "structure_artifact_id",
-        "structure_binding_id",
-        "derived_structure_sha256",
-        "structure_fingerprint_sha256",
-        "independent_readback_status",
-        "builder_parameter_sources",
-        "source_evidence_refs"
+        "model_recipe_sha256",
+        "owner_decision_record_ids",
+        "owner_decision_record_sha256s",
+        "constructor_parameters",
+        "composition_readback",
+        "actual_atom_count",
+        "output_structure_sha256",
+        "independent_validation_receipt"
       ]
     }
   ],
   "integration_status": "VERIFIED_FOR_SCOPE",
   "execution_status": "AVAILABLE",
-  "reason": "This is a generic unary finite-metal-cluster construction route. Callers explicitly supply the geometry family, element, lattice scale, shape-specific constructor parameters, vacuum padding and optional expected composition. The ASE Builder independently checks generated composition and extxyz read-back. It does not infer alloy ordering, support placement, topology, relaxation, scientific approval or periodic-cell settings.",
+  "reason": "Execution requires one exact Project/Run/target-bound Owner construction DecisionRecord. Every element, composition count, geometry, size, lattice scale, alloy occupancy and vacuum parameter is explicit and auditable; independent read-back checks exact bytes, SHA-256, composition, finite coordinates and non-periodic boundary conditions. Builder output does not grant scientific approval.",
   "platforms": [
     "linux",
     "win32",
     "darwin"
   ],
   "validation_receipt_contract": {
-    "operation_id": "validate_finite_metal_cluster_readback",
+    "operation_id": "validate_finite_cluster_build_readback",
     "data_type": "validation_report",
     "format_id": "application/vnd.pipeline.structure-validation-report+json",
     "schema_version": "StructureValidationReport/1.0.0"

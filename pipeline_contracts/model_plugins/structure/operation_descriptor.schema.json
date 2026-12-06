@@ -58,7 +58,10 @@
           ],
           "properties": {
             "builder_parameter": {
-              "const": "vacuum_angstrom"
+              "enum": [
+                "vacuum_angstrom",
+                "vacuum_padding_per_side_angstrom"
+              ]
             },
             "unit": {
               "const": "angstrom"
@@ -302,31 +305,33 @@
       ],
       "properties": {
         "scope_id": {
-          "const": "cu13_icosahedron_cartesian_seed"
+          "type": "string",
+          "minLength": 1
         },
         "model_family": {
-          "const": "FINITE_CLUSTER"
+          "enum": [
+            "FINITE_CLUSTER"
+          ]
         },
         "composition": {
           "type": "object",
-          "properties": {
-            "Cu": {
-              "const": 13
-            }
-          },
-          "required": [
-            "Cu"
-          ],
-          "additionalProperties": false
+          "minProperties": 1,
+          "additionalProperties": {
+            "type": "integer",
+            "minimum": 1
+          }
         },
         "geometry": {
-          "const": "icosahedron"
+          "type": "string",
+          "minLength": 1
         },
         "coordinate_source": {
-          "const": "source_backed_cartesian_distances"
+          "type": "string",
+          "minLength": 1
         },
         "seed_status": {
-          "const": "IDEALIZED_UNRELAXED_NOT_APPROVED"
+          "type": "string",
+          "minLength": 1
         },
         "required_inputs": {
           "type": "array",
