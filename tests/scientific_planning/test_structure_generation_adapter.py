@@ -563,7 +563,7 @@ class TestStructureGenerationAdapter(unittest.TestCase):
             self.assertEqual(_sha(Path(candidate["path"])), candidate["sha256"])
             self.assertIn("ase_version=", candidate["builder_version"])
             self.assertEqual(result["provenance"]["builder_executions"][0]["route"]["provider"],
-                             "ASE native ase.cluster constructors (unary isolated clusters only)")
+                             "Registered ASE native cluster constructors with explicit unary/alloy ordering parameters")
             warnings.warn(
                 f"SYNTHETIC_CLUSTER_OUTPUT_SHA256={candidate['sha256']} "
                 f"ATOM_COUNT={candidate['atom_count']} COMPOSITION={candidate['composition']}",
