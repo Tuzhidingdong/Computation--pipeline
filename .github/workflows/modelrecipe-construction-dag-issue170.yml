@@ -125,7 +125,7 @@ jobs:
           python -X utf8=0 -c "import sys; assert sys.flags.utf8_mode == 0, sys.flags; print('utf8_mode=0')"
       - name: Run the complete pytest suite on native Windows
         shell: pwsh
-        run: python -X utf8=0 -m pytest -q
+        run: python -X utf8=0 -m pytest -q --full-trace
       - name: Compile all Python contracts and tests
         if: always()
         shell: pwsh
