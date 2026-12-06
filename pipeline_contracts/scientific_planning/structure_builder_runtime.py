@@ -266,6 +266,14 @@ def _validate_construction_parameter_sources(
     operation_descriptor_ref: Any = None,
 ) -> list[dict[str, Any]]:
     """Bind every Builder parameter to one exact Owner decision or same-Run evidence."""
+    # The typed DAG dispatcher adds internal execution context to the argument
+    # mapping. These are not scientific Builder parameters and never require
+    # source rows; ignoring them must not hide a missing row for a real one.
+    _internal_keys = {"model_recipe_context", "calculator", "calculator_provenance"}
+    parameters = {
+        key: value for key, value in dict(parameters).items()
+        if key not in _internal_keys
+    }
     if not isinstance(source_rows, list):
         raise ValueError("construction-step parameter_sources must be an explicit list")
     if set(parameters) - {str(row.get("parameter_path") or "") for row in source_rows if isinstance(row, Mapping)}:
@@ -498,7 +506,8 @@ def invoke_registered_structure_builder(
     if status not in {"STRUCTURE_BUILT_FOR_REVIEW", "STRUCTURE_BUILT", "VALIDATED_INITIAL_STRUCTURE"}:
         raise RuntimeError(
             f"registered Builder {descriptor['plugin_id']} did not return a successful structure status: "
-            f"{status or result.get('errors') or result.get('reason')}"
+            f"{status or result.get('errors') or result.get('reason')} "
+            f"decision_required={result.get('decision_required')}"
         )
     output_record = result.get("output_record")
     if not isinstance(output_record, Mapping):

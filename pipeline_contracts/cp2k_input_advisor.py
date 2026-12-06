@@ -604,6 +604,10 @@ def audit_cp2k_draft(
         geometry_map.get("strict_diagonalization") is True
         or (isinstance(group_policy, Mapping) and group_policy.get("strict_diagonalization") is True)
     )
+    # Band gap is a source-backed geometry fact used by both the molecular OT
+    # eligibility test below and the metallic/open-shell branch. Resolve it once
+    # before either branch reads it; an absent gap stays None and never guesses.
+    band_gap = _number(geometry_map.get("band_gap_ev", geometry_map.get("band_gap")))
     explicit_large_gap = band_gap is not None and band_gap > 0.5
     molecular_ot_eligible = (
         _is_isolated(geometry_map, text)
@@ -665,7 +669,6 @@ def audit_cp2k_draft(
         multiplicity = _positive_int(
             geometry_map.get("multiplicity", geometry_map.get("spin_multiplicity", 1)), 1
         ) or 1
-        band_gap = _number(geometry_map.get("band_gap_ev", geometry_map.get("band_gap")))
         atomic_numbers = [_ATOMIC_NUMBERS.get(str(item).strip().capitalize()) for item in symbols]
         metallic_or_open_shell = bool(
             geometry_map.get("is_metallic") is True

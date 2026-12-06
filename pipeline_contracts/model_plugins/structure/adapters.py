@@ -1803,6 +1803,7 @@ def build_finite_metal_cluster(
                 "target_id": owner_decision.get("target_id"),
                 "owner_identity": owner_decision.get("owner_identity"),
                 "owner_authority": owner_decision.get("owner_authority"),
+                "requires_user_approval": owner_decision.get("requires_user_approval"),
                 "decision_sha256": owner_sha,
                 "approval_ref": dict(approval_ref),
             },

@@ -1587,6 +1587,7 @@ def validate_finite_cluster_build_readback(
             "target_id": owner_row.get("target_id"),
             "owner_identity": owner_row.get("owner_identity"),
             "owner_authority": owner_row.get("owner_authority"),
+            "requires_user_approval": owner_row.get("requires_user_approval"),
             "decision_sha256": approval_sha,
             "approval_ref": dict(approval) if isinstance(approval, Mapping) else None,
         }
@@ -1651,7 +1652,10 @@ def validate_finite_cluster_build_readback(
             if not parameter_path or parameter_path in by_path:
                 raise _Blocked("construction_parameter_sources must contain unique parameter_path rows")
             by_path[parameter_path] = source_row
-        if set(by_path) != set(construction_parameters):
+        # The typed DAG dispatcher adds internal execution context that is not
+        # a scientific Builder parameter and never carries a source row.
+        _internal_parameter_keys = {"model_recipe_context", "calculator", "calculator_provenance"}
+        if set(by_path) != (set(construction_parameters) - _internal_parameter_keys):
             raise _Blocked("construction_parameter_sources must cover every and only exact construction parameters")
         decision_by_id: dict[str, list[Mapping[str, Any]]] = {}
         for decision in recipe.get("decision_records") or []:
@@ -1757,7 +1761,9 @@ def validate_finite_cluster_build_readback(
                 raise _Blocked(f"construction parameter {parameter_path!r} uses unresolved or unsupported source_kind {source_kind!r}")
         _check(
             checks, violations, "all_construction_parameter_sources_verified",
-            len(provenance_results) == len(construction_parameters),
+            len(provenance_results) == len(
+                set(construction_parameters) - _internal_parameter_keys
+            ),
             "Every exact Builder parameter is traceable to a verified same-Run Owner DecisionRecord or EvidenceRef.",
             observed=provenance_results,
             expected={"parameter_paths": sorted(construction_parameters)},

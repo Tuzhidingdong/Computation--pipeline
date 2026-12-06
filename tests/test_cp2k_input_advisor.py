@@ -24,6 +24,9 @@ def _geometry(symbols, positions):
         "system_type": "finite_cluster",
         "charge": 0,
         "multiplicity": 1,
+        # Explicit, source-backed large-gap evidence for the closed-shell
+        # nonmetal molecule cases. The OT route must never infer this value.
+        "band_gap_ev": 5.0,
         "center_coordinates": True,
     }
 

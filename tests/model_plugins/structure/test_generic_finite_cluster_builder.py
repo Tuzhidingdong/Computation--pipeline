@@ -152,12 +152,16 @@ def test_generic_ase_icosahedron_supports_non_copper_element_and_independent_val
 def test_generic_ase_octahedron_supports_explicit_gold_platinum_alloy_ordering(tmp_path: Path):
     parameters = {
         "shape": "octahedron",
-        "composition": {"Au": 4, "Pt": 3},
+        # ASE Octahedron(length=3, cutoff=0) has exactly 19 sites. The explicit
+        # alloy ordering must cover every one of them; no atom count is inferred.
+        "composition": {"Au": 10, "Pt": 9},
         "length": 3,
         "cutoff": 0,
         "lattice_constant_angstrom": 4.08,
         "vacuum_padding_per_side_angstrom": 7.5,
-        "alloy_site_ordering": ["Au", "Pt", "Au", "Pt", "Au", "Pt", "Au"],
+        "alloy_site_ordering": [
+            "Au" if index % 2 == 0 else "Pt" for index in range(19)
+        ],
     }
     built, report = _build_and_validate(tmp_path, parameters)
     atoms = read(built["output_record"]["path"], format="extxyz")

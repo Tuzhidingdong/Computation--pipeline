@@ -115,3 +115,23 @@ def test_generic_source_backed_builder_requires_coordinate_evidence_and_exact_ru
     else:
         raise AssertionError("cross-target EvidenceRefs must fail closed")
     assert not (tmp_path / "foreign-target.extxyz").exists()
+
+
+def test_unicode_provenance_survives_extxyz_round_trip(tmp_path: Path):
+    """Unicode locator and output path must survive exact-byte read-back."""
+    request = _request()
+    unicode_locator = "铜团簇最近邻距离证据：原始资料第13段"
+    request["source_evidence_refs"][0]["locator"]["value"] = unicode_locator
+    output = tmp_path / "团簇-坐标重放.extxyz"
+    result = build_source_backed_cartesian_cluster(request, output_path=output)
+    assert result["status"] == "STRUCTURE_BUILT_FOR_REVIEW"
+    path = Path(result["artifact"]["path"])
+    assert path == output.resolve()
+    assert hashlib.sha256(path.read_bytes()).hexdigest() == result["artifact"]["sha256"]
+    atoms = read(path, format="extxyz")
+    assert atoms.get_chemical_symbols() == request["elements"]
+    assert atoms.pbc.tolist() == [False, False, False]
+    assert np.isfinite(atoms.get_positions()).all()
+    refs = result["provenance"]["source_evidence_refs"]
+    assert refs[0]["locator"]["value"] == unicode_locator
+    assert refs == request["source_evidence_refs"]

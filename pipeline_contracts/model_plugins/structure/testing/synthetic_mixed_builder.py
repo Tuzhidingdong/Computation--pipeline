@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import hashlib
+import json
 from pathlib import Path
 from typing import Any, Mapping
 
@@ -23,6 +24,23 @@ def build_synthetic_mixed_pair(*, recipe: Mapping[str, Any], output_path: str | 
         cell=[max(distance + 8.0, 10.0), 10.0, 10.0],
         pbc=False,
     )
+    # Emulate the generic Builder's exact-byte provenance contract so the
+    # independent read-back validator can audit this synthetic dispatch too.
+    atoms.info["pipeline_finite_cluster_build"] = json.dumps({
+        "shape": parameters.get("geometry_type"),
+        "composition": {"Ni": 1, "Co": 1},
+        "owner_construction_decision": recipe.get("owner_construction_decision"),
+        "model_recipe_sha256": recipe.get("model_recipe_sha256"),
+        "construction_parameters_sha256": hashlib.sha256(json.dumps(
+            recipe["construction_parameters"], ensure_ascii=False, sort_keys=True,
+            separators=(",", ":"), allow_nan=False,
+        ).encode("utf-8")).hexdigest(),
+        "construction_parameter_sources_sha256": hashlib.sha256(json.dumps(
+            recipe["construction_parameter_sources"], ensure_ascii=False, sort_keys=True,
+            separators=(",", ":"), allow_nan=False,
+        ).encode("utf-8")).hexdigest(),
+        "construction_parameter_sources": recipe["construction_parameter_sources"],
+    }, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
     target = Path(output_path).resolve()
     target.parent.mkdir(parents=True, exist_ok=True)
     if target.exists():

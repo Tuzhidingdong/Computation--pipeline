@@ -4559,7 +4559,8 @@ class ProjectPipeline:
             owner_rows = [
                 row.get("decision_record")
                 for row in self.lifecycle.owner_scientific_decision_records_for_run(run_id)
-                if row.get("status") == "APPROVED" and isinstance(row.get("decision_record"), Mapping)
+                if str(row.get("status") or "").upper() in {"APPROVED", "APPROVED_BY_USER"}
+                and isinstance(row.get("decision_record"), Mapping)
                 and str(row.get("target_id") or "") == str(target_id)
             ]
             prior_types = [
@@ -4590,6 +4591,24 @@ class ProjectPipeline:
                 property_schema = route_properties.get(parameter_name)
                 if isinstance(property_schema, Mapping):
                     declared_schemas.append((str(route.get("plugin_id") or model_type), property_schema))
+            # Routes whose versioned contract lives in their operation
+            # descriptors (e.g. the registered molecule Builder) expose the
+            # parameter schema there instead of as a route-level schema.
+            for operation in route.get("operations") or []:
+                if not isinstance(operation, Mapping):
+                    continue
+                registered_fields.update(
+                    str(name) for name in (operation.get("parameter_fields") or [])
+                    if isinstance(name, str)
+                )
+                operation_properties = (operation.get("parameter_schema") or {}).get("properties")
+                if isinstance(operation_properties, Mapping):
+                    operation_schema = operation_properties.get(parameter_name)
+                    if isinstance(operation_schema, Mapping):
+                        declared_schemas.append((
+                            str(operation.get("plugin_id") or operation.get("capability_id") or model_type),
+                            operation_schema,
+                        ))
 
             if model_type == "FINITE_CLUSTER":
                 from .model_plugins.structure import STRUCTURE_PLUGIN_REGISTRY
