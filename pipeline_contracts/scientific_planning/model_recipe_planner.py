@@ -2603,7 +2603,34 @@ def plan_model_recipe_from_context(
                 evidence_refs,
             ))
 
-    if semantic_context is not None and semantic_context.get("scope_status") == "NOT_SELECTED":
+    if (
+        semantic_context is not None
+        and model_type == "COORDINATION_COMPLEX"
+        and direct_coordination_recipe_ready
+        and isinstance(dag_plan_result, Mapping)
+        and dag_plan_result.get("status") == "READY"
+    ):
+        semantic_component_plan_result = {
+            "status": "EXPLICIT_SOURCE_BOUND_RECIPE_READY",
+            "component_plan": None,
+            "blockers": [],
+            "provider": {"status": "NOT_REQUIRED_EXPLICIT_ATOM_MAPPED_RECIPE"},
+        }
+        candidate_pipeline_result = {
+            "status": "COORDINATION_STRUCTURE_BUILD_SCHEDULED",
+            "candidate_set": None,
+            "candidate_resolution": None,
+            "blockers": [],
+            "candidate_selection": "NOT_SELECTED",
+            "ranked_candidate_ids": [],
+            "selected_candidate_ids": [],
+            "execution_status": "SCHEDULED",
+            "geometry_status": "NOT_GENERATED",
+            "energy_status": "NOT_SCHEDULED_NO_VERIFIED_CALCULATOR",
+            "scientific_approval": False,
+            "artifact_registration": "NOT_PERFORMED",
+        }
+    elif semantic_context is not None and semantic_context.get("scope_status") == "NOT_SELECTED":
         # Preserve the established Task 1/Task 2 model-family decision path.
         # ComponentPlan is activated only after the user records an explicit
         # target scope; its lower-level compiler still fail-closes on missing
