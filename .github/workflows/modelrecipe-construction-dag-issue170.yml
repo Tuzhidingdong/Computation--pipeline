@@ -152,7 +152,10 @@ jobs:
         shell: pwsh
         run: |
           python -X utf8=0 tests/run_windows_sqlite_workflow_tests.py
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $sqlitePythonExitCode = $LASTEXITCODE
+          Write-Host "WINDOWS_SQLITE_NATIVE_PYTHON_EXIT_CODE=$sqlitePythonExitCode"
+          Write-Host "WINDOWS_SQLITE_POWERSHELL_SUCCESS_FLAG=$?"
+          if ($sqlitePythonExitCode -ne 0) { exit $sqlitePythonExitCode }
       - name: Run integration, model plugin, project, context and skill tests on native Windows
         shell: pwsh
         run: |
