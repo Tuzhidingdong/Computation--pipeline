@@ -567,12 +567,22 @@ def _merge_source_resolutions_into_planning_input(
                 fragment_value = dict(fragment)
                 fragment_id = str(fragment_value.get("fragment_id") or "").strip()
                 source = fragment_value.get("source_artifact_ref", fragment_value.get("source"))
+                source_evidence = fragment_value.get("evidence_ref")
                 if not fragment_id or not isinstance(source, Mapping):
                     raise ValueError(f"FragmentRecord[{fragment_index}] requires fragment_id and source_artifact_ref")
                 artifact_id = str(source.get("artifact_id") or source.get("object_id") or "").strip()
                 artifact_sha = str(source.get("sha256") or source.get("artifact_sha256") or "").lower()
                 if not artifact_id or not re.fullmatch(r"[0-9a-f]{64}", artifact_sha):
                     raise ValueError(f"FragmentRecord[{fragment_index}] source Artifact requires exact object ID and SHA-256")
+                if not isinstance(source_evidence, Mapping) or not source_evidence.get("evidence_id"):
+                    raise ValueError(f"FragmentRecord[{fragment_index}] requires its own source EvidenceRef")
+                source_evidence_id = str(source_evidence.get("evidence_id"))
+                canonical_source_evidence = evidence_by_id.get(source_evidence_id)
+                if (
+                    canonical_source_evidence is None
+                    or canonical_sha256(dict(source_evidence)) != canonical_sha256(canonical_source_evidence)
+                ):
+                    raise ValueError(f"FragmentRecord[{fragment_index}] source EvidenceRef is not bound unchanged to this PlanningInput")
                 artifact_ref = {
                     "object_type": "DataAnalysisArtifact",
                     "object_id": artifact_id,
@@ -592,8 +602,19 @@ def _merge_source_resolutions_into_planning_input(
                     existing_artifacts.append(artifact_ref)
                     projected["source_artifact_refs"] = existing_artifacts
                 atom_ids = fragment_value.get("atom_ids")
-                if not isinstance(atom_ids, list) or not atom_ids or any(not str(item).strip() for item in atom_ids) or len(set(map(str, atom_ids))) != len(atom_ids):
-                    raise ValueError(f"FragmentRecord[{fragment_index}] requires unique, explicit source atom IDs")
+                atoms = fragment_value.get("atoms")
+                record_atom_ids = [
+                    str(atom.get("source_atom_id") or "")
+                    for atom in atoms if isinstance(atom, Mapping)
+                ] if isinstance(atoms, list) else []
+                if (
+                    not isinstance(atom_ids, list) or not atom_ids
+                    or any(not str(item).strip() for item in atom_ids)
+                    or len(set(map(str, atom_ids))) != len(atom_ids)
+                    or len(record_atom_ids) != len(atoms)
+                    or record_atom_ids != [str(item) for item in atom_ids]
+                ):
+                    raise ValueError(f"FragmentRecord[{fragment_index}] atom_ids must exactly preserve its unique, explicit atom record order")
                 validated_records.append(fragment_value)
             if "fragment_records" in projection and canonical_sha256(projection["fragment_records"]) != canonical_sha256(validated_records):
                 raise ValueError("multiple source resolutions provide conflicting FragmentRecord collections")
