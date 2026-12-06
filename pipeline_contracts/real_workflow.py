@@ -1415,6 +1415,13 @@ class RealCP2KWorkflowAdapter:
                     "CP2K normal termination, SCF convergence, or geometry optimization completion was not confirmed"
                 ],
             }
+        except BackendCallableBlocked as exc:
+            diagnostic = f"{type(exc).__name__}: {exc}"
+            return {
+                "status": "BLOCKED",
+                "qc": {"status": "BLOCKED", "error": diagnostic},
+                "diagnostics": [diagnostic],
+            }
         except Exception as exc:
             return {
                 "status": "FAILED_QC",
@@ -1796,6 +1803,7 @@ class UserSuppliedRealCP2KWorkflowAdapter(RealCP2KWorkflowAdapter):
         existing_job_id: str | None = None,
     ) -> Mapping[str, Any]:
         try:
+            _real_cp2k_executor_spec(task.get("operation"))
             # Local immutable handoff/package/report/authorization/deck/dependency
             # hashes are checked on every pass. A durable Job ID changes only the
             # remote executable validation: it has already been confirmed for the
@@ -1830,6 +1838,7 @@ class UserSuppliedRealCP2KWorkflowAdapter(RealCP2KWorkflowAdapter):
                 execution_mode="real")
         state["user_supplied_input_handoff"] = dict(handoff)
         try:
+            _real_cp2k_executor_spec(task.get("operation"))
             # This remains a local read-only integrity check even when resuming
             # an already-submitted task. Never repeat remote validate_input for
             # a persisted Job ID.
@@ -1843,6 +1852,11 @@ class UserSuppliedRealCP2KWorkflowAdapter(RealCP2KWorkflowAdapter):
         except (BackendCallableUnavailable, ConnectionError, TimeoutError) as exc:
             return ExecutionResult(
                 "UNAVAILABLE", job_id=getattr(exc, "job_id", None) or existing_job_id,
+                diagnostics=(f"{type(exc).__name__}: {exc}",), execution_mode="real",
+            )
+        except BackendCallableBlocked as exc:
+            return ExecutionResult(
+                "BLOCKED", job_id=existing_job_id,
                 diagnostics=(f"{type(exc).__name__}: {exc}",), execution_mode="real",
             )
         except BackendSubmissionUnknown:

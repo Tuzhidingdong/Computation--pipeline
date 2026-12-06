@@ -483,6 +483,7 @@ def test_unknown_real_cp2k_operation_remains_blocked_before_preflight_or_submit(
         invalid_task, handoff, runtime_state={"prepared_input_handoff": handoff},
     )
     assert execution.status == "BLOCKED"
+    assert adapter.qc_task(invalid_task, [])["status"] == "BLOCKED"
     assert hpc.preflight_calls == 0
     assert hpc.stage_calls == 0
     assert hpc.submit_calls == 0
