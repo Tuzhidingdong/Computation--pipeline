@@ -477,6 +477,7 @@ def _adapt_model_recipe_dag_candidate_outputs(
             ],
             "candidate_sha256": next(iter(candidate_definition_hashes)),
             "builder_request_id": next(iter(builder_request_ids)),
+            "builder_request": {"request_id": next(iter(builder_request_ids))},
             "data_analysis_artifact_ref": deepcopy(raw.get("data_analysis_artifact_ref") or validation.get("data_analysis_artifact_ref")),
             "dag_output_id": raw.get("output_id"),
             "dag_output_provenance": deepcopy(dict(provenance)),

@@ -362,7 +362,38 @@ def test_gm_coord_e2e(tmp_path):
             "evidence_owners": {},
         }
         api = flow["_FakeDataAnalysis"](tmp_path / "data-analysis")
-        api.resolve_artifact_path = lambda root, artifact_id: external[str(artifact_id)]["path"]
+        # Register the source FragmentRecord SDFs into the fake Data_analysis
+        # workspace so artifact custody sees them as same-workspace parents.
+        for artifact_id, row in external.items():
+            source = Path(row["path"])
+            stored = api.root / "data" / "original_received" / artifact_id / source.name
+            stored.parent.mkdir(parents=True, exist_ok=True)
+            stored.write_bytes(source.read_bytes())
+            record = {
+                "schema_version": "1.0.0", "artifact_id": artifact_id,
+                "size_bytes": stored.stat().st_size, "sha256": row["sha256"],
+                "source_class": "other", "format_id": "sdf",
+                "format": {"format_id": "sdf"},
+                "stored_relative_path": stored.relative_to(api.root).as_posix(),
+                "custody_class": "original_as_received",
+            }
+            api.files[artifact_id] = stored
+            api.records[artifact_id] = record
+            api.intake_ids.append(artifact_id)
+            registry_dir = api.root / "registry" / "artifacts"
+            registry_dir.mkdir(parents=True, exist_ok=True)
+            flow["_write_json"](
+                registry_dir / f"{artifact_id}.json", record,
+            )
+            row["path"] = str(stored)
+        original_resolve = api.resolve_artifact_path
+
+        def _resolve(root, artifact_id):
+            if str(artifact_id) in external:
+                return external[str(artifact_id)]["path"]
+            return original_resolve(root, artifact_id)
+
+        api.resolve_artifact_path = _resolve
         with patch(
             "pipeline_contracts.scientific_planning.planning_orchestrator.prepare_manifest_model_planning",
             return_value={"status": "READY", "planning_input": merged,

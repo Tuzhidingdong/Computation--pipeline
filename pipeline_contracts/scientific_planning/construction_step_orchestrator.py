@@ -1224,6 +1224,10 @@ def orchestrate_model_recipe_dag(
                         # The composite coordination receipt is the independent
                         # MODEL_VALIDATE report for this exact structure candidate.
                         record["independent_validation_reports"] = [dict(validation)]
+                        if validation.get("data_analysis_artifact_ref"):
+                            record["data_analysis_artifact_ref"] = dict(
+                                validation["data_analysis_artifact_ref"]
+                            )
                     if not isinstance(validation, Mapping) or validation.get("status") != "PASS" or validation.get("operation_id") != binding.get("validator_operation_id"):
                         raise ConstructionStepError("CANDIDATE_VALIDATION_FAILED", f"{step_id}.{output_name}: independent validator {binding.get('validator_operation_id')!r} did not return a matching PASS report.")
                     validation_sha = canonical_sha256(validation)
