@@ -472,7 +472,7 @@ def invoke_registered_structure_builder(
         and owner_decision.get("requires_user_approval") is False
         and isinstance(approval_ref, Mapping)
         and approval_ref.get("object_type") == "LifecycleOwnerDecisionRecord"
-        and str(approval_ref.get("object_id") or "").strip()
+        and approval_ref.get("object_id") == owner_decision.get("decision_id")
         and len(approval_sha) == 64
         and all(char in "0123456789abcdef" for char in approval_sha)
     ):
@@ -487,6 +487,7 @@ def invoke_registered_structure_builder(
         "owner_identity": owner_decision.get("owner_identity"),
         "owner_authority": owner_decision.get("owner_authority"),
         "requires_user_approval": owner_decision.get("requires_user_approval"),
+        "applicable_scope": owner_decision.get("applicable_scope"),
         "decision_sha256": approval_sha,
         "approval_ref": dict(approval_ref),
     }
