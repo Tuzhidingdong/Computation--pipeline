@@ -160,10 +160,11 @@ def test_vibrational_section_uses_explicit_angstrom_dx_and_thermochemistry_metad
 
     deck = add_cp2k_vibrational_analysis_section(_base_deck(), plan, stage)
     assert "&VIBRATIONAL_ANALYSIS" in deck
-    assert "DX 0.01 [angstrom]" in deck
+    assert "DX [angstrom] 0.01" in deck
+    assert "DX 0.01 [angstrom]" not in deck
     assert "THERMOCHEMISTRY T" in deck
-    assert "TC_TEMPERATURE 298.15 [K]" in deck
-    assert "TC_PRESSURE 101325 [Pa]" in deck
+    assert "TC_TEMPERATURE [K] 298.15" in deck
+    assert "TC_PRESSURE [Pa] 101325" in deck
     assert "&PRINT" in deck
     assert "&PROGRAM_RUN_INFO ON" in deck
     assert "FILENAME =vibrations.vibLog" in deck
@@ -171,6 +172,32 @@ def test_vibrational_section_uses_explicit_angstrom_dx_and_thermochemistry_metad
     assert "&MOTION" not in deck
     assert "&GEO_OPT" not in deck
     assert _parse_cp2k_text(deck)["run_type"] == "VIBRATIONAL_ANALYSIS"
+
+
+@pytest.mark.parametrize(
+    ("keyword", "unit", "value"),
+    [
+        ("DX", "angstrom", "0.01"),
+        ("TC_TEMPERATURE", "K", "298.15"),
+        ("TC_PRESSURE", "Pa", "101325"),
+    ],
+)
+def test_vibrational_parser_accepts_unit_prefix_and_rejects_unit_suffix(keyword, unit, value):
+    plan, stage = _vibrational_plan()
+    deck = add_cp2k_vibrational_analysis_section(_base_deck(), plan, stage)
+
+    valid_directive = f"  {keyword} [{unit}] {value}"
+    assert valid_directive in deck
+    assert _parse_cp2k_text(deck)["status"] == "PASS"
+
+    legacy_directive = f"  {keyword} {value} [{unit}]"
+    invalid_deck = deck.replace(valid_directive, legacy_directive)
+    parsed = _parse_cp2k_text(invalid_deck)
+    assert parsed["status"] == "FAIL"
+    assert any(
+        f"{keyword} must use [{unit}] before its numeric value" in error
+        for error in parsed["errors"]
+    )
 
 
 def test_vibrational_thermochemistry_requires_both_temperature_and_pressure():
