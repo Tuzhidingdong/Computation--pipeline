@@ -7,6 +7,7 @@ This module plans/validates contracts only; it never invokes a provider.
 from __future__ import annotations
 
 import heapq
+import math
 import re
 from collections import defaultdict
 from collections.abc import Mapping, Sequence
