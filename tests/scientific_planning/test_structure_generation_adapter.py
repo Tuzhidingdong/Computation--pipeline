@@ -618,43 +618,82 @@ class TestStructureGenerationAdapter(unittest.TestCase):
             self.assertFalse(root.exists())
 
     def test_native_ase_decahedron_octahedron_and_wulff_apis_are_callable(self):
+        from ase.cluster import Decahedron, Octahedron
+        from ase.cluster.wulff import wulff_construction
         from pipeline_contracts.model_plugins.structure import build_finite_metal_cluster
 
+        lattice = 3.615
+        surfaces = [[1, 0, 0], [1, 1, 0], [1, 1, 1]]
+        energies = [1.0, 1.2, 1.4]
+        decahedron_count = len(Decahedron("Cu", 2, 1, 0, latticeconstant=lattice))
+        octahedron_count = len(Octahedron("Cu", 3, cutoff=0, latticeconstant=lattice, alloy=False))
+        wulff_count = len(wulff_construction(
+            "Cu", surfaces=[tuple(item) for item in surfaces], energies=energies,
+            size=13, structure="fcc", rounding="closest", latticeconstant=lattice,
+        ))
         cases = [
             ("decahedron", {
-                "shape": "decahedron", "element": "Cu",
-                "lattice_constant_angstrom": 3.615, "vacuum_angstrom": 5.0,
+                "shape": "decahedron", "element": "Cu", "composition": {"Cu": decahedron_count},
+                "lattice_constant_angstrom": lattice, "vacuum_padding_per_side_angstrom": 5.0,
                 "p": 2, "q": 1, "r": 0,
             }),
             ("octahedron", {
-                "shape": "octahedron", "element": "Cu",
-                "lattice_constant_angstrom": 3.615, "vacuum_angstrom": 5.0,
+                "shape": "octahedron", "element": "Cu", "composition": {"Cu": octahedron_count},
+                "lattice_constant_angstrom": lattice, "vacuum_padding_per_side_angstrom": 5.0,
                 "length": 3, "cutoff": 0,
             }),
             ("wulff", {
-                "shape": "wulff", "element": "Cu",
-                "lattice_constant_angstrom": 3.615, "vacuum_angstrom": 5.0,
-                "surfaces": [[1, 0, 0], [1, 1, 0], [1, 1, 1]],
-                "surface_energies_ev_angstrom2": [1.0, 1.2, 1.4],
+                "shape": "wulff", "element": "Cu", "composition": {"Cu": wulff_count},
+                "lattice_constant_angstrom": lattice, "vacuum_padding_per_side_angstrom": 5.0,
+                "surfaces": surfaces, "surface_energies_ev_angstrom2": energies,
                 "target_atom_count": 13, "lattice_structure": "fcc", "rounding": "closest",
             }),
         ]
         with tempfile.TemporaryDirectory() as temp:
             for name, parameters in cases:
                 with self.subTest(shape=name):
+                    decision_id = f"SYNTHETIC_TEST_OWNER_{name}"
+                    owner_sha = hashlib.sha256(decision_id.encode("utf-8")).hexdigest()
+                    request = {
+                        **parameters,
+                        "project_id": "SYNTHETIC_TEST_PROJECT",
+                        "project_run_id": "SYNTHETIC_TEST_RUN",
+                        "target_id": f"SYNTHETIC_TEST_TARGET_{name}",
+                        "owner_construction_decision": {
+                            "decision_id": decision_id,
+                            "subject": "model_recipe.construction_mode",
+                            "selected_value": "OWNER_APPROVED_BUILDER_GENERATION",
+                            "project_id": "SYNTHETIC_TEST_PROJECT",
+                            "project_run_id": "SYNTHETIC_TEST_RUN",
+                            "target_id": f"SYNTHETIC_TEST_TARGET_{name}",
+                            "owner_identity": "SYNTHETIC_TEST_OWNER",
+                            "owner_authority": "PROJECT_OWNER",
+                            "requires_user_approval": False,
+                            "applicable_scope": f"SYNTHETIC_TEST_TARGET_{name}",
+                            "decision_sha256": owner_sha,
+                            "approval_ref": {
+                                "object_type": "LifecycleOwnerDecisionRecord",
+                                "object_id": decision_id,
+                                "schema_version": "1.0.0",
+                                "sha256": owner_sha,
+                            },
+                        },
+                    }
                     output = Path(temp) / f"{name}.extxyz"
-                    result = build_finite_metal_cluster(parameters, output_path=output)
+                    result = build_finite_metal_cluster(request, output_path=output)
                     self.assertEqual(result["status"], "STRUCTURE_BUILT_FOR_REVIEW", result)
                     self.assertTrue(output.is_file())
                     self.assertEqual(result["provenance"]["pbc"], [False, False, False])
-                    self.assertEqual(result["provenance"]["composition"], {"Cu": result["provenance"]["atom_count"]})
+                    self.assertEqual(
+                        result["provenance"]["composition"],
+                        {"Cu": result["provenance"]["atom_count"]},
+                    )
                     self.assertTrue(result["provenance"]["output_sha256"])
                     warnings.warn(
                         f"SYNTHETIC_{name.upper()}_OUTPUT_SHA256={result['provenance']['output_sha256']} "
                         f"ATOM_COUNT={result['provenance']['atom_count']}",
                         UserWarning,
                     )
-
 
     def test_unapproved_draft_finite_cluster_recipe_is_blocked_without_output(self):
         with tempfile.TemporaryDirectory() as temp:
