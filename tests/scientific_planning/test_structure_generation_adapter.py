@@ -735,6 +735,7 @@ class TestStructureGenerationAdapter(unittest.TestCase):
             parameters = {
                 "shape": "icosahedron",
                 "element": "Cu",
+                "expected_composition": {"Cu": 13},
                 "scale_value_angstrom": 2.56,
                 "scale_meaning": "nearest_neighbor_distance",
                 "lattice_structure": "fcc",
