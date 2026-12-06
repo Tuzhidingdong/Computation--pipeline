@@ -1332,6 +1332,25 @@ def orchestrate_model_recipe_dag(
         }
         for receipt in receipts
     }
+    decision_identity = [
+        {
+            "decision_id": str(record.get("decision_id") or ""),
+            "decision_record_id": str(
+                (record.get("approval_ref") or {}).get("object_id") or ""
+            ) if isinstance(record.get("approval_ref"), Mapping) else "",
+            "decision_object_type": str(
+                (record.get("approval_ref") or {}).get("object_type") or ""
+            ) if isinstance(record.get("approval_ref"), Mapping) else "",
+            "decision_record_sha256": str(
+                (record.get("approval_ref") or {}).get("sha256") or ""
+            ).lower() if isinstance(record.get("approval_ref"), Mapping) else "",
+        }
+        for record in (model_recipe.get("decision_records") or [])
+        if isinstance(record, Mapping)
+        and str(record.get("decision_id") or "").strip()
+        and isinstance(record.get("approval_ref"), Mapping)
+        and str(record["approval_ref"].get("object_id") or "").strip()
+    ]
     summary = {
         "status": status,
         "candidate_structures": candidate_outputs,
@@ -1340,6 +1359,7 @@ def orchestrate_model_recipe_dag(
         "provenance": {
             "recipe_id": model_recipe.get("recipe_id"),
             "recipe_sha256": recipe_sha,
+            "decision_identity": decision_identity,
             "execution_order": order,
             "receipt_index": receipt_index,
             "artifact_registration": "NOT_PERFORMED; use the existing Data_analysis Artifact handoff",
