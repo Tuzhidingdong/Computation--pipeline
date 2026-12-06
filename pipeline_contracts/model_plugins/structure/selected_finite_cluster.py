@@ -690,14 +690,22 @@ def _normalise_request(request: Mapping[str, Any]) -> dict[str, Any]:
     if scale.get("parameter_name") != "ase_length_scale_angstrom" or scale.get("unit") != "angstrom":
         raise SelectedFiniteClusterBuildError("the explicit ASE length-scale parameter must use angstrom units")
     scale_value = _finite_positive(scale.get("value"), "scale_parameter.value")
-    if scale.get("meaning") not in {"NEAREST_NEIGHBOR_DISTANCE", "FCC_LATTICE_CONSTANT", "LATTICE_CONSTANT"} or scale.get("source_kind") != "EVIDENCE_REF":
+    scale_meaning = str(scale.get("meaning") or "").strip().upper()
+    if scale_meaning not in {
+        "NEAREST_NEIGHBOR_DISTANCE", "FCC_LATTICE_CONSTANT",
+        "BCC_LATTICE_CONSTANT", "SC_LATTICE_CONSTANT", "LATTICE_CONSTANT",
+    } or scale.get("source_kind") != "EVIDENCE_REF":
         raise SelectedFiniteClusterBuildError("geometry scale must be a source-backed lattice or nearest-neighbor length")
     lattice_structure = str(scale.get("lattice_structure") or "").strip().lower()
+    if not lattice_structure and scale_meaning in {
+        "FCC_LATTICE_CONSTANT", "BCC_LATTICE_CONSTANT", "SC_LATTICE_CONSTANT",
+    }:
+        lattice_structure = scale_meaning.split("_", 1)[0].lower()
     if lattice_structure and lattice_structure not in {"fcc", "bcc", "sc"}:
         raise SelectedFiniteClusterBuildError("lattice_structure must be one of fcc, bcc or sc when declared")
     try:
         lattice_constant = resolve_ase_lattice_constant_angstrom(
-            scale_value, scale_meaning=str(scale["meaning"]), lattice_structure=lattice_structure or None
+            scale_value, scale_meaning=scale_meaning, lattice_structure=lattice_structure or None
         )
     except ValueError as exc:
         raise SelectedFiniteClusterBuildError(str(exc)) from exc
