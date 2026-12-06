@@ -375,6 +375,8 @@ def _finite_cluster_operation_descriptors() -> list[dict[str, Any]]:
              "then": {"required": ["p", "q", "r"]}},
             {"if": {"properties": {"shape": {"const": "octahedron"}}, "required": ["shape"]},
              "then": {"required": ["length", "cutoff"]}},
+            {"if": {"properties": {"shape": {"const": "cuboctahedron"}}, "required": ["shape"]},
+             "then": {"required": ["length", "cutoff"]}},
             {"if": {"properties": {"shape": {"const": "wulff"}}, "required": ["shape"]},
              "then": {"required": ["surfaces", "surface_energies_ev_angstrom2", "target_atom_count", "lattice_structure", "rounding"]}},
             {"if": {"properties": {"composition": {"minProperties": 2}}, "required": ["composition"]},
