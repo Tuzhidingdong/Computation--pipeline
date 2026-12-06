@@ -91,6 +91,9 @@ def run_structure_plugin(operation: str, arguments: Mapping[str, Any],
             bond_stretch_factor=args.get("bond_stretch_factor", 1.6),
             bond_tolerance_angstrom=args.get("bond_tolerance_angstrom", 0.35),
             topology_failure_policy=args.get("topology_failure_policy", "reject"),
+            optimizer_name=args.get("optimizer_name", "BFGS"),
+            maxstep_angstrom=args.get("maxstep_angstrom", 0.05),
+            min_interatomic_distance_angstrom=args.get("min_interatomic_distance_angstrom", 0.75),
             relaxer=args.get("relaxer"),
         )
     def _complete_adsorbate_mapping(atoms, mapping, *, source_count, prefix):

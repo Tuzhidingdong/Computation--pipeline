@@ -142,6 +142,9 @@ def test_registry_invokes_rigid_docking_then_mock_mace_relaxation():
             "relaxer": _mock_relaxer,
             "fmax": 0.05,
             "max_steps": 40,
+            "optimizer_name": "BFGS",
+            "maxstep_angstrom": 0.025,
+            "min_interatomic_distance_angstrom": 0.5,
             "n_keep": 2,
             "selection_policy": "structural_diversity",
             "topology_failure_policy": "reject",
@@ -149,6 +152,9 @@ def test_registry_invokes_rigid_docking_then_mock_mace_relaxation():
     )
     assert relaxed["relaxation_performed"] is True
     assert relaxed["selected_candidate_count"] >= 1
+    assert relaxed["parameters"]["optimizer_name"] == "BFGS"
+    assert relaxed["parameters"]["maxstep_angstrom"] == pytest.approx(0.025)
+    assert relaxed["parameters"]["min_interatomic_distance_angstrom"] == pytest.approx(0.5)
     assert all(item["topology_preserved"] for item in relaxed["selected_candidates"])
     assert all(item["max_force_ev_per_angstrom"] <= 0.05 for item in relaxed["selected_candidates"])
 
@@ -410,6 +416,9 @@ def test_v41_recipe_data_drives_registry_wp1_wp2_wp3_wp4_chain(tmp_path):
             "relaxer": recipe_mock_relaxer,
             "fmax": relax_parameters["fmax"],
             "max_steps": relax_parameters["max_steps"],
+            "optimizer_name": relax_parameters["optimizer_name"],
+            "maxstep_angstrom": relax_parameters["maxstep_angstrom"],
+            "min_interatomic_distance_angstrom": relax_parameters["min_interatomic_distance_angstrom"],
             "n_keep": relax_parameters["n_keep"],
             "minimum_selected_candidates": relax_parameters["minimum_selected_candidates"],
             "selection_policy": relax_parameters["selection_policy"],
@@ -418,6 +427,9 @@ def test_v41_recipe_data_drives_registry_wp1_wp2_wp3_wp4_chain(tmp_path):
         },
     )
     assert relaxed["relaxation_performed"] is True
+    assert relaxed["parameters"]["optimizer_name"] == "BFGS"
+    assert relaxed["parameters"]["maxstep_angstrom"] == 0.05
+    assert relaxed["parameters"]["min_interatomic_distance_angstrom"] == 0.75
     assert relaxed["selected_candidate_count"] >= 3
     assert all(row["topology_preserved"] for row in relaxed["selected_candidates"])
 

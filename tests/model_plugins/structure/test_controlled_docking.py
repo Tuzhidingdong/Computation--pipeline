@@ -296,6 +296,38 @@ def test_registered_operation_descriptors_expose_generic_interfaces():
 
 
 
+def test_structure_capability_schema_accepts_bfgs_and_generic_steric_parameters():
+    from pipeline_contracts.model_plugins.structure.structure_plugin_registry import (
+        STRUCTURE_PLUGIN_REGISTRY,
+    )
+
+    accepted = STRUCTURE_PLUGIN_REGISTRY.resolve_capability(
+        "structure.candidate.topology_guarded_relaxation",
+        parameters={
+            "fmax": 0.05,
+            "selection_policy": "structural_diversity",
+            "optimizer_name": "BFGS",
+            "maxstep_angstrom": 0.05,
+            "min_interatomic_distance_angstrom": 0.75,
+        },
+        platform="win32",
+    )
+    assert accepted["capability_id"] == "structure.candidate.topology_guarded_relaxation"
+
+    with pytest.raises(ValueError, match="invalid parameters"):
+        STRUCTURE_PLUGIN_REGISTRY.resolve_capability(
+            "structure.candidate.topology_guarded_relaxation",
+            parameters={
+                "fmax": 0.05,
+                "selection_policy": "structural_diversity",
+                "optimizer_name": "BFGS",
+                "maxstep_angstrom": 0.0,
+                "min_interatomic_distance_angstrom": 0.75,
+            },
+            platform="win32",
+        )
+
+
 def test_pre_relax_steric_preflight_intercepts_overlapping_pair_before_calculator_factory():
     structure = {
         "species": ["Cu", "O"],
