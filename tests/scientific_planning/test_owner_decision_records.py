@@ -64,6 +64,10 @@ def _authorized(**kwargs):
         "principal": kwargs["owner_identity"],
         "authority": kwargs["owner_authority"],
         "decision_key": kwargs["decision_key"],
+        "decision_payload_sha256": kwargs.get("decision_payload_sha256", "0" * 64),
+        "explicit_confirmation": True,
+        "confirmation_method": "SYNTHETIC_TEST_EXPLICIT_CONFIRMATION",
+        "actor_trust": "SYNTHETIC_TEST_DECLARED_IDENTITY",
         "provider": "SYNTHETIC_TEST_AUTHORIZER",
         "verified_at": "2026-12-01T00:00:00Z",
     }
@@ -626,3 +630,166 @@ def test_planner_blocks_when_manifest_inventory_or_selection_context_changed(tmp
         assert result["no_artifact_registered"] is True
     finally:
         pipeline.close()
+
+
+
+def test_cli_local_owner_authorizer_requires_confirmation_and_feeds_manifest_planner(tmp_path, monkeypatch):
+    import contextlib
+    import io
+    import json
+
+    from pipeline_contracts.cli import main as cli_main
+    from pipeline_contracts.scientific_planning.plugin_registry import MODEL_PLUGIN_REGISTRY
+
+    evidence = _evidence()
+    monkeypatch.setattr(
+        "pipeline_contracts.scientific_planning.manifest_adapter.adapt_manifest_for_scientific_planning",
+        lambda manifest, **kwargs: {
+            "schema_version": "manifest-planning-input/v1",
+            "project": {"project_id": kwargs["project_id"], "project_run_id": kwargs["project_run_id"]},
+            "provenance": {"manifest_sha256": kwargs["manifest_sha256"]},
+            "evidence_refs": [evidence],
+        },
+    )
+    monkeypatch.setattr(ProjectPipeline, "validate_structure_selection", lambda self, _run: {
+        "selection": {"selected_target_ids": [TARGET], "selection_sha256": "b" * 64},
+        "inventory": {"inventory_sha256": "c" * 64},
+    })
+
+    state_db = tmp_path / "owner-cli.sqlite"
+    output_root = tmp_path / "owner-cli-runs"
+    seed = ProjectPipeline(state_db, output_root)
+    try:
+        run_id = _create_run(seed)
+    finally:
+        seed.close()
+
+    factory = (
+        "pipeline_contracts.scientific_planning.owner_authorizer:"
+        "build_local_owner_authorizer_integration"
+    )
+
+    def submit(key, value_json, reference, *, include_evidence=False, confirmed=True):
+        args = [
+            "project", "submit-owner-decision", run_id,
+            "--state-db", str(state_db), "--output-root", str(output_root),
+            "--target-id", TARGET,
+            "--decision-key", key,
+            "--decision-value-json", value_json,
+            "--owner-identity", "SYNTHETIC_TEST_OWNER",
+            "--owner-authority", "PROJECT_OWNER",
+            "--authorization-ref", reference,
+            "--rationale", "SYNTHETIC_TEST explicitly confirms this exact decision payload",
+            "--integration-factory", factory,
+        ]
+        if include_evidence:
+            args.extend(["--evidence-id", evidence["evidence_id"]])
+        if confirmed:
+            args.append("--confirm-owner-decision")
+        output = io.StringIO()
+        with contextlib.redirect_stdout(output):
+            exit_code = cli_main(args)
+        return exit_code, json.loads(output.getvalue())
+
+    # A syntactically complete command without the explicit confirmation marker
+    # must fail before a DecisionRecord is persisted.
+    with pytest.raises(PermissionError, match="OWNER_CONFIRMATION_REQUIRED"):
+        submit("model_recipe.model_type", '"MOLECULE"', "SYNTHETIC_TEST_NO_CONFIRMATION",
+               include_evidence=True, confirmed=False)
+    check = ProjectPipeline(state_db, output_root)
+    try:
+        assert check.lifecycle.owner_scientific_decision_records_for_run(run_id) == []
+    finally:
+        check.close()
+
+    model_type_exit, model_type = submit(
+        "model_recipe.model_type", '"MOLECULE"', "SYNTHETIC_TEST_MODEL_TYPE_CONFIRMATION",
+        include_evidence=True,
+    )
+    parameter_exit, parameter = submit(
+        "model_recipe.construction_steps.parameters.smiles", '"CCO'",
+        "SYNTHETIC_TEST_PARAMETER_CONFIRMATION",
+    )
+    assert model_type_exit == 0
+    assert parameter_exit == 0
+    assert model_type["status"] == "OWNER_DECISION_RECORDED"
+    assert parameter["status"] == "OWNER_DECISION_RECORDED"
+    assert model_type["read_back_verified"] is True
+    assert parameter["read_back_verified"] is True
+    assert model_type["planner_decision_record"]["selected_value"] == "MOLECULE"
+    assert parameter["planner_decision_record"]["selected_value"] == "CCO"
+
+    check = ProjectPipeline(state_db, output_root)
+    try:
+        records = check.lifecycle.owner_scientific_decision_records_for_run(run_id)
+        assert len(records) == 2
+        for row in records:
+            stored = check.lifecycle.owner_scientific_decision_record(row["decision_record_id"])
+            authorization = stored["authorization_ref"]
+            assert authorization["explicit_confirmation"] is True
+            assert authorization["confirmation_method"] == "CLI_FLAG"
+            assert authorization["actor_trust"] == "LOCAL_DECLARATIVE_IDENTITY"
+            assert len(authorization["decision_payload_sha256"]) == 64
+            assert authorization["decision_payload_sha256"] == stored["decision_record"]["approval_ref"].get(
+                "decision_payload_sha256", authorization["decision_payload_sha256"]
+            )
+    finally:
+        check.close()
+
+    planning = ProjectPipeline(state_db, output_root)
+    try:
+        manifest_path = planning._run_root(run_id) / "manifest.json"
+        source_path = planning._run_root(run_id) / "source" / "source.docx"
+        planning_input = {
+            "schema_version": "manifest-planning-input/v1",
+            "project": {
+                "project_id": PROJECT,
+                "project_run_id": run_id,
+                "manifest_sha256": hashlib.sha256(manifest_path.read_bytes()).hexdigest(),
+                "source_document_sha256": hashlib.sha256(source_path.read_bytes()).hexdigest(),
+                "frozen_docx_sha256": hashlib.sha256(source_path.read_bytes()).hexdigest(),
+                "source_type": "document",
+            },
+            "scientific_goals": [{
+                "field_path": "scientific_goals.scientific_role",
+                "value": "SYNTHETIC_TEST molecular conformer input",
+                "claim_status": "CONFIRMED",
+                "evidence_ids": [evidence["evidence_id"]],
+            }],
+            "systems": [],
+            "task_intents": [],
+            "model_requirements": [{
+                "field_path": "model_requirements.random_seed",
+                "value": 17,
+                "claim_status": "CONFIRMED",
+                "evidence_ids": [evidence["evidence_id"]],
+            }],
+            "scientific_constraints": [],
+            "method_requirements": [],
+            "evidence_refs": [evidence],
+            "input_artifact_refs": [],
+            "source_artifact_refs": [],
+            "unresolved_or_unmapped": [],
+        }
+        capability_routes = {
+            "MOLECULE": {
+                **MODEL_PLUGIN_REGISTRY.route("MOLECULE"),
+                "status": "SUPPORTED",
+            }
+        }
+        result = plan_model_recipe_from_context(
+            planning_input,
+            capability_routes=capability_routes,
+            approved_decisions=[
+                model_type["planner_decision_record"],
+                parameter["planner_decision_record"],
+            ],
+            target_id=TARGET,
+        )
+        assert result["status"] == "READY"
+        assert result["model_recipe"]["model_type"] == "MOLECULE"
+        assert result["model_recipe"]["construction_steps"][0]["parameters"] == {
+            "smiles": "CCO", "random_seed": 17,
+        }
+    finally:
+        planning.close()
