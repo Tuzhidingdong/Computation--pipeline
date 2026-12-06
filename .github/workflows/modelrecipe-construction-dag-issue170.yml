@@ -123,9 +123,52 @@ jobs:
         run: |
           chcp 936
           python -X utf8=0 -c "import sys; assert sys.flags.utf8_mode == 0, sys.flags; print('utf8_mode=0')"
-      - name: Run the complete pytest suite on native Windows
+      - name: Run root test modules on native Windows (shard 1/2)
         shell: pwsh
-        run: python -X utf8=0 -m pytest -q --full-trace
+        run: |
+          $files = @(Get-ChildItem tests -File -Filter "test_*.py" | Sort-Object FullName | ForEach-Object { $_.FullName })
+          $split = [int][Math]::Ceiling($files.Count / 2)
+          $shard = @($files | Select-Object -First $split)
+          Write-Host "Root test shard 1/2: $($shard.Count) files"
+          python -X utf8=0 -m pytest -q --full-trace $shard
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Run root test modules on native Windows (shard 2/2)
+        shell: pwsh
+        run: |
+          $files = @(Get-ChildItem tests -File -Filter "test_*.py" | Sort-Object FullName | ForEach-Object { $_.FullName })
+          $split = [int][Math]::Ceiling($files.Count / 2)
+          $shard = @($files | Select-Object -Skip $split)
+          Write-Host "Root test shard 2/2: $($shard.Count) files"
+          python -X utf8=0 -m pytest -q --full-trace $shard
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Run integration, model plugin, project, context and skill tests on native Windows
+        shell: pwsh
+        run: |
+          python -X utf8=0 -m pytest -q --full-trace tests/integration tests/model_plugins tests/projects tests/scientific_context tests/skills
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Run scientific planning tests on native Windows (shard 1/2)
+        shell: pwsh
+        run: |
+          $files = @(Get-ChildItem tests/scientific_planning -Recurse -File -Filter "test_*.py" | Sort-Object FullName | ForEach-Object { $_.FullName })
+          $split = [int][Math]::Ceiling($files.Count / 2)
+          $shard = @($files | Select-Object -First $split)
+          Write-Host "Scientific planning shard 1/2: $($shard.Count) files"
+          python -X utf8=0 -m pytest -q --full-trace $shard
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Run scientific planning tests on native Windows (shard 2/2)
+        shell: pwsh
+        run: |
+          $files = @(Get-ChildItem tests/scientific_planning -Recurse -File -Filter "test_*.py" | Sort-Object FullName | ForEach-Object { $_.FullName })
+          $split = [int][Math]::Ceiling($files.Count / 2)
+          $shard = @($files | Select-Object -Skip $split)
+          Write-Host "Scientific planning shard 2/2: $($shard.Count) files"
+          python -X utf8=0 -m pytest -q --full-trace $shard
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Run scientific planning engine tests on native Windows
+        shell: pwsh
+        run: |
+          python -X utf8=0 -m pytest -q --full-trace tests/scientific_planning_engines
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Compile all Python contracts and tests
         if: always()
         shell: pwsh
