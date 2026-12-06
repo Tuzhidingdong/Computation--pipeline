@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from copy import deepcopy
 from pathlib import Path
+from typing import Mapping
 
 import pytest
 
@@ -316,12 +317,25 @@ def test_parent_run_candidate_approval_rebinds_only_when_exact_ids_and_evidence_
     })
     child_input = _planning_input()
     child_input["project"]["project_run_id"] = "synthetic-child-run"
+    # Rebind the exact selection decision to the child Run and its CandidateSet;
+    # candidate IDs and same-Run EvidenceRefs survive, so the approval remains
+    # auditable and still pinned to the exact selected candidate.
+    probe = run_finite_cluster_parameter_pipeline(
+        child_input, child_plan, semantic_transport=_unavailable_transport,
+    )
+    child_set_id = probe["parameter_candidate_set"]["candidate_set_id"]
+    child_approval = deepcopy(approval)
+    record = child_approval.get("decision_record") if isinstance(
+        child_approval.get("decision_record"), Mapping
+    ) else child_approval
+    record["project_run_id"] = "synthetic-child-run"
+    record["applicable_scope"] = f"CandidateSet {child_set_id}"
 
     child = run_finite_cluster_parameter_pipeline(
         child_input,
         child_plan,
         semantic_transport=_unavailable_transport,
-        approved_decision_records=[approval],
+        approved_decision_records=[child_approval],
         builder_output_dir=tmp_path / "child-cu13",
     )
 

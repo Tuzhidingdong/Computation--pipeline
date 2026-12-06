@@ -1262,7 +1262,7 @@ class CP2KCalculationInputBackend:
             advised["draft"],
             generation_status=advised["status"],
             receipt=advised["cp2k_advisor_receipt"],
-            resources=advised["resources"],
+            resources=advised.get("resources", context.get("resources") or {}),
         )
 
     def compile_initial_tasks(
