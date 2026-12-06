@@ -4786,11 +4786,23 @@ class ProjectPipeline:
             {"ref_type": "TARGET", "project_run_id": run_id, "target_id": target_id},
         ]
 
+        decision_payload_sha256 = canonical_sha256({
+            "schema_version": "owner-decision-authorization-payload/v1",
+            "project_id": project_id,
+            "project_run_id": run_id,
+            "target_id": target_id,
+            "decision_key": decision_key,
+            "decision_value": decision_value,
+            "owner_identity": str(owner_identity).strip(),
+            "owner_authority": str(owner_authority).strip(),
+            "authorization_ref": str(authorization_ref).strip(),
+        })
         authorization = owner_authorizer(
             project_id=project_id,
             project_run_id=run_id,
             target_id=target_id,
             decision_key=decision_key,
+            decision_payload_sha256=decision_payload_sha256,
             owner_identity=str(owner_identity).strip(),
             owner_authority=str(owner_authority).strip(),
             authorization_ref=str(authorization_ref).strip(),
@@ -4802,17 +4814,21 @@ class ProjectPipeline:
             "principal": str(owner_identity).strip(),
             "authority": str(owner_authority).strip(),
             "decision_key": decision_key,
+            "decision_payload_sha256": decision_payload_sha256,
         }
         if (
             not isinstance(authorization, Mapping)
             or authorization.get("authorized") is not True
             or any(str(authorization.get(key) or "") != value for key, value in expected_auth.items())
+            or authorization.get("explicit_confirmation") is not True
+            or not str(authorization.get("actor_trust") or "").strip()
+            or not str(authorization.get("confirmation_method") or "").strip()
             or not str(authorization.get("authorization_id") or "").strip()
             or not str(authorization.get("provider") or "").strip()
             or not str(authorization.get("verified_at") or "").strip()
         ):
             raise PermissionError(
-                "OWNER_AUTHORIZATION_DENIED: verifier did not authorize this principal for the exact Project/Run/target"
+                "OWNER_AUTHORIZATION_DENIED: verifier must explicitly confirm this exact principal, target and decision payload"
             )
         verified_authorization_ref = {
             "authorization_id": str(authorization["authorization_id"]),
@@ -4823,6 +4839,10 @@ class ProjectPipeline:
             "principal": str(owner_identity).strip(),
             "authority": str(owner_authority).strip(),
             "decision_key": decision_key,
+            "decision_payload_sha256": decision_payload_sha256,
+            "explicit_confirmation": True,
+            "confirmation_method": str(authorization["confirmation_method"]).strip(),
+            "actor_trust": str(authorization["actor_trust"]).strip(),
             "verified_at": str(authorization.get("verified_at") or ""),
             "request_ref": str(authorization_ref).strip(),
         }
@@ -11969,8 +11989,9 @@ def verify_frozen_structure(
 def load_integration_factory(
     spec: str, *, project_root: str | Path, run_root: str | Path,
     factory_options: Mapping[str, Any] | None = None,
+    required_keys: Sequence[str] = ("data_analysis_api",),
 ) -> dict:
-    """Load an explicit external integration factory without inventing a local store."""
+    """Load an explicit integration factory and validate its caller-declared return contract."""
     if ":" not in spec:
         raise ValueError("integration factory must use module:function syntax")
     module_name, function_name = spec.split(":", 1)
@@ -11989,6 +12010,11 @@ def load_integration_factory(
         if value is not None and (key in signature.parameters or accepts_kwargs):
             kwargs[key] = value
     supplied = factory(**kwargs)
-    if not isinstance(supplied, Mapping) or supplied.get("data_analysis_api") is None:
-        raise ValueError("factory must return a mapping with the existing data_analysis_api object")
+    if not isinstance(supplied, Mapping):
+        raise ValueError("integration factory must return a mapping")
+    missing = [key for key in required_keys if supplied.get(key) is None]
+    if missing:
+        raise ValueError(
+            "integration factory is missing required return value(s): " + ", ".join(missing)
+        )
     return dict(supplied)

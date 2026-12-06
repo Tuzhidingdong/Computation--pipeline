@@ -670,7 +670,12 @@ def _project_cli(args) -> int:
                 factory_options={
                     "source_root": getattr(args, "data_analysis_source_root", None),
                     "data_analysis_project_root": getattr(args, "data_analysis_project_root", None),
+                    "owner_identity": args.owner_identity,
+                    "owner_authority": args.owner_authority,
+                    "authorization_ref": args.authorization_ref,
+                    "confirm_owner_decision": args.confirm_owner_decision,
                 },
+                required_keys=("owner_authorizer",),
             )
             result = pipeline.submit_owner_scientific_decision(
                 args.project_run_id,
@@ -1348,6 +1353,10 @@ def main(argv=None):
     p.add_argument("--evidence-id",action="append",default=[],help="same-Run EvidenceRef ID; repeat as needed")
     p.add_argument("--expires-at",help="optional ISO-8601 expiry with timezone; an expired decision is never consumed")
     p.add_argument("--integration-factory",required=True,help="factory must return a trusted owner_authorizer callback")
+    p.add_argument(
+        "--confirm-owner-decision", action="store_true",
+        help="explicitly confirm this exact target/decision payload for the declared Owner identity",
+    )
     p.add_argument("--data-analysis-project-root")
     p.add_argument("--data-analysis-source-root")
     p=project_sub.add_parser(
