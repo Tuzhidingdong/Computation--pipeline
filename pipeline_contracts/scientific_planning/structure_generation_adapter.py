@@ -282,11 +282,20 @@ def _map_builder_arguments(
                         f"Builder keyword {builder_parameter!r}"
                     )
                 values[builder_parameter] = recipe_value
-        elif "vacuum_padding_per_side_angstrom" in values:
-            return None, (
-                "canonical vacuum_padding_per_side_angstrom requires a pinned "
-                "operation_descriptor_ref to resolve its Builder keyword"
-            )
+        else:
+            if "vacuum_angstrom" in values:
+                legacy_value = values.pop("vacuum_angstrom")
+                if (
+                    "vacuum_padding_per_side_angstrom" in values
+                    and values["vacuum_padding_per_side_angstrom"] != legacy_value
+                ):
+                    return None, "legacy vacuum_angstrom conflicts with canonical vacuum_padding_per_side_angstrom"
+                values["vacuum_padding_per_side_angstrom"] = legacy_value
+            if "vacuum_padding_per_side_angstrom" in values:
+                return None, (
+                    "canonical vacuum_padding_per_side_angstrom requires a pinned "
+                    "operation_descriptor_ref to resolve its Builder keyword"
+                )
 
     def take(primary: str, alternate: str) -> Any:
         if primary in values:
