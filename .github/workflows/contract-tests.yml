@@ -125,6 +125,11 @@ jobs:
         uses: actions/setup-python@v5
         with:
           python-version: "3.11"
+      - name: Install Packmol for native Windows E2E tests
+        shell: pwsh
+        run: |
+          python -m pip install "packmol==100.4.0"
+          python -c "import shutil; path = shutil.which('packmol'); assert path, 'Packmol executable not found on PATH'; print(path)"
       - name: Install full Windows test dependencies
         run: |
           python -m pip install -r requirements-finite-cluster-modelrecipe.txt
