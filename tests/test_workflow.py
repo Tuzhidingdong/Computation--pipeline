@@ -150,7 +150,12 @@ class WorkflowTests(unittest.TestCase):
                 stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
             )
             try:
-                child_stdout, child_stderr = child.communicate(timeout=15)
+                # The child emits only a small, single-line receipt. Wait for
+                # it to exit before draining the pipes so Windows does not
+                # need communicate()'s helper reader threads for this case.
+                child.wait(timeout=15)
+                child_stdout = child.stdout.read() if child.stdout is not None else ""
+                child_stderr = child.stderr.read() if child.stderr is not None else ""
             except BaseException:
                 # KeyboardInterrupt can arrive while the child still owns the
                 # SQLite file. Terminate and reap it before TemporaryDirectory
@@ -160,8 +165,12 @@ class WorkflowTests(unittest.TestCase):
                         child.kill()
                     except OSError:
                         pass
-                child.communicate()
+                child.wait()
                 raise
+            finally:
+                for stream in (child.stdout, child.stderr):
+                    if stream is not None:
+                        stream.close()
             self.assertEqual(child.returncode, 0, child_stderr)
             self.assertEqual(child_stdout.strip(), "LOCKED")
         finally:
