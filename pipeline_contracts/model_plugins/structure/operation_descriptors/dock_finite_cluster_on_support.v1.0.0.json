@@ -22,9 +22,24 @@
       "builder_parameter": "forbidden_pair_min_distance",
       "unit": "angstrom",
       "semantics": "Explicit atom-group pair lower-distance constraints; selectors may address role, element, fragment_id, or a named atom array."
+    },
+    "minimum_interfragment_distance_angstrom": {
+      "builder_parameter": "minimum_interfragment_distance_angstrom",
+      "unit": "angstrom",
+      "semantics": "Hard all-pairs lower-distance gate between support and cluster atoms during rigid docking."
     }
   },
-  "default_parameters": {},
+  "default_parameters": {
+    "minimum_interfragment_distance_angstrom": {
+      "default_id": "minimum_interfragment_distance_0_8_angstrom.v1",
+      "value": 0.8,
+      "unit": "angstrom",
+      "semantics": "Hard all-pairs support/cluster separation before candidate relaxation.",
+      "default_source": "registered_operation_descriptor",
+      "rationale": "Reject overlapping support/cluster placements before calculator construction and topology-guarded relaxation.",
+      "provenance_class": "OPERATION_DEFAULT"
+    }
+  },
   "scope": "Generic rigid-body placement of a supplied finite cluster relative to a supplied support structure.",
   "excluded_scopes": [
     "Chemical bond inference or automatic topology generation",
@@ -77,6 +92,14 @@
       "data_type": "constraint_list",
       "accepted_data_types": [
         "constraint_list"
+      ],
+      "required": false
+    },
+    {
+      "input_name": "minimum_interfragment_distance_angstrom",
+      "data_type": "positive_number",
+      "accepted_data_types": [
+        "positive_number"
       ],
       "required": false
     }

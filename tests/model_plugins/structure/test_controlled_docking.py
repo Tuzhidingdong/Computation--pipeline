@@ -280,8 +280,10 @@ def test_registered_operation_descriptors_expose_generic_interfaces():
     dock = load_operation_descriptor("dock_finite_cluster_on_support")
     relax = load_operation_descriptor("pre_relax_and_filter_candidates")
     assert {item["input_name"] for item in dock["input_contract"]} >= {
-        "support_structure", "cluster_structure", "n_candidates", "distance_range_angstrom", "forbidden_pair_min_distance"
+        "support_structure", "cluster_structure", "n_candidates", "distance_range_angstrom",
+        "forbidden_pair_min_distance", "minimum_interfragment_distance_angstrom",
     }
+    assert dock["default_parameters"]["minimum_interfragment_distance_angstrom"]["value"] == pytest.approx(0.8)
     assert {item["input_name"] for item in relax["input_contract"]} >= {
         "candidate_set", "fmax", "selection_policy", "topology",
         "optimizer_name", "maxstep_angstrom", "min_interatomic_distance_angstrom"

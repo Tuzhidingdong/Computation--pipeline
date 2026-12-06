@@ -2028,7 +2028,8 @@
               "min_angstrom": 2.8,
               "reason": "Prevent accidental alloy-like Cu-Sn contact during rigid docking"
             }
-          ]
+          ],
+          "minimum_interfragment_distance_angstrom": 0.8
         }
       },
       {

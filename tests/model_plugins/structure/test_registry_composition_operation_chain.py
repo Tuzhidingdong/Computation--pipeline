@@ -127,11 +127,13 @@ def test_registry_invokes_rigid_docking_then_mock_mace_relaxation():
             "cluster_structure": _cluster(),
             "n_candidates": 2,
             "distance_range_angstrom": [2.5, 4.5],
+            "minimum_interfragment_distance_angstrom": 0.85,
             "random_seed": 20261205,
             "max_attempts_per_candidate": 1000,
         },
     )
     assert docked["candidate_count"] == 2
+    assert docked["parameters"]["minimum_interfragment_distance_angstrom"] == pytest.approx(0.85)
 
     relaxed = _invoke_structure_operation(
         "pre_relax_and_filter_candidates",
@@ -322,6 +324,7 @@ def test_v41_recipe_data_drives_registry_wp1_wp2_wp3_wp4_chain(tmp_path):
         "fragment_id": [cluster_fragment_id] * len(atom_ids),
     })
     dock_parameters = dict(wp1["supported_cluster_docking"]["operation_chain"][0]["parameters"])
+    assert dock_parameters["minimum_interfragment_distance_angstrom"] == pytest.approx(0.8)
     docked = _invoke_structure_operation(
         "dock_finite_cluster_on_support",
         {
@@ -331,6 +334,9 @@ def test_v41_recipe_data_drives_registry_wp1_wp2_wp3_wp4_chain(tmp_path):
         },
     )
     assert docked["candidate_count"] == dock_parameters["n_candidates"] == 4
+    assert docked["parameters"]["minimum_interfragment_distance_angstrom"] == pytest.approx(
+        dock_parameters["minimum_interfragment_distance_angstrom"]
+    )
     assert docked["parameters"]["forbidden_pair_min_distance"][0]["min_angstrom"] == 2.8
 
     atom_ids = cluster_mapping["arrays"]["atom_id"]
