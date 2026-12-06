@@ -1453,7 +1453,7 @@ def validate_finite_cluster_build_readback(
             and owner_row.get("owner_authority") in {"PROJECT_OWNER", "AUTHORIZED_DELEGATE"}
             and isinstance(approval, Mapping)
             and approval.get("object_type") == "LifecycleOwnerDecisionRecord"
-            and str(approval.get("object_id") or "").strip()
+            and approval.get("object_id") == owner_row.get("decision_id")
             and approval_sha is not None
         ):
             raise _Blocked("Owner construction decision is not approved and bound to this exact Project/Run/target with SHA-256 receipt")
