@@ -1,12 +1,11 @@
-"""Diagnose native-Windows SQLite/temporary-directory teardown after pytest."""
+"""Diagnose native-Windows SQLite and interpreter-exit cleanup after pytest."""
 from __future__ import annotations
 
 import atexit
 import sys
+import traceback
 from pathlib import Path
 
-# Executing a script under tests/ sets sys.path[0] to tests/, not the repo root.
-# Ensure the repository package is importable exactly as it is for pytest -m.
 _REPOSITORY_ROOT = Path(__file__).resolve().parents[1]
 if str(_REPOSITORY_ROOT) not in sys.path:
     sys.path.insert(0, str(_REPOSITORY_ROOT))
@@ -16,12 +15,42 @@ def _finalization_marker():
     print("WINDOWS_SQLITE_FINALIZATION_MARKER=executed", flush=True)
 
 
-# Register before importing pytest/weakref so this marker runs after their atexit hooks.
+# Register this first so it runs after all callbacks registered during imports/tests.
 atexit.register(_finalization_marker)
+_callbacks_registered: list[str] = []
+_original_atexit_register = atexit.register
+
+
+def _tracked_atexit_register(function, *args, **kwargs):
+    name = f"{getattr(function, '__module__', '?')}.{getattr(function, '__qualname__', repr(function))}"
+    _callbacks_registered.append(name)
+
+    def _invoke(*callback_args, **callback_kwargs):
+        print(
+            f"ATEXIT_CALLBACK_START={name}; finalizing={sys.is_finalizing()}",
+            flush=True,
+        )
+        try:
+            value = function(*callback_args, **callback_kwargs)
+        except BaseException as exc:
+            print(
+                f"ATEXIT_CALLBACK_EXCEPTION={name}: {type(exc).__name__}: {exc}",
+                flush=True,
+            )
+            traceback.print_exc()
+            raise
+        print(f"ATEXIT_CALLBACK_FINISHED={name}", flush=True)
+        return value
+
+    _original_atexit_register(_invoke, *args, **kwargs)
+    return function
+
+
+# Capture callbacks used by weakref.finalize/logging/pytest during their imports.
+atexit.register = _tracked_atexit_register  # type: ignore[assignment]
 
 import gc
 import sqlite3
-import sys
 import weakref
 
 _original_connect = sqlite3.connect
@@ -108,8 +137,8 @@ def main() -> int:
     print(f"WEAKREF_FINALIZER_COUNT_AFTER_GC={len(finalizers)}", flush=True)
     if finalizers:
         print(f"WEAKREF_FINALIZER_DETAILS={finalizers!r}", flush=True)
+    print(f"ATEXIT_CALLBACKS_REGISTERED={_callbacks_registered!r}", flush=True)
     print(f"ATEXIT_CALLBACK_COUNT={atexit._ncallbacks()}", flush=True)
-
     return 1 if open_connections or close_errors or result != pytest.ExitCode.OK else 0
 
 
