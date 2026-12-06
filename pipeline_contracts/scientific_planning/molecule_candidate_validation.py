@@ -304,6 +304,11 @@ def validate_molecule_candidate(
     if persisted_digest != candidate_sha256:
         raise ValueError("persisted candidate-definition bytes do not reproduce candidate_definition_sha256")
 
+    validation_contract = model_recipe.get("validation_contract")
+    validation_contract = validation_contract if isinstance(validation_contract, Mapping) else {}
+    minimum_distance = validation_contract.get(
+        "min_interatomic_distance_angstrom", 0.75
+    )
     geometry_policy = {
         "policy_id": "molecule.geometry.structural_integrity",
         "version": "1.0.0",
@@ -312,6 +317,7 @@ def validate_molecule_candidate(
         "cell_angstrom": expected_cell,
         "minimum_separations": [],
         "exempt_declared_bonded_pairs": True,
+        "min_interatomic_distance_angstrom": minimum_distance,
         "scope": "finite-molecule Cartesian integrity, stable atom identity, cell and PBC only",
     }
     topology_policy = {
