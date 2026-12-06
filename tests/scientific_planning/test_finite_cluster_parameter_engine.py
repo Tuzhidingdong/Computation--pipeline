@@ -284,7 +284,7 @@ def test_vacuum_default_comes_from_pinned_descriptor_with_per_side_semantics():
 
     vacuum = result["operation_defaults"]
     assert vacuum["status"] == "READY"
-    assert vacuum["operation_descriptor_ref"]["descriptor_version"] == "1.0.1"
+    assert vacuum["operation_descriptor_ref"]["descriptor_version"] == "1.0.2"
     assert vacuum["parameters"]["vacuum_padding_per_side_angstrom"] == 15.0
     source = vacuum["parameter_sources"]["vacuum_padding_per_side_angstrom"][0]
     assert source["source_kind"] == "OPERATION_DEFAULT"
