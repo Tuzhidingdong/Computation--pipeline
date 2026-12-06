@@ -1789,7 +1789,12 @@ def build_finite_metal_cluster(
         and owner_decision.get("requires_user_approval") is False
         and isinstance(approval_ref, Mapping)
         and approval_ref.get("object_type") == "LifecycleOwnerDecisionRecord"
-        and approval_ref.get("object_id") == owner_decision.get("decision_id")
+        and isinstance(approval_ref.get("object_id"), str)
+        and bool(approval_ref.get("object_id").strip())
+        and (
+            owner_decision.get("decision_record_id") is None
+            or str(owner_decision.get("decision_record_id")).strip() == approval_ref.get("object_id")
+        )
         and isinstance(approval_ref.get("sha256"), str)
         and approval_ref.get("sha256").lower() == owner_sha
         and len(owner_sha) == 64
