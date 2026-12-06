@@ -321,7 +321,7 @@ def run_selected_finite_cluster_builder_dag(
         ],
     }
     decision_sources = [{
-        "parameter_path": "selection.selected_candidate_id",
+        "parameter_path": "build_request.selected_candidate_id",
         "source_kind": "APPROVED_DECISION",
         "decision_id": checked["decision_id"],
         "source_refs": [{
@@ -333,20 +333,14 @@ def run_selected_finite_cluster_builder_dag(
         "value_sha256": canonical_sha256(request.get("selected_candidate_id")),
     }]
     evidence_sources = [{
-        "parameter_path": "source_evidence_refs",
+        "parameter_path": "build_request.source_evidence_refs",
         "source_kind": "MANIFEST_EVIDENCE",
-        "evidence_ids": [item["evidence_id"]],
-        "source_refs": [{
-            "evidence_id": item["evidence_id"],
-            "source_sha256": item["source_sha256"],
-            "locator": deepcopy(item["locator"]),
-        }],
-        "value_sha256": canonical_sha256({
-            "evidence_id": item["evidence_id"],
-            "source_sha256": item["source_sha256"],
-            "locator": item["locator"],
-        }),
-    } for item in checked["source_evidence_refs"]]
+        "evidence_ids": [
+            item["evidence_id"] for item in checked["source_evidence_refs"]
+        ],
+        "source_refs": deepcopy(checked["source_evidence_refs"]),
+        "value_sha256": canonical_sha256(request.get("source_evidence_refs")),
+    }]
     prepare_step = {
         "step_id": prepare_step_id,
         "operation_id": PREPARE_OPERATION,
@@ -360,7 +354,7 @@ def run_selected_finite_cluster_builder_dag(
         },
         "input_bindings": [],
         "output_bindings": [prepare_output_binding],
-        "parameters": {"build_request": request, "build_request_sha256": request_sha},
+        "parameters": {"build_request": request},
         "parameter_sources": evidence_sources + decision_sources,
         "execution_policy": {"max_attempts": 1, "retryable_error_codes": []},
     }
@@ -379,12 +373,10 @@ def run_selected_finite_cluster_builder_dag(
             "expected_schema_version": PREPARE_SCHEMA,
         }],
         "output_bindings": [builder_output_binding],
-        "parameters": {"max_output_bytes": 1048576},
-        "parameter_sources": evidence_sources + decision_sources + [{
-            "source_kind": "OPERATION_DESCRIPTOR",
-            "operation_id": BUILDER_OPERATION,
-            "descriptor_sha256": canonical_sha256(builder_descriptor),
-        }],
+        # The validated build request arrives through the SHA-pinned STEP_OUTPUT
+        # binding. No duplicate or unused Builder parameters are declared here.
+        "parameters": {},
+        "parameter_sources": [],
         "execution_policy": {"max_attempts": 1, "retryable_error_codes": []},
     }
     recipe = {
