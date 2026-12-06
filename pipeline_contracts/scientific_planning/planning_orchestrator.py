@@ -455,11 +455,9 @@ def _merge_source_resolutions_into_planning_input(
         field_path = str(resolution.get("field_path") or "").strip()
         if not issue_id or not field_path:
             raise ValueError(f"source_resolutions[{index}] requires issue_id and field_path")
-        if not any(key in resolution for key in ("value", "normalized_value", "raw_value")):
-            raise ValueError(f"source_resolutions[{index}] has no resolved value")
-        value = deepcopy(
-            resolution.get("value", resolution.get("normalized_value", resolution.get("raw_value")))
-        )
+        if "value" not in resolution:
+            raise ValueError(f"source_resolutions[{index}] requires the canonical value field")
+        value = deepcopy(resolution["value"])
         if value is None:
             raise ValueError(f"source_resolutions[{index}] resolved value must not be null")
         evidence_rows = resolution.get("source_evidence_refs")
