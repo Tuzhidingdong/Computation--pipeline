@@ -201,7 +201,9 @@ class ModelPluginRegistry:
         for descriptor in descriptors:
             # Independent validators are invokable by operation ID but are not
             # alternative geometry providers and must not appear as build routes.
-            if descriptor.get("operation_type") == "independent_validation":
+            if descriptor.get("operation_type") in {
+                "independent_validation", "selected_candidate_execution",
+            }:
                 continue
             reasons = []
             families = descriptor.get("model_families") or []
