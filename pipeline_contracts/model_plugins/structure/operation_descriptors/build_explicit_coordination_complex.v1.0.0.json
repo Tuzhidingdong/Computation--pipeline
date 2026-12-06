@@ -7,8 +7,16 @@
   "model_families": [
     "COORDINATION_COMPLEX"
   ],
-  "parameter_contract": {},
-  "default_parameters": {},
+  "parameter_contract": {
+    "min_interatomic_distance_angstrom": {
+      "builder_parameter": "min_interatomic_distance_angstrom",
+      "unit": "angstrom",
+      "semantics": "Hard all-pairs steric exclusion threshold applied to the assembled ASE extxyz read-back; default 0.75 Angstrom."
+    }
+  },
+  "default_parameters": {
+    "min_interatomic_distance_angstrom": 0.75
+  },
   "scope": "Build one explicit coordination complex from a caller-supplied atom-mapped STK recipe and evidence references.",
   "excluded_scopes": [
     "Scientific approval, Owner approval or execution authorization",
@@ -29,6 +37,14 @@
         "object"
       ],
       "required": true
+    },
+    {
+      "input_name": "min_interatomic_distance_angstrom",
+      "data_type": "positive_number",
+      "accepted_data_types": [
+        "positive_number"
+      ],
+      "required": false
     }
   ],
   "platforms": [
@@ -51,7 +67,8 @@
         "source_input_sha256s",
         "verification_parameters_sha256",
         "scientific_approval",
-        "artifact_registration"
+        "artifact_registration",
+        "minimum_interatomic_distance"
       ],
       "output_adapter_id": "json_operation_result.v1"
     }

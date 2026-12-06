@@ -11,6 +11,7 @@ from pipeline_contracts.model_plugins.structure.controlled_docking import (
     OptionalCalculatorUnavailable,
     dock_finite_cluster_on_support,
     pre_relax_and_filter_candidates,
+    _ase_relax,
 )
 from pipeline_contracts.model_plugins.structure.operation_policy import load_operation_descriptor
 
@@ -32,7 +33,7 @@ def _support():
 def _cluster():
     return {
         "species": ["Y", "Y"],
-        "positions_angstrom": [[0.0, 0.0, 0.0], [0.0, 0.5, 0.0]],
+        "positions_angstrom": [[0.0, 0.0, 0.0], [0.0, 1.0, 0.0]],
         "arrays": {
             "atom_id": ["c0", "c1"],
             "fragment_id": ["cluster-fragment", "cluster-fragment"],
@@ -47,7 +48,7 @@ def _topology():
         "bonds": [
             {"atom1_id": "s0", "atom2_id": "s1", "distance_range_angstrom": [0.9, 1.1]},
             {"atom1_id": "s0", "atom2_id": "s2", "distance_range_angstrom": [0.9, 1.1]},
-            {"atom1_id": "c0", "atom2_id": "c1", "distance_range_angstrom": [0.45, 0.55]},
+            {"atom1_id": "c0", "atom2_id": "c1", "distance_range_angstrom": [0.95, 1.05]},
         ],
         "new_bond_cutoffs_angstrom": {"X-Y": 0.75},
     }
@@ -147,6 +148,8 @@ def test_relaxation_uses_mock_calculator_and_keeps_topology_when_preserved():
     assert all(item["topology_preserved"] for item in result["selected_candidates"])
     assert result["selection_invariants"]["energy_used_for_selection"] is False
     assert result["selection_invariants"]["energy_sorting"] == "PROHIBITED"
+    assert result["parameters"]["optimizer_name"] == "BFGS"
+    assert result["parameters"]["maxstep_angstrom"] == pytest.approx(0.05)
 
 
 def test_new_bond_formation_blocks_candidate_and_marks_topology_false():
@@ -181,6 +184,7 @@ def test_new_bond_formation_blocks_candidate_and_marks_topology_false():
         fmax=0.05,
         max_steps=10,
         relaxer=bond_forming_relaxer,
+        min_interatomic_distance_angstrom=0.01,
     )
 
     assert result["selected_candidate_count"] == 1
@@ -221,7 +225,7 @@ def test_fmax_is_a_real_gate_not_only_a_report_field():
 def test_structural_diversity_does_not_use_energy_to_drop_distinct_geometry():
     base = {
         "species": ["X", "X", "Y", "Y"],
-        "positions_angstrom": [[0, 0, 0], [1, 0, 0], [4, 0, 0], [4, 0.5, 0]],
+        "positions_angstrom": [[0, 0, 0], [1, 0, 0], [4, 0, 0], [4, 1.0, 0]],
         "arrays": {
             "atom_id": ["s0", "s1", "c0", "c1"],
             "fragment_id": ["support-fragment", "support-fragment", "cluster-fragment", "cluster-fragment"],
@@ -231,7 +235,7 @@ def test_structural_diversity_does_not_use_energy_to_drop_distinct_geometry():
     near_duplicate = deepcopy(base)
     near_duplicate["positions_angstrom"][3][1] += 0.01
     distinct = deepcopy(base)
-    distinct["positions_angstrom"][2:] = [[4, 2.0, 0], [4, 2.5, 0]]
+    distinct["positions_angstrom"][2:] = [[4, 2.0, 0], [4, 3.0, 0]]
     candidate_set = {
         "candidates": [
             {"candidate_id": "first", "structure": base, "energy_ev": 50.0},
@@ -244,7 +248,7 @@ def test_structural_diversity_does_not_use_energy_to_drop_distinct_geometry():
         topology={
             "bonds": [
                 {"atom1_id": "s0", "atom2_id": "s1", "distance_range_angstrom": [0.9, 1.1]},
-                {"atom1_id": "c0", "atom2_id": "c1", "distance_range_angstrom": [0.45, 0.55]},
+                {"atom1_id": "c0", "atom2_id": "c1", "distance_range_angstrom": [0.95, 1.05]},
             ],
             "new_bond_cutoffs_angstrom": {"X-Y": 0.5},
         },
@@ -279,6 +283,68 @@ def test_registered_operation_descriptors_expose_generic_interfaces():
         "support_structure", "cluster_structure", "n_candidates", "distance_range_angstrom", "forbidden_pair_min_distance"
     }
     assert {item["input_name"] for item in relax["input_contract"]} >= {
-        "candidate_set", "fmax", "selection_policy", "topology"
+        "candidate_set", "fmax", "selection_policy", "topology",
+        "optimizer_name", "maxstep_angstrom", "min_interatomic_distance_angstrom"
+    }
+    assert relax["default_parameters"] == {
+        "optimizer_name": "BFGS",
+        "maxstep_angstrom": 0.05,
+        "min_interatomic_distance_angstrom": 0.75,
     }
 
+
+
+def test_pre_relax_steric_preflight_intercepts_overlapping_pair_before_calculator_factory():
+    structure = {
+        "species": ["Cu", "O"],
+        "positions_angstrom": [[0.0, 0.0, 0.0], [0.0, 0.0, 0.4828]],
+        "arrays": {"atom_id": ["cu-0", "o-36"], "fragment_id": ["metal", "ligand"]},
+    }
+    calls = []
+
+    def calculator_factory():
+        calls.append("created")
+        return MockCalculator()
+
+    with pytest.raises(ControlledDockingError, match=r"cu-0/o-36.*0.482800"):
+        pre_relax_and_filter_candidates(
+            {"candidates": [{"candidate_id": "overlap", "structure": structure}]},
+            topology={"bonds": [], "new_bond_cutoffs_angstrom": {"default": 1.5}},
+            calculator_factory=calculator_factory,
+        )
+
+    assert calls == []
+
+
+@pytest.mark.parametrize("optimizer_name", ["BFGS", "LBFGS", "FIRE"])
+def test_ase_optimizer_receives_conservative_maxstep(monkeypatch, optimizer_name):
+    pytest.importorskip("ase")
+    from ase.calculators.calculator import Calculator, all_changes
+    import ase.optimize
+
+    captured = []
+
+    class ZeroForceCalculator(Calculator):
+        implemented_properties = ["energy", "forces"]
+
+        def calculate(self, atoms=None, properties=("energy",), system_changes=all_changes):
+            super().calculate(atoms, properties, system_changes)
+            self.results = {"energy": 0.0, "forces": np.zeros((len(atoms), 3))}
+
+    class CapturingOptimizer:
+        def __init__(self, atoms, *, logfile=None, maxstep=None):
+            captured.append(maxstep)
+            self.atoms = atoms
+
+        def run(self, *, fmax, steps):
+            return True
+
+    for name in ("BFGS", "LBFGS", "FIRE"):
+        monkeypatch.setattr(ase.optimize, name, CapturingOptimizer)
+
+    structure = {"species": ["Cu"], "positions_angstrom": [[0.0, 0.0, 0.0]]}
+    _ase_relax(
+        structure, ZeroForceCalculator(), 0.05, 2,
+        optimizer_name=optimizer_name, maxstep_angstrom=0.05,
+    )
+    assert captured == [pytest.approx(0.05)]

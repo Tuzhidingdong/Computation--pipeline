@@ -43,6 +43,10 @@
           "type": "integer",
           "minimum": 1
         }
+      },
+      "min_interatomic_distance_angstrom": {
+        "type": "number",
+        "exclusiveMinimum": 0
       }
     },
     "additionalProperties": false

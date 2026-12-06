@@ -15,6 +15,11 @@ import re
 from pathlib import Path
 from typing import Any, Mapping, Sequence
 
+from pipeline_contracts.interatomic_distance import (
+    DEFAULT_MIN_INTERATOMIC_DISTANCE_ANGSTROM,
+    minimum_interatomic_distance_report,
+)
+
 VALIDATION_SCHEMA_VERSION = "StructureValidationReport/1.0.0"
 VALIDATOR_VERSION = "1.0.0"
 _SHA256 = re.compile(r"^[0-9a-fA-F]{64}$")
@@ -1201,6 +1206,26 @@ def validate_candidate_geometry(
         _check(checks, violations, "atom_identity_and_inventory", True,
                "Atom count, element order and stable atom IDs match the explicit expected atom map.",
                observed=len(symbols), expected=len(expected_elements))
+        minimum_distance = policy.get(
+            "min_interatomic_distance_angstrom",
+            DEFAULT_MIN_INTERATOMIC_DISTANCE_ANGSTROM,
+        )
+        try:
+            steric_report = minimum_interatomic_distance_report(
+                positions,
+                species=symbols,
+                atom_ids=observed_ids,
+                min_interatomic_distance_angstrom=minimum_distance,
+            )
+        except ValueError as exc:
+            raise _Blocked(f"invalid min_interatomic_distance_angstrom policy: {exc}") from exc
+        _check(
+            checks, violations, "minimum_interatomic_distance",
+            steric_report["status"] == "PASS",
+            "Every atom pair must meet the configured minimum interatomic distance; no bonded-pair exemptions apply.",
+            observed=steric_report,
+            expected={"min_interatomic_distance_angstrom": float(minimum_distance)},
+        )
         geometry = _mapping(request.get("expected_geometry"))
         expected_pbc = geometry.get("pbc", policy.get("pbc"))
         expected_cell = geometry.get("cell_angstrom", policy.get("cell_angstrom"))

@@ -37,9 +37,28 @@
       "builder_parameter": "minimum_selected_candidates",
       "unit": "count",
       "semantics": "Hard lower bound on the number of topology-preserved, force-gated and structurally diverse candidates that must survive selection."
+    },
+    "optimizer_name": {
+      "builder_parameter": "optimizer_name",
+      "unit": "identifier",
+      "semantics": "ASE optimizer implementation; supported values are BFGS, LBFGS and FIRE."
+    },
+    "maxstep_angstrom": {
+      "builder_parameter": "maxstep_angstrom",
+      "unit": "angstrom",
+      "semantics": "Maximum optimizer step length; defaults to a conservative 0.05 Angstrom."
+    },
+    "min_interatomic_distance_angstrom": {
+      "builder_parameter": "min_interatomic_distance_angstrom",
+      "unit": "angstrom",
+      "semantics": "Universal all-pairs hard steric gate applied before calculator creation and after relaxation."
     }
   },
-  "default_parameters": {},
+  "default_parameters": {
+    "optimizer_name": "BFGS",
+    "maxstep_angstrom": 0.05,
+    "min_interatomic_distance_angstrom": 0.75
+  },
   "scope": "Optional ASE Calculator pre-relaxation, topology conservation validation, and structural-diversity filtering for supplied structure candidates.",
   "excluded_scopes": [
     "Automatic chemical topology inference",
@@ -118,6 +137,32 @@
         "positive_integer"
       ],
       "required": false
+    },
+    {
+      "input_name": "optimizer_name",
+      "data_type": "string",
+      "accepted_data_types": [
+        "BFGS",
+        "LBFGS",
+        "FIRE"
+      ],
+      "required": false
+    },
+    {
+      "input_name": "maxstep_angstrom",
+      "data_type": "positive_number",
+      "accepted_data_types": [
+        "positive_number"
+      ],
+      "required": false
+    },
+    {
+      "input_name": "min_interatomic_distance_angstrom",
+      "data_type": "positive_number",
+      "accepted_data_types": [
+        "positive_number"
+      ],
+      "required": false
     }
   ],
   "output_contract": [
@@ -143,7 +188,12 @@
         "aligned_rmsd",
         "energy_not_used_for_selection",
         "scientific_approval",
-        "artifact_registration"
+        "artifact_registration",
+        "optimizer_name",
+        "maxstep_angstrom",
+        "min_interatomic_distance_angstrom",
+        "pre_relax_steric_gate",
+        "post_relax_steric_gate"
       ],
       "output_adapter_id": "json_operation_result.v1"
     }

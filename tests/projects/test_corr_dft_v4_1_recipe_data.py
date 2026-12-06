@@ -84,6 +84,30 @@ def test_wp1_recipe_has_complete_atom_maps_and_real_stk_builds(
     assert not built_atoms.pbc.any()
     assert float(built_atoms.positions.min()) > 0.0
     assert float(built_atoms.positions.max()) < 30.0
+    all_distances = built_atoms.get_all_distances()
+    for atom_index in range(len(built_atoms)):
+        all_distances[atom_index, atom_index] = float("inf")
+    minimum_distance = float(all_distances.min())
+    assert minimum_distance > 0.9, (system_id, minimum_distance)
+    assert request["min_interatomic_distance_angstrom"] == pytest.approx(0.9)
+
+    provenance = result["validation"]["atom_provenance"]
+    output_index = {
+        (item["placement_id"], item["source_atom_id"]): item["output_atom_index"]
+        for item in provenance
+    }
+    element_by_key = {
+        (item["placement_id"], item["source_atom_id"]): item["element"]
+        for item in provenance
+    }
+    cu_o_distances = []
+    for edge in result["validation"]["coordination_graph"]["edges"]:
+        metal_key = (edge["metal_placement_id"], edge["metal_atom_id"])
+        donor_key = (edge["ligand_placement_id"], edge["ligand_atom_id"])
+        if element_by_key[metal_key] == "Cu" and element_by_key[donor_key] == "O":
+            cu_o_distances.append(float(built_atoms.get_distance(output_index[metal_key], output_index[donor_key])))
+    assert cu_o_distances, system_id
+    assert all(1.92 <= distance <= 2.10 for distance in cu_o_distances), (system_id, cu_o_distances)
 
 
 def test_wp2_wp3_wp4_recipes_preserve_requested_model_contracts():
@@ -100,6 +124,9 @@ def test_wp2_wp3_wp4_recipes_preserve_requested_model_contracts():
     assert construction["parameters"]["shape"] == "icosahedron"
     assert construction["parameters"]["number_of_shells"] == 2
     assert construction["parameters"]["expected_composition"] == {"Cu": 13}
+    assert construction["parameters"]["lattice_constant_angstrom"] == pytest.approx(3.615)
+    assert construction["parameters"]["scale_meaning"] == "FCC_LATTICE_CONSTANT"
+    assert construction["parameters"]["lattice_structure"] == "fcc"
     assert "build_source_backed_cu13_icosahedron" not in json.dumps(construction)
     assert not ({"geometry_candidate_set", "construction_parameters"} & set(construction["parameters"]))
     dock = wp1["supported_cluster_docking"]["operation_chain"][0]["parameters"]

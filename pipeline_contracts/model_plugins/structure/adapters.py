@@ -9,6 +9,13 @@ from pathlib import Path
 import shutil
 from typing import Any, Mapping
 
+from pipeline_contracts.cluster_scale import resolve_ase_lattice_constant_angstrom
+from pipeline_contracts.interatomic_distance import (
+    DEFAULT_MIN_INTERATOMIC_DISTANCE_ANGSTROM,
+    minimum_interatomic_distance_report,
+    format_interatomic_distance_violations,
+)
+
 from .core import (
     PLUGIN_SCHEMA_VERSION,
     artifact_record,
@@ -1625,6 +1632,37 @@ def build_finite_metal_cluster(
     shape = shape.strip().lower() if isinstance(shape, str) else ""
     element = values.get("element")
     lattice = values.get("lattice_constant_angstrom")
+    scale_value = values.get("scale_value_angstrom")
+    scale_meaning = values.get("scale_meaning")
+    lattice_structure = values.get("lattice_structure")
+    if scale_meaning is not None:
+        raw_scale = scale_value if scale_value is not None else lattice
+        if raw_scale is None:
+            return decision_result("scale_meaning requires scale_value_angstrom or lattice_constant_angstrom", plugin=plugin)
+        try:
+            resolved_lattice = resolve_ase_lattice_constant_angstrom(
+                raw_scale, scale_meaning=str(scale_meaning), lattice_structure=lattice_structure
+            )
+        except ValueError as exc:
+            return decision_result(str(exc), plugin=plugin)
+        if scale_value is not None and lattice is not None and not math.isclose(
+            float(lattice), resolved_lattice, rel_tol=0.0, abs_tol=1e-9
+        ):
+            return decision_result("lattice_constant_angstrom conflicts with the resolved scale semantics", plugin=plugin)
+        lattice = resolved_lattice
+    elif scale_value is not None or lattice_structure is not None:
+        return decision_result("scale_value_angstrom/lattice_structure require an explicit scale_meaning", plugin=plugin)
+    minimum_distance = values.get(
+        "min_interatomic_distance_angstrom", DEFAULT_MIN_INTERATOMIC_DISTANCE_ANGSTROM
+    )
+    if isinstance(minimum_distance, bool):
+        return decision_result("min_interatomic_distance_angstrom must be positive and finite", plugin=plugin)
+    try:
+        minimum_distance = float(minimum_distance)
+    except (TypeError, ValueError):
+        return decision_result("min_interatomic_distance_angstrom must be positive and finite", plugin=plugin)
+    if not math.isfinite(minimum_distance) or minimum_distance <= 0:
+        return decision_result("min_interatomic_distance_angstrom must be positive and finite", plugin=plugin)
     legacy_vacuum = values.get("vacuum_angstrom")
     canonical_vacuum = values.get("vacuum_padding_per_side_angstrom")
     if legacy_vacuum is not None and canonical_vacuum is not None and legacy_vacuum != canonical_vacuum:
@@ -1651,7 +1689,11 @@ def build_finite_metal_cluster(
             "lattice_structure", "rounding",
         },
     }
-    common_fields = {"shape", "element", "lattice_constant_angstrom", "vacuum_padding_per_side_angstrom", "expected_composition"}
+    common_fields = {
+        "shape", "element", "lattice_constant_angstrom", "scale_value_angstrom",
+        "scale_meaning", "lattice_structure", "min_interatomic_distance_angstrom",
+        "vacuum_padding_per_side_angstrom", "expected_composition",
+    }
     allowed = common_fields | shape_fields[shape]
     unknown = sorted(set(values) - allowed)
     missing = sorted(shape_fields[shape] - set(values))
@@ -1774,6 +1816,17 @@ def build_finite_metal_cluster(
         positions = atoms.get_positions()
         if not all(math.isfinite(float(x)) for row in positions for x in row):
             return decision_result("ASE returned non-finite cluster coordinates", plugin=plugin)
+        steric_report = minimum_interatomic_distance_report(
+            positions, species=symbols,
+            atom_ids=[f"atom-{index}" for index in range(len(atoms))],
+            min_interatomic_distance_angstrom=minimum_distance,
+        )
+        if steric_report["status"] != "PASS":
+            return decision_result(
+                "ASE cluster failed the minimum interatomic distance gate: "
+                + format_interatomic_distance_violations(steric_report),
+                plugin=plugin,
+            )
 
         target.parent.mkdir(parents=True, exist_ok=True)
         write(str(temporary), atoms, format="extxyz")
@@ -1809,6 +1862,24 @@ def build_finite_metal_cluster(
                 "artifacts": [],
                 "provenance": {"ase_version": dependency_version("ase", "ase"), "builder_api": api},
             }
+        readback_steric_report = minimum_interatomic_distance_report(
+            readback.get_positions(), species=readback.get_chemical_symbols(),
+            atom_ids=[f"atom-{index}" for index in range(len(readback))],
+            min_interatomic_distance_angstrom=minimum_distance,
+        )
+        if readback_steric_report["status"] != "PASS":
+            temporary.unlink(missing_ok=True)
+            return {
+                "schema_version": PLUGIN_SCHEMA_VERSION,
+                "plugin": plugin,
+                "status": "FAILED",
+                "errors": [
+                    "ASE extxyz read-back failed the minimum interatomic distance gate: "
+                    + format_interatomic_distance_violations(readback_steric_report)
+                ],
+                "artifacts": [],
+                "provenance": {"ase_version": dependency_version("ase", "ase"), "builder_api": api},
+            }
         temporary.replace(target)
         from .core import sha256_file
         record = artifact_record(target, target.parent)
@@ -1840,6 +1911,7 @@ def build_finite_metal_cluster(
                 "readback": "PASS",
                 "cartesian_coordinate_tolerance_angstrom": coordinate_tolerance,
                 "max_cartesian_coordinate_delta_angstrom": max_coordinate_delta,
+                "minimum_interatomic_distance": readback_steric_report,
                 "atom_count_match": True,
                 "composition_match": True,
                 "pbc_match": True,

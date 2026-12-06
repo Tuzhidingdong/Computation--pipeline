@@ -122,6 +122,23 @@
           "above",
           "below"
         ]
+      },
+      "scale_value_angstrom": {
+        "type": "number",
+        "exclusiveMinimum": 0
+      },
+      "scale_meaning": {
+        "type": "string",
+        "enum": [
+          "NEAREST_NEIGHBOR_DISTANCE",
+          "FCC_LATTICE_CONSTANT",
+          "BCC_LATTICE_CONSTANT",
+          "SC_LATTICE_CONSTANT"
+        ]
+      },
+      "min_interatomic_distance_angstrom": {
+        "type": "number",
+        "exclusiveMinimum": 0
       }
     },
     "additionalProperties": false
