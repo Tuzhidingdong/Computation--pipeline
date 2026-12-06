@@ -2,6 +2,14 @@
 from __future__ import annotations
 
 import atexit
+import sys
+from pathlib import Path
+
+# Executing a script under tests/ sets sys.path[0] to tests/, not the repo root.
+# Ensure the repository package is importable exactly as it is for pytest -m.
+_REPOSITORY_ROOT = Path(__file__).resolve().parents[1]
+if str(_REPOSITORY_ROOT) not in sys.path:
+    sys.path.insert(0, str(_REPOSITORY_ROOT))
 
 
 def _finalization_marker():
