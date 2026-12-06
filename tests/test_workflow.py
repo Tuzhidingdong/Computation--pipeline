@@ -1,9 +1,8 @@
 from __future__ import annotations
-import atexit, json, tempfile, unittest
+import json, tempfile, unittest
 from contextlib import redirect_stdout
 from io import StringIO
 from pathlib import Path
-from unittest.mock import patch
 from pipeline_contracts.calculation_plan import CalculationPlan, compile_initial_tasks
 from pipeline_contracts.workflow import ExecutionResult, MockCP2KWorkflowAdapter, WorkflowController, WorkflowStore
 from pipeline_contracts.cli import main as cli_main
@@ -15,15 +14,11 @@ class WorkflowTests(unittest.TestCase):
     def _temp_dir(self, directory=None):
         temp = tempfile.TemporaryDirectory(dir=directory)
         self.addCleanup(temp.cleanup)
-        # atexit executes callbacks in reverse registration order. Register the
-        # directory first so store.close() runs before Windows removes its files.
-        atexit.register(temp.cleanup)
         return temp
 
     def _workflow_store(self, path):
         store = WorkflowStore(path)
         self.addCleanup(store.close)
-        atexit.register(store.close)
         return store
 
     def setup_run(self,*,converged=True,interrupt=False):
@@ -102,24 +97,23 @@ class WorkflowTests(unittest.TestCase):
             for command in (["status",run_id,"--state-db",state_db],["resume",run_id,"--state-db",state_db,"--mock"],["report",run_id,"--state-db",state_db]):
                 with redirect_stdout(StringIO()): self.assertEqual(cli_main(command),0)
 
-    def test_exit_cleanup_closes_store_before_tempdir_removal(self):
-        with tempfile.TemporaryDirectory() as parent:
-            registered = []
-            with patch("atexit.register", side_effect=registered.append):
-                temp = self._temp_dir(parent)
-                store = self._workflow_store(Path(temp.name) / "state.sqlite")
+    def test_fixture_cleanup_closes_store_before_tempdir_removal(self):
+        temp = tempfile.TemporaryDirectory()
+        temp_path = Path(temp.name)
+        database_path = temp_path / "state.sqlite"
+        store = WorkflowStore(database_path)
 
-            self.assertEqual(
-                [callback.__name__ for callback in registered],
-                ["cleanup", "close"],
-            )
-            # atexit is LIFO: close the SQLite connection before deleting its
-            # directory. The callbacks remain idempotent with unittest cleanup.
-            for callback in reversed(registered):
-                callback()
-
+        def assert_resources_released():
             self.assertIsNone(store._db)
-            self.assertFalse(Path(temp.name).exists())
+            self.assertFalse(temp_path.exists())
+
+        # unittest cleanups are LIFO: register the assertion first, then the
+        # directory cleanup, then the connection close. This exercises the
+        # exact Windows teardown order without process-global exit callbacks.
+        self.addCleanup(assert_resources_released)
+        self.addCleanup(temp.cleanup)
+        self.addCleanup(store.close)
+        self.assertTrue(database_path.exists())
 
     def test_workflow_store_context_manager_closes_connection_on_exception(self):
         with tempfile.TemporaryDirectory() as tmp:
