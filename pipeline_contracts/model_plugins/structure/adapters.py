@@ -1576,6 +1576,17 @@ def build_finite_metal_cluster(
     lattice = values.get("lattice_constant_angstrom")
     nearest_neighbor = values.get("nearest_neighbor_distance_angstrom")
     lattice_structure = values.get("lattice_structure")
+    scale_value = values.get("scale_value_angstrom")
+    scale_meaning = values.get("scale_meaning")
+    if lattice is None and nearest_neighbor is None and scale_value is not None and scale_meaning is not None:
+        try:
+            lattice = resolve_ase_lattice_constant_angstrom(
+                scale_value,
+                scale_meaning=str(scale_meaning).strip().upper(),
+                lattice_structure=lattice_structure,
+            )
+        except ValueError as exc:
+            return decision_result(str(exc), plugin=plugin)
     if lattice is not None and nearest_neighbor is not None:
         return decision_result("provide either lattice_constant_angstrom or nearest_neighbor_distance_angstrom, not both", plugin=plugin)
     if lattice is None and nearest_neighbor is not None:
@@ -1591,9 +1602,6 @@ def build_finite_metal_cluster(
         lattice = float(nearest_neighbor) * conversions[str(lattice_structure)]
     if isinstance(lattice, bool) or not isinstance(lattice, (int, float)) or not math.isfinite(float(lattice)) or float(lattice) <= 0:
         return decision_result("lattice_constant_angstrom or a convertible characteristic bond length is required", plugin=plugin)
-    scale_value = values.get("scale_value_angstrom")
-    scale_meaning = values.get("scale_meaning")
-    lattice_structure = values.get("lattice_structure")
     expected_nearest_neighbor_distance = None
     scale_lattice_structure = None
     nearest_neighbor_tolerance = values.get(
