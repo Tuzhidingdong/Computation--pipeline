@@ -457,6 +457,22 @@ def _normalise_parameter_request(request: Mapping[str, Any]) -> dict[str, Any]:
     if not isinstance(candidate_scale, Mapping) or candidate_scale.get("nearest_neighbor_distance") != {"value": scale_value}:
         raise SelectedFiniteClusterBuildError("selected candidate geometry-scale value does not match its source-backed scale claim")
 
+    geometry_scale = candidate.get("geometry_scale") or {}
+    scale_resolution = candidate_set.get("geometry_scale_resolution") or {}
+    semantic_intent = request.get("semantic_intent") or {}
+    lattice_structure = str(
+        scale_claim.get("lattice_structure")
+        or candidate.get("lattice_structure")
+        or geometry_scale.get("lattice_structure")
+        or scale_resolution.get("lattice_structure")
+        or semantic_intent.get("lattice_structure")
+        or ""
+    ).strip().lower()
+    if lattice_structure not in {"fcc", "bcc", "sc"}:
+        raise SelectedFiniteClusterBuildError(
+            "nearest-neighbor scale requires a source-declared lattice_structure=fcc, bcc, or sc"
+        )
+
     materialized = materialize_operation_parameters("build_finite_metal_cluster", {}, {})
     if materialized.get("status") != "READY":
         raise SelectedFiniteClusterBuildError("pinned Builder operation descriptor could not materialize the versioned vacuum default")
@@ -532,15 +548,15 @@ def _normalise_parameter_request(request: Mapping[str, Any]) -> dict[str, Any]:
         },
         "scale_value_angstrom": scale_value,
         "scale_evidence_ref": scale_ref,
-        "lattice_structure": "fcc",
+        "lattice_structure": lattice_structure,
         "lattice_constant_angstrom": resolve_ase_lattice_constant_angstrom(
-            scale_value, scale_meaning="NEAREST_NEIGHBOR_DISTANCE", lattice_structure="fcc"
+            scale_value, scale_meaning="NEAREST_NEIGHBOR_DISTANCE", lattice_structure=lattice_structure
         ),
         "expected_nearest_neighbor_distance_angstrom": resolve_ase_nearest_neighbor_distance_angstrom(
             resolve_ase_lattice_constant_angstrom(
-                scale_value, scale_meaning="NEAREST_NEIGHBOR_DISTANCE", lattice_structure="fcc"
+                scale_value, scale_meaning="NEAREST_NEIGHBOR_DISTANCE", lattice_structure=lattice_structure
             ),
-            lattice_structure="fcc",
+            lattice_structure=lattice_structure,
         ),
         "nearest_neighbor_distance_tolerance_angstrom": DEFAULT_NEAREST_NEIGHBOR_DISTANCE_TOLERANCE_ANGSTROM,
         "min_interatomic_distance_angstrom": DEFAULT_MIN_INTERATOMIC_DISTANCE_ANGSTROM,
