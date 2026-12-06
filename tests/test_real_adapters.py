@@ -106,14 +106,14 @@ class FakeDataAnalysisAPI:
         if self.fail_derived_registration:
             raise RuntimeError("synthetic derived Artifact registration failure")
         path = Path(file_path)
-        if not path.is_file() or path.parent.resolve() != (self.project_root / "data" / "derived").resolve():
+        if not path.is_file() or not path.parent.samefile(self.project_root / "data" / "derived"):
             raise ValueError("derived result must already exist under project data/derived")
         digest = _sha(path)
         artifact_record = {
             "artifact_id": "ART-DERIVED-TEST",
             "sha256": digest,
             "format_id": kwargs["format_id"],
-            "relative_path": path.relative_to(self.project_root).as_posix(),
+            "relative_path": (Path("data") / "derived" / path.name).as_posix(),
             "parent_artifact_ids": list(kwargs["source_artifact_ids"]),
             "quality_status": kwargs.get("quality_status", "not_assessed"),
         }
@@ -250,7 +250,7 @@ class DataAnalysisRealAdapterTests(unittest.TestCase):
 
             derived_file = Path(outcome.result["derived_file_path"])
             self.assertTrue(derived_file.is_file())
-            self.assertEqual(derived_file.parent.resolve(), (project / "data" / "derived").resolve())
+            self.assertTrue(derived_file.parent.samefile(project / "data" / "derived"))
             persisted = json.loads(derived_file.read_text(encoding="utf-8"))
             self.assertEqual(persisted["source_artifact_ids"], ["ART-SYNTHETIC-INPUT"])
             self.assertEqual(persisted["reader_results"][0]["status"], "parsed")
@@ -422,7 +422,7 @@ class DataAnalysisRealAdapterTests(unittest.TestCase):
             self.assertIn("synthetic derived Artifact registration failure", outcome.qc["persistence_error"])
             persisted_file = Path(outcome.result["derived_file_path"])
             self.assertTrue(persisted_file.is_file())
-            self.assertEqual(persisted_file.parent.resolve(), (project / "data" / "derived").resolve())
+            self.assertTrue(persisted_file.parent.samefile(project / "data" / "derived"))
             self.assertFalse(outcome.output_artifacts)
             self.assertFalse(outcome.analysis_run_record["output_artifact_ids"])
             self.assertEqual(outcome.analysis_run_record["status"], "failed")
