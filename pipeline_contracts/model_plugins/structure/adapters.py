@@ -1518,6 +1518,7 @@ def build_finite_metal_cluster(
         "surfaces", "surface_energies_ev_angstrom2", "target_atom_count", "rounding",
         "alloy_site_ordering", "alloy_ordering_method", "random_seed",
         "project_id", "project_run_id", "target_id", "owner_construction_decision",
+        "selected_candidate_binding",
     }
     unknown = sorted(set(values) - allowed)
     if unknown:
@@ -1528,21 +1529,44 @@ def build_finite_metal_cluster(
             return decision_result("exact Owner construction DecisionRecord provenance is required", plugin=plugin)
         approval_ref = owner_decision.get("approval_ref")
         owner_sha = str(owner_decision.get("decision_sha256") or "").lower()
-        if (
-            owner_decision.get("subject") != "model_recipe.construction_mode"
-            or owner_decision.get("selected_value") != "OWNER_APPROVED_BUILDER_GENERATION"
-            or owner_decision.get("project_id") != values.get("project_id")
-            or owner_decision.get("project_run_id") != values.get("project_run_id")
-            or owner_decision.get("target_id") != values.get("target_id")
-            or not str(owner_decision.get("owner_identity") or "").strip()
-            or owner_decision.get("owner_authority") not in {"PROJECT_OWNER", "AUTHORIZED_DELEGATE"}
-            or owner_decision.get("requires_user_approval") is not False
-            or not isinstance(approval_ref, Mapping)
-            or approval_ref.get("object_type") != "LifecycleOwnerDecisionRecord"
-            or not isinstance(approval_ref.get("sha256"), str)
-            or approval_ref.get("sha256").lower() != owner_sha
-            or len(owner_sha) != 64
-            or any(char not in "0123456789abcdef" for char in owner_sha)
+        selected_binding = values.get("selected_candidate_binding")
+        standard_construction_approval = (
+            owner_decision.get("subject") == "model_recipe.construction_mode"
+            and owner_decision.get("selected_value") == "OWNER_APPROVED_BUILDER_GENERATION"
+        )
+        selected_candidate_approval = (
+            owner_decision.get("subject") == "finite_cluster_candidate_selection"
+            and isinstance(selected_binding, Mapping)
+            and owner_decision.get("selected_value") == selected_binding.get("selected_candidate_id")
+            and owner_decision.get("applicable_scope") == (
+                f"CandidateSet {selected_binding.get('candidate_set_id')}"
+            )
+            and all(
+                isinstance(selected_binding.get(key), str)
+                and len(selected_binding.get(key)) == 64
+                and all(char in "0123456789abcdef" for char in selected_binding.get(key).lower())
+                for key in ("candidate_set_sha256", "selected_candidate_sha256")
+            )
+            and isinstance(selected_binding.get("candidate_set_id"), str)
+            and bool(selected_binding.get("candidate_set_id").strip())
+            and isinstance(selected_binding.get("selected_candidate_id"), str)
+            and bool(selected_binding.get("selected_candidate_id").strip())
+        )
+        if not (
+            (standard_construction_approval or selected_candidate_approval)
+            and owner_decision.get("project_id") == values.get("project_id")
+            and owner_decision.get("project_run_id") == values.get("project_run_id")
+            and owner_decision.get("target_id") == values.get("target_id")
+            and not str(owner_decision.get("owner_identity") or "").strip() == ""
+            and owner_decision.get("owner_authority") in {"PROJECT_OWNER", "AUTHORIZED_DELEGATE"}
+            and owner_decision.get("requires_user_approval") is False
+            and isinstance(approval_ref, Mapping)
+            and approval_ref.get("object_type") == "LifecycleOwnerDecisionRecord"
+            and approval_ref.get("object_id") == owner_decision.get("decision_id")
+            and isinstance(approval_ref.get("sha256"), str)
+            and approval_ref.get("sha256").lower() == owner_sha
+            and len(owner_sha) == 64
+            and all(char in "0123456789abcdef" for char in owner_sha)
         ):
             temporary.unlink(missing_ok=True)
             return decision_result("Owner construction receipt is invalid or does not match its audited SHA-256", plugin=plugin)
@@ -1679,14 +1703,24 @@ def build_finite_metal_cluster(
             "vacuum_padding_semantics": "Equal Cartesian padding on both faces of every axis via ASE Atoms.center(vacuum=value).",
             "explicit_parameters": {
                 key: value for key, value in values.items()
-                if key not in {"project_id", "project_run_id", "target_id", "owner_construction_decision"}
+                if key not in {"project_id", "project_run_id", "target_id", "owner_construction_decision", "selected_candidate_binding"}
             },
             "owner_construction_decision": {
                 "decision_id": owner_decision.get("decision_id"),
                 "subject": owner_decision.get("subject"),
+                "selected_value": owner_decision.get("selected_value"),
+                "applicable_scope": owner_decision.get("applicable_scope"),
+                "project_id": owner_decision.get("project_id"),
+                "project_run_id": owner_decision.get("project_run_id"),
+                "target_id": owner_decision.get("target_id"),
+                "owner_identity": owner_decision.get("owner_identity"),
+                "owner_authority": owner_decision.get("owner_authority"),
                 "decision_sha256": owner_sha,
                 "approval_ref": dict(approval_ref),
             },
+            "selected_candidate_binding": (
+                dict(selected_binding) if isinstance(selected_binding, Mapping) else None
+            ),
             "model_recipe_sha256": envelope.get("model_recipe_sha256"),
             "construction_parameters_sha256": envelope.get("construction_parameters_sha256"),
             "construction_parameter_sources_sha256": envelope.get("construction_parameter_sources_sha256"),
