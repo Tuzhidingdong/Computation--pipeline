@@ -272,6 +272,16 @@ def _normalise_parameter_request(request: Mapping[str, Any]) -> dict[str, Any]:
                 "C_MISSING_DECISIVE_INFORMATION",
             }
             and decision.get("requires_user_approval") is False
+            and str(decision.get("decision_id") or "").strip()
+            and str(decision.get("owner_identity") or "").strip()
+            and decision.get("owner_authority") in {"PROJECT_OWNER", "AUTHORIZED_DELEGATE"}
+            and str(decision.get("project_id") or "").strip()
+            and str(decision.get("project_run_id") or "").strip()
+            and str(decision.get("target_id") or "").strip()
+            and isinstance(decision.get("approval_ref"), Mapping)
+            and decision["approval_ref"].get("object_type") == "LifecycleOwnerDecisionRecord"
+            and decision["approval_ref"].get("object_id") == decision.get("decision_id")
+            and _is_sha256(decision["approval_ref"].get("sha256"))
         ):
             approved.append(decision)
     if len(approved) != 1:
@@ -1017,6 +1027,61 @@ def _check(checks: list[dict[str, Any]], check_id: str, passed: bool, message: s
     })
 
 
+def _require_owner_selection_receipt(normalised: Mapping[str, Any]) -> dict[str, Any]:
+    """Independently validate the exact Lifecycle Owner selection decision."""
+    owner = normalised.get("owner_selection_decision")
+    if not isinstance(owner, Mapping):
+        raise SelectedFiniteClusterBuildError("selected candidate requires its exact Owner selection DecisionRecord")
+    approval_ref = owner.get("approval_ref")
+    digest = str(approval_ref.get("sha256") or "").lower() if isinstance(approval_ref, Mapping) else ""
+    request = normalised.get("request") or {}
+    candidate_set = normalised.get("candidate_set") or {}
+    plan = request.get("component_plan") if isinstance(request, Mapping) else None
+    plan_provenance = plan.get("provenance") if isinstance(plan, Mapping) else None
+    project_id = str(owner.get("project_id") or "")
+    project_run_id = str(owner.get("project_run_id") or "")
+    target_id = str(owner.get("target_id") or "")
+    plan_has_binding = bool(
+        str((plan_provenance or {}).get("project_id") or "").strip()
+        or str((plan_provenance or {}).get("project_run_id") or "").strip()
+    )
+    if not (
+        owner.get("subject") == "finite_cluster_candidate_selection"
+        and owner.get("status") == "APPROVED_BY_USER"
+        and owner.get("selected_value") == normalised.get("selected_candidate_id")
+        and owner.get("applicable_scope") == f"CandidateSet {candidate_set.get('candidate_set_id')}"
+        and owner.get("requires_user_approval") is False
+        and project_id and project_run_id and target_id
+        and target_id == str(request.get("target_id") or "")
+        and str(owner.get("owner_identity") or "").strip()
+        and owner.get("owner_authority") in {"PROJECT_OWNER", "AUTHORIZED_DELEGATE"}
+        and isinstance(approval_ref, Mapping)
+        and approval_ref.get("object_type") == "LifecycleOwnerDecisionRecord"
+        and approval_ref.get("object_id") == owner.get("decision_id")
+        and len(digest) == 64
+        and all(char in "0123456789abcdef" for char in digest)
+        and (
+            not plan_has_binding
+            or (
+                project_id == str((plan_provenance or {}).get("project_id") or "")
+                and project_run_id == str((plan_provenance or {}).get("project_run_id") or "")
+            )
+        )
+        and (
+            not request.get("project_id")
+            or str(request.get("project_id")) == project_id
+        )
+        and (
+            not request.get("project_run_id")
+            or str(request.get("project_run_id")) == project_run_id
+        )
+    ):
+        raise SelectedFiniteClusterBuildError(
+            "Owner selection DecisionRecord must be Lifecycle-SHA-pinned and bound to this exact CandidateSet/Project/Run/target"
+        )
+    return dict(owner)
+
+
 def validate_selected_finite_cluster_candidate_readback(
     request: Mapping[str, Any],
     *,
@@ -1027,6 +1092,15 @@ def validate_selected_finite_cluster_candidate_readback(
     violations: list[dict[str, str]] = []
     try:
         normalised = _normalise_request(request["build_request"])
+        owner_selection = _require_owner_selection_receipt(normalised)
+        _check(
+            checks, "owner_selection_decision_binding", True,
+            "Independent Validator verified the Lifecycle Owner DecisionRecord and exact Project/Run/target/CandidateSet binding.",
+            {
+                "decision_id": owner_selection.get("decision_id"),
+                "approval_sha256": owner_selection.get("approval_ref", {}).get("sha256"),
+            },
+        )
         output_record = request.get("output_record")
         if not isinstance(output_record, Mapping):
             raise SelectedFiniteClusterBuildError("output_record is required for independent validation")
