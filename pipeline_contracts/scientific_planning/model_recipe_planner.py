@@ -2166,6 +2166,127 @@ def plan_model_recipe_from_context(
             found = next((x["evidence_refs"] for x in options if _equivalent(x["value"], value)), [])
             electronic_refs.extend(ref for ref in found if ref["evidence_id"] not in {r["evidence_id"] for r in electronic_refs})
 
+    coordination_recipe_value = None
+    coordination_recipe_options: list[dict[str, Any]] = []
+    coordination_fragment_records: Sequence[Mapping[str, Any]] | None = fragment_records
+    coordination_recipe_refs: list[dict[str, Any]] = []
+    if model_type == "COORDINATION_COMPLEX":
+        coordination_recipe_value, coordination_recipe_options, _ = _unique_confirmed(
+            fields, "coordination_complex_recipe",
+        )
+        if coordination_recipe_options:
+            coordination_recipe_refs = deepcopy(coordination_recipe_options[0].get("evidence_refs") or [])
+        fragment_record_value, fragment_record_options, _ = _unique_confirmed(fields, "fragment_records")
+        if coordination_fragment_records is None and fragment_record_value is not None:
+            coordination_fragment_records = fragment_record_value
+        if len(coordination_recipe_options) > 1:
+            evidence_gaps.append(evidence_gap(
+                "COORDINATION_RECIPE_AMBIGUOUS",
+                "model_recipe.coordination_complex_recipe",
+                "More than one distinct source-confirmed coordination-complex recipe is present.",
+                "Resolve the recipe conflict through a same-Run source resolution; the Planner will not choose one.",
+                [ref for item in coordination_recipe_options for ref in item.get("evidence_refs", [])],
+            ))
+        if len(fragment_record_options) > 1:
+            evidence_gaps.append(evidence_gap(
+                "COORDINATION_FRAGMENT_RECORDS_AMBIGUOUS",
+                "model_recipe.fragment_records",
+                "More than one distinct source-confirmed FragmentRecord collection is present.",
+                "Provide one exact source-backed FragmentRecord collection for this target.",
+                [ref for item in fragment_record_options for ref in item.get("evidence_refs", [])],
+            ))
+        if isinstance(coordination_recipe_value, Mapping):
+            inventory = coordination_recipe_value.get("atom_inventory")
+            inventory_binding = inventory.get("evidence_binding") if isinstance(inventory, Mapping) else None
+            inventory_evidence_ids = (
+                inventory_binding.get("evidence_ref_ids", [])
+                if isinstance(inventory_binding, Mapping) else []
+            )
+            inventory_refs = [
+                deepcopy(evidence_by_id[str(identifier)])
+                for identifier in inventory_evidence_ids
+                if str(identifier) in evidence_by_id
+            ]
+            recipe_composition = inventory.get("element_counts") if isinstance(inventory, Mapping) else None
+            if composition is None and isinstance(recipe_composition, Mapping) and inventory_refs:
+                composition = deepcopy(dict(recipe_composition))
+                composition_refs = inventory_refs
+            elif isinstance(recipe_composition, Mapping) and isinstance(composition, Mapping) and not _equivalent(
+                recipe_composition, composition,
+            ):
+                evidence_gaps.append(evidence_gap(
+                    "COORDINATION_COMPOSITION_CONFLICT",
+                    "model_recipe.composition",
+                    "The source-confirmed ModelRecipe composition differs from the explicit coordination recipe atom inventory.",
+                    "Resolve both values to one same-Run, evidence-backed element/count mapping.",
+                    composition_refs + inventory_refs,
+                ))
+            recipe_topology = coordination_recipe_value.get("topology")
+            if topology is None and isinstance(recipe_topology, Mapping):
+                recipe_edges = recipe_topology.get("edges")
+                metals = coordination_recipe_value.get("metals")
+                ligands = coordination_recipe_value.get("ligands")
+                if (
+                    isinstance(recipe_edges, list) and recipe_edges
+                    and isinstance(metals, list) and metals
+                    and isinstance(ligands, list) and ligands
+                ):
+                    topology = {
+                        "vertices": [
+                            {
+                                "vertex_id": item.get("vertex_id"),
+                                "placement_id": item.get("placement_id"),
+                                "role": "metal" if item in metals else item.get("role", "ligand"),
+                            }
+                            for item in list(metals) + list(ligands)
+                        ],
+                        "edges": deepcopy(recipe_edges),
+                        "evidence_binding": deepcopy(recipe_topology.get("evidence_binding") or {}),
+                    }
+                    topology_refs = [
+                        deepcopy(evidence_by_id[str(identifier)])
+                        for identifier in (recipe_topology.get("evidence_binding") or {}).get("evidence_ref_ids", [])
+                        if str(identifier) in evidence_by_id
+                    ]
+            recipe_electronic = coordination_recipe_value.get("electronic_state")
+            electronic_binding = (
+                recipe_electronic.get("evidence_binding")
+                if isinstance(recipe_electronic, Mapping) else None
+            )
+            electronic_ids = (
+                electronic_binding.get("evidence_ref_ids", [])
+                if isinstance(electronic_binding, Mapping) else []
+            )
+            recipe_electronic_refs = [
+                deepcopy(evidence_by_id[str(identifier)])
+                for identifier in electronic_ids if str(identifier) in evidence_by_id
+            ]
+            if isinstance(recipe_electronic, Mapping):
+                recipe_charge = recipe_electronic.get("total_formal_charge")
+                recipe_multiplicity = recipe_electronic.get("multiplicity")
+                if charge is None and isinstance(recipe_charge, int) and not isinstance(recipe_charge, bool) and recipe_electronic_refs:
+                    charge = recipe_charge
+                    charge_options = [{"value": recipe_charge, "evidence_refs": recipe_electronic_refs}]
+                elif charge is not None and recipe_charge != charge:
+                    evidence_gaps.append(evidence_gap(
+                        "COORDINATION_CHARGE_CONFLICT",
+                        "model_recipe.electronic_state.charge",
+                        "The source-confirmed ModelRecipe charge differs from the explicit coordination recipe electronic state.",
+                        "Resolve the charge conflict through source evidence or an approved same-Run decision.",
+                        electronic_refs + recipe_electronic_refs,
+                    ))
+                if multiplicity is None and isinstance(recipe_multiplicity, int) and not isinstance(recipe_multiplicity, bool) and recipe_electronic_refs:
+                    multiplicity = recipe_multiplicity
+                    multiplicity_options = [{"value": recipe_multiplicity, "evidence_refs": recipe_electronic_refs}]
+                elif multiplicity is not None and recipe_multiplicity != multiplicity:
+                    evidence_gaps.append(evidence_gap(
+                        "COORDINATION_MULTIPLICITY_CONFLICT",
+                        "model_recipe.electronic_state.multiplicity",
+                        "The source-confirmed ModelRecipe multiplicity differs from the explicit coordination recipe electronic state.",
+                        "Resolve the multiplicity conflict through source evidence or an approved same-Run decision.",
+                        electronic_refs + recipe_electronic_refs,
+                    ))
+
     if model_type == "COORDINATION_COMPLEX":
         composition_is_normalized = (
             isinstance(composition, Mapping) and bool(composition)
