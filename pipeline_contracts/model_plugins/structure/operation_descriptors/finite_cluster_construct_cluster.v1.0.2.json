@@ -34,7 +34,7 @@
     "Electrostatic boundary convergence or scientific approval"
   ],
   "capability_id": "structure.finite_cluster.ase_builder",
-  "capability_version": "1.0.0",
+  "capability_version": "2.0.0",
   "operation_version": "2.0.0",
   "operation_type": "structure_construction",
   "provider_id": "ase_finite_metal_cluster",
