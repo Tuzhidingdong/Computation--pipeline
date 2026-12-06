@@ -1,0 +1,70 @@
+{
+  "schema_version": "structure_plugin_capability/1.0.0",
+  "plugin_id": "ase_finite_cluster_rigid_docking",
+  "plugin_type": "BUILDER",
+  "capability_id": "structure.supported_cluster.rigid_docking",
+  "capability_version": "1.0.0",
+  "model_type_scope": "MODEL_NEUTRAL",
+  "model_types": [],
+  "supported_elements": [],
+  "supported_compositions": [],
+  "geometry_types": [
+    "non_periodic_supported_cluster"
+  ],
+  "supported_formats": [],
+  "parameter_schema": {
+    "type": "object",
+    "required": [
+      "n_candidates",
+      "distance_range_angstrom"
+    ],
+    "properties": {
+      "n_candidates": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 200
+      },
+      "distance_range_angstrom": {
+        "type": "array",
+        "minItems": 2,
+        "maxItems": 2,
+        "items": {
+          "type": "number",
+          "exclusiveMinimum": 0
+        }
+      },
+      "forbidden_pair_min_distance": {
+        "type": "array",
+        "items": {
+          "type": "object"
+        }
+      },
+      "minimum_interfragment_distance_angstrom": {
+        "type": "number",
+        "exclusiveMinimum": 0
+      },
+      "random_seed": {
+        "type": "integer",
+        "minimum": 0
+      },
+      "max_attempts_per_candidate": {
+        "type": "integer",
+        "minimum": 1
+      },
+      "duplicate_rmsd_tolerance_angstrom": {
+        "type": "number",
+        "exclusiveMinimum": 0
+      }
+    },
+    "additionalProperties": false
+  },
+  "platforms": [
+    "linux",
+    "win32",
+    "darwin"
+  ],
+  "applicability_status": "VERIFIED_FOR_SCOPE",
+  "execution_status": "AVAILABLE",
+  "entrypoint": "pipeline_contracts.model_plugins.structure.controlled_docking:dock_finite_cluster_on_support",
+  "description": "Model-neutral rigid-body placement of a supplied finite cluster against a supplied support with explicit caller-declared pair-distance constraints."
+}

@@ -161,7 +161,7 @@ def _request(element: str, shape: str, count: int = 13) -> dict:
             "geometry_family": candidate["geometry_family"],
             "scale_parameter": {
                 "parameter_name": "ase_length_scale_angstrom",
-                "value": 3.615 if element == "Cu" else 4.08,
+                "value": 2.56 if element == "Cu" else 4.08,
                 "unit": "angstrom",
                 "meaning": scope_meaning,
                 "source_kind": "EVIDENCE_REF",
@@ -194,6 +194,13 @@ def test_registered_builder_and_independent_validator_cover_generic_ase_geometry
     assert len(atoms) == count
     assert atoms.get_chemical_symbols() == [element] * count
     assert atoms.pbc.tolist() == [False, False, False]
+    pair_distances = atoms.get_all_distances()
+    for index in range(len(atoms)):
+        pair_distances[index, index] = float("inf")
+    nearest_neighbor = float(pair_distances.min())
+    if element == "Cu":
+        assert nearest_neighbor == pytest.approx(2.56, abs=1e-7)
+        assert built["provenance"]["minimum_interatomic_distance"]["status"] == "PASS"
     assert built["output_record"]["sha256"] == hashlib.sha256(path.read_bytes()).hexdigest()
 
     report = MODEL_PLUGIN_REGISTRY.invoke(

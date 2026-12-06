@@ -1,6 +1,7 @@
 """Reusable structure preparation, input intake and Builder capability plugins."""
 from .adapters import (
     ase_to_pymatgen, build_adsorbate_candidates, build_finite_metal_cluster,
+    validate_finite_metal_cluster_readback,
     build_molecule_conformer_from_smiles, build_supercell, find_adsorption_sites,
     generate_slabs, get_model_plugin_route, load_structure_model, plugin_routes,
     pymatgen_to_ase, structure_operation_descriptors,
@@ -56,7 +57,8 @@ __all__ = [
     "intake_validate_and_bind_structure", "validate_structure_artifact",
     "ase_to_pymatgen", "assemble_source_backed_fragments", "build_explicit_coordination_complex",
     "build_adsorbate_candidates", "build_finite_metal_cluster", "build_explicit_solvent_box",
-    "build_molecule_conformer_from_smiles", "build_neb_initial_path", "build_supercell",
+    "build_molecule_conformer_from_smiles", "validate_finite_metal_cluster_readback",
+    "build_neb_initial_path", "build_supercell",
     "find_adsorption_sites", "generate_rigid_body_placement_seeds", "get_model_plugin_route",
     "load_structure_model", "plugin_routes", "pymatgen_to_ase", "run_constrained_minima_hopping",
     "structure_operation_descriptors", "validate_coordination_complex_recipe",

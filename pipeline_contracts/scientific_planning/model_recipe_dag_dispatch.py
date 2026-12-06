@@ -11,7 +11,7 @@ from pathlib import Path
 from typing import Any
 import sys
 
-from .construction_step_orchestrator import ConstructionStepError, orchestrate_model_recipe_dag
+from .construction_step_orchestrator import ConstructionStepError, canonical_sha256, orchestrate_model_recipe_dag, sha256_file
 
 _PROVIDER_EXPORTS = (
     "build_explicit_coordination_complex",
@@ -28,6 +28,10 @@ _VALIDATOR_EXPORTS = (
     "validate_candidate_topology",
     "validate_geometry_report_lineage",
     "validate_topology_report_lineage",
+    "validate_valence_electron_spin_parity",
+    "validate_structure_operation_output",
+    "validate_docked_candidate_set",
+    "validate_topology_preservation_report",
 )
 
 
@@ -185,19 +189,75 @@ def _candidate_validator_step_output(step, result, attempt_root):
         },
     }
 
+def _json_pointer_value(payload: Any, pointer: str) -> Any:
+    """Resolve a declared RFC 6901 JSON Pointer without evaluating expressions."""
+    if pointer == "":
+        return payload
+    if not isinstance(pointer, str) or not pointer.startswith("/"):
+        raise ConstructionStepError(
+            "INPUT_VALUE_PATH_INVALID",
+            "STEP_OUTPUT value_path must be an RFC 6901 JSON Pointer beginning with '/'.",
+        )
+    current = payload
+    for raw_part in pointer[1:].split("/"):
+        part = raw_part.replace("~1", "/").replace("~0", "~")
+        if isinstance(current, Mapping):
+            if part not in current:
+                raise ConstructionStepError(
+                    "INPUT_VALUE_PATH_MISSING",
+                    f"STEP_OUTPUT JSON Pointer segment {part!r} is not present.",
+                )
+            current = current[part]
+        elif isinstance(current, list):
+            if not part.isdigit() or int(part) >= len(current):
+                raise ConstructionStepError(
+                    "INPUT_VALUE_PATH_MISSING",
+                    f"STEP_OUTPUT array index {part!r} is not present.",
+                )
+            current = current[int(part)]
+        else:
+            raise ConstructionStepError(
+                "INPUT_VALUE_PATH_INVALID",
+                f"STEP_OUTPUT JSON Pointer cannot descend through {type(current).__name__}.",
+            )
+    return current
+
+
 def _registry_operation_runner(
-    registry, model_recipe, calculator_bindings, structure_plugin_registry=None,
+    registry, model_recipe, calculator_bindings=None, structure_plugin_registry=None,
     structure_artifact_registrar=None, handoffs=None,
 ):
     def run(step, resolved_inputs, attempt_root):
         arguments = dict(step.get("parameters") or {})
+        input_binding_index = {
+            item.get("input_name"): item
+            for item in (step.get("input_bindings") or [])
+            if isinstance(item, Mapping)
+        }
         for input_name, record in resolved_inputs.items():
-            if input_name in arguments and arguments[input_name] != record:
+            binding = input_binding_index.get(input_name, {})
+            value = dict(record)
+            source_format = str(record.get("format_id") or "").strip().lower()
+            is_json_source = (
+                source_format in {"json", "application/json"}
+                or source_format.endswith("+json")
+            )
+            if binding.get("source_kind") == "STEP_OUTPUT" and is_json_source:
+                source_path = Path(str(record.get("path") or ""))
+                try:
+                    source_payload = json.loads(source_path.read_text(encoding="utf-8"))
+                except (OSError, json.JSONDecodeError) as exc:
+                    raise ConstructionStepError(
+                        "INPUT_VALUE_PATH_INVALID",
+                        f"{step['step_id']}: STEP_OUTPUT {input_name!r} is not readable JSON.",
+                    ) from exc
+                value = _json_pointer_value(source_payload, str(binding.get("value_path") or ""))
+            if input_name in arguments and arguments[input_name] != value:
                 raise ConstructionStepError(
                     "INPUT_PARAMETER_CONFLICT",
                     f"{step['step_id']}: input binding {input_name!r} conflicts with step parameters.",
                 )
-            arguments[input_name] = dict(record)
+            arguments[input_name] = value
         arguments.setdefault("model_recipe_context", {
             "recipe_id": model_recipe.get("recipe_id"),
             "project_run_id": model_recipe.get("project_run_id"),
@@ -297,9 +357,38 @@ def _registry_operation_runner(
                     }
                 },
             }
-        result = registry.invoke(
-            str(step.get("operation_id") or ""), arguments, output_dir=attempt_root
+        operation_id = str(step.get("operation_id") or "")
+        selected_structure_registry = structure_plugin_registry
+        if selected_structure_registry is None:
+            from pipeline_contracts.model_plugins.structure import STRUCTURE_PLUGIN_REGISTRY
+            selected_structure_registry = STRUCTURE_PLUGIN_REGISTRY
+        supports_registered_capability = getattr(
+            selected_structure_registry, "supports_operation", None
         )
+        invoke_registered_capability = getattr(
+            selected_structure_registry, "invoke_operation", None
+        )
+        if (
+            callable(supports_registered_capability)
+            and callable(invoke_registered_capability)
+            # Resolve by operation name first. Once a Structure capability
+            # owns this operation, invoke_operation must validate the exact
+            # ModelRecipe capability pin; a bad pin must never fall back.
+            and supports_registered_capability(operation_id)
+        ):
+            result = invoke_registered_capability(
+                operation_id,
+                arguments,
+                output_dir=attempt_root,
+                platform=sys.platform,
+                capability_ref=step.get("capability_ref"),
+            )
+        else:
+            # Keep existing ModelPluginRegistry operations available while
+            # progressively promoting them into explicit Structure capabilities.
+            result = registry.invoke(
+                operation_id, arguments, output_dir=attempt_root
+            )
         if not isinstance(result, Mapping):
             raise ConstructionStepError(
                 "STEP_OUTPUT_INVALID",
@@ -311,10 +400,110 @@ def _registry_operation_runner(
         if result.get("status") in {"FAILED", "BLOCKED", "ERROR", "NEEDS_DECISION"}:
             return dict(result)
         if not isinstance(result.get("outputs"), Mapping):
+            output_bindings = step.get("output_bindings") or []
+            if (
+                len(output_bindings) == 1
+                and isinstance(output_bindings[0], Mapping)
+                and output_bindings[0].get("output_adapter_id") == "json_operation_result.v1"
+            ):
+                output_binding = output_bindings[0]
+                operation_id = str(step.get("operation_id") or "")
+                payload = dict(result)
+                payload.setdefault("schema_version", output_binding.get("schema_version") or "1.0.0")
+                payload.setdefault("operation_id", operation_id)
+                verification_parameter_names = (
+                    "n_candidates", "distance_range_angstrom",
+                    "forbidden_pair_min_distance",
+                    "minimum_interfragment_distance_angstrom",
+                    "random_seed", "max_attempts_per_candidate",
+                    "duplicate_rmsd_tolerance_angstrom",
+                    "fmax", "max_steps", "n_keep", "minimum_selected_candidates", "selection_policy",
+                    "rmsd_threshold_angstrom",
+                    "coordination_fingerprint_cutoff_angstrom",
+                    "bond_stretch_factor", "bond_tolerance_angstrom",
+                    "topology_failure_policy",
+                )
+                expected_parameters = {
+                    name: arguments[name]
+                    for name in verification_parameter_names
+                    if name in arguments
+                }
+                envelope = {
+                    "schema_version": "1.0.0",
+                    "operation_id": operation_id,
+                    "operation_status": str(result.get("status") or ""),
+                    "scientific_approval": False,
+                    "expected_parameters": expected_parameters,
+                    "payload": payload,
+                }
+                from pipeline_contracts.model_plugins.structure.core import jsonable
+                output_path = attempt_root / f"{step['step_id']}.{output_binding['output_name']}.json"
+                output_path.write_text(
+                    json.dumps(jsonable(envelope), ensure_ascii=False, sort_keys=True, indent=2, allow_nan=False),
+                    encoding="utf-8",
+                )
+                provider_digest = canonical_sha256(jsonable(payload))
+                calculator_payload = payload.get("calculator")
+                calculator_identity = (
+                    calculator_payload.get("name")
+                    if isinstance(calculator_payload, Mapping) else None
+                )
+                source_input_sha256s = {
+                    name: value.get("sha256")
+                    for name, value in sorted(resolved_inputs.items())
+                    if value.get("sha256")
+                }
+                if not source_input_sha256s:
+                    # Some registered operations (for example, a typed
+                    # StructureMapping parameter) are supplied inline in the
+                    # frozen ModelRecipe rather than as an external file.
+                    # Retain only canonical digests backed by the Recipe's
+                    # explicit parameter-source evidence; never invent a
+                    # digest for an unreferenced/unprovenanced value.
+                    for source in step.get("parameter_sources") or []:
+                        if not isinstance(source, Mapping):
+                            continue
+                        digest = source.get("value_sha256")
+                        evidence_ids = source.get("evidence_ids")
+                        parameter_path = str(source.get("parameter_path") or "").strip()
+                        if (
+                            parameter_path
+                            and isinstance(digest, str)
+                            and len(digest) == 64
+                            and all(character in "0123456789abcdefABCDEF" for character in digest)
+                            and isinstance(evidence_ids, list)
+                            and any(isinstance(item, str) and item.strip() for item in evidence_ids)
+                        ):
+                            source_input_sha256s[f"parameter:{parameter_path}"] = digest.lower()
+                provenance = {
+                    "output_adapter_id": "json_operation_result.v1",
+                    "operation_id": operation_id,
+                    "provider_operation_status": str(result.get("status") or ""),
+                    "operation_result_sha256": provider_digest,
+                    "source_input_sha256s": source_input_sha256s,
+                    "verification_parameters_sha256": canonical_sha256(expected_parameters),
+                    "calculator_identity": calculator_identity,
+                    "scientific_approval": False,
+                    "artifact_registration": "NOT_PERFORMED",
+                    "data_classification": model_recipe.get("data_classification", "UNSPECIFIED"),
+                }
+                return {
+                    "status": "SUCCEEDED",
+                    "outputs": {
+                        output_binding["output_name"]: {
+                            "path": str(output_path),
+                            "sha256": sha256_file(output_path),
+                            "data_type": output_binding["data_type"],
+                            "format_id": output_binding["format_id"],
+                            "schema_version": output_binding["schema_version"],
+                            "provenance": provenance,
+                            **({"candidate_id": str(result["candidate_id"])} if result.get("candidate_id") else {}),
+                        }
+                    },
+                }
             raise ConstructionStepError(
                 "PROVIDER_OUTPUT_CONTRACT_UNMAPPED",
-                f"{step['step_id']}: provider {step.get('operation_id')!r} did not return the declared typed outputs mapping; "
-                "an explicit, reviewed adapter is required. The runtime will not infer outputs from artifact lists or filenames.",
+                f"{step['step_id']}: provider {step.get('operation_id')!r} did not return declared typed outputs and no explicit output_adapter_id was supplied.",
             )
         return dict(result)
 
@@ -361,6 +550,7 @@ def _public_validator_runner(
             request["expected_report_file_sha256"] = primary.get("report_file_sha256")
         else:
             request["output_record"] = dict(output_record)
+            request["input_records"] = dict(output_record.get("input_records") or {})
             request.setdefault("structure_path", output_record.get("path"))
             request.setdefault("expected_structure_sha256", output_record.get("sha256"))
         validation = validator(request, output_dir=attempt_root)

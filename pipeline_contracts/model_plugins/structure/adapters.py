@@ -9,6 +9,13 @@ from pathlib import Path
 import shutil
 from typing import Any, Mapping
 
+from pipeline_contracts.cluster_scale import resolve_ase_lattice_constant_angstrom
+from pipeline_contracts.interatomic_distance import (
+    DEFAULT_MIN_INTERATOMIC_DISTANCE_ANGSTROM,
+    minimum_interatomic_distance_report,
+    format_interatomic_distance_violations,
+)
+
 from .core import (
     PLUGIN_SCHEMA_VERSION,
     artifact_record,
@@ -515,6 +522,75 @@ def _finite_cluster_operation_descriptors() -> list[dict[str, Any]]:
             "integration_status": "VERIFIED_FOR_SCOPE" if element_status == "VERIFIED" else "NOT_REGISTERED",
             "execution_status": "AVAILABLE" if element_status == "VERIFIED" else "UNAVAILABLE",
             "reason": "Geometry and atom occupancy are supplied as explicit, audited parameters; the Builder does not infer composition, site ordering, physical validity or scientific approval.",
+            "capability_id": "structure.finite_cluster.ase_generic_build_readback_validator",
+            "capability_version": "1.0.0",
+            "operation_id": "validate_finite_metal_cluster_readback",
+            "operation_version": "1.0.0",
+            "operation_type": "independent_validation",
+            "provider_id": "ase_generic_extxyz_readback",
+            "provider": "ASE independent exact-byte extxyz composition and geometry read-back",
+            "model_families": ["FINITE_CLUSTER"],
+            "supported_elements": {"status": element_status, "elements": elements},
+            "supported_compositions": [],
+            "composition_scope_policy": "ANY_VALID_COMPOSITION",
+            "composition_applicability_status": "VERIFIED_FOR_SCOPE",
+            "geometry_types": geometry_types,
+            "geometry_applicability_status": "VERIFIED_FOR_SCOPE",
+            "platform_applicability_status": "VERIFIED",
+            "input_contract": [
+                {"input_name": "output_record", "data_type": "builder_output_record", "accepted_data_types": ["builder_output_record"], "required": True},
+                {"input_name": "expected_composition", "data_type": "element_count_mapping", "accepted_data_types": ["element_count_mapping"], "required": True}
+            ],
+            "output_contract": [
+                {
+                    "output_name": "validation_receipt",
+                    "data_type": "validation_report",
+                    "format_id": "application/vnd.pipeline.structure-validation-report+json",
+                    "schema_version": "StructureValidationReport/1.0.0",
+                    "validator_operation_id": "validate_finite_metal_cluster_readback",
+                    "validator_status": "VERIFIED",
+                    "provenance_requirements": [
+                        "output_sha256",
+                        "output_size_bytes",
+                        "frame_count",
+                        "atom_count",
+                        "composition",
+                        "coordinates_finite",
+                        "cell_finite",
+                        "pbc",
+                        "scientific_approval"
+                    ]
+                }
+            ],
+            "dependencies": [
+                {"name": "ASE", "version": "3.30.0", "required": True, "status": "VERIFIED"}
+            ],
+            "source_evidence_refs": [],
+            "source_evidence_status": "CALLER_DECLARED_EXPECTED_COMPOSITION",
+            "license_status": "VERIFIED",
+            "applicability_status": "VERIFIED_FOR_SCOPE",
+            "platforms": ["linux", "win32", "darwin"],
+            "invariants": [
+                "EXACT_OUTPUT_SHA256",
+                "EXACT_OUTPUT_SIZE",
+                "EXACTLY_ONE_EXTXYZ_FRAME",
+                "EXACT_UNARY_COMPOSITION",
+                "FINITE_COORDINATES_AND_CELL",
+                "NON_PERIODIC_BOUNDARY",
+                "NO_SCIENTIFIC_APPROVAL"
+            ],
+            "known_failure_modes": [
+                "OUTPUT_SHA_MISMATCH",
+                "OUTPUT_SIZE_MISMATCH",
+                "MULTIPLE_OR_EMPTY_FRAMES",
+                "COMPOSITION_MISMATCH",
+                "NON_FINITE_COORDINATES",
+                "PERIODIC_BOUNDARY",
+                "ASE_UNAVAILABLE"
+            ],
+            "integration_status": "VERIFIED_FOR_SCOPE",
+            "execution_status": "AVAILABLE",
+            "reason": "Generic independent read-back of a source-pinned finite-cluster extxyz artifact. The Validator verifies bytes, one-frame serialization, exact caller-declared unary composition, finite coordinates/cell and non-periodic boundaries; it does not assess geometry family, topology, relaxation or scientific approval."
         },
         {
             "schema_version": "1.0.0",
@@ -1507,7 +1583,37 @@ def build_finite_metal_cluster(
         lattice = float(nearest_neighbor) * conversions[str(lattice_structure)]
     if isinstance(lattice, bool) or not isinstance(lattice, (int, float)) or not math.isfinite(float(lattice)) or float(lattice) <= 0:
         return decision_result("lattice_constant_angstrom or a convertible characteristic bond length is required", plugin=plugin)
-
+    scale_value = values.get("scale_value_angstrom")
+    scale_meaning = values.get("scale_meaning")
+    lattice_structure = values.get("lattice_structure")
+    if scale_meaning is not None:
+        raw_scale = scale_value if scale_value is not None else lattice
+        if raw_scale is None:
+            return decision_result("scale_meaning requires scale_value_angstrom or lattice_constant_angstrom", plugin=plugin)
+        try:
+            resolved_lattice = resolve_ase_lattice_constant_angstrom(
+                raw_scale, scale_meaning=str(scale_meaning), lattice_structure=lattice_structure
+            )
+        except ValueError as exc:
+            return decision_result(str(exc), plugin=plugin)
+        if scale_value is not None and lattice is not None and not math.isclose(
+            float(lattice), resolved_lattice, rel_tol=0.0, abs_tol=1e-9
+        ):
+            return decision_result("lattice_constant_angstrom conflicts with the resolved scale semantics", plugin=plugin)
+        lattice = resolved_lattice
+    elif scale_value is not None:
+        return decision_result("scale_value_angstrom requires an explicit scale_meaning", plugin=plugin)
+    minimum_distance = values.get(
+        "min_interatomic_distance_angstrom", DEFAULT_MIN_INTERATOMIC_DISTANCE_ANGSTROM
+    )
+    if isinstance(minimum_distance, bool):
+        return decision_result("min_interatomic_distance_angstrom must be positive and finite", plugin=plugin)
+    try:
+        minimum_distance = float(minimum_distance)
+    except (TypeError, ValueError):
+        return decision_result("min_interatomic_distance_angstrom must be positive and finite", plugin=plugin)
+    if not math.isfinite(minimum_distance) or minimum_distance <= 0:
+        return decision_result("min_interatomic_distance_angstrom must be positive and finite", plugin=plugin)
     legacy_vacuum = values.get("vacuum_angstrom")
     canonical_vacuum = values.get("vacuum_padding_per_side_angstrom")
     if legacy_vacuum is not None and canonical_vacuum is not None and legacy_vacuum != canonical_vacuum:
@@ -1778,6 +1884,17 @@ def build_finite_metal_cluster(
         positions = atoms.get_positions()
         if not all(math.isfinite(float(value)) for row in positions for value in row):
             return decision_result("ASE returned non-finite cluster coordinates", plugin=plugin)
+        steric_report = minimum_interatomic_distance_report(
+            positions, species=symbols,
+            atom_ids=[f"atom-{index}" for index in range(len(atoms))],
+            min_interatomic_distance_angstrom=minimum_distance,
+        )
+        if steric_report["status"] != "PASS":
+            return decision_result(
+                "ASE cluster failed the minimum interatomic distance gate: "
+                + format_interatomic_distance_violations(steric_report),
+                plugin=plugin,
+            )
 
         # The independent Validator reopens the exact output bytes. Embed the
         # SHA-bound provenance into those bytes so Owner lineage, ModelRecipe
@@ -1853,6 +1970,24 @@ def build_finite_metal_cluster(
                 "errors": ["ASE extxyz read-back changed Cartesian coordinates"],
                 "artifacts": [], "provenance": {"ase_version": dependency_version("ase", "ase"), "builder_api": api},
             }
+        readback_steric_report = minimum_interatomic_distance_report(
+            readback.get_positions(), species=readback.get_chemical_symbols(),
+            atom_ids=[f"atom-{index}" for index in range(len(readback))],
+            min_interatomic_distance_angstrom=minimum_distance,
+        )
+        if readback_steric_report["status"] != "PASS":
+            temporary.unlink(missing_ok=True)
+            return {
+                "schema_version": PLUGIN_SCHEMA_VERSION,
+                "plugin": plugin,
+                "status": "FAILED",
+                "errors": [
+                    "ASE extxyz read-back failed the minimum interatomic distance gate: "
+                    + format_interatomic_distance_violations(readback_steric_report)
+                ],
+                "artifacts": [],
+                "provenance": {"ase_version": dependency_version("ase", "ase"), "builder_api": api},
+            }
         temporary.replace(target)
         from .core import sha256_file
         output_sha256 = sha256_file(target)
@@ -1876,8 +2011,11 @@ def build_finite_metal_cluster(
                 "status": "PASS", "readback": "PASS",
                 "cartesian_coordinate_tolerance_angstrom": coordinate_tolerance,
                 "max_cartesian_coordinate_delta_angstrom": max_coordinate_delta,
-                "atom_count_match": True, "composition_match": True,
-                "pbc_match": True, "finite_coordinates": True,
+                "minimum_interatomic_distance": readback_steric_report,
+                "atom_count_match": True,
+                "composition_match": True,
+                "pbc_match": True,
+                "finite_coordinates": True,
             },
             "provenance": {
                 "builder_api": api,
@@ -1898,6 +2036,193 @@ def build_finite_metal_cluster(
             "errors": [f"{type(exc).__name__}: {exc}"],
             "artifacts": [], "provenance": {"ase_version": dependency_version("ase", "ase")},
         }
+
+
+
+
+def validate_finite_metal_cluster_readback(
+    output_record: Mapping[str, Any],
+    expected_composition: Mapping[str, int],
+) -> dict[str, Any]:
+    """Independently reopen one extxyz artifact and verify its exact declared composition."""
+    errors: list[str] = []
+    if not isinstance(output_record, Mapping):
+        return {"status": "FAIL", "errors": ["output_record must be a Mapping"]}
+    if not isinstance(expected_composition, Mapping) or not expected_composition:
+        return {
+            "status": "FAIL",
+            "errors": ["expected_composition must be an explicit element-count mapping"],
+        }
+    normalised: dict[str, int] = {}
+    for symbol, count in expected_composition.items():
+        if (
+            not isinstance(symbol, str) or not symbol.strip()
+            or isinstance(count, bool) or not isinstance(count, int) or count < 1
+        ):
+            errors.append("expected_composition must contain an element symbol and positive integer count")
+        else:
+            normalised[symbol] = count
+    if len(normalised) != len(expected_composition) or not normalised:
+        errors.append("expected_composition must contain unique explicit element counts")
+    if str(output_record.get("format_id") or "") != "extxyz":
+        errors.append("generic finite-cluster read-back requires format_id='extxyz'")
+    raw_path = output_record.get("path")
+    if not isinstance(raw_path, str) or not raw_path.strip():
+        errors.append("output_record.path is required")
+    if errors:
+        return {"status": "FAIL", "errors": errors}
+
+    source_path = Path(raw_path).expanduser()
+    if source_path.is_symlink():
+        return {"status": "FAIL", "errors": ["output artifact path must not be a symlink"]}
+    try:
+        resolved = source_path.resolve(strict=True)
+    except OSError as exc:
+        return {"status": "FAIL", "errors": [f"output artifact is unavailable: {type(exc).__name__}: {exc}"]}
+    if not resolved.is_file():
+        return {"status": "FAIL", "errors": ["output artifact is not a regular file"]}
+
+    actual_sha = sha256_file(resolved)
+    declared_sha = str(output_record.get("sha256") or "").lower()
+    if len(declared_sha) != 64 or actual_sha.lower() != declared_sha:
+        return {"status": "FAIL", "errors": ["output artifact bytes do not match the declared SHA-256"]}
+    declared_size = output_record.get("size_bytes")
+    if (
+        isinstance(declared_size, bool) or not isinstance(declared_size, int)
+        or resolved.stat().st_size != declared_size
+    ):
+        return {"status": "FAIL", "errors": ["output artifact size_bytes does not match the exact file bytes"]}
+
+    try:
+        from ase.io import read
+    except ImportError as exc:
+        return {"status": "FAIL", "errors": [f"ASE is required for independent read-back: {exc}"]}
+    try:
+        frames = read(str(resolved), index=":", format="extxyz")
+        if not isinstance(frames, list):
+            frames = [frames]
+        if len(frames) != 1:
+            return {
+                "status": "FAIL",
+                "errors": [f"extxyz output must contain exactly one frame; found {len(frames)}"],
+            }
+        atoms = frames[0]
+        if len(atoms) < 1:
+            return {"status": "FAIL", "errors": ["extxyz output contains no atoms"]}
+        symbols = atoms.get_chemical_symbols()
+        observed = {symbol: symbols.count(symbol) for symbol in sorted(set(symbols))}
+        expected = dict(sorted(normalised.items()))
+        if observed != expected:
+            return {
+                "status": "FAIL",
+                "errors": [f"read-back composition mismatch: expected {expected}, found {observed}"],
+                "observed_composition": observed,
+            }
+        import numpy as np
+        positions = np.asarray(atoms.get_positions(), dtype=float)
+        cell = np.asarray(atoms.cell.array, dtype=float)
+        if not np.isfinite(positions).all() or not np.isfinite(cell).all():
+            return {"status": "FAIL", "errors": ["read-back coordinates or cell contain non-finite values"]}
+        pbc = [bool(value) for value in atoms.pbc.tolist()]
+        if any(pbc):
+            return {"status": "FAIL", "errors": ["isolated finite-cluster output must be non-periodic"]}
+        return {
+            "status": "PASS",
+            "validator_id": "validate_finite_metal_cluster_readback",
+            "output_sha256": actual_sha,
+            "output_size_bytes": resolved.stat().st_size,
+            "frame_count": 1,
+            "atom_count": len(atoms),
+            "composition": observed,
+            "coordinates_finite": True,
+            "cell_finite": True,
+            "pbc": pbc,
+            "scientific_approval": False,
+        }
+    except Exception as exc:
+        return {
+            "status": "FAIL",
+            "errors": [f"independent extxyz read-back failed: {type(exc).__name__}: {exc}"],
+        }
+
+
+
+def build_finite_metal_cluster_registered(
+    *, recipe: Mapping[str, Any], output_path: str | Path
+) -> dict[str, Any]:
+    """Registry adapter for the generic unary finite-cluster ASE constructor.
+
+    The model recipe retains the declared operation parameters and exact model
+    composition. No project chemistry, geometry, or element is inferred here.
+    """
+    if not isinstance(recipe, Mapping):
+        return decision_result("finite-cluster ModelRecipe must be a Mapping", plugin="ase_finite_metal_cluster")
+
+    def find_parameters(value: Any) -> Mapping[str, Any] | None:
+        if isinstance(value, Mapping):
+            operation = str(value.get("operation_id") or value.get("operation") or "")
+            parameters = value.get("parameters")
+            if operation == "build_finite_metal_cluster" and isinstance(parameters, Mapping):
+                return parameters
+            for child in value.values():
+                found = find_parameters(child)
+                if found is not None:
+                    return found
+        elif isinstance(value, list):
+            for child in value:
+                found = find_parameters(child)
+                if found is not None:
+                    return found
+        return None
+
+    parameters = find_parameters(recipe)
+    if parameters is None:
+        for key in ("builder_parameters", "finite_cluster_parameters"):
+            candidate = recipe.get(key)
+            if isinstance(candidate, Mapping):
+                parameters = candidate
+                break
+    if parameters is None and {
+        "shape", "element", "lattice_constant_angstrom"
+    }.issubset(recipe):
+        parameters = recipe
+    if not isinstance(parameters, Mapping):
+        return decision_result(
+            "ModelRecipe must provide one registered finite-cluster construction step with explicit parameters",
+            plugin="ase_finite_metal_cluster",
+        )
+
+    build_request = dict(parameters)
+    model_composition = recipe.get("composition")
+    if not isinstance(model_composition, Mapping):
+        target = recipe.get("target_definition") or recipe.get("target")
+        if isinstance(target, Mapping):
+            model_composition = target.get("composition")
+    if isinstance(model_composition, Mapping):
+        build_request.setdefault("expected_composition", dict(model_composition))
+    result = build_finite_metal_cluster(build_request, output_path=output_path)
+    artifacts = result.get("artifacts") if isinstance(result, Mapping) else None
+    if result.get("status") == "STRUCTURE_BUILT_FOR_REVIEW" and isinstance(artifacts, list) and artifacts:
+        if isinstance(artifacts[0], Mapping):
+            result = dict(result)
+            output_record = dict(artifacts[0])
+            output_record["path"] = str(Path(output_path).expanduser().resolve())
+            output_record["format_id"] = "extxyz"
+            result["output_record"] = output_record
+            expected_composition = build_request.get("expected_composition")
+            if isinstance(expected_composition, Mapping):
+                receipt = validate_finite_metal_cluster_readback(
+                    output_record, expected_composition,
+                )
+                result["validation_receipt"] = receipt
+                if receipt.get("status") != "PASS":
+                    return {
+                        **result,
+                        "status": "FAILED",
+                        "errors": list(receipt.get("errors") or ["generic finite-cluster read-back failed"]),
+                    }
+    return result
+
 
 def build_molecule_conformer_from_smiles(
     smiles: str,

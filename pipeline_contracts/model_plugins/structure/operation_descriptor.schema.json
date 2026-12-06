@@ -200,6 +200,18 @@
         "additionalProperties": false
       }
     },
+    "platforms": {
+      "type": "array",
+      "minItems": 1,
+      "uniqueItems": true,
+      "items": {
+        "enum": [
+          "linux",
+          "win32",
+          "darwin"
+        ]
+      }
+    },
     "output_contract": {
       "type": "array",
       "minItems": 1,
@@ -250,6 +262,10 @@
               "type": "string",
               "minLength": 1
             }
+          },
+          "output_adapter_id": {
+            "type": "string",
+            "minLength": 1
           }
         },
         "additionalProperties": false
@@ -259,7 +275,8 @@
       "enum": [
         "PLANNABLE_ONLY",
         "VERIFIED_FOR_SCOPE",
-        "NOT_REGISTERED"
+        "NOT_REGISTERED",
+        "VERIFIED"
       ]
     },
     "execution_status": {
@@ -267,12 +284,218 @@
         "PLANNABLE_ONLY",
         "AVAILABLE",
         "EXECUTABLE",
-        "UNAVAILABLE"
+        "UNAVAILABLE",
+        "VERIFIED"
       ]
     },
     "reason": {
       "type": "string",
       "minLength": 1
+    },
+    "scoped_execution_contract": {
+      "type": "object",
+      "required": [
+        "scope_id",
+        "model_family",
+        "composition",
+        "geometry",
+        "coordinate_source",
+        "seed_status",
+        "required_inputs"
+      ],
+      "properties": {
+        "scope_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "model_family": {
+          "enum": [
+            "FINITE_CLUSTER"
+          ]
+        },
+        "composition": {
+          "type": "object",
+          "minProperties": 1,
+          "additionalProperties": {
+            "type": "integer",
+            "minimum": 1
+          }
+        },
+        "geometry": {
+          "type": "string",
+          "minLength": 1
+        },
+        "coordinate_source": {
+          "type": "string",
+          "minLength": 1
+        },
+        "seed_status": {
+          "type": "string",
+          "minLength": 1
+        },
+        "required_inputs": {
+          "type": "array",
+          "minItems": 4,
+          "uniqueItems": true,
+          "items": {
+            "type": "object",
+            "required": [
+              "input_name",
+              "data_type"
+            ],
+            "properties": {
+              "input_name": {
+                "type": "string",
+                "minLength": 1
+              },
+              "data_type": {
+                "type": "string",
+                "minLength": 1
+              }
+            },
+            "additionalProperties": false
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "applicability_status": {
+      "enum": [
+        "VERIFIED",
+        "VERIFIED_FOR_SCOPE",
+        "PLANNABLE_ONLY",
+        "NOT_VERIFIED"
+      ]
+    },
+    "license_status": {
+      "enum": [
+        "VERIFIED",
+        "NOT_VERIFIED"
+      ]
+    },
+    "source_evidence_status": {
+      "enum": [
+        "VERIFIED",
+        "PINNED",
+        "RUNTIME_TYPED_EVIDENCE_REFS_REQUIRED",
+        "NOT_VERIFIED"
+      ]
+    },
+    "platform_applicability_status": {
+      "enum": [
+        "VERIFIED",
+        "NOT_VERIFIED"
+      ]
+    },
+    "geometry_applicability_status": {
+      "enum": [
+        "VERIFIED",
+        "NOT_VERIFIED"
+      ]
+    },
+    "geometry_types": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "minLength": 1
+      },
+      "uniqueItems": true
+    },
+    "supported_elements": {
+      "type": "object",
+      "required": [
+        "status",
+        "elements"
+      ],
+      "properties": {
+        "status": {
+          "enum": [
+            "VERIFIED",
+            "NOT_VERIFIED"
+          ]
+        },
+        "elements": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "uniqueItems": true
+        }
+      },
+      "additionalProperties": false
+    },
+    "dependencies": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "dependency_id",
+          "status"
+        ],
+        "properties": {
+          "dependency_id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "status": {
+            "enum": [
+              "VERIFIED",
+              "NOT_VERIFIED"
+            ]
+          }
+        },
+        "additionalProperties": false
+      }
+    },
+    "required_limit_fields": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "minLength": 1
+      },
+      "uniqueItems": true
+    },
+    "limits": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "number",
+        "exclusiveMinimum": 0
+      }
+    },
+    "requires_calculator_forces": {
+      "type": "boolean"
+    },
+    "requires_convergence": {
+      "type": "boolean"
+    },
+    "validation_receipt_contract": {
+      "type": "object",
+      "required": [
+        "operation_id",
+        "data_type",
+        "format_id",
+        "schema_version"
+      ],
+      "properties": {
+        "operation_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "data_type": {
+          "type": "string",
+          "minLength": 1
+        },
+        "format_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "schema_version": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "additionalProperties": false
     }
   },
   "additionalProperties": false,

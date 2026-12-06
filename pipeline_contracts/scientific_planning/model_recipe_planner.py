@@ -1784,10 +1784,37 @@ def plan_model_recipe_from_context(
             "value_sha256": canonical_sha256(default_seed),
         }]
 
-    missing_parameters = [] if (existing_structure_input or structure_builder_model_descriptors) else _required_parameter_gaps(
-        model_type or "", params, evidence_refs, route,
-    )
+    if existing_structure_input or structure_builder_model_descriptors:
+        missing_parameters = []
+    elif model_type == "FINITE_CLUSTER" and not (
+        isinstance(params.get("shape"), str) and params.get("shape", "").strip()
+    ):
+        # A FINITE_CLUSTER with an unresolved geometry remains in the bounded
+        # candidate-enumeration path. Direct ASE constructor parameters become
+        # mandatory only after a source-backed/approved shape is selected.
+        missing_parameters = []
+    else:
+        missing_parameters = _required_parameter_gaps(
+            model_type or "", params, evidence_refs, route,
+        )
     evidence_gaps.extend(missing_parameters)
+
+    if model_type == "FINITE_CLUSTER":
+        canonical_vacuum = params.get("vacuum_padding_per_side_angstrom")
+        if canonical_vacuum is not None and params.get("vacuum_angstrom") is None:
+            params["vacuum_angstrom"] = deepcopy(canonical_vacuum)
+            parameter_sources["vacuum_angstrom"] = deepcopy(
+                parameter_sources.get("vacuum_padding_per_side_angstrom", [])
+            )
+            parameter_source_rows["vacuum_angstrom"] = [
+                {
+                    **deepcopy(dict(row)),
+                    "parameter_path": "vacuum_angstrom",
+                    "value_sha256": canonical_sha256(canonical_vacuum),
+                }
+                for row in parameter_source_rows.get("vacuum_padding_per_side_angstrom", [])
+                if isinstance(row, Mapping)
+            ]
 
     composition_source_refs = next(
         (x["evidence_refs"] for x in composition_options if _equivalent(x["value"], composition)), []
@@ -2340,6 +2367,11 @@ def plan_model_recipe_from_context(
                 if isinstance(item, Mapping) and item.get("operation_type") == "structure_construction"
                 and item.get("operation_id") == "build_finite_metal_cluster"
             ]
+            registered_general_builders = [
+                item for item in (general_query.get("selected") or [])
+                if isinstance(item, Mapping) and item.get("operation_type") == "structure_construction"
+                and item.get("operation_id") == "build_finite_metal_cluster"
+            ]
             # Some descriptors deliberately advertise only a narrow execution
             # scope. A registry query without confirmed composition/geometry is
             # planning visibility, not proof that this Builder matches the model.
@@ -2368,7 +2400,7 @@ def plan_model_recipe_from_context(
             # or the legacy direct Builder handoff.
             planning_builder_descriptors = scoped_builders
             if not scope_inputs_complete and not planning_builder_descriptors:
-                planning_builder_descriptors = registered_scoped_builders
+                planning_builder_descriptors = registered_scoped_builders or registered_general_builders
             semantic_operation_descriptors = enumerators + planning_builder_descriptors
             if scope_inputs_complete and len(scoped_builders) == 1:
                 finite_cluster_builder_descriptor = dict(scoped_builders[0])

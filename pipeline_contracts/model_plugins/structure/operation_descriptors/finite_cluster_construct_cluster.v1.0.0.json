@@ -87,5 +87,16 @@
   ],
   "integration_status": "VERIFIED_FOR_SCOPE",
   "execution_status": "AVAILABLE",
-  "reason": "Execution requires one exact Project/Run/target-bound Owner construction DecisionRecord. Every element, composition count, geometry, size, lattice scale, alloy occupancy and vacuum parameter is explicit and auditable; independent read-back checks exact bytes, SHA-256, composition, finite coordinates and non-periodic boundary conditions. Builder output does not grant scientific approval."
+  "reason": "Execution requires one exact Project/Run/target-bound Owner construction DecisionRecord. Every element, composition count, geometry, size, lattice scale, alloy occupancy and vacuum parameter is explicit and auditable; independent read-back checks exact bytes, SHA-256, composition, finite coordinates and non-periodic boundary conditions. Builder output does not grant scientific approval.",
+  "platforms": [
+    "linux",
+    "win32",
+    "darwin"
+  ],
+  "validation_receipt_contract": {
+    "operation_id": "validate_finite_cluster_build_readback",
+    "data_type": "validation_report",
+    "format_id": "application/vnd.pipeline.structure-validation-report+json",
+    "schema_version": "StructureValidationReport/1.0.0"
+  }
 }

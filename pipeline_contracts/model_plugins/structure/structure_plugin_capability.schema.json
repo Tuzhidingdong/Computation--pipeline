@@ -149,6 +149,12 @@
         "ENUMERATED",
         "ANY_VALID_COMPOSITION"
       ]
+    },
+    "composition_scope_policy": {
+      "enum": [
+        "EXACT_DECLARED",
+        "UNARY_RUNTIME_COMPOSITION"
+      ]
     }
   },
   "allOf": [

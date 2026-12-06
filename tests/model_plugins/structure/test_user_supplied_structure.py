@@ -135,6 +135,40 @@ def test_registered_finite_cluster_builder_has_generic_ase_element_and_compositi
     schema = builder["parameter_schema"]
     assert schema["additionalProperties"] is False
     assert schema["properties"]["composition"]["minProperties"] == 1
+def test_cu13_seed_builder_stays_narrow_and_generic_cluster_builder_is_separate():
+    rows = STRUCTURE_PLUGIN_REGISTRY.descriptors("BUILDER")
+    by_plugin = {row["plugin_id"]: row for row in rows}
+    assert set(by_plugin) == {
+        "ase_finite_metal_cluster_builder",
+        "cu13_icosahedron_cartesian_seed",
+    }
+    generic = by_plugin["ase_finite_metal_cluster_builder"]
+    assert generic["composition_scope_policy"] == "UNARY_RUNTIME_COMPOSITION"
+    assert generic["supported_elements"] == ["*"]
+    assert generic["supported_compositions"] == []
+
+    cu13 = by_plugin["cu13_icosahedron_cartesian_seed"]
+    assert cu13["model_types"] == ["FINITE_CLUSTER"]
+    assert cu13["supported_elements"] == ["Cu"]
+    assert cu13["supported_compositions"] == [{"Cu": 13}]
+    assert cu13["geometry_types"] == ["icosahedron"]
+    parameters = {
+        "geometry": "icosahedron", "element": "Cu", "coordinate_unit": "angstrom",
+        "number_of_shells": 2, "center_shell_distance_angstrom": 2.322,
+        "shell_nearest_neighbor_distance_angstrom": 2.441, "distance_tolerance_angstrom": 0.001,
+        "vacuum_padding_per_side_angstrom": 10.0,
+        "distance_evidence_refs": {"center_shell_distance": {"source_sha256": "a" * 64},
+                                   "shell_nearest_neighbor_distance": {"source_sha256": "b" * 64}}
+    }
+    assert len(STRUCTURE_PLUGIN_REGISTRY.query_builders(
+        "FINITE_CLUSTER", elements=["Cu"], composition={"Cu": 13}, geometry="icosahedron",
+        parameters=parameters, platform="linux")["selected"]) == 1
+    assert not STRUCTURE_PLUGIN_REGISTRY.query_builders(
+        "FINITE_CLUSTER", elements=["Cu"], composition={"Cu": 55}, geometry="icosahedron",
+        parameters={}, platform="linux")["selected"]
+    assert not STRUCTURE_PLUGIN_REGISTRY.query_builders(
+        "FINITE_CLUSTER", elements=["Ni"], composition={"Ni": 13}, geometry="icosahedron",
+        parameters={}, platform="linux")["selected"]
 
     for element, count, shape, parameters in (
         ("Ni", 55, "icosahedron", {

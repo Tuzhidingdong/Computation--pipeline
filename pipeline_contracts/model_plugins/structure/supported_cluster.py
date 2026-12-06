@@ -80,6 +80,19 @@ def _rotation_between(source: Sequence[float], target: Sequence[float]) -> np.nd
     return np.eye(3) + math.sin(angle) * skew + (1.0 - math.cos(angle)) * (skew @ skew)
 
 
+def _rotation_about_axis(axis: Sequence[float], angle_radians: float) -> np.ndarray:
+    """Return a deterministic proper rotation around a normalized Cartesian axis."""
+    direction = _normalise(axis, "azimuth rotation axis")
+    cosine = math.cos(float(angle_radians))
+    sine = math.sin(float(angle_radians))
+    skew = np.array([
+        [0.0, -direction[2], direction[1]],
+        [direction[2], 0.0, -direction[0]],
+        [-direction[1], direction[0], 0.0],
+    ])
+    return np.eye(3) + sine * skew + (1.0 - cosine) * (skew @ skew)
+
+
 def _template_data(
     template: Any,
     *,
@@ -365,21 +378,63 @@ def adsorb_on_supported_cluster(
 
     candidates: list[AdsorptionCandidate] = []
     successful_counts = {name: 0 for name in required}
+    # Edge sites on finite clusters have a local outward direction in
+    # addition to the support normal. Offset their anchor along the normalized
+    # sum of the support normal and the site's in-plane radial direction from
+    # the cluster centroid. The offset length remains exactly the declared
+    # bond length; top/terrace sites continue to use the support normal.
+    cluster_positions = np.asarray(atoms.positions[roles == "cluster"], dtype=float)
+    cluster_center = cluster_positions.mean(axis=0)
+    # Search a deterministic orientation cone around each site's outward
+    # anchor direction. Every candidate still passes the same collision gate.
+    azimuth_sample_count = 24
+    tilt_angles_degrees = (0.0, 15.0, 30.0, 45.0, 60.0, 75.0)
+    anchored_template = template_positions - template_positions[template_anchor]
     for record in selected:
         site_index = record["atom_index"]
-        anchor_position = np.asarray(atoms.positions[site_index], dtype=float) + normal * float(bond_length_angstrom)
+        anchor_direction = normal.copy()
+        if record["site_class"] == "edge":
+            radial = np.asarray(atoms.positions[site_index], dtype=float) - cluster_center
+            radial -= normal * float(np.dot(radial, normal))
+            if float(np.linalg.norm(radial)) > 1.0e-10:
+                anchor_direction = _normalise(normal + _normalise(radial, "edge radial outward direction"), "edge anchor direction")
+        anchor_position = (
+            np.asarray(atoms.positions[site_index], dtype=float)
+            + anchor_direction * float(bond_length_angstrom)
+        )
+        tangent_reference = np.asarray([1.0, 0.0, 0.0])
+        if abs(float(np.dot(tangent_reference, anchor_direction))) > 0.9:
+            tangent_reference = np.asarray([0.0, 1.0, 0.0])
+        tangent_u = _normalise(
+            tangent_reference - anchor_direction * float(np.dot(tangent_reference, anchor_direction)),
+            "adsorption orientation tangent",
+        )
+        tangent_v = _normalise(np.cross(anchor_direction, tangent_u), "adsorption orientation binormal")
         fragment_type = _ase_atoms_type()
-        rotation = _rotation_between(template_orientation, normal)
-        placed_positions = (
-            (template_positions - template_positions[template_anchor]) @ rotation.T
-            + anchor_position
-        )
-        margins = _collision_margins(
-            atoms, symbols, placed_positions,
-            collision_scale=float(collision_scale),
-            minimum_separation_angstrom=float(minimum_separation_angstrom),
-        )
-        if margins.size and float(margins.min()) < -1.0e-8:
+        placed_positions = None
+        for tilt_degrees in tilt_angles_degrees:
+            azimuth_count = 1 if tilt_degrees == 0.0 else azimuth_sample_count
+            for sample_index in range(azimuth_count):
+                azimuth = 2.0 * math.pi * sample_index / azimuth_count
+                lateral = tangent_u * math.cos(azimuth) + tangent_v * math.sin(azimuth)
+                tilt = math.radians(tilt_degrees)
+                target_orientation = _normalise(
+                    anchor_direction * math.cos(tilt) + lateral * math.sin(tilt),
+                    "adsorption target orientation",
+                )
+                rotation = _rotation_between(template_orientation, target_orientation)
+                trial_positions = anchored_template @ rotation.T + anchor_position
+                margins = _collision_margins(
+                    atoms, symbols, trial_positions,
+                    collision_scale=float(collision_scale),
+                    minimum_separation_angstrom=float(minimum_separation_angstrom),
+                )
+                if not margins.size or float(margins.min()) >= -1.0e-8:
+                    placed_positions = trial_positions
+                    break
+            if placed_positions is not None:
+                break
+        if placed_positions is None:
             continue
         fragment = fragment_type(symbols=symbols, positions=placed_positions, cell=atoms.cell, pbc=atoms.pbc)
         combined = atoms.copy()
@@ -631,11 +686,14 @@ def slice_fragments_fixed_grid(
     group_by: str | None = None,
     grid_parameters: Mapping[str, Any],
     include_groups: Sequence[str] | None = None,
+    cell_angstrom: Sequence[float] | Sequence[Sequence[float]] | None = None,
 ) -> dict[str, FragmentSlice]:
-    """Split by fragment_id or role without changing source Cartesian coordinates.
+    """Split by fragment label and apply one explicit fixed cell/MGRID contract.
 
-    Each result carries an explicit CP2K hand-off contract with
-    center_coordinates=False and identical cell/MGRID settings.
+    cell_angstrom may be three orthorhombic lengths or a 3x3 cell matrix.
+    Changing the cell never scales or translates source Cartesian coordinates.
+    Non-periodic source coordinates must already lie inside the requested cell;
+    this function never recenters atoms to make them fit.
     """
     atoms = _require_atoms(structure, "structure")
     if not isinstance(grid_parameters, Mapping) or not grid_parameters:
@@ -650,9 +708,31 @@ def slice_fragments_fixed_grid(
     if labels.shape != (len(atoms),) or any(not item.strip() for item in labels):
         raise ValueError(f"every atom must carry a non-empty {group_by!r} label")
     selected = set(str(item) for item in include_groups) if include_groups is not None else None
-    cell = np.asarray(atoms.cell.array, dtype=float).copy()
+
+    if cell_angstrom is None:
+        cell = np.asarray(atoms.cell.array, dtype=float).copy()
+    else:
+        requested_cell = np.asarray(cell_angstrom, dtype=float)
+        if requested_cell.shape == (3,):
+            cell = np.diag(requested_cell)
+        elif requested_cell.shape == (3, 3):
+            cell = requested_cell.copy()
+        else:
+            raise ValueError("cell_angstrom must be three lengths or a 3x3 cell matrix")
+        if not np.isfinite(cell).all() or abs(float(np.linalg.det(cell))) <= 1.0e-10:
+            raise ValueError("cell_angstrom must be a finite, non-singular cell")
     grid_lock = _grid_lock(cell, grid_parameters)
     original_positions = np.asarray(atoms.positions, dtype=float).copy()
+    if not np.isfinite(original_positions).all():
+        raise ValueError("source Cartesian coordinates must be finite")
+    if cell_angstrom is not None and not bool(np.asarray(atoms.pbc, dtype=bool).any()) and len(original_positions):
+        fractional = original_positions @ np.linalg.inv(cell)
+        if np.any(fractional < -1.0e-8) or np.any(fractional > 1.0 + 1.0e-8):
+            raise ValueError(
+                "source Cartesian coordinates do not fit the requested non-periodic cell; "
+                "translate/construct the source geometry before fixed-grid slicing"
+            )
+
     fragments: dict[str, FragmentSlice] = {}
     for group_id in sorted(set(labels.tolist())):
         if selected is not None and group_id not in selected:
@@ -661,9 +741,12 @@ def slice_fragments_fixed_grid(
         fragment = atoms[indices].copy()
         if not np.array_equal(np.asarray(fragment.positions), original_positions[indices]):
             raise RuntimeError(f"fragment {group_id!r} changed Cartesian coordinates during slicing")
-        if not np.array_equal(np.asarray(fragment.cell.array), cell):
-            raise RuntimeError(f"fragment {group_id!r} changed the source cell")
+        fragment.set_cell(cell, scale_atoms=False)
         fragment.set_pbc(atoms.pbc)
+        if not np.array_equal(np.asarray(fragment.positions), original_positions[indices]):
+            raise RuntimeError(f"fragment {group_id!r} changed source Cartesian coordinates while applying cell")
+        if not np.array_equal(np.asarray(fragment.cell.array), cell):
+            raise RuntimeError(f"fragment {group_id!r} did not adopt the requested fixed cell")
         contract = {
             "schema_version": "cp2k_fixed_grid_fragment/1.0.0",
             "center_coordinates": False,

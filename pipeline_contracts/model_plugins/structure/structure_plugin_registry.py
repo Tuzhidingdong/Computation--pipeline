@@ -123,6 +123,24 @@ class StructurePluginRegistry:
             composition_scope = str(row.get("composition_scope") or "ENUMERATED").upper()
             if composition_scope != "ANY_VALID_COMPOSITION" and wanted_composition not in row["supported_compositions"]:
                 reasons.append("composition outside declared supported set")
+            composition_policy = str(row.get("composition_scope_policy") or "EXACT_DECLARED")
+            if composition_policy == "UNARY_RUNTIME_COMPOSITION":
+                if len(wanted_composition) != 1 or "*" not in set(row["supported_elements"]):
+                    reasons.append("generic finite-cluster route requires one explicit unary composition")
+                else:
+                    element = next(iter(wanted_composition))
+                    try:
+                        from ase.data import atomic_numbers
+                    except ImportError:
+                        reasons.append("ASE is unavailable for generic element-symbol validation")
+                    else:
+                        if element not in atomic_numbers or atomic_numbers[element] <= 0:
+                            reasons.append("element is not a valid ASE chemical symbol")
+            else:
+                if not wanted_elements.issubset(set(row["supported_elements"])):
+                    reasons.append("elements outside declared Builder scope")
+                if wanted_composition not in row["supported_compositions"]:
+                    reasons.append("composition outside declared supported set")
             if geometry not in row["geometry_types"]:
                 reasons.append("geometry outside declared Builder scope")
             if host not in row["platforms"]:
@@ -229,6 +247,89 @@ class StructurePluginRegistry:
                 details = "; ".join(item.message for item in errors[:6])
                 raise ValueError(f"invalid parameters for {capability_id!r}: {details}")
         return row
+
+
+    def supports_operation(self, operation_id: str, *, capability_ref: Mapping[str, Any] | None = None) -> bool:
+        """Return whether one registered, available capability owns this callable."""
+        if not isinstance(operation_id, str) or not operation_id.strip():
+            return False
+        rows = [
+            row for row in self.descriptors("BUILDER", include_model_neutral=True)
+            if str(row.get("entrypoint") or "").rsplit(":", 1)[-1] == operation_id
+        ]
+        if isinstance(capability_ref, Mapping):
+            if capability_ref.get("operation_id") not in (None, operation_id):
+                return False
+            wanted_id = capability_ref.get("capability_id")
+            wanted_version = capability_ref.get("capability_version")
+            if wanted_id:
+                rows = [row for row in rows if row.get("capability_id") == wanted_id]
+            if wanted_version:
+                rows = [row for row in rows if row.get("capability_version") == wanted_version]
+        return len(rows) == 1
+
+    def invoke_operation(
+        self,
+        operation_id: str,
+        arguments: Mapping[str, Any],
+        *,
+        output_dir: str | Path | None = None,
+        platform: str | None = None,
+        capability_ref: Mapping[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        """Invoke a registered Structure capability through the canonical model-plugin dispatcher.
+
+        The capability declaration owns platform, version, applicability and
+        JSON-Schema gates. The existing ModelPluginRegistry remains the single
+        callable dispatcher, so Structure does not create a second provider
+        registry or import arbitrary entrypoints at runtime.
+        """
+        if not isinstance(arguments, Mapping):
+            raise TypeError("Structure operation arguments must be a mapping")
+        if not isinstance(operation_id, str) or not operation_id.strip():
+            raise ValueError("operation_id must be explicit")
+        rows = [
+            row for row in self.descriptors("BUILDER", include_model_neutral=True)
+            if str(row.get("entrypoint") or "").rsplit(":", 1)[-1] == operation_id
+        ]
+        if isinstance(capability_ref, Mapping):
+            if capability_ref.get("operation_id") not in (None, operation_id):
+                raise LookupError("pinned Structure operation_id does not match the requested operation")
+            wanted_id = capability_ref.get("capability_id")
+            wanted_version = capability_ref.get("capability_version")
+            if not wanted_id or not wanted_version:
+                raise LookupError("Structure capability pins require exact capability_id and capability_version")
+            rows = [
+                row for row in rows
+                if row.get("capability_id") == wanted_id
+                and row.get("capability_version") == wanted_version
+            ]
+        if len(rows) != 1:
+            raise LookupError(
+                f"no unique Structure capability for operation {operation_id!r} "
+                "and the supplied capability reference"
+            )
+        descriptor = rows[0]
+        schema = descriptor.get("parameter_schema")
+        properties = schema.get("properties", {}) if isinstance(schema, Mapping) else {}
+        parameters = {
+            name: arguments[name]
+            for name in properties
+            if name in arguments
+        }
+        self.resolve_capability(
+            str(descriptor["capability_id"]),
+            parameters=parameters,
+            platform=platform,
+        )
+        if isinstance(capability_ref, Mapping):
+            pinned_version = capability_ref.get("capability_version")
+            if pinned_version and pinned_version != descriptor.get("capability_version"):
+                raise LookupError("pinned Structure capability version no longer resolves")
+        from pipeline_contracts.scientific_planning.plugin_registry import MODEL_PLUGIN_REGISTRY
+        return MODEL_PLUGIN_REGISTRY.invoke(
+            operation_id, arguments, output_dir=output_dir,
+        )
 
 
 STRUCTURE_PLUGIN_REGISTRY = StructurePluginRegistry()

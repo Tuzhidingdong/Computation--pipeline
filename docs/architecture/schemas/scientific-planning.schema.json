@@ -1145,6 +1145,9 @@
                         "null"
                       ],
                       "pattern": "^([a-fA-F0-9]{64})?$"
+                    },
+                    "value_path": {
+                      "type": "string"
                     }
                   },
                   "additionalProperties": false
@@ -1205,6 +1208,10 @@
                         "type": "string",
                         "minLength": 1
                       }
+                    },
+                    "output_adapter_id": {
+                      "type": "string",
+                      "minLength": 1
                     }
                   },
                   "additionalProperties": false

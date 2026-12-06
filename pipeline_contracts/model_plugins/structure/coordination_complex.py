@@ -17,6 +17,12 @@ import traceback
 from pathlib import Path
 from typing import Any, Literal, NotRequired, TypedDict
 
+from pipeline_contracts.interatomic_distance import (
+    DEFAULT_MIN_INTERATOMIC_DISTANCE_ANGSTROM,
+    minimum_interatomic_distance_report,
+    format_interatomic_distance_violations,
+)
+
 COORDINATION_RECIPE_SCHEMA_VERSION = "1.0.0"
 BUILDER_OUTPUT_SCHEMA_VERSION = "1.0.0"
 STK_VERSION = "2026.10.25.0"
@@ -686,6 +692,19 @@ def build_explicit_coordination_complex(
         }
 
     values = dict(arguments)
+    min_distance = values.get(
+        "min_interatomic_distance_angstrom", DEFAULT_MIN_INTERATOMIC_DISTANCE_ANGSTROM
+    )
+    if isinstance(min_distance, bool) or not isinstance(min_distance, (int, float)) or not math.isfinite(float(min_distance)) or float(min_distance) <= 0:
+        return {
+            "schema_version": BUILDER_OUTPUT_SCHEMA_VERSION,
+            "plugin": PLUGIN_ID,
+            "status": "FAILED",
+            "errors": ["min_interatomic_distance_angstrom must be a positive finite number"],
+            "artifacts": [],
+            "provenance": {},
+        }
+    min_distance = float(min_distance)
     coordination_recipe = values.get("coordination_recipe")
     try:
         validated = validate_coordination_complex_recipe(
@@ -968,6 +987,17 @@ def build_explicit_coordination_complex(
             or not np.allclose(readback.positions, ase_atoms.positions, rtol=0.0, atol=1e-8)
         ):
             raise CoordinationComplexInputError("ASE extxyz read-back did not preserve atom IDs, source mapping, elements, coordinates, or non-periodic cell/PBC semantics")
+        steric_report = minimum_interatomic_distance_report(
+            readback.get_positions(),
+            species=readback.get_chemical_symbols(),
+            atom_ids=readback.arrays["atom_id"].tolist(),
+            min_interatomic_distance_angstrom=min_distance,
+        )
+        if steric_report["status"] != "PASS":
+            raise CoordinationComplexInputError(
+                "STK assembled structure failed the minimum interatomic distance gate: "
+                + format_interatomic_distance_violations(steric_report)
+            )
 
         repeated = stk.ConstructedMolecule(topology_graph=topology)
         repeated_positions = np.asarray(repeated.get_position_matrix(), dtype=float)
@@ -1016,6 +1046,8 @@ def build_explicit_coordination_complex(
                 "cell_angstrom": readback.cell.array.tolist(),
                 "pbc": readback.pbc.tolist(),
                 "readback_coordinate_tolerance_angstrom": 1e-8,
+                "min_interatomic_distance_angstrom": min_distance,
+                "minimum_interatomic_distance": steric_report,
                 "repeatability_max_coordinate_delta_angstrom": repeat_delta,
             },
             "scientific_approval": False,
@@ -1053,6 +1085,8 @@ def build_explicit_coordination_complex(
                 "formal_charge_match": True,
                 "coordination_graph_match": True,
                 "source_atom_mapping_complete": True,
+                "min_interatomic_distance_angstrom": min_distance,
+                "minimum_interatomic_distance": steric_report,
                 "repeatability_max_coordinate_delta_angstrom": repeat_delta,
                 "geometry_source": validated["resolved_geometry"]["geometry_source"],
                 "geometry_seed": validated["resolved_geometry"]["seed_source"],

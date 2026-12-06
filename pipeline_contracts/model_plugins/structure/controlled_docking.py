@@ -15,6 +15,12 @@ from typing import Any, Callable, Mapping, Sequence
 
 import numpy as np
 
+from pipeline_contracts.interatomic_distance import (
+    DEFAULT_MIN_INTERATOMIC_DISTANCE_ANGSTROM,
+    minimum_interatomic_distance_report,
+    format_interatomic_distance_violations,
+)
+
 SCHEMA_VERSION = "1.0.0"
 DOCK_OPERATION_ID = "dock_finite_cluster_on_support"
 RELAX_OPERATION_ID = "pre_relax_and_filter_candidates"
@@ -507,14 +513,26 @@ def _make_mace_calculator(calculator_name: str, calculator_options: Mapping[str,
     return mace_mp(model=model, device=device, default_dtype=default_dtype, **options)
 
 
-def _ase_relax(structure: Mapping[str, Any], calculator: Any, fmax: float, max_steps: int) -> tuple[dict[str, Any], dict[str, Any]]:
+def _ase_relax(
+    structure: Mapping[str, Any],
+    calculator: Any,
+    fmax: float,
+    max_steps: int,
+    *,
+    optimizer_name: str = "BFGS",
+    maxstep_angstrom: float = 0.05,
+) -> tuple[dict[str, Any], dict[str, Any]]:
     try:
         from ase import Atoms
-        from ase.optimize import BFGS
+        from ase.optimize import BFGS, FIRE, LBFGS
     except ImportError as exc:
         raise OptionalCalculatorUnavailable(
             "ASE relaxation requested but ASE is not installed; install the optional structure-plugin requirements"
         ) from exc
+    optimizer_classes = {"BFGS": BFGS, "LBFGS": LBFGS, "FIRE": FIRE}
+    normalized_optimizer = str(optimizer_name).strip().upper()
+    if normalized_optimizer not in optimizer_classes:
+        raise ControlledDockingError("optimizer_name must be one of BFGS, LBFGS, or FIRE")
     atoms = Atoms(
         symbols=structure["species"],
         positions=np.asarray(structure["positions_angstrom"], dtype=float),
@@ -522,7 +540,7 @@ def _ase_relax(structure: Mapping[str, Any], calculator: Any, fmax: float, max_s
         pbc=np.asarray(structure.get("periodic_boundary_conditions", [False, False, False]), dtype=bool),
     )
     atoms.calc = calculator
-    optimizer = BFGS(atoms, logfile=None)
+    optimizer = optimizer_classes[normalized_optimizer](atoms, logfile=None, maxstep=maxstep_angstrom)
     converged = bool(optimizer.run(fmax=fmax, steps=max_steps))
     forces = np.asarray(atoms.get_forces(), dtype=float)
     energy = float(atoms.get_potential_energy())
@@ -532,7 +550,8 @@ def _ase_relax(structure: Mapping[str, Any], calculator: Any, fmax: float, max_s
         "energy_ev": energy,
         "max_force_ev_per_angstrom": float(np.max(np.linalg.norm(forces, axis=1))) if len(forces) else 0.0,
         "converged": converged,
-        "optimizer": "ASE BFGS",
+        "optimizer": f"ASE {normalized_optimizer}",
+        "maxstep_angstrom": maxstep_angstrom,
     }
 
 
@@ -611,7 +630,11 @@ def pre_relax_and_filter_candidates(
     calculator_factory: Callable[[], Any] | None = None,
     fmax: float = 0.05,
     max_steps: int = 200,
+    optimizer_name: str = "BFGS",
+    maxstep_angstrom: float = 0.05,
+    min_interatomic_distance_angstrom: float = DEFAULT_MIN_INTERATOMIC_DISTANCE_ANGSTROM,
     n_keep: int = 10,
+    minimum_selected_candidates: int = 1,
     selection_policy: str = "structural_diversity",
     rmsd_threshold_angstrom: float = 0.15,
     coordination_fingerprint_cutoff_angstrom: float = 3.0,
@@ -632,10 +655,26 @@ def pre_relax_and_filter_candidates(
     if not isinstance(candidate_set, Mapping) or not isinstance(candidate_set.get("candidates"), list):
         raise ControlledDockingError("candidate_set.candidates must be a list")
     force_limit = _finite_number(fmax, "fmax", positive=True)
+    maximum_step = _finite_number(maxstep_angstrom, "maxstep_angstrom", positive=True)
+    minimum_distance = _finite_number(
+        min_interatomic_distance_angstrom, "min_interatomic_distance_angstrom", positive=True
+    )
+    normalized_optimizer = str(optimizer_name).strip().upper()
+    if normalized_optimizer not in {"BFGS", "LBFGS", "FIRE"}:
+        raise ControlledDockingError("optimizer_name must be one of BFGS, LBFGS, or FIRE")
     if isinstance(max_steps, bool) or not isinstance(max_steps, int) or max_steps < 1:
         raise ControlledDockingError("max_steps must be a positive integer")
     if isinstance(n_keep, bool) or not isinstance(n_keep, int) or n_keep < 1:
         raise ControlledDockingError("n_keep must be a positive integer")
+    if (
+        isinstance(minimum_selected_candidates, bool)
+        or not isinstance(minimum_selected_candidates, int)
+        or minimum_selected_candidates < 1
+        or minimum_selected_candidates > n_keep
+    ):
+        raise ControlledDockingError(
+            "minimum_selected_candidates must be a positive integer no greater than n_keep"
+        )
     if selection_policy != "structural_diversity":
         raise ControlledDockingError("selection_policy must be 'structural_diversity'; energy ranking is not supported")
     if topology_failure_policy not in {"reject", "retain_diagnostic"}:
@@ -651,6 +690,38 @@ def pre_relax_and_filter_candidates(
     if "bonds" not in topology or "new_bond_cutoffs_angstrom" not in topology:
         raise ControlledDockingError("topology requires bonds and new_bond_cutoffs_angstrom for full topology conservation checks")
 
+    # Preflight candidates before constructing or invoking any external calculator.
+    eligible: list[tuple[str, dict[str, Any], dict[str, Any]]] = []
+    topology_rejected: list[dict[str, Any]] = []
+    for index, raw in enumerate(candidate_set["candidates"]):
+        if not isinstance(raw, Mapping) or not isinstance(raw.get("structure"), Mapping):
+            raise ControlledDockingError(f"candidate_set.candidates[{index}] requires candidate_id and structure")
+        candidate_id = str(raw.get("candidate_id") or f"candidate-{index:03d}")
+        original = _structure_mapping(raw["structure"], f"{candidate_id}.structure")
+        atom_ids = _string_array(original, "atom_id") or [
+            f"{candidate_id}:atom-{i:06d}" for i in range(len(original["species"]))
+        ]
+        steric_report = minimum_interatomic_distance_report(
+            original["positions_angstrom"], species=original["species"], atom_ids=atom_ids,
+            min_interatomic_distance_angstrom=minimum_distance,
+        )
+        if steric_report["status"] != "PASS":
+            topology_rejected.append({
+                "candidate_id": candidate_id, "structure": original,
+                "steric_report": steric_report, "topology_preserved": False,
+                "status": "REJECTED_STERIC_CLASH",
+                "reason": format_interatomic_distance_violations(steric_report),
+            })
+            continue
+        eligible.append((candidate_id, original, steric_report))
+
+    if not eligible:
+        details = " | ".join(f"{item['candidate_id']}: {item['reason']}" for item in topology_rejected)
+        raise ControlledDockingError(
+            "all candidates were intercepted by the pre-relaxation minimum interatomic distance gate; "
+            "no Calculator or optimizer was created: " + details
+        )
+
     calc = calculator
     if calculator_factory is not None:
         calc = calculator_factory()
@@ -660,28 +731,44 @@ def pre_relax_and_filter_candidates(
         calc = _make_mace_calculator(calculator, calculator_options)
 
     processed: list[dict[str, Any]] = []
-    topology_rejected: list[dict[str, Any]] = []
     downgraded: list[dict[str, Any]] = []
     relax_requested = calc is not None
-    for index, raw in enumerate(candidate_set["candidates"]):
-        if not isinstance(raw, Mapping) or not isinstance(raw.get("structure"), Mapping):
-            raise ControlledDockingError(f"candidate_set.candidates[{index}] requires candidate_id and structure")
-        candidate_id = str(raw.get("candidate_id") or f"candidate-{index:03d}")
-        original = _structure_mapping(raw["structure"], f"{candidate_id}.structure")
+    for candidate_id, original, steric_report in eligible:
         updated = deepcopy(original)
         relax_info: dict[str, Any] = {"requested": relax_requested, "performed": False, "converged": None}
         if relax_requested:
             if relaxer is not None:
                 updated, relax_info = _apply_relaxer(relaxer, original, calc, force_limit, max_steps)
             else:
-                updated, relax_info = _ase_relax(original, calc, force_limit, max_steps)
+                updated, relax_info = _ase_relax(
+                    original, calc, force_limit, max_steps,
+                    optimizer_name=normalized_optimizer, maxstep_angstrom=maximum_step,
+                )
             relax_info = {"requested": True, "performed": True, **dict(relax_info)}
+        updated_atom_ids = _string_array(updated, "atom_id") or [
+            f"{candidate_id}:atom-{i:06d}" for i in range(len(updated["species"]))
+        ]
+        steric_after_report = minimum_interatomic_distance_report(
+            updated["positions_angstrom"], species=updated["species"], atom_ids=updated_atom_ids,
+            min_interatomic_distance_angstrom=minimum_distance,
+        )
         metadata_ok, metadata_errors = _metadata_preserved(original, updated)
-        if not metadata_ok:
+        if steric_after_report["status"] != "PASS":
+            topo = {
+                "topology_preserved": False,
+                "reason": "post-relaxation minimum interatomic distance gate failed",
+                "steric_report": steric_after_report,
+                "steric_gate_passed": False,
+                "metadata_errors": [],
+                "broken_bonds": [],
+                "unexpected_bonds": [],
+            }
+        elif not metadata_ok:
             topo = {"topology_preserved": False, "reason": "atom or fragment metadata changed", "metadata_errors": metadata_errors,
-                    "broken_bonds": [], "unexpected_bonds": []}
+                    "broken_bonds": [], "unexpected_bonds": [], "steric_gate_passed": True}
         else:
             topo = _topology_report(original, updated, topology, bond_stretch_factor=stretch, bond_tolerance_angstrom=tolerance)
+            topo["steric_gate_passed"] = True
         max_force = relax_info.get("max_force_ev_per_angstrom")
         force_gate_passed = (not relax_requested) or (
             max_force is not None
@@ -697,13 +784,17 @@ def pre_relax_and_filter_candidates(
         record = {
             "candidate_id": candidate_id,
             "structure": updated,
-            "energy_ev": relax_info.get("energy_ev", raw.get("energy_ev")),
+            "steric_report_before_relaxation": steric_report,
+            "steric_report_after_relaxation": steric_after_report,
+            "energy_ev": relax_info.get("energy_ev"),
             "max_force_ev_per_angstrom": relax_info.get("max_force_ev_per_angstrom"),
             "relaxation": relax_info,
             "topology_preserved": bool(topo.get("topology_preserved")),
             "topology_report": topo,
             "status": "UNAPPROVED_REVIEW_ONLY" if topo.get("topology_preserved") else (
-                "REJECTED_FORCE_GATE" if not force_gate_passed else "REJECTED_TOPOLOGY_CHANGE"
+                "REJECTED_FORCE_GATE" if not force_gate_passed else (
+                    "REJECTED_STERIC_CLASH" if topo.get("steric_gate_passed") is False else "REJECTED_TOPOLOGY_CHANGE"
+                )
             ),
         }
         if record["topology_preserved"]:
@@ -718,6 +809,12 @@ def pre_relax_and_filter_candidates(
         processed, min(n_keep, len(processed)), rmsd_threshold=rmsd_threshold,
         coordination_cutoff=coordination_cutoff,
     )
+    if len(selected) < minimum_selected_candidates:
+        raise ControlledDockingError(
+            "structural-diversity/topology/force gates retained "
+            f"{len(selected)} candidates, below minimum_selected_candidates="
+            f"{minimum_selected_candidates}"
+        )
     selected_ids = {item["candidate_id"] for item in selected}
     nonselected = [item for item in processed if item["candidate_id"] not in selected_ids]
     status = "CANDIDATES_FILTERED_REVIEW_ONLY" if selected else (
@@ -735,10 +832,16 @@ def pre_relax_and_filter_candidates(
         "parameters": {
             "fmax_ev_per_angstrom": force_limit,
             "max_steps": max_steps,
+            "optimizer_name": normalized_optimizer,
+            "maxstep_angstrom": maximum_step,
+            "min_interatomic_distance_angstrom": minimum_distance,
             "selection_policy": selection_policy,
             "n_keep": n_keep,
+            "minimum_selected_candidates": minimum_selected_candidates,
             "rmsd_threshold_angstrom": rmsd_threshold,
             "coordination_fingerprint_cutoff_angstrom": coordination_cutoff,
+            "bond_stretch_factor": stretch,
+            "bond_tolerance_angstrom": tolerance,
             "topology_failure_policy": topology_failure_policy,
         },
         "selected_candidate_count": len(selected),
