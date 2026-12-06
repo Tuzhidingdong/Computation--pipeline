@@ -203,6 +203,8 @@ def test_registered_builder_and_independent_validator_cover_generic_ase_geometry
     # do not assert one chemistry-specific nearest-neighbor distance here.
     assert math.isfinite(nearest_neighbor) and nearest_neighbor > 0
     assert built["provenance"]["minimum_interatomic_distance"]["status"] == "PASS"
+        assert built["provenance"]["nearest_neighbor_distance_validation"]["status"] == "PASS"
+        assert built["provenance"]["nearest_neighbor_distance_validation"]["expected_nearest_neighbor_distance_angstrom"] == pytest.approx(2.56)
     assert built["output_record"]["sha256"] == hashlib.sha256(path.read_bytes()).hexdigest()
 
     report = MODEL_PLUGIN_REGISTRY.invoke(
@@ -222,6 +224,7 @@ def test_registered_builder_and_independent_validator_cover_generic_ase_geometry
         "candidate_and_parent_set_lineage",
         "stable_atom_metadata",
         "declared_geometry_family",
+        "nearest_neighbor_distance",
         "per_side_vacuum_padding",
         "parameter_units_and_provenance",
         "readback_consistency",

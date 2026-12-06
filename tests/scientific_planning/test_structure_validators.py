@@ -857,7 +857,13 @@ O1 O 0.5 0.5 0.5 1.0
     assert wrong["status"] == "FAIL"
 
 
-def test_validate_candidate_geometry_has_universal_all_pair_steric_hard_gate(tmp_path):
+@pytest.mark.parametrize(
+    ("threshold", "expected_status"),
+    [(None, "FAIL"), (0.4, "PASS"), (0.6, "FAIL")],
+)
+def test_validate_candidate_geometry_has_universal_all_pair_steric_hard_gate(
+    tmp_path, threshold, expected_status
+):
     pytest.importorskip("ase")
     import numpy as np
     from ase import Atoms
@@ -903,12 +909,20 @@ def test_validate_candidate_geometry_has_universal_all_pair_steric_hard_gate(tmp
             "pbc": [False, False, False],
             "cell_angstrom": zero_cell,
             "minimum_separations": [],
+            **(
+                {"min_interatomic_distance_angstrom": threshold}
+                if threshold is not None else {}
+            ),
         },
     }
 
-    report = validators.validate_candidate_geometry(request, output_dir=tmp_path / "receipt")
-    assert report["status"] == "FAIL", report
+    report = validators.validate_candidate_geometry(request, output_dir=tmp_path / f"receipt-{threshold}")
+    assert report["status"] == expected_status, report
     check = next(row for row in report["checks"] if row["check_id"] == "minimum_interatomic_distance")
-    assert check["status"] == "FAIL"
-    assert check["observed"]["overlapping_pairs"][0]["atom_ids"] == ["cu-0", "o-36"]
-    assert check["observed"]["overlapping_pairs"][0]["distance_angstrom"] == pytest.approx(0.4828)
+    assert check["status"] == expected_status
+    assert check["observed"]["min_interatomic_distance_angstrom"] == pytest.approx(
+        0.75 if threshold is None else threshold
+    )
+    if expected_status == "FAIL":
+        assert check["observed"]["overlapping_pairs"][0]["atom_ids"] == ["cu-0", "o-36"]
+        assert check["observed"]["overlapping_pairs"][0]["distance_angstrom"] == pytest.approx(0.4828)

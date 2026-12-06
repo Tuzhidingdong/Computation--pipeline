@@ -284,7 +284,12 @@ def _planning_input(coordination_recipe: dict | None = None) -> dict:
     }
 
 
-def _registry_build(coordination_recipe: dict, output_dir: Path) -> dict:
+def _registry_build(
+    coordination_recipe: dict,
+    output_dir: Path,
+    *,
+    min_interatomic_distance_angstrom: float | None = None,
+) -> dict:
     planning_input = _planning_input(coordination_recipe)
     model_electronic_state = {
         "charge": coordination_recipe["electronic_state"]["total_formal_charge"],
@@ -299,6 +304,10 @@ def _registry_build(coordination_recipe: dict, output_dir: Path) -> dict:
             "model_electronic_state": model_electronic_state,
             "model_composition": coordination_recipe["atom_inventory"]["element_counts"],
             "model_recipe_context": {"data_classification": "SYNTHETIC"},
+            **(
+                {"min_interatomic_distance_angstrom": min_interatomic_distance_angstrom}
+                if min_interatomic_distance_angstrom is not None else {}
+            ),
         },
         output_dir=output_dir,
     )
@@ -508,3 +517,16 @@ def test_explicit_recipe_accepts_auxiliary_monodentate_role_for_mixed_ligand_set
     output = _registry_build(recipe, tmp_path / "auxiliary-monodentate")
     assert output["status"] == "STRUCTURE_BUILT_FOR_REVIEW", output
     assert output["validation"]["coordination_graph_match"] is True
+
+
+def test_explicit_coordination_complex_readback_enforces_configurable_global_steric_cutoff(tmp_path: Path):
+    result = _registry_build(
+        _coordination_recipe(),
+        tmp_path / "strict-steric-cutoff",
+        min_interatomic_distance_angstrom=3.0,
+    )
+    assert result["status"] == "FAILED", result
+    errors = " ".join(result.get("errors", []))
+    assert "minimum interatomic distance gate" in errors
+    assert "Å < 3.000000 Å" in errors
+    assert not list((tmp_path / "strict-steric-cutoff").glob("*.extxyz"))
