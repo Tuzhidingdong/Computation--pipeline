@@ -105,9 +105,16 @@ def test_source_resolutions_are_projected_into_task2_groups_with_exact_refs():
         "method_plan.task_type": "GEO_OPT",
     }
     assert len(merged["evidence_refs"]) == 5
+    # The frozen target Inventory scope is preserved unchanged: source
+    # resolutions may never widen or silently narrow the target EvidenceRef set.
     assert set(merged["target_scope"]["source_evidence_ids"]) == {
         "evidence-composition",
         "evidence-topology",
+        "evidence-task-family",
+        "evidence-engine",
+        "evidence-task-type",
+        "evidence-fragment",
+        "evidence-other-target",
     }
     assert projection == {}
 

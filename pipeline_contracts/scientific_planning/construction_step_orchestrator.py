@@ -9,6 +9,7 @@ from __future__ import annotations
 
 from collections import defaultdict
 from collections.abc import Callable, Mapping, Sequence
+from copy import deepcopy
 from datetime import datetime, timezone
 import hashlib
 import json
@@ -1174,6 +1175,9 @@ def orchestrate_model_recipe_dag(
                         "provenance": provenance,
                         "input_records": input_records,
                     }
+                    for passthrough_key in ("topology_path", "builder_topology_sidecar_path", "coordination"):
+                        if passthrough_key in raw_output:
+                            record[passthrough_key] = deepcopy(raw_output[passthrough_key])
                     candidate_id = raw_output.get("candidate_id") or provenance.get("candidate_id")
                     if candidate_id:
                         record["candidate_id"] = str(candidate_id)
@@ -1212,6 +1216,14 @@ def orchestrate_model_recipe_dag(
                     if preserved_reports_for_output:
                         record["independent_validation_reports"] = preserved_reports_for_output
                     validation = validator_runner(binding, record, attempt_root)
+                    if (
+                        str(binding.get("validator_operation_id") or "") == "validate_coordination_complex_build"
+                        and isinstance(validation, Mapping)
+                        and validation.get("status") == "PASS"
+                    ):
+                        # The composite coordination receipt is the independent
+                        # MODEL_VALIDATE report for this exact structure candidate.
+                        record["independent_validation_reports"] = [dict(validation)]
                     if not isinstance(validation, Mapping) or validation.get("status") != "PASS" or validation.get("operation_id") != binding.get("validator_operation_id"):
                         raise ConstructionStepError("CANDIDATE_VALIDATION_FAILED", f"{step_id}.{output_name}: independent validator {binding.get('validator_operation_id')!r} did not return a matching PASS report.")
                     validation_sha = canonical_sha256(validation)
@@ -1302,7 +1314,10 @@ def orchestrate_model_recipe_dag(
         structure_sha = str(candidate.get("sha256") or "")
         report_key = (candidate_id, structure_sha)
         reports = candidate_validation_reports.get(report_key, {}) if candidate_id and structure_sha else {}
+        existing_reports = candidate.get("independent_validation_reports") or []
         candidate["independent_validation_reports"] = [
+            item for item in existing_reports if isinstance(item, Mapping)
+        ] + [
             reports[validator_id] for validator_id in ("validate_candidate_geometry", "validate_candidate_topology")
             if validator_id in reports
         ]

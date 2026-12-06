@@ -6,6 +6,7 @@ This module never creates a second Planner, Registry, Validator store or lifecyc
 from __future__ import annotations
 
 from collections.abc import Mapping
+from copy import deepcopy
 import json
 from pathlib import Path
 from typing import Any
@@ -526,7 +527,7 @@ def _registry_operation_runner(
             preview_topology_path.write_text(json.dumps(preview_topology, ensure_ascii=False, sort_keys=True, indent=2), encoding="utf-8")
 
             from pipeline_contracts.model_plugins.structure import STRUCTURE_PLUGIN_REGISTRY
-            from pipeline_contracts.model_plugins.structure.structure_builder_handoff import write_pipeline_generated_structure_handoff
+            from .structure_builder_handoff import write_pipeline_generated_structure_handoff
             capability_descriptor = STRUCTURE_PLUGIN_REGISTRY.resolve_capability(
                 "structure.coordination_complex.stk_explicit_build", platform=sys.platform,
             )
@@ -787,7 +788,9 @@ def _public_validator_runner(
             request.setdefault("model_recipe", model_recipe)
             output_provenance = output_record.get("provenance") if isinstance(output_record.get("provenance"), Mapping) else {}
             step_id_for_validation = str(output_provenance.get("step_id") or "")
-            construction_steps = model_recipe.get("construction_steps") if isinstance(model_recipe, Mapping) else []
+            construction_steps = (
+                model_recipe.get("construction_steps") or []
+            ) if isinstance(model_recipe, Mapping) else []
             request["construction_step"] = next(
                 (dict(item) for item in construction_steps
                  if isinstance(item, Mapping) and str(item.get("step_id") or "") == step_id_for_validation),

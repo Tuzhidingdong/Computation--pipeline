@@ -2185,7 +2185,7 @@ def plan_model_recipe_from_context(
         inventory_ids = inventory_binding.get("evidence_ref_ids", []) if isinstance(inventory_binding, Mapping) else []
         inventory_refs = [
             deepcopy(evidence_by_id[str(identifier)])
-            for identifier in inventory_ids if str(identifier) in evidence_index
+            for identifier in inventory_ids if str(identifier) in evidence_by_id
         ]
         recipe_composition = inventory_value.get("element_counts") if isinstance(inventory_value, Mapping) else None
         if composition is None and isinstance(recipe_composition, Mapping) and inventory_refs:
@@ -2216,7 +2216,7 @@ def plan_model_recipe_from_context(
                 topology_refs = [
                     deepcopy(evidence_by_id[str(identifier)])
                     for identifier in (binding.get("evidence_ref_ids") or [])
-                    if isinstance(binding, Mapping) and str(identifier) in evidence_index
+                    if isinstance(binding, Mapping) and str(identifier) in evidence_by_id
                 ]
         recipe_electronic = coordination_recipe_value.get("electronic_state")
         if isinstance(recipe_electronic, Mapping):
@@ -2224,7 +2224,7 @@ def plan_model_recipe_from_context(
             electronic_ids = electronic_binding.get("evidence_ref_ids", []) if isinstance(electronic_binding, Mapping) else []
             recipe_electronic_refs = [
                 deepcopy(evidence_by_id[str(identifier)])
-                for identifier in electronic_ids if str(identifier) in evidence_index
+                for identifier in electronic_ids if str(identifier) in evidence_by_id
             ]
             recipe_charge = recipe_electronic.get("total_formal_charge")
             recipe_multiplicity = recipe_electronic.get("multiplicity")
