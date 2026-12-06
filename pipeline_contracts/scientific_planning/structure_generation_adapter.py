@@ -382,7 +382,7 @@ def _finite_cluster_preflight_error(arguments: Mapping[str, Any], recipe: Mappin
         and mode.get("owner_authority") in {"PROJECT_OWNER", "AUTHORIZED_DELEGATE"}
         and isinstance(approval, Mapping)
         and approval.get("object_type") == "LifecycleOwnerDecisionRecord"
-        and str(approval.get("object_id") or "").strip()
+        and approval.get("object_id") == mode.get("decision_id")
         and len(digest) == 64
         and all(char in "0123456789abcdef" for char in digest)
     ):
