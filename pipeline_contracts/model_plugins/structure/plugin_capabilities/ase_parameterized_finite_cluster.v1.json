@@ -16,7 +16,8 @@
     "icosahedron",
     "decahedron",
     "octahedron",
-    "wulff"
+    "wulff",
+    "cuboctahedron"
   ],
   "supported_formats": [],
   "output_format": "extxyz",
@@ -33,7 +34,8 @@
           "icosahedron",
           "decahedron",
           "octahedron",
-          "wulff"
+          "wulff",
+          "cuboctahedron"
         ]
       },
       "composition": {
@@ -286,6 +288,24 @@
         "then": {
           "required": [
             "random_seed"
+          ]
+        }
+      },
+      {
+        "if": {
+          "properties": {
+            "shape": {
+              "const": "cuboctahedron"
+            }
+          },
+          "required": [
+            "shape"
+          ]
+        },
+        "then": {
+          "required": [
+            "length",
+            "cutoff"
           ]
         }
       }
