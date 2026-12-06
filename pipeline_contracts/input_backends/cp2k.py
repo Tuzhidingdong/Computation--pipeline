@@ -52,6 +52,304 @@ def _cp2k_builder_file_name(value: Any, label: str) -> str:
     return " ".join(_cp2k_file_name_tokens(value, label))
 
 
+_CP2K_BS_GROUP_KEYS = {"kind_label", "element", "atom_indices", "alpha", "beta"}
+_CP2K_BS_ORBITAL_KEYS = {"nel", "l", "n"}
+_CP2K_KIND_TOKEN_RE = re.compile(r"^[A-Za-z][A-Za-z0-9_.+-]*$")
+
+
+def _cp2k_bs_error(message: str) -> CalculationInputError:
+    return CalculationInputError(
+        message,
+        code="CP2K_BROKEN_SYMMETRY_INVALID",
+    )
+
+
+def _cp2k_integer_sequence(value: Any, label: str, *, minimum: int | None = None) -> list[int]:
+    """Normalize an explicit integer or non-empty integer sequence for a CP2K keyword."""
+    if isinstance(value, bool):
+        raise _cp2k_bs_error(f"{label} must contain explicit integers")
+    if isinstance(value, int):
+        values = [value]
+    elif isinstance(value, (list, tuple)):
+        values = list(value)
+    else:
+        raise _cp2k_bs_error(f"{label} must be an integer or a non-empty integer list")
+    if not values:
+        raise _cp2k_bs_error(f"{label} must not be empty")
+    normalized: list[int] = []
+    for item in values:
+        if isinstance(item, bool) or not isinstance(item, int):
+            raise _cp2k_bs_error(f"{label} must contain only integers")
+        if minimum is not None and item < minimum:
+            raise _cp2k_bs_error(f"{label} values must be >= {minimum}")
+        normalized.append(item)
+    return normalized
+
+
+def _normalize_cp2k_broken_symmetry(method: Mapping[str, Any]) -> list[dict[str, Any]]:
+    """Validate and normalize caller-supplied per-kind CP2K broken-symmetry data."""
+    if "broken_symmetry" not in method:
+        return []
+    raw_groups = method.get("broken_symmetry")
+    if not isinstance(raw_groups, (list, tuple)) or not raw_groups:
+        raise _cp2k_bs_error("method.broken_symmetry must be a non-empty list of site groups")
+    if method.get("uks") is not True:
+        raise _cp2k_bs_error("method.broken_symmetry requires method.uks=true; refusing to ignore &BS in RKS")
+
+    groups: list[dict[str, Any]] = []
+    labels: set[str] = set()
+    assigned_indices: set[int] = set()
+    for group_index, raw_group in enumerate(raw_groups):
+        prefix = f"method.broken_symmetry[{group_index}]"
+        if not isinstance(raw_group, Mapping):
+            raise _cp2k_bs_error(f"{prefix} must be an object")
+        missing = sorted(_CP2K_BS_GROUP_KEYS - set(raw_group))
+        unknown = sorted(set(raw_group) - _CP2K_BS_GROUP_KEYS)
+        if missing or unknown:
+            details = []
+            if missing:
+                details.append("missing " + ", ".join(missing))
+            if unknown:
+                details.append("unsupported " + ", ".join(unknown))
+            raise _cp2k_bs_error(f"{prefix} has " + "; ".join(details))
+
+        kind_label = raw_group.get("kind_label")
+        element = raw_group.get("element")
+        if (
+            not isinstance(kind_label, str)
+            or kind_label != kind_label.strip()
+            or not _CP2K_KIND_TOKEN_RE.fullmatch(kind_label)
+        ):
+            raise _cp2k_bs_error(f"{prefix}.kind_label must be a non-empty CP2K token")
+        if (
+            not isinstance(element, str)
+            or element != element.strip()
+            or not _CP2K_KIND_TOKEN_RE.fullmatch(element)
+        ):
+            raise _cp2k_bs_error(f"{prefix}.element must be a non-empty element token")
+        folded_label = kind_label.casefold()
+        if folded_label in labels:
+            raise _cp2k_bs_error(f"{prefix}.kind_label conflicts with another broken-symmetry KIND")
+        labels.add(folded_label)
+
+        raw_indices = raw_group.get("atom_indices")
+        if not isinstance(raw_indices, (list, tuple)) or not raw_indices:
+            raise _cp2k_bs_error(f"{prefix}.atom_indices must be a non-empty zero-based integer list")
+        atom_indices: list[int] = []
+        for atom_index in raw_indices:
+            if isinstance(atom_index, bool) or not isinstance(atom_index, int) or atom_index < 0:
+                raise _cp2k_bs_error(f"{prefix}.atom_indices must contain non-negative zero-based integers")
+            if atom_index in atom_indices:
+                raise _cp2k_bs_error(f"{prefix}.atom_indices contains duplicate index {atom_index}")
+            if atom_index in assigned_indices:
+                raise _cp2k_bs_error(f"{prefix}.atom_indices overlaps another broken-symmetry group at {atom_index}")
+            atom_indices.append(atom_index)
+            assigned_indices.add(atom_index)
+
+        orbitals: dict[str, dict[str, list[int]]] = {}
+        for spin in ("alpha", "beta"):
+            raw_spin = raw_group.get(spin)
+            if not isinstance(raw_spin, Mapping):
+                raise _cp2k_bs_error(f"{prefix}.{spin} must explicitly provide nel, l and n")
+            spin_missing = sorted(_CP2K_BS_ORBITAL_KEYS - set(raw_spin))
+            spin_unknown = sorted(set(raw_spin) - _CP2K_BS_ORBITAL_KEYS)
+            if spin_missing or spin_unknown:
+                details = []
+                if spin_missing:
+                    details.append("missing " + ", ".join(spin_missing))
+                if spin_unknown:
+                    details.append("unsupported " + ", ".join(spin_unknown))
+                raise _cp2k_bs_error(f"{prefix}.{spin} has " + "; ".join(details))
+            values = {
+                "nel": _cp2k_integer_sequence(raw_spin["nel"], f"{prefix}.{spin}.nel"),
+                "l": _cp2k_integer_sequence(raw_spin["l"], f"{prefix}.{spin}.l", minimum=0),
+                "n": _cp2k_integer_sequence(raw_spin["n"], f"{prefix}.{spin}.n", minimum=0),
+            }
+            lengths = {len(items) for items in values.values()}
+            if len(lengths) != 1:
+                raise _cp2k_bs_error(
+                    f"{prefix}.{spin}.nel, l and n must have the same non-zero length"
+                )
+            orbitals[spin] = values
+
+        groups.append({
+            "kind_label": kind_label,
+            "element": element,
+            "atom_indices": atom_indices,
+            "alpha": orbitals["alpha"],
+            "beta": orbitals["beta"],
+        })
+    return groups
+
+
+def _prepare_cp2k_broken_symmetry_builder_inputs(
+    atoms: list[tuple[str, float, float, float]],
+    kind_definitions: Mapping[str, Any],
+    groups: list[dict[str, Any]],
+) -> tuple[list[tuple[str, float, float, float]], dict[str, dict[str, Any]]]:
+    """Create distinct KIND labels while inheriting only explicit element parameters."""
+    definitions = {
+        str(label): dict(definition)
+        for label, definition in kind_definitions.items()
+        if isinstance(definition, Mapping)
+    }
+    existing_labels = {label.casefold() for label in definitions}
+    new_labels: set[str] = set()
+    remapped: dict[int, str] = {}
+
+    for group in groups:
+        kind_label = group["kind_label"]
+        folded_label = kind_label.casefold()
+        if folded_label in existing_labels or folded_label in new_labels:
+            raise _cp2k_bs_error(
+                f"broken-symmetry kind_label {kind_label!r} conflicts with an existing &KIND"
+            )
+        new_labels.add(folded_label)
+
+        inherited: set[tuple[str, str, str]] = set()
+        for atom_index in group["atom_indices"]:
+            if atom_index >= len(atoms):
+                raise _cp2k_bs_error(
+                    f"broken-symmetry atom index {atom_index} is outside the structure atom range 0..{len(atoms) - 1}"
+                )
+            source_kind = str(atoms[atom_index][0])
+            source_definition = definitions.get(source_kind)
+            if not isinstance(source_definition, Mapping):
+                raise _cp2k_bs_error(
+                    f"atom index {atom_index} uses KIND {source_kind!r} without an explicit method.kind_definitions entry"
+                )
+            source_element = source_definition.get("element")
+            if not isinstance(source_element, str) or not source_element.strip():
+                raise _cp2k_bs_error(
+                    f"method.kind_definitions.{source_kind}.element is required to validate broken symmetry"
+                )
+            if source_element.casefold() != group["element"].casefold():
+                raise _cp2k_bs_error(
+                    f"broken-symmetry group {kind_label!r} declares element {group['element']!r}, "
+                    f"but atom index {atom_index} maps to element {source_element!r}"
+                )
+            basis_set = source_definition.get("basis_set")
+            potential = source_definition.get("potential")
+            if (
+                not isinstance(basis_set, str) or not basis_set.strip()
+                or any(character.isspace() for character in basis_set)
+                or not isinstance(potential, str) or not potential.strip()
+                or any(character.isspace() for character in potential)
+            ):
+                raise _cp2k_bs_error(
+                    f"atom index {atom_index} requires explicit single-token BASIS_SET and POTENTIAL values"
+                )
+            inherited.add((source_element, basis_set, potential))
+            remapped[atom_index] = kind_label
+
+        if len(inherited) != 1:
+            raise _cp2k_bs_error(
+                f"broken-symmetry group {kind_label!r} spans KIND definitions with different element/BASIS_SET/POTENTIAL values"
+            )
+        element, basis_set, potential = next(iter(inherited))
+        definitions[kind_label] = {
+            "element": element,
+            "basis_set": basis_set,
+            "potential": potential,
+        }
+
+    remapped_atoms = [
+        (remapped.get(index, str(kind)), float(x), float(y), float(z))
+        for index, (kind, x, y, z) in enumerate(atoms)
+    ]
+    return remapped_atoms, definitions
+
+
+def _rewrite_cp2k_coordinate_kind_labels(
+    input_text: str,
+    atoms: list[tuple[str, float, float, float]],
+) -> str:
+    """Bind COORD labels to the exact input atom order used by the frozen structure."""
+    number = r"[+-]?(?:\\d+(?:\\.\\d*)?|\\.\\d+)(?:[Ee][+-]?\\d+)?"
+    coordinate_line = re.compile(
+        rf"^(?P<indent>[ \\t]*)(?P<label>\\S+)(?P<sep1>[ \\t]+)(?P<x>{number})"
+        rf"(?P<sep2>[ \\t]+)(?P<y>{number})(?P<sep3>[ \\t]+)(?P<z>{number})(?P<tail>.*)$"
+    )
+    lines = input_text.splitlines(keepends=True)
+    in_coord = False
+    coord_sections = 0
+    coordinate_index = 0
+    for line_index, line in enumerate(lines):
+        content = line.rstrip("\\r\\n")
+        stripped = content.strip()
+        if not in_coord and re.match(r"^&COORD(?:\\s|$)", stripped, flags=re.IGNORECASE):
+            coord_sections += 1
+            in_coord = True
+            continue
+        if in_coord and re.match(r"^&END\\s+COORD\\b", stripped, flags=re.IGNORECASE):
+            in_coord = False
+            continue
+        if not in_coord:
+            continue
+        match = coordinate_line.match(content)
+        if match is None:
+            continue
+        if coordinate_index >= len(atoms):
+            raise _cp2k_bs_error("generated &COORD contains more atoms than the resolved structure")
+        expected_label = str(atoms[coordinate_index][0])
+        lines[line_index] = (
+            match.group("indent") + expected_label
+            + match.group("sep1") + match.group("x")
+            + match.group("sep2") + match.group("y")
+            + match.group("sep3") + match.group("z")
+            + match.group("tail")
+            + line[len(content):]
+        )
+        coordinate_index += 1
+    if in_coord or coord_sections != 1 or coordinate_index != len(atoms):
+        raise _cp2k_bs_error(
+            "generated &COORD must contain exactly one closed section and one coordinate row per resolved structure atom"
+        )
+    return "".join(lines)
+
+
+def _inject_cp2k_broken_symmetry_sections(
+    input_text: str,
+    groups: list[dict[str, Any]],
+) -> str:
+    """Insert standard CP2K KIND/BS/ALPHA/BETA sections into Builder KIND blocks."""
+    for group in groups:
+        kind_label = group["kind_label"]
+        pattern = re.compile(
+            rf"(?im)^(?P<indent>[ \\t]*)&KIND[ \\t]+{re.escape(kind_label)}(?:[ \\t]+[^\\r\\n]*)?[ \\t]*\\r?\\n"
+            rf"(?P<body>.*?)(?P<end>^[ \\t]*&END[ \\t]+KIND\\b[^\\r\\n]*)",
+            flags=re.DOTALL,
+        )
+        matches = list(pattern.finditer(input_text))
+        if len(matches) != 1:
+            raise _cp2k_bs_error(
+                f"generated CP2K deck must contain exactly one &KIND {kind_label} block"
+            )
+        match = matches[0]
+        body = match.group("body")
+        if re.search(r"(?im)^\\s*&BS\\b", body):
+            raise _cp2k_bs_error(
+                f"generated &KIND {kind_label} already contains &BS; refusing duplicate occupation declarations"
+            )
+        bs_indent = match.group("indent") + "  "
+        lines = [bs_indent + "&BS"]
+        for spin in ("alpha", "beta"):
+            spin_indent = bs_indent + "  "
+            values = group[spin]
+            lines.extend([
+                spin_indent + f"&{spin.upper()}",
+                spin_indent + "  NEL " + " ".join(str(value) for value in values["nel"]),
+                spin_indent + "  L " + " ".join(str(value) for value in values["l"]),
+                spin_indent + "  N " + " ".join(str(value) for value in values["n"]),
+                spin_indent + f"&END {spin.upper()}",
+            ])
+        lines.append(bs_indent + "&END BS")
+        block = "\\n".join(lines) + "\\n"
+        insertion = match.start("end")
+        input_text = input_text[:insertion] + block + input_text[insertion:]
+    return input_text
+
+
 CP2K_REQUIRED_METHOD = {
     "xc", "basis_set", "pseudopotential", "cutoff_ry", "scf", "charge", "multiplicity",
     "kind_definitions", "basis_file_name", "potential_file_name", "rel_cutoff_ry",
@@ -480,7 +778,7 @@ class CP2KCalculationInputBackend:
             )
         allowed = {
             "charge", "multiplicity", "uks", "open_shell", "is_metal",
-            "strict_diagonalization", "band_gap_ev", "scf", "smearing", "added_mos",
+            "strict_diagonalization", "band_gap_ev", "scf", "smearing", "added_mos", "broken_symmetry",
         }
         unknown = sorted(set(overrides) - allowed)
         if unknown:
@@ -540,8 +838,18 @@ class CP2KCalculationInputBackend:
         for stage in calculations:
             overrides = stage.get("method_overrides")
             branch_id = str(stage.get("spin_branch_id") or "")
+            try:
+                effective_stage_method = self._effective_method(plan, stage)
+                _normalize_cp2k_broken_symmetry(effective_stage_method)
+            except CalculationInputError as exc:
+                issues.append(f"{stage.get('id')}: {exc.code}: {exc}")
             if overrides is not None:
-                if not spin_contract_valid:
+                broken_symmetry_only_override = (
+                    set(overrides) == {"broken_symmetry"} and not branch_id
+                )
+                if broken_symmetry_only_override:
+                    pass
+                elif not spin_contract_valid:
                     issues.append(f"{stage.get('id')}: method_overrides require a verified spin_branch_contract")
                 else:
                     branch = declared_branches.get(branch_id, {})
@@ -1113,6 +1421,7 @@ class CP2KCalculationInputBackend:
                 code="CP2K_BUILDER_OPTIONS_UNSAFE",
             )
         method = self._effective_method(plan, stage)
+        broken_symmetry_groups = _normalize_cp2k_broken_symmetry(method)
         run_type = self._stage_run_type(stage)
         # The pinned chem-scitoolkit Builder deliberately supports only
         # ENERGY/ENERGY_FORCE/GEO_OPT. Build a stationary ENERGY base deck for
@@ -1173,10 +1482,15 @@ class CP2KCalculationInputBackend:
             )
 
         atoms, cell = self._structure_geometry(plan, context)
+        builder_kind_definitions = dict(method["kind_definitions"])
+        if broken_symmetry_groups:
+            atoms, builder_kind_definitions = _prepare_cp2k_broken_symmetry_builder_inputs(
+                atoms, builder_kind_definitions, broken_symmetry_groups,
+            )
         builder_arguments = {
             "atoms": atoms,
             "cell": cell,
-            "kind_definitions": dict(method["kind_definitions"]),
+            "kind_definitions": builder_kind_definitions,
             "total_charge": int(method["charge"]),
             "multiplicity": int(method["multiplicity"]),
             "uks": method["uks"],
@@ -1223,6 +1537,9 @@ class CP2KCalculationInputBackend:
                 "CP2K builder must return UTF-8 text or bytes",
                 code="CP2K_BUILDER_RESULT_INVALID",
             )
+        if broken_symmetry_groups:
+            text = _rewrite_cp2k_coordinate_kind_labels(text, atoms)
+            text = _inject_cp2k_broken_symmetry_sections(text, broken_symmetry_groups)
         if run_type == "GEO_OPT":
             output_files = dict(stage.get("output_files") or {})
             trajectory_name = str(output_files.get("optimized_structure") or "optimized_structure.xyz")
@@ -1232,7 +1549,7 @@ class CP2KCalculationInputBackend:
         geometry = context.get("cp2k_advisor_geometry")
         if not isinstance(geometry, Mapping):
             elements = [
-                str((method.get("kind_definitions") or {}).get(kind, {}).get("element") or kind)
+                str((builder_kind_definitions.get(kind) or {}).get("element") or kind)
                 for kind, _x, _y, _z in atoms
             ]
             geometry = {
