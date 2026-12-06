@@ -8,37 +8,114 @@ from ase.io import read
 from pipeline_contracts.model_plugins.structure.adapters import build_finite_metal_cluster
 
 
-def _owner_receipt():
-    approval = {
-        "object_type": "LifecycleOwnerDecisionRecord",
-        "object_id": "SYNTHETIC_TEST_owner_finite_cluster",
+def _recipe(parameters, *, parameter_sources=None, operation_descriptor_ref=None):
+    from copy import deepcopy
+    from pipeline_contracts.scientific_planning.bundle import canonical_sha256
+
+    params = deepcopy(dict(parameters))
+    project_id = "SYNTHETIC_TEST_project"
+    project_run_id = "SYNTHETIC_TEST_run"
+    target_id = "SYNTHETIC_TEST_target"
+
+    def record(subject, value, suffix):
+        decision_id = f"SYNTHETIC_TEST_{suffix}"
+        digest = __import__("hashlib").sha256(f"{subject}|{suffix}".encode("utf-8")).hexdigest()
+        return {
+            "decision_id": decision_id,
+            "subject": subject,
+            "status": "APPROVED_BY_USER",
+            "selected_value": deepcopy(value),
+            "project_id": project_id,
+            "project_run_id": project_run_id,
+            "target_id": target_id,
+            "owner_identity": "SYNTHETIC_TEST_owner",
+            "owner_authority": "PROJECT_OWNER",
+            "requires_user_approval": False,
+            "applicable_scope": target_id,
+            "approval_ref": {
+                "object_type": "LifecycleOwnerDecisionRecord",
+                "object_id": decision_id,
+                "schema_version": "1.0.0",
+                "sha256": digest,
+            },
+        }
+
+    mode = record(
+        "model_recipe.construction_mode",
+        "OWNER_APPROVED_BUILDER_GENERATION",
+        "owner_construction_mode",
+    )
+    decisions = [mode]
+    provided_sources = {
+        str(name): [deepcopy(dict(row)) for row in rows]
+        for name, rows in (parameter_sources or {}).items()
+    }
+    source_rows = []
+    for name, value in params.items():
+        rows = provided_sources.get(name)
+        if rows:
+            source_rows.extend(rows)
+            continue
+        subject = f"model_recipe.construction_steps.parameters.{name}"
+        parameter_decision = record(subject, value, f"parameter_{name}")
+        decisions.append(parameter_decision)
+        source_rows.append({
+            "parameter_path": name,
+            "source_kind": "APPROVED_DECISION",
+            "decision_id": parameter_decision["decision_id"],
+            "decision_subject": subject,
+            "value_sha256": canonical_sha256(value),
+        })
+
+    recipe = {
         "schema_version": "1.0.0",
-        "sha256": "a" * 64,
+        "recipe_id": "SYNTHETIC_GENERIC_BUILDER_RECIPE",
+        "model_type": "FINITE_CLUSTER",
+        "project_id": project_id,
+        "project_run_id": project_run_id,
+        "target_id": target_id,
+        "composition": deepcopy(params.get("composition")),
+        "decision_records": decisions,
+        "source_evidence_refs": [],
+        "construction_steps": [{
+            "step_id": "synthetic-finite-cluster",
+            "operation_id": "build_finite_metal_cluster",
+            "parameters": deepcopy(params),
+            "parameter_sources": deepcopy(source_rows),
+            **(
+                {"operation_descriptor_ref": deepcopy(dict(operation_descriptor_ref))}
+                if isinstance(operation_descriptor_ref, dict) else {}
+            ),
+        }],
     }
-    return {
-        "decision_id": "SYNTHETIC_TEST_owner_finite_cluster",
-        "subject": "model_recipe.construction_mode",
-        "selected_value": "OWNER_APPROVED_BUILDER_GENERATION",
-        "project_id": "SYNTHETIC_TEST_project",
-        "project_run_id": "SYNTHETIC_TEST_run",
-        "target_id": "SYNTHETIC_TEST_target",
-        "owner_identity": "SYNTHETIC_TEST_owner",
-        "owner_authority": "PROJECT_OWNER",
+    owner_ref = mode["approval_ref"]
+    owner_receipt = {
+        "decision_id": mode["decision_id"],
+        "subject": mode["subject"],
+        "selected_value": mode["selected_value"],
+        "project_id": project_id,
+        "project_run_id": project_run_id,
+        "target_id": target_id,
+        "owner_identity": mode["owner_identity"],
+        "owner_authority": mode["owner_authority"],
         "requires_user_approval": False,
-        "decision_sha256": approval["sha256"],
-        "approval_ref": approval,
+        "decision_sha256": owner_ref["sha256"],
+        "approval_ref": deepcopy(owner_ref),
     }
-
-
-def _recipe(parameters):
-    return {
-        **parameters,
-        "project_id": "SYNTHETIC_TEST_project",
-        "project_run_id": "SYNTHETIC_TEST_run",
-        "target_id": "SYNTHETIC_TEST_target",
-        "owner_construction_decision": _owner_receipt(),
+    result = {
+        **recipe,
+        "model_recipe": recipe,
+        "construction_parameters": params,
+        "construction_parameter_sources": source_rows,
+        "model_recipe_sha256": canonical_sha256(recipe),
+        "construction_parameters_sha256": canonical_sha256(params),
+        "construction_parameter_sources_sha256": canonical_sha256(source_rows),
+        "construction_step_id": "synthetic-finite-cluster",
+        "owner_construction_decision": owner_receipt,
     }
-
+    if isinstance(operation_descriptor_ref, dict):
+        result["operation_descriptor_ref"] = deepcopy(operation_descriptor_ref)
+    return result
 
 def test_ase_builder_applies_padding_on_both_faces_of_every_axis():
     with tempfile.TemporaryDirectory() as temp:
@@ -86,7 +163,11 @@ def test_versioned_default_materializes_for_generic_non_copper_decahedron():
     assert materialized["parameter_sources"]["vacuum_padding_per_side_angstrom"][0]["source_kind"] == "OPERATION_DEFAULT"
     with tempfile.TemporaryDirectory() as temp:
         output = Path(temp) / "ni_decahedron.extxyz"
-        recipe = _recipe(materialized["parameters"])
+        recipe = _recipe(
+            materialized["parameters"],
+            parameter_sources=materialized["parameter_sources"],
+            operation_descriptor_ref=materialized["operation_descriptor_ref"],
+        )
         result = build_finite_metal_cluster(recipe, output_path=output)
         assert result["status"] == "STRUCTURE_BUILT_FOR_REVIEW", result
         atoms = read(str(output), format="extxyz")
