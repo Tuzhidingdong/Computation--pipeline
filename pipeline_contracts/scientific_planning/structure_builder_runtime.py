@@ -390,9 +390,17 @@ def _validate_construction_parameter_sources(
                 row.get("decision_subject")
                 or f"model_recipe.construction_steps.parameters.{name}"
             )
-            approval_ref = _exact_owner_decision_object_ref(record)
-            decision_sha = str(approval_ref.get("sha256") or "").lower() if isinstance(approval_ref, Mapping) else ""
             source_refs = row.get("source_refs")
+            requires_immutable_ref = (
+                row.get("decision_subject") is not None
+                and expected_subject != f"model_recipe.construction_steps.parameters.{name}"
+            )
+            if requires_immutable_ref or source_refs is not None:
+                approval_ref = _exact_owner_decision_object_ref(record)
+            else:
+                raw_approval_ref = record.get("approval_ref")
+                approval_ref = dict(raw_approval_ref) if isinstance(raw_approval_ref, Mapping) else None
+            decision_sha = str(approval_ref.get("sha256") or "").lower() if isinstance(approval_ref, Mapping) else ""
             if (
                 subject not in ({expected_subject, "model_recipe.composition"} if name == "composition" else {expected_subject})
                 or record.get("status") != "APPROVED_BY_USER"
@@ -403,10 +411,12 @@ def _validate_construction_parameter_sources(
                 or not str(record.get("owner_identity") or "").strip()
                 or record.get("owner_authority") not in {"PROJECT_OWNER", "AUTHORIZED_DELEGATE"}
                 or record.get("requires_user_approval") is not False
-                or not isinstance(approval_ref, Mapping)
                 or (
-                    row.get("decision_subject") is not None
-                    and expected_subject != f"model_recipe.construction_steps.parameters.{name}"
+                    (requires_immutable_ref or source_refs is not None)
+                    and not isinstance(approval_ref, Mapping)
+                )
+                or (
+                    requires_immutable_ref
                     and (
                         not isinstance(source_refs, list)
                         or len(source_refs) != 1
@@ -423,16 +433,23 @@ def _validate_construction_parameter_sources(
                     )
                 )
                 or (
-                    record.get("decision_record_id") is not None
+                    isinstance(approval_ref, Mapping)
+                    and record.get("decision_record_id") is not None
                     and str(record.get("decision_record_id")) != str(approval_ref.get("object_id"))
                 )
-                or len(decision_sha) != 64
-                or any(char not in "0123456789abcdef" for char in decision_sha)
+                or (
+                    (requires_immutable_ref or source_refs is not None)
+                    and (
+                        len(decision_sha) != 64
+                        or any(char not in "0123456789abcdef" for char in decision_sha)
+                    )
+                )
             ):
                 raise ValueError(f"Builder parameter {name!r} is not bound to an exact approved same-Run Owner DecisionRecord")
             row["decision_subject"] = subject
-            row["decision_record_sha256"] = decision_sha
-            row["decision_record_ref"] = dict(approval_ref)
+            if isinstance(approval_ref, Mapping):
+                row["decision_record_sha256"] = decision_sha
+                row["decision_record_ref"] = dict(approval_ref)
         elif source_kind == "OPERATION_DEFAULT":
             if name != "vacuum_padding_per_side_angstrom":
                 raise ValueError(f"Builder parameter {name!r} cannot use an operation default")
