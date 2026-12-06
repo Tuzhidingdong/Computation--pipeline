@@ -336,7 +336,7 @@ def _finite_cluster_operation_descriptors() -> list[dict[str, Any]]:
         "type": "object",
         "required": ["shape", "composition", "vacuum_padding_per_side_angstrom"],
         "properties": {
-            "shape": {"enum": ["icosahedron", "decahedron", "octahedron", "wulff"]},
+            "shape": {"enum": ["icosahedron", "decahedron", "octahedron", "cuboctahedron", "wulff"]},
             "composition": {"type": "object", "minProperties": 1, "additionalProperties": {"type": "integer", "minimum": 1}},
             "element": {"type": "string", "minLength": 1},
             "lattice_constant_angstrom": {"type": "number", "exclusiveMinimum": 0},
@@ -386,7 +386,7 @@ def _finite_cluster_operation_descriptors() -> list[dict[str, Any]]:
              "then": {"required": ["random_seed"]}},
         ],
     }
-    geometry_types = ["icosahedron", "decahedron", "octahedron", "wulff"]
+    geometry_types = ["icosahedron", "decahedron", "octahedron", "cuboctahedron", "wulff"]
     return [
         {
             "schema_version": "1.0.0",
@@ -1272,7 +1272,7 @@ def build_finite_metal_cluster(
         if geometry is not None:
             values["shape"] = geometry
     shape = str(values.get("shape") or "").strip().lower()
-    if shape not in {"icosahedron", "decahedron", "octahedron", "wulff"}:
+    if shape not in {"icosahedron", "decahedron", "octahedron", "cuboctahedron", "wulff"}:
         return decision_result("shape must name a registered ASE finite-cluster constructor", plugin=plugin)
 
     raw_composition = values.get("composition", values.get("expected_composition"))
@@ -1353,11 +1353,13 @@ def build_finite_metal_cluster(
             value = values[name]
             if isinstance(value, bool) or not isinstance(value, int) or value < minimum:
                 return decision_result(f"decahedron {name} must be an integer >= {minimum}", plugin=plugin)
-    if shape == "octahedron":
+    if shape in {"octahedron", "cuboctahedron"}:
         for name, minimum in (("length", 1), ("cutoff", 0)):
             value = values[name]
             if isinstance(value, bool) or not isinstance(value, int) or value < minimum:
-                return decision_result(f"octahedron {name} must be an integer >= {minimum}", plugin=plugin)
+                return decision_result(f"{shape} {name} must be an integer >= {minimum}", plugin=plugin)
+        if shape == "cuboctahedron" and values["cutoff"] != values["length"] - 2:
+            return decision_result("cuboctahedron requires the explicit ASE Octahedron relation cutoff=length-2", plugin=plugin)
     if shape == "wulff":
         if values["lattice_structure"] not in {"fcc", "bcc", "sc"}:
             return decision_result("Wulff lattice_structure must be fcc, bcc or sc", plugin=plugin)
@@ -1440,7 +1442,7 @@ def build_finite_metal_cluster(
         elif shape == "decahedron":
             api = "ase.cluster.Decahedron"
             atoms = Decahedron(str(seed_element), int(values["p"]), int(values["q"]), int(values["r"]), latticeconstant=float(lattice))
-        elif shape == "octahedron":
+        elif shape in {"octahedron", "cuboctahedron"}:
             api = "ase.cluster.Octahedron"
             atoms = Octahedron(str(seed_element), int(values["length"]), cutoff=int(values["cutoff"]), latticeconstant=float(lattice), alloy=False)
         else:
