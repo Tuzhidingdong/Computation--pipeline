@@ -186,13 +186,19 @@ def _prepare_cp2k_broken_symmetry_builder_inputs(
     atoms: list[tuple[str, float, float, float]],
     kind_definitions: Mapping[str, Any],
     groups: list[dict[str, Any]],
+    *,
+    actual_elements: list[str] | None = None,
 ) -> tuple[list[tuple[str, float, float, float]], dict[str, dict[str, Any]]]:
     """Create distinct KIND labels while inheriting only explicit element parameters."""
-    definitions = {
-        str(label): dict(definition)
-        for label, definition in kind_definitions.items()
-        if isinstance(definition, Mapping)
-    }
+    if not isinstance(kind_definitions, Mapping):
+        raise _cp2k_bs_error("method.kind_definitions must be a mapping for broken symmetry")
+    definitions: dict[str, dict[str, Any]] = {}
+    for label, definition in kind_definitions.items():
+        if not isinstance(label, str) or not isinstance(definition, Mapping):
+            raise _cp2k_bs_error("every method.kind_definitions entry must be a named object")
+        definitions[label] = dict(definition)
+    if actual_elements is not None and len(actual_elements) != len(atoms):
+        raise _cp2k_bs_error("structure element count differs from the resolved atom count")
     existing_labels = {label.casefold() for label in definitions}
     new_labels: set[str] = set()
     remapped: dict[int, str] = {}
@@ -223,7 +229,16 @@ def _prepare_cp2k_broken_symmetry_builder_inputs(
                 raise _cp2k_bs_error(
                     f"method.kind_definitions.{source_kind}.element is required to validate broken symmetry"
                 )
-            if source_element.casefold() != group["element"].casefold():
+            actual_element = (
+                str(actual_elements[atom_index]).strip()
+                if actual_elements is not None else source_element
+            )
+            if actual_element.casefold() != source_element.casefold():
+                raise _cp2k_bs_error(
+                    f"atom index {atom_index} has structure element {actual_element!r}, "
+                    f"but its source &KIND maps to element {source_element!r}"
+                )
+            if actual_element.casefold() != group["element"].casefold():
                 raise _cp2k_bs_error(
                     f"broken-symmetry group {kind_label!r} declares element {group['element']!r}, "
                     f"but atom index {atom_index} maps to element {source_element!r}"
@@ -258,6 +273,46 @@ def _prepare_cp2k_broken_symmetry_builder_inputs(
         for index, (kind, x, y, z) in enumerate(atoms)
     ]
     return remapped_atoms, definitions
+
+
+def _cp2k_structure_element_symbols(
+    plan: Any,
+    context: Mapping[str, Any],
+    atoms: list[tuple[str, float, float, float]],
+    kind_definitions: Mapping[str, Any],
+) -> list[str]:
+    """Read actual structure elements where available; otherwise resolve explicit KIND declarations."""
+    source_atoms = context.get("atoms")
+    if hasattr(source_atoms, "get_chemical_symbols") and callable(source_atoms.get_chemical_symbols):
+        symbols = [str(value) for value in source_atoms.get_chemical_symbols()]
+        if len(symbols) != len(atoms):
+            raise _cp2k_bs_error("ASE structure element count differs from resolved atom count")
+        return symbols
+    if source_atoms is None:
+        structure = dict(getattr(plan, "structure", {}) or {})
+        raw_path = structure.get("path") or context.get("structure_path")
+        if raw_path:
+            try:
+                from ase.io import read
+            except ImportError as exc:
+                raise CalculationInputError(
+                    "CP2K structure-element verification requires the approved ASE dependency",
+                    code="CP2K_BUILDER_DEPENDENCY_UNAVAILABLE",
+                ) from exc
+            symbols = [str(value) for value in read(str(raw_path), index=0).get_chemical_symbols()]
+            if len(symbols) != len(atoms):
+                raise _cp2k_bs_error("ASE structure element count differs from resolved atom count")
+            return symbols
+    symbols: list[str] = []
+    for kind, _x, _y, _z in atoms:
+        definition = kind_definitions.get(str(kind))
+        element = definition.get("element") if isinstance(definition, Mapping) else None
+        if not isinstance(element, str) or not element.strip():
+            raise _cp2k_bs_error(
+                f"structure KIND {kind!r} has no explicit element in method.kind_definitions"
+            )
+        symbols.append(element)
+    return symbols
 
 
 def _rewrite_cp2k_coordinate_kind_labels(
@@ -845,7 +900,9 @@ class CP2KCalculationInputBackend:
                 issues.append(f"{stage.get('id')}: {exc.code}: {exc}")
             if overrides is not None:
                 broken_symmetry_only_override = (
-                    set(overrides) == {"broken_symmetry"} and not branch_id
+                    isinstance(overrides, Mapping)
+                    and set(overrides) == {"broken_symmetry"}
+                    and not branch_id
                 )
                 if broken_symmetry_only_override:
                     pass
@@ -1484,8 +1541,12 @@ class CP2KCalculationInputBackend:
         atoms, cell = self._structure_geometry(plan, context)
         builder_kind_definitions = dict(method["kind_definitions"])
         if broken_symmetry_groups:
+            actual_elements = _cp2k_structure_element_symbols(
+                plan, context, atoms, builder_kind_definitions,
+            )
             atoms, builder_kind_definitions = _prepare_cp2k_broken_symmetry_builder_inputs(
                 atoms, builder_kind_definitions, broken_symmetry_groups,
+                actual_elements=actual_elements,
             )
         builder_arguments = {
             "atoms": atoms,
