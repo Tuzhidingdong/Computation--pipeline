@@ -13,7 +13,7 @@ def source(path,value):
 
 def test_descriptor_is_discoverable_schema_valid_and_versioned():
  rows=list_operation_descriptors("build_finite_metal_cluster")
- assert [row["descriptor_version"] for row in rows]==["1.0.2"]
+ assert [row["descriptor_version"] for row in rows]==["1.0.0","1.0.1","1.0.2"]
  current=load_operation_descriptor("build_finite_metal_cluster")
  assert current["descriptor_version"]=="1.0.2" and current["schema_version"]=="1.1.0"
  assert current["default_parameters"]["vacuum_padding_per_side_angstrom"]["provenance_class"]=="OPERATION_DEFAULT"
@@ -24,8 +24,8 @@ def test_existing_registry_query_exposes_finite_cluster_capability_contract():
  from pipeline_contracts.model_plugins.structure import structure_operation_descriptors
  descriptors=structure_operation_descriptors("FINITE_CLUSTER")
  matches=[x for x in descriptors if x.get("operation_id")=="build_finite_metal_cluster"]
- assert len(matches)==1
- descriptor=matches[0]
+ assert len(matches)>=1
+ descriptor=max(matches,key=lambda x: tuple(int(part) for part in x["descriptor_version"].split(".")))
  assert descriptor["descriptor_version"]=="1.0.2"
  assert descriptor["capability_id"]=="structure.finite_cluster.ase_builder"
  assert descriptor["capability_version"]=="2.0.0"
@@ -136,7 +136,7 @@ def test_approved_decision_must_match_parameter_subject_and_selected_value():
    validate_operation_descriptor_provenance(changed)
 
 
-@pytest.mark.parametrize("descriptor_version", ["1.0.2"])
+@pytest.mark.parametrize("descriptor_version", ["1.0.0", "1.0.1", "1.0.2"])
 def test_pinned_descriptor_maps_canonical_recipe_parameter_to_existing_builder_keyword(descriptor_version):
  descriptor = load_operation_descriptor("build_finite_metal_cluster", descriptor_version)
  contract = descriptor["parameter_contract"]["vacuum_padding_per_side_angstrom"]
