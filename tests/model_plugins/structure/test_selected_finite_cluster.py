@@ -71,10 +71,15 @@ def _resolution(candidate_set: dict) -> dict:
     decision_id = f"SYNTHETIC_TEST-approved-{candidate_set['candidate_set_id'][-8:]}"
     decision = {
         "decision_id": decision_id,
-        "subject": "candidate_selection",
+        "subject": "finite_cluster_candidate_selection",
         "selection_mode": "A_EVIDENCE_OR_APPROVED_FACT",
         "status": "APPROVED_BY_USER",
         "selected_value": selected_id,
+        "project_id": "SYNTHETIC_TEST_PROJECT",
+        "project_run_id": "SYNTHETIC_TEST_RUN",
+        "target_id": "SYNTHETIC_TEST_TARGET",
+        "owner_identity": "SYNTHETIC_TEST_OWNER",
+        "owner_authority": "PROJECT_OWNER",
         "source_evidence_refs": deepcopy(candidate_refs),
         "policy_ref": None,
         "applicable_scope": f"CandidateSet {candidate_set['candidate_set_id']}",
@@ -89,10 +94,10 @@ def _resolution(candidate_set: dict) -> dict:
         "uncertainties": [],
         "requires_user_approval": False,
         "approval_ref": {
-            "object_type": "ApprovalRecord",
-            "object_id": f"SYNTHETIC_TEST-approval-{candidate_set['candidate_set_id'][-8:]}",
+            "object_type": "LifecycleOwnerDecisionRecord",
+            "object_id": decision_id,
             "schema_version": "1.0.0",
-            "sha256": "f" * 64,
+            "sha256": hashlib.sha256(decision_id.encode("utf-8")).hexdigest(),
         },
         "missing_information": [],
         "minimum_questions": [],
@@ -107,7 +112,7 @@ def _resolution(candidate_set: dict) -> dict:
         "timeout_seconds": 5,
         "deterministic_selection": {
             "decision_id": decision_id,
-            "decision_subject": "candidate_selection",
+            "decision_subject": "finite_cluster_candidate_selection",
             "candidate_id": selected_id,
             "applicable_scope": f"CandidateSet {candidate_set['candidate_set_id']}",
         },
@@ -124,16 +129,16 @@ def _resolution(candidate_set: dict) -> dict:
         resolver_policy=policy,
     )
     assert result["selected_candidate_ids"] == [selected_id]
-    return result
+    return result, decision
 
 
 def _request(element: str, shape: str, count: int = 13) -> dict:
     candidate_set = _candidate_set(element, shape, count=count)
-    selection = _resolution(candidate_set)
+    selection, owner_decision = _resolution(candidate_set)
     selected_id = selection["selected_candidate_ids"][0]
     candidate = next(row for row in candidate_set["geometry_candidates"] if row["candidate_id"] == selected_id)
     scale_ref = _ref(f"{element}-{shape}-scale", "c" if element == "Cu" else "9")
-    scope_meaning = "NEAREST_NEIGHBOR_DISTANCE" if element == "Cu" else "FCC_LATTICE_CONSTANT"
+    scope_meaning = "FCC_LATTICE_CONSTANT"
     parameter_sources = [{
         "parameter_path": name,
         "source_kind": "CANDIDATE_FIELD",
@@ -145,6 +150,8 @@ def _request(element: str, shape: str, count: int = 13) -> dict:
     return {
         "schema_version": "selected_finite_cluster_build_request/1.0.0",
         "candidate_set": candidate_set,
+        "approved_decision_records": [owner_decision],
+        "target_id": "SYNTHETIC_TEST_TARGET",
         "selection_result": selection,
         "selected_candidate_id": selected_id,
         "parameter_candidate": {
