@@ -1,5 +1,5 @@
 from __future__ import annotations
-import json, subprocess, sys, tempfile, unittest
+import json, tempfile, unittest
 from contextlib import redirect_stdout
 from io import StringIO
 from pathlib import Path
@@ -11,9 +11,19 @@ def example_plan():
     return CalculationPlan.load(Path(__file__).parents[1]/"examples"/"cp2k_geo_opt_energy_plan.json")
 
 class WorkflowTests(unittest.TestCase):
+    def _temp_dir(self, directory=None):
+        temp = tempfile.TemporaryDirectory(dir=directory)
+        self.addCleanup(temp.cleanup)
+        return temp
+
+    def _workflow_store(self, path):
+        store = WorkflowStore(path)
+        self.addCleanup(store.close)
+        return store
+
     def setup_run(self,*,converged=True,interrupt=False):
-        temp=tempfile.TemporaryDirectory(); self.addCleanup(temp.cleanup)
-        store=WorkflowStore(Path(temp.name)/"state.sqlite"); self.addCleanup(store.close)
+        temp=self._temp_dir()
+        store=self._workflow_store(Path(temp.name)/"state.sqlite")
         adapter=MockCP2KWorkflowAdapter(geo_opt_converged=converged,interrupt_once=interrupt)
         plan=example_plan(); ctl=WorkflowController(store,adapter); rid=ctl.create(plan)
         return ctl,store,adapter,plan,rid
@@ -56,22 +66,24 @@ class WorkflowTests(unittest.TestCase):
         self.assertEqual(adapter.submissions[first["task_id"]],saved_job)
         self.assertEqual(len(adapter.submissions),2)
     def test_missing_real_adapter_is_not_silently_mocked(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            store=WorkflowStore(Path(tmp)/"s.sqlite"); self.addCleanup(store.close)
-            ctl=WorkflowController(store,None); plan=example_plan(); rid=ctl.create(plan)
-            self.assertEqual(ctl.run(rid,plan),"UNAVAILABLE")
-            self.assertEqual(store.run_info(rid)["execution_mode"],"real")
+        temp = self._temp_dir()
+        tmp = temp.name
+        store=self._workflow_store(Path(tmp)/"s.sqlite")
+        ctl=WorkflowController(store,None); plan=example_plan(); rid=ctl.create(plan)
+        self.assertEqual(ctl.run(rid,plan),"UNAVAILABLE")
+        self.assertEqual(store.run_info(rid)["execution_mode"],"real")
     def test_scheduler_completed_with_nonzero_application_exit_is_failure(self):
         class BadApplication(MockCP2KWorkflowAdapter):
             def execute(self, task, existing_job_id=None):
                 result=super().execute(task,existing_job_id)
                 from dataclasses import replace
                 return replace(result,application_exit_code=17)
-        with tempfile.TemporaryDirectory() as tmp:
-            store=WorkflowStore(Path(tmp)/"s.sqlite"); self.addCleanup(store.close)
-            plan=example_plan(); ctl=WorkflowController(store,BadApplication()); rid=ctl.create(plan)
-            self.assertEqual(ctl.run(rid,plan),"FAILED")
-            self.assertEqual(store.tasks(rid)[0]["status"],"FAILED_PERMANENT")
+        temp = self._temp_dir()
+        tmp = temp.name
+        store=self._workflow_store(Path(tmp)/"s.sqlite")
+        plan=example_plan(); ctl=WorkflowController(store,BadApplication()); rid=ctl.create(plan)
+        self.assertEqual(ctl.run(rid,plan),"FAILED")
+        self.assertEqual(store.tasks(rid)[0]["status"],"FAILED_PERMANENT")
 
     def test_cli_plan_validate_run_status_resume_report(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -85,6 +97,37 @@ class WorkflowTests(unittest.TestCase):
             for command in (["status",run_id,"--state-db",state_db],["resume",run_id,"--state-db",state_db,"--mock"],["report",run_id,"--state-db",state_db]):
                 with redirect_stdout(StringIO()): self.assertEqual(cli_main(command),0)
 
+    def test_fixture_cleanup_closes_store_before_tempdir_removal(self):
+        temp = tempfile.TemporaryDirectory()
+        temp_path = Path(temp.name)
+        database_path = temp_path / "state.sqlite"
+        store = WorkflowStore(database_path)
+
+        def assert_resources_released():
+            self.assertIsNone(store._db)
+            self.assertFalse(temp_path.exists())
+
+        # unittest cleanups are LIFO: register the assertion first, then the
+        # directory cleanup, then the connection close. This exercises the
+        # exact Windows teardown order without process-global exit callbacks.
+        self.addCleanup(assert_resources_released)
+        self.addCleanup(temp.cleanup)
+        self.addCleanup(store.close)
+        self.assertTrue(database_path.exists())
+
+    def test_workflow_store_context_manager_closes_connection_on_exception(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            database_path = Path(tmp) / "context-managed.sqlite"
+            store = WorkflowStore(database_path)
+            with self.assertRaisesRegex(RuntimeError, "synthetic context failure"):
+                with store:
+                    self.assertIsNotNone(store._db)
+                    raise RuntimeError("synthetic context failure")
+            self.assertIsNone(store._db)
+            store.close()
+            database_path.unlink()
+            self.assertFalse(database_path.exists())
+
     def test_run_lock_prevents_two_controllers_from_running_same_workflow(self):
         ctl,store,adapter,plan,rid=self.setup_run()
         lock=store.acquire_run_lock(rid)
@@ -92,19 +135,15 @@ class WorkflowTests(unittest.TestCase):
         try:
             self.assertEqual(ctl.run(rid,plan),"LOCKED")
             self.assertEqual(adapter.submissions,{})
-            child_code = (
-                "import sys; from pipeline_contracts.workflow import WorkflowStore; "
-                "s=WorkflowStore(sys.argv[1]); "
-                "token=s.acquire_run_lock(sys.argv[2]); "
-                "print('LOCKED' if token is None else 'ACQUIRED'); "
-                "s.release_run_lock(sys.argv[2], token) if token else None; s.close()"
-            )
-            child = subprocess.run(
-                [sys.executable, "-c", child_code, str(store.path), rid],
-                capture_output=True, text=True, timeout=15, check=False,
-            )
-            self.assertEqual(child.returncode, 0, child.stderr)
-            self.assertEqual(child.stdout.strip(), "LOCKED")
+            # Use a second SQLite connection and controller to exercise the
+            # persisted lock without spawning a console-attached child process.
+            # Windows broadcasts CTRL+C to console process groups, which can
+            # interrupt both pytest and a Popen child during wait/read teardown.
+            second_adapter = MockCP2KWorkflowAdapter()
+            with WorkflowStore(store.path) as second_store:
+                second_controller = WorkflowController(second_store, second_adapter)
+                self.assertEqual(second_controller.run(rid, plan), "LOCKED")
+                self.assertEqual(second_adapter.submissions, {})
         finally:
             store.release_run_lock(rid,lock)
         self.assertEqual(ctl.run(rid,plan),"COMPLETED")
@@ -119,12 +158,13 @@ class WorkflowTests(unittest.TestCase):
                 return ExecutionResult("FAILED_PERMANENT",job_id="777",scheduler_state="FAILED",
                                        application_exit_code=1,diagnostics=("app failed",),execution_mode="real")
             def analyze(self,task,artifacts): raise AssertionError("analysis not reached")
-        with tempfile.TemporaryDirectory() as tmp:
-            store=WorkflowStore(Path(tmp)/"s.sqlite"); self.addCleanup(store.close)
-            plan=example_plan(); adapter=FailOnce(); ctl=WorkflowController(store,adapter); rid=ctl.create(plan)
-            self.assertEqual(ctl.run(rid,plan),"FAILED")
-            self.assertEqual(ctl.resume(rid,plan),"FAILED")
-            self.assertEqual(adapter.calls,1)
+        temp = self._temp_dir()
+        tmp = temp.name
+        store=self._workflow_store(Path(tmp)/"s.sqlite")
+        plan=example_plan(); adapter=FailOnce(); ctl=WorkflowController(store,adapter); rid=ctl.create(plan)
+        self.assertEqual(ctl.run(rid,plan),"FAILED")
+        self.assertEqual(ctl.resume(rid,plan),"FAILED")
+        self.assertEqual(adapter.calls,1)
 
     def test_retry_wait_is_not_retried_by_ordinary_resume(self):
         class RetryWait:
@@ -136,12 +176,13 @@ class WorkflowTests(unittest.TestCase):
                 return ExecutionResult("RETRY_WAIT",diagnostics=("retry requires explicit authorization",),
                                        execution_mode="real")
             def analyze(self,task,artifacts): raise AssertionError("analysis not reached")
-        with tempfile.TemporaryDirectory() as tmp:
-            store=WorkflowStore(Path(tmp)/"s.sqlite"); self.addCleanup(store.close)
-            plan=example_plan(); adapter=RetryWait(); ctl=WorkflowController(store,adapter); rid=ctl.create(plan)
-            self.assertEqual(ctl.run(rid,plan),"RETRY_WAIT")
-            self.assertEqual(ctl.resume(rid,plan),"RETRY_WAIT")
-            self.assertEqual(adapter.calls,1)
+        temp = self._temp_dir()
+        tmp = temp.name
+        store=self._workflow_store(Path(tmp)/"s.sqlite")
+        plan=example_plan(); adapter=RetryWait(); ctl=WorkflowController(store,adapter); rid=ctl.create(plan)
+        self.assertEqual(ctl.run(rid,plan),"RETRY_WAIT")
+        self.assertEqual(ctl.resume(rid,plan),"RETRY_WAIT")
+        self.assertEqual(adapter.calls,1)
 
     def test_infrastructure_failure_is_distinct_and_not_retried_by_resume(self):
         class InfraFail:
@@ -156,13 +197,14 @@ class WorkflowTests(unittest.TestCase):
                     diagnostics=("compute node failed",), execution_mode="real",
                 )
             def analyze(self,task,artifacts): raise AssertionError("analysis not reached")
-        with tempfile.TemporaryDirectory() as tmp:
-            store=WorkflowStore(Path(tmp)/"s.sqlite"); self.addCleanup(store.close)
-            plan=example_plan(); adapter=InfraFail(); ctl=WorkflowController(store,adapter); rid=ctl.create(plan)
-            self.assertEqual(ctl.run(rid,plan),"FAILED_INFRASTRUCTURE")
-            self.assertEqual(ctl.resume(rid,plan),"FAILED_INFRASTRUCTURE")
-            self.assertEqual(adapter.calls,1)
-            self.assertEqual(store.tasks(rid)[0]["status"],"FAILED_INFRASTRUCTURE")
+        temp = self._temp_dir()
+        tmp = temp.name
+        store=self._workflow_store(Path(tmp)/"s.sqlite")
+        plan=example_plan(); adapter=InfraFail(); ctl=WorkflowController(store,adapter); rid=ctl.create(plan)
+        self.assertEqual(ctl.run(rid,plan),"FAILED_INFRASTRUCTURE")
+        self.assertEqual(ctl.resume(rid,plan),"FAILED_INFRASTRUCTURE")
+        self.assertEqual(adapter.calls,1)
+        self.assertEqual(store.tasks(rid)[0]["status"],"FAILED_INFRASTRUCTURE")
 
     def test_submission_intent_and_job_id_are_durable_before_polling(self):
         class RunningAdapter:
@@ -181,17 +223,18 @@ class WorkflowTests(unittest.TestCase):
                     scheduler_state="RUNNING",state_trace=("SUBMITTED","QUEUED","RUNNING"),
                     execution_mode="real",runtime={"remote_workdir":"/opaque/runs/abc123"})
             def analyze(self,task,artifacts): raise AssertionError("analysis not reached")
-        with tempfile.TemporaryDirectory() as tmp:
-            store=WorkflowStore(Path(tmp)/"s.sqlite"); self.addCleanup(store.close)
-            plan=example_plan(); adapter=RunningAdapter(); ctl=WorkflowController(store,adapter); rid=ctl.create(plan)
-            self.assertEqual(ctl.run(rid,plan),"RUNNING")
-            first=store.tasks(rid)[0]; runtime=json.loads(first["result_json"])
-            self.assertEqual(first["job_id"],"98765")
-            self.assertTrue(runtime["submission_intent"])
-            self.assertEqual(runtime["remote_workdir"],"/opaque/runs/abc123")
-            self.assertEqual(ctl.resume(rid,plan),"RUNNING")
-            self.assertEqual(adapter.submits,1)
-            self.assertEqual(adapter.existing, [None,"98765"])
+        temp = self._temp_dir()
+        tmp = temp.name
+        store=self._workflow_store(Path(tmp)/"s.sqlite")
+        plan=example_plan(); adapter=RunningAdapter(); ctl=WorkflowController(store,adapter); rid=ctl.create(plan)
+        self.assertEqual(ctl.run(rid,plan),"RUNNING")
+        first=store.tasks(rid)[0]; runtime=json.loads(first["result_json"])
+        self.assertEqual(first["job_id"],"98765")
+        self.assertTrue(runtime["submission_intent"])
+        self.assertEqual(runtime["remote_workdir"],"/opaque/runs/abc123")
+        self.assertEqual(ctl.resume(rid,plan),"RUNNING")
+        self.assertEqual(adapter.submits,1)
+        self.assertEqual(adapter.existing, [None,"98765"])
 
     def test_cli_preflight_reports_missing_real_runtime_without_submission(self):
         with tempfile.TemporaryDirectory() as tmp:

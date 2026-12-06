@@ -597,6 +597,7 @@ def test_declared_bonded_pair_is_exempt_from_explicit_geometry_clash_policy(tmp_
         "pbc": [False, False, False],
         "minimum_separations": [{"elements": ["H", "H"], "minimum_distance_angstrom": 1.0}],
         "exempt_declared_bonded_pairs": True,
+        "min_interatomic_distance_angstrom": 0.2,
     }
     report = validators.validate_candidate_geometry({
         "candidate": candidate,
@@ -692,6 +693,12 @@ def test_registered_validator_contracts_are_verified_without_promoting_providers
     descriptors = structure_operation_descriptors("COORDINATION_COMPLEX")
     assert descriptors
     for descriptor in descriptors:
+        if descriptor["operation_id"] == "build_explicit_coordination_complex":
+            # This new operation is independently registered as a generic STK
+            # Structure capability; it does not promote the legacy route providers.
+            assert descriptor["execution_status"] == "VERIFIED"
+            assert descriptor["integration_status"] == "VERIFIED"
+            continue
         if descriptor["operation_id"] == "evaluate_physical_energy":
             assert descriptor["execution_status"] == "UNAVAILABLE"
             assert descriptor["integration_status"] == "NOT_REGISTERED"
@@ -848,3 +855,60 @@ O1 O 0.5 0.5 0.5 1.0
         "candidate": wrong_candidate,
     })
     assert wrong["status"] == "FAIL"
+
+
+def test_validate_candidate_geometry_has_universal_all_pair_steric_hard_gate(tmp_path):
+    pytest.importorskip("ase")
+    import numpy as np
+    from ase import Atoms
+    from ase.io import write
+
+    atoms = Atoms(
+        symbols=["Cu", "O"],
+        positions=[[0.0, 0.0, 0.0], [0.0, 0.0, 0.4828]],
+        cell=np.zeros((3, 3)),
+        pbc=False,
+    )
+    atoms.set_array("atom_id", np.asarray(["cu-0", "o-36"], dtype=str))
+    structure_path = tmp_path / "overlap.extxyz"
+    write(structure_path, atoms, format="extxyz")
+
+    candidate = {
+        "candidate_id": "SYNTHETIC_TEST-sterc-clash",
+        "status": "UNAPPROVED_TOPOLOGY_ONLY",
+        "parent_component_plan_id": "SYNTHETIC_TEST-plan",
+        "parent_component_plan_sha256": "a" * 64,
+        "target_id": "SYNTHETIC_TEST-target",
+        "source_artifact_refs": [],
+        "atoms": [
+            {"atom_id": "cu-0", "element": "Cu", "fragment_id": "metal"},
+            {"atom_id": "o-36", "element": "O", "fragment_id": "ligand"},
+        ],
+        "internal_bonds": [],
+        "coordination_edges": [],
+    }
+    candidate["candidate_sha256"] = validators._candidate_sha(candidate)
+    zero_cell = [[0.0, 0.0, 0.0] for _ in range(3)]
+    request = {
+        "candidate": candidate,
+        "structure_path": str(structure_path),
+        "expected_structure_sha256": hashlib.sha256(structure_path.read_bytes()).hexdigest(),
+        "expected_output_atom_ids": ["cu-0", "o-36"],
+        "expected_output_elements": ["Cu", "O"],
+        "expected_geometry": {"pbc": [False, False, False], "cell_angstrom": zero_cell},
+        "geometry_policy": {
+            "policy_id": "SYNTHETIC_TEST-universal-steric-gate",
+            "version": "1.0.0",
+            "coordinate_unit": "angstrom",
+            "pbc": [False, False, False],
+            "cell_angstrom": zero_cell,
+            "minimum_separations": [],
+        },
+    }
+
+    report = validators.validate_candidate_geometry(request, output_dir=tmp_path / "receipt")
+    assert report["status"] == "FAIL", report
+    check = next(row for row in report["checks"] if row["check_id"] == "minimum_interatomic_distance")
+    assert check["status"] == "FAIL"
+    assert check["observed"]["overlapping_pairs"][0]["atom_ids"] == ["cu-0", "o-36"]
+    assert check["observed"]["overlapping_pairs"][0]["distance_angstrom"] == pytest.approx(0.4828)

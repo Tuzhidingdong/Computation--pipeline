@@ -382,7 +382,7 @@ def test_official_selection_binds_one_candidate_and_rejects_mismatched_identity(
         )
 
 
-def test_registry_exposes_only_verified_cu13_icosahedron_operations():
+def test_registry_exposes_verified_typed_scope_and_generic_unary_builder_operations():
     query = MODEL_PLUGIN_REGISTRY.query_operations(
         "FINITE_CLUSTER",
         elements=["Cu"],
@@ -390,7 +390,6 @@ def test_registry_exposes_only_verified_cu13_icosahedron_operations():
         composition={"Cu": 13},
     )
     selected = [row["operation_id"] for row in query["selected"]]
-    assert len(selected) == 3
     assert set(selected) == {
         "build_finite_metal_cluster",
         "build_selected_finite_cluster_candidate",
@@ -398,32 +397,65 @@ def test_registry_exposes_only_verified_cu13_icosahedron_operations():
     }
 
     planning_query = MODEL_PLUGIN_REGISTRY.query_operations("FINITE_CLUSTER")
-    planning_builder = next(row for row in planning_query["selected"] if row["operation_id"] == "build_finite_metal_cluster")
+    planning_builder = next(
+        row for row in planning_query["selected"]
+        if row["operation_id"] == "build_finite_metal_cluster"
+    )
     assert planning_builder["query_scope_status"] == "COMPOSITION_UNRESOLVED_PLANNING_ONLY"
     assert planning_builder["query_execution_eligible"] is False
 
-    wrong_composition = MODEL_PLUGIN_REGISTRY.query_operations(
-        "FINITE_CLUSTER", elements=["Cu"], geometry="icosahedron", composition={"Cu": 12}
+    # The generic Builder is intentionally visible for any declared unary
+    # composition/geometry family. The typed selected-candidate route remains
+    # limited to its independently verified exact scopes.
+    for elements, geometry, composition in (
+        (["Cu"], "icosahedron", {"Cu": 12}),
+        (["Cu"], "decahedron", {"Cu": 13}),
+        (["Ni"], "icosahedron", {"Ni": 13}),
+    ):
+        result = MODEL_PLUGIN_REGISTRY.query_operations(
+            "FINITE_CLUSTER", elements=elements, geometry=geometry,
+            composition=composition,
+        )
+        selected_ids = [row["operation_id"] for row in result["selected"]]
+        assert "build_finite_metal_cluster" in selected_ids
+        assert "build_selected_finite_cluster_candidate" not in selected_ids
+
+    alloy = MODEL_PLUGIN_REGISTRY.query_operations(
+        "FINITE_CLUSTER",
+        elements=["Cu", "Sn"],
+        geometry="icosahedron",
+        composition={"Cu": 12, "Sn": 1},
     )
-    assert "build_finite_metal_cluster" not in [row["operation_id"] for row in wrong_composition["selected"]]
-    wrong_shape = MODEL_PLUGIN_REGISTRY.query_operations(
-        "FINITE_CLUSTER", elements=["Cu"], geometry="decahedron", composition={"Cu": 13}
-    )
-    assert "build_finite_metal_cluster" not in [row["operation_id"] for row in wrong_shape["selected"]]
-    wrong_element = MODEL_PLUGIN_REGISTRY.query_operations(
-        "FINITE_CLUSTER", elements=["Ni"], geometry="icosahedron", composition={"Ni": 13}
-    )
-    assert "build_finite_metal_cluster" not in [row["operation_id"] for row in wrong_element["selected"]]
+    assert "build_finite_metal_cluster" not in [
+        row["operation_id"] for row in alloy["selected"]
+    ]
 
 
-def test_registry_keeps_legacy_generic_builder_invocation_compatible_without_advertising_it(tmp_path: Path):
+def test_generic_unary_builder_is_advertised_and_keeps_direct_invocation_compatible(tmp_path: Path):
     query = MODEL_PLUGIN_REGISTRY.query_operations(
         "FINITE_CLUSTER", elements=["Ni"], geometry="decahedron", composition={"Ni": 13}
     )
-    assert "build_finite_metal_cluster" not in [row["operation_id"] for row in query["selected"]]
+    row = next(
+        row for row in query["selected"]
+        if row["operation_id"] == "build_finite_metal_cluster"
+    )
+    assert row["query_scope_status"] == "COMPOSITION_MATCHED"
+    assert row["query_execution_eligible"] is True
+
+    mismatched_element = MODEL_PLUGIN_REGISTRY.query_operations(
+        "FINITE_CLUSTER",
+        elements=["Cu"],
+        geometry="decahedron",
+        composition={"Ni": 13},
+    )
+    assert "build_finite_metal_cluster" not in [
+        item["operation_id"] for item in mismatched_element["selected"]
+    ]
+
     result = MODEL_PLUGIN_REGISTRY.invoke(
         "build_finite_metal_cluster",
-        {"shape": "decahedron", "element": "Ni", "p": 2, "q": 2, "r": 0, "lattice_constant_angstrom": 3.52,
+        {"shape": "decahedron", "element": "Ni", "p": 2, "q": 2, "r": 0,
+         "lattice_constant_angstrom": 3.52,
          "vacuum_padding_per_side_angstrom": 10.0},
         output_dir=tmp_path,
     )
@@ -432,24 +464,30 @@ def test_registry_keeps_legacy_generic_builder_invocation_compatible_without_adv
     assert result["artifacts"]
 
 
-def test_builder_and_validator_descriptors_share_registered_receipt_contract():
+def test_generic_builder_and_validator_descriptors_share_registered_receipt_contract():
     descriptors = MODEL_PLUGIN_REGISTRY.operation_descriptors("FINITE_CLUSTER")
-    builder = next(row for row in descriptors if row.get("operation_id") == "build_finite_metal_cluster")
-    validator = next(row for row in descriptors if row.get("operation_id") == "validate_finite_cluster_build_readback")
+    builder = next(
+        row for row in descriptors if row.get("operation_id") == "build_finite_metal_cluster"
+    )
+    validator = next(
+        row for row in descriptors
+        if row.get("operation_id") == "validate_finite_metal_cluster_readback"
+    )
     receipt = builder["validation_receipt_contract"]
     validation_output = validator["output_contract"][0]
     assert builder["output_contract"][0]["validator_operation_id"] == validator["operation_id"]
     assert builder["output_contract"][0]["validator_status"] == "VERIFIED"
-    assert builder["input_contract"] == [{
-        "input_name": "geometry_candidate_set",
-        "data_type": "finite_cluster_candidate_set",
-        "accepted_data_types": ["finite_cluster_candidate_set"],
-        "required": True,
-    }]
-    assert builder["scoped_execution_contract"]["composition"] == {"Cu": 13}
-    assert {item["input_name"] for item in builder["scoped_execution_contract"]["required_inputs"]} == {
-        "selected_candidate_id", "project_run_binding", "construction_parameters", "source_evidence_refs"
+    builder_inputs = {
+        item["input_name"]: item for item in builder["input_contract"]
     }
+    assert builder_inputs["geometry_candidate_set"]["required"] is False
+    assert {
+        "shape", "element", "lattice_constant_angstrom",
+        "vacuum_padding_per_side_angstrom",
+    }.issubset(builder_inputs)
+    assert builder["composition_scope_policy"] == "UNARY_RUNTIME_COMPOSITION"
+    assert builder["supported_elements"] == {"status": "VERIFIED", "elements": ["*"]}
+    assert validator["composition_scope_policy"] == "UNARY_RUNTIME_COMPOSITION"
     assert receipt == {
         "operation_id": validator["operation_id"],
         "data_type": validation_output["data_type"],

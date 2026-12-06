@@ -40,6 +40,24 @@ def test_existing_registry_query_exposes_finite_cluster_capability_contract():
  assert not any(x.get("operation_id")=="build_finite_metal_cluster" for x in structure_operation_descriptors("SLAB"))
 
 
+def test_generic_builder_descriptor_matches_registered_extxyz_output_and_handoff_receipt():
+ from pipeline_contracts.model_plugins.structure import structure_operation_descriptors
+
+ descriptors=structure_operation_descriptors("FINITE_CLUSTER")
+ matches=[item for item in descriptors if item.get("operation_id")=="build_finite_metal_cluster"]
+ assert len(matches)==1
+ output=matches[0]["output_contract"][0]
+ assert output["format_id"]=="extxyz"
+ assert output["validator_operation_id"]=="validate_finite_metal_cluster_readback"
+ assert {
+  "builder_structure_sha256", "structure_artifact_id", "structure_binding_id",
+  "derived_structure_sha256", "structure_fingerprint_sha256",
+  "independent_readback_status", "builder_parameter_sources",
+ }.issubset(set(output["provenance_requirements"]))
+ assert "scientific_approval" not in output["provenance_requirements"]
+ assert "artifact_registration" not in output["provenance_requirements"]
+
+
 def test_missing_padding_uses_registered_default_and_distinct_source():
  r=materialize_operation_parameters("build_finite_metal_cluster",
   {"shape":"icosahedron","element":"Cu","lattice_constant_angstrom":3.615},
@@ -215,3 +233,97 @@ def test_user_answer_is_accepted_as_distinct_non_evidence_operation_parameter_so
     )
     with pytest.raises(ValueError, match="USER_ANSWER provenance"):
         validate_operation_descriptor_provenance(malformed)
+
+
+def test_generic_builder_is_visible_for_semantic_planning_without_composition_but_not_executable():
+    from pipeline_contracts.scientific_planning.plugin_registry import MODEL_PLUGIN_REGISTRY
+
+    result = MODEL_PLUGIN_REGISTRY.query_operations("FINITE_CLUSTER")
+    generic = [
+        row for row in result["selected"]
+        if row.get("operation_id") == "build_finite_metal_cluster"
+    ]
+    assert len(generic) == 1
+    assert generic[0]["query_scope_status"] == "COMPOSITION_UNRESOLVED_PLANNING_ONLY"
+    assert generic[0]["query_execution_eligible"] is False
+
+
+def test_generic_finite_cluster_builder_scope_accepts_unary_composition_and_rejects_alloys():
+    from pipeline_contracts.model_plugins.structure import STRUCTURE_PLUGIN_REGISTRY
+    from pipeline_contracts.scientific_planning.structure_builder_runtime import (
+        builder_scope_candidates,
+        select_structure_builder,
+    )
+
+    pytest.importorskip("ase")
+    scope = builder_scope_candidates(
+        STRUCTURE_PLUGIN_REGISTRY,
+        "FINITE_CLUSTER",
+        {"Ag": 13},
+        "icosahedron",
+        platform="linux",
+    )
+    assert len(scope) == 1
+    assert scope[0]["composition_scope_policy"] == "UNARY_RUNTIME_COMPOSITION"
+
+    selected, pin = select_structure_builder(
+        STRUCTURE_PLUGIN_REGISTRY,
+        model_type="FINITE_CLUSTER",
+        composition={"Ag": 13},
+        geometry="icosahedron",
+        parameters={
+            "shape": "icosahedron",
+            "element": "Ag",
+            "number_of_shells": 2,
+            "lattice_constant_angstrom": 4.09,
+            "vacuum_padding_per_side_angstrom": 15.0,
+            "expected_composition": {"Ag": 13},
+        },
+        platform="linux",
+    )
+    assert selected["plugin_id"] == "ase_finite_metal_cluster_builder"
+    assert pin["capability_id"] == "structure.finite_cluster.ase_builder"
+
+    assert builder_scope_candidates(
+        STRUCTURE_PLUGIN_REGISTRY,
+        "FINITE_CLUSTER",
+        {"Ag": 12, "Au": 1},
+        "icosahedron",
+        platform="linux",
+    ) == []
+
+
+def test_generic_unary_extxyz_readback_validator_checks_bytes_composition_and_nonperiodicity(tmp_path: Path):
+    pytest.importorskip("ase")
+    from ase import Atoms
+    from ase.io import write
+    from pipeline_contracts.model_plugins.structure.adapters import (
+        validate_finite_metal_cluster_readback,
+    )
+
+    atoms = Atoms("Ag13", positions=[
+        [float(index), 0.25 * (index % 3), 0.5 * (index % 2)]
+        for index in range(13)
+    ], cell=[30.0, 30.0, 30.0], pbc=False)
+    output = tmp_path / "generic-unary-cluster.extxyz"
+    write(output, atoms, format="extxyz")
+    from hashlib import sha256
+    record = {
+        "path": str(output),
+        "format_id": "extxyz",
+        "size_bytes": output.stat().st_size,
+        "sha256": sha256(output.read_bytes()).hexdigest(),
+    }
+
+    receipt = validate_finite_metal_cluster_readback(record, {"Ag": 13})
+    assert receipt["status"] == "PASS"
+    assert receipt["composition"] == {"Ag": 13}
+    assert receipt["atom_count"] == 13
+    assert receipt["pbc"] == [False, False, False]
+    assert receipt["scientific_approval"] is False
+
+    assert validate_finite_metal_cluster_readback(record, {"Ag": 12})["status"] == "FAIL"
+    assert validate_finite_metal_cluster_readback(record, {"Ag": 12, "Au": 1})["status"] == "FAIL"
+    tampered = dict(record)
+    tampered["sha256"] = "0" * 64
+    assert validate_finite_metal_cluster_readback(tampered, {"Ag": 13})["status"] == "FAIL"

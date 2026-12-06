@@ -249,7 +249,15 @@ def test_exact_registry_scope_keeps_cu13_narrow_and_does_not_substitute(tmp_path
         "icosahedron",
         platform="linux",
     )
-    assert [row["plugin_id"] for row in exact] == ["cu13_icosahedron_cartesian_seed"]
+    exact_plugin_ids = {row["plugin_id"] for row in exact}
+    assert exact_plugin_ids == {
+        "ase_finite_metal_cluster_builder",
+        "cu13_icosahedron_cartesian_seed",
+    }
+    generic_builder = next(row for row in exact if row["plugin_id"] == "ase_finite_metal_cluster_builder")
+    assert generic_builder["composition_scope_policy"] == "UNARY_RUNTIME_COMPOSITION"
+    exact_seed = next(row for row in exact if row["plugin_id"] == "cu13_icosahedron_cartesian_seed")
+    assert exact_seed["supported_compositions"] == [{"Cu": 13}]
 
     assert builder_scope_candidates(
         STRUCTURE_PLUGIN_REGISTRY,

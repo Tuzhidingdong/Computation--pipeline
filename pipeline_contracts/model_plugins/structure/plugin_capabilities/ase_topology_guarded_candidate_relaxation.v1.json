@@ -1,0 +1,98 @@
+{
+  "schema_version": "structure_plugin_capability/1.0.0",
+  "plugin_id": "ase_topology_guarded_candidate_relaxation",
+  "plugin_type": "BUILDER",
+  "capability_id": "structure.candidate.topology_guarded_relaxation",
+  "capability_version": "1.0.0",
+  "model_type_scope": "MODEL_NEUTRAL",
+  "model_types": [],
+  "supported_elements": [],
+  "supported_compositions": [],
+  "geometry_types": [
+    "non_periodic_supported_cluster"
+  ],
+  "supported_formats": [],
+  "parameter_schema": {
+    "type": "object",
+    "required": [
+      "fmax",
+      "selection_policy"
+    ],
+    "properties": {
+      "fmax": {
+        "type": "number",
+        "exclusiveMinimum": 0
+      },
+      "max_steps": {
+        "type": "integer",
+        "minimum": 1
+      },
+      "n_keep": {
+        "type": "integer",
+        "minimum": 1
+      },
+      "selection_policy": {
+        "const": "structural_diversity"
+      },
+      "rmsd_threshold_angstrom": {
+        "type": "number",
+        "exclusiveMinimum": 0
+      },
+      "coordination_fingerprint_cutoff_angstrom": {
+        "type": "number",
+        "exclusiveMinimum": 0
+      },
+      "bond_stretch_factor": {
+        "type": "number",
+        "exclusiveMinimum": 0
+      },
+      "bond_tolerance_angstrom": {
+        "type": "number",
+        "exclusiveMinimum": 0
+      },
+      "topology_failure_policy": {
+        "enum": [
+          "reject",
+          "retain_diagnostic"
+        ]
+      },
+      "calculator_name": {
+        "type": "string",
+        "minLength": 1
+      },
+      "calculator_options": {
+        "type": "object"
+      },
+      "minimum_selected_candidates": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 200
+      },
+      "optimizer_name": {
+        "enum": [
+          "BFGS",
+          "LBFGS",
+          "FIRE"
+        ]
+      },
+      "maxstep_angstrom": {
+        "type": "number",
+        "exclusiveMinimum": 0
+      },
+      "min_interatomic_distance_angstrom": {
+        "type": "number",
+        "exclusiveMinimum": 0
+      }
+    },
+    "additionalProperties": false
+  },
+  "platforms": [
+    "linux",
+    "win32",
+    "darwin"
+  ],
+  "applicability_status": "VERIFIED_FOR_SCOPE",
+  "execution_status": "AVAILABLE",
+  "entrypoint": "pipeline_contracts.model_plugins.structure.controlled_docking:pre_relax_and_filter_candidates",
+  "description": "Model-neutral topology-guarded ASE candidate pre-relaxation using an explicitly supplied calculator or relaxer adapter and non-energy structural-diversity selection."
+}

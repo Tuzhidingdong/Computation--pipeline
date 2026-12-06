@@ -14,7 +14,7 @@ import re
 import threading
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
-from typing import Any, Mapping, Protocol, runtime_checkable
+from typing import Any, Mapping, Protocol, Sequence, runtime_checkable
 
 
 CALCULATION_INPUT_SCHEMA_VERSION = "1.0.0"
@@ -852,6 +852,224 @@ def prepare_calculation_input(
 
 
 
+def write_prepared_calculation_input_handoff(
+    preparation_result: Mapping[str, Any],
+    output_dir: str | Path,
+    *,
+    project_id: str,
+    plan_id: str,
+    plan_sha256: str,
+    dependencies: Mapping[str, Mapping[str, Any] | Sequence[Mapping[str, Any]]] | None = None,
+    data_classification: str = "UNSPECIFIED",
+) -> dict[str, Any]:
+    """Write an immutable, SHA-bound prepared-input package without registering an Artifact.
+
+    The function only packages bytes that have already passed the selected
+    CalculationInput backend parser/linter. It does not call Data_analysis,
+    register artifacts, approve scientific content, authorize submission, or
+    contact an execution backend.
+    """
+    if not isinstance(preparation_result, Mapping):
+        raise CalculationInputError("preparation_result must be a Mapping")
+    if preparation_result.get("technical_validation_status") != "PASS":
+        raise CalculationInputError(
+            "only a technically PASS CalculationInput can enter a prepared-input handoff",
+            code="INPUT_HANDOFF_VALIDATION_REQUIRED",
+        )
+    if preparation_result.get("execution_authorized") is not False:
+        raise CalculationInputError(
+            "prepared-input packaging cannot inherit execution authorization",
+            code="INPUT_HANDOFF_AUTHORIZATION_INVALID",
+        )
+    raw_contract = preparation_result.get("calculation_input")
+    contract = CalculationInput.from_mapping(raw_contract) if isinstance(raw_contract, Mapping) else None
+    if contract is None:
+        raise CalculationInputError("preparation_result.calculation_input is required")
+    contract.require_valid()
+    if contract.validation_status != "PASS":
+        raise CalculationInputError(
+            "CalculationInput validation_status must be PASS",
+            code="INPUT_HANDOFF_VALIDATION_REQUIRED",
+        )
+    for name, value in (("project_id", project_id), ("plan_id", plan_id), ("data_classification", data_classification)):
+        if not isinstance(value, str) or not value.strip() or value in {".", ".."}:
+            raise CalculationInputError(f"{name} must be a non-empty safe identifier")
+        if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,127}", value):
+            raise CalculationInputError(f"{name} contains unsafe characters")
+    if not isinstance(plan_sha256, str) or not _SHA256.fullmatch(plan_sha256.lower()):
+        raise CalculationInputError("plan_sha256 must be a 64-character SHA-256")
+
+    supplied_input = Path(str(preparation_result.get("input_path") or contract.file.get("path") or "")).expanduser()
+    if not supplied_input or _has_symlink_component(supplied_input):
+        raise CalculationInputError(
+            "prepared input path is missing or traverses a symlink",
+            code="INPUT_HANDOFF_PATH_UNSAFE",
+        )
+    source_input = supplied_input.resolve(strict=True)
+    if not source_input.is_file():
+        raise CalculationInputError("prepared input path is not a regular file")
+    input_bytes = source_input.read_bytes()
+    input_sha = hashlib.sha256(input_bytes).hexdigest()
+    if (
+        input_sha != contract.file.get("sha256")
+        or len(input_bytes) != contract.file.get("size_bytes")
+        or input_sha != preparation_result.get("input_sha256")
+    ):
+        raise CalculationInputError(
+            "prepared input bytes no longer match the CalculationInput validation receipt",
+            code="INPUT_HANDOFF_STALE_SHA",
+        )
+
+    suffix_by_format = {
+        "cp2k_input": ".inp",
+        "xyz": ".xyz",
+        "extxyz": ".extxyz",
+        "cif": ".cif",
+        "poscar": ".poscar",
+    }
+    suffix = suffix_by_format.get(contract.format_id, ".input")
+    input_filename = "calculation_input" + suffix
+
+    root = Path(output_dir).expanduser()
+    if root.exists() or root.is_symlink():
+        if root.is_symlink() or not root.is_dir() or any(root.iterdir()):
+            raise CalculationInputError(
+                f"prepared-input handoff directory is not fresh and empty: {root}",
+                code="INPUT_HANDOFF_ALREADY_EXISTS",
+            )
+    else:
+        root.mkdir(parents=True, exist_ok=False)
+    root = root.resolve(strict=True)
+    input_target = root / input_filename
+    _atomic_create(input_target, input_bytes)
+    if hashlib.sha256(input_target.read_bytes()).hexdigest() != input_sha:
+        raise CalculationInputError("prepared input bytes changed while entering handoff custody")
+
+    normalized_dependencies: list[dict[str, Any]] = []
+    dependency_records = dependencies or {}
+    if not isinstance(dependency_records, Mapping):
+        raise CalculationInputError("dependencies must map dependency roles to source records")
+    dependency_dir = root / "dependencies"
+    if dependency_records:
+        dependency_dir.mkdir(exist_ok=False)
+    for role, raw_group in sorted(dependency_records.items()):
+        if (
+            not isinstance(role, str)
+            or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,63}", role)
+        ):
+            raise CalculationInputError("dependency role names must be safe identifiers")
+        records = list(raw_group) if isinstance(raw_group, (list, tuple)) else [raw_group]
+        if not records or any(not isinstance(raw, Mapping) for raw in records):
+            raise CalculationInputError(
+                f"dependency {role!r} must map to one source record or an ordered list of source records"
+            )
+        for index, raw in enumerate(records, start=1):
+            source_value = Path(str(raw.get("path") or "")).expanduser()
+            evidence_id = raw.get("evidence_id")
+            expected_sha = str(raw.get("sha256") or "").lower()
+            if not isinstance(evidence_id, str) or not evidence_id.strip():
+                raise CalculationInputError(f"dependency {role!r} item #{index} requires a source evidence_id")
+            if not _SHA256.fullmatch(expected_sha):
+                raise CalculationInputError(f"dependency {role!r} item #{index} requires a SHA-256")
+            if _has_symlink_component(source_value):
+                raise CalculationInputError(f"dependency {role!r} item #{index} path traverses a symlink")
+            source_path = source_value.resolve(strict=True)
+            if not source_path.is_file():
+                raise CalculationInputError(f"dependency {role!r} item #{index} is not a regular file")
+            dependency_bytes = source_path.read_bytes()
+            observed_sha = hashlib.sha256(dependency_bytes).hexdigest()
+            if observed_sha != expected_sha:
+                raise CalculationInputError(
+                    f"dependency {role!r} item #{index} bytes do not match their source SHA-256",
+                    code="INPUT_HANDOFF_DEPENDENCY_SHA_MISMATCH",
+                )
+            basename = source_path.name
+            if not re.fullmatch(r"[A-Za-z0-9_.=-]{1,128}", basename):
+                raise CalculationInputError(f"dependency {role!r} item #{index} has an unsafe filename")
+            path_role = role if len(records) == 1 else f"{role}_{index}"
+            relative_path = Path("dependencies") / f"{path_role}_{basename}"
+            destination = root / relative_path
+            _atomic_create(destination, dependency_bytes)
+            normalized_dependencies.append({
+                "role": role,
+                "path": relative_path.as_posix(),
+                "basename": basename,
+                "size_bytes": len(dependency_bytes),
+                "sha256": observed_sha,
+                "source_evidence_id": evidence_id,
+            })
+
+    packaged_contract = contract.as_dict()
+    packaged_contract["file"] = {
+        **dict(packaged_contract["file"]),
+        "path": input_filename,
+        "sha256": input_sha,
+        "size_bytes": len(input_bytes),
+    }
+    calculation_input_path = root / "calculation_input.json"
+    contract_bytes = (
+        json.dumps(packaged_contract, ensure_ascii=False, sort_keys=True, indent=2, allow_nan=False) + "\n"
+    ).encode("utf-8")
+    _atomic_create(calculation_input_path, contract_bytes)
+    contract_sha = hashlib.sha256(contract_bytes).hexdigest()
+
+    structure_ref = dict(contract.structure_ref)
+    manifest: dict[str, Any] = {
+        "schema_version": "calculation_input_handoff/1.0.0",
+        "handoff_id": "CIH-" + hashlib.sha256(
+            json.dumps({
+                "project_id": project_id,
+                "input_id": contract.input_id,
+                "input_sha256": input_sha,
+                "plan_id": plan_id,
+                "plan_sha256": plan_sha256,
+                "dependencies": normalized_dependencies,
+            }, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8")
+        ).hexdigest()[:24],
+        "handoff_status": "PREPARED_NOT_REGISTERED",
+        "data_classification": data_classification,
+        "project_id": project_id,
+        "run_id": contract.run_id,
+        "target_id": contract.target_id,
+        "plan_id": plan_id,
+        "plan_sha256": plan_sha256.lower(),
+        "backend_id": contract.backend_id,
+        "format_id": contract.format_id,
+        "input": {
+            "path": input_filename,
+            "size_bytes": len(input_bytes),
+            "sha256": input_sha,
+            "calculation_input_path": "calculation_input.json",
+            "calculation_input_sha256": contract_sha,
+        },
+        "structure_ref": structure_ref,
+        "dependencies": normalized_dependencies,
+        "artifact_registration_status": "NOT_PERFORMED",
+        "execution_authorized": False,
+        "scientifically_approved": False,
+        "owner_approval_status": "NOT_REQUESTED",
+    }
+    manifest["manifest_sha256"] = hashlib.sha256(
+        json.dumps(manifest, ensure_ascii=False, sort_keys=True, separators=(",", ":"), allow_nan=False).encode("utf-8")
+    ).hexdigest()
+    manifest_path = root / "handoff_manifest.json"
+    manifest_bytes = (
+        json.dumps(manifest, ensure_ascii=False, sort_keys=True, indent=2, allow_nan=False) + "\n"
+    ).encode("utf-8")
+    _atomic_create(manifest_path, manifest_bytes)
+    return {
+        "status": "PREPARED_NOT_REGISTERED",
+        "handoff_dir": str(root),
+        "handoff_manifest_path": str(manifest_path),
+        "handoff_manifest_sha256": hashlib.sha256(manifest_bytes).hexdigest(),
+        "manifest": manifest,
+        "execution_authorized": False,
+        "scientifically_approved": False,
+        "artifact_registered": False,
+    }
+
+
+
 def validate_user_supplied_handoff(
     handoff: Mapping[str, Any],
     plan: Any,
@@ -915,6 +1133,7 @@ __all__ = [
     "get_calculation_input_backend",
     "list_calculation_input_backends",
     "prepare_calculation_input",
+    "write_prepared_calculation_input_handoff",
     "register_calculation_input_backend",
     "resolve_plan_backend_id",
     "unregister_calculation_input_backend",

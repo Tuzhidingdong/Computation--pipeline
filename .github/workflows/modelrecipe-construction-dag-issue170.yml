@@ -7,7 +7,19 @@ on:
     paths:
       - "pipeline_contracts/scientific_planning/construction_step_orchestrator.py"
       - "pipeline_contracts/scientific_planning/model_recipe_dag_dispatch.py"
+      - "pipeline_contracts/scientific_planning/model_recipe_dag.py"
+      - "pipeline_contracts/scientific_planning/plugin_registry.py"
+      - "pipeline_contracts/scientific_planning/structure_validators.py"
+      - "pipeline_contracts/model_plugins/structure/**"
+      - "projects/corr_dft_v4_1/recipes/**"
+      - ".gitattributes"
       - "tests/scientific_planning/test_construction_step_orchestrator.py"
+      - "tests/scientific_planning/test_model_recipe_structure_capability_dag_e2e.py"
+      - "tests/scientific_planning/test_valence_electron_spin_gate.py"
+      - "tests/model_plugins/structure/test_registry_composition_operation_chain.py"
+      - "tests/projects/test_corr_dft_v4_1_recipe_data.py"
+      - "tests/projects/test_corr_dft_v4_1_cp2k_input_handoff.py"
+      - "tests/run_windows_sqlite_workflow_tests.py"
       - "requirements-finite-cluster-modelrecipe.txt"
       - "docs/architecture/MODELRECIPE_CONSTRUCTION_STEP_DAG_RUNTIME_ISSUE_170.md"
       - ".github/workflows/modelrecipe-construction-dag-issue170.yml"
@@ -15,7 +27,20 @@ on:
     paths:
       - "pipeline_contracts/scientific_planning/construction_step_orchestrator.py"
       - "pipeline_contracts/scientific_planning/model_recipe_dag_dispatch.py"
+      - "pipeline_contracts/scientific_planning/model_recipe_dag.py"
+      - "pipeline_contracts/scientific_planning/plugin_registry.py"
+      - "pipeline_contracts/scientific_planning/structure_validators.py"
+      - "pipeline_contracts/model_plugins/structure/**"
+      - "projects/corr_dft_v4_1/recipes/**"
+      - ".gitattributes"
       - "tests/scientific_planning/test_construction_step_orchestrator.py"
+      - "tests/scientific_planning/test_model_recipe_structure_capability_dag_e2e.py"
+      - "tests/scientific_planning/test_valence_electron_spin_gate.py"
+      - "tests/model_plugins/structure/test_registry_composition_operation_chain.py"
+      - "tests/projects/test_corr_dft_v4_1_recipe_data.py"
+      - "tests/projects/test_corr_dft_v4_1_cp2k_input_handoff.py"
+      - "tests/run_windows_sqlite_workflow_tests.py"
+      - "requirements-finite-cluster-modelrecipe.txt"
       - "docs/architecture/MODELRECIPE_CONSTRUCTION_STEP_DAG_RUNTIME_ISSUE_170.md"
       - ".github/workflows/modelrecipe-construction-dag-issue170.yml"
 
@@ -77,3 +102,93 @@ jobs:
         if: always()
         run: python -m compileall -q pipeline_contracts tests examples projects/corr_dft_v4_1/intake_compiler.py
 
+  windows-full-regression:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    env:
+      PYTHONUTF8: "0"
+    steps:
+      - name: Check out the tested PR head
+        uses: actions/checkout@v4
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install Packmol for native Windows E2E tests
+        shell: pwsh
+        run: |
+          python -m pip install "packmol==100.4.0"
+          python -c "import shutil; path = shutil.which('packmol'); assert path, 'Packmol executable not found on PATH'; print(path)"
+      - name: Install repository and full-suite dependencies
+        shell: pwsh
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements-finite-cluster-modelrecipe.txt
+          python -m pip install -r requirements-literature-acquisition.txt
+      - name: Verify Windows legacy code-page execution mode
+        shell: pwsh
+        run: |
+          chcp 936
+          python -X utf8=0 -c "import sys; assert sys.flags.utf8_mode == 0, sys.flags; print('utf8_mode=0')"
+      - name: Run root test modules on native Windows (shard 1/2)
+        shell: pwsh
+        run: |
+          $files = @(Get-ChildItem tests -File -Filter "test_*.py" | Sort-Object FullName | ForEach-Object { $_.FullName })
+          $split = [int][Math]::Ceiling($files.Count / 2)
+          $shard = @($files | Select-Object -First $split)
+          Write-Host "Root test shard 1/2: $($shard.Count) files"
+          python -X utf8=0 -m pytest -q --full-trace $shard
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Run root test modules on native Windows (shard 2/2)
+        shell: pwsh
+        run: |
+          $files = @(Get-ChildItem tests -File -Filter "test_*.py" | Sort-Object FullName | ForEach-Object { $_.FullName })
+          $split = [int][Math]::Ceiling($files.Count / 2)
+          $shard = @($files | Select-Object -Skip $split | Where-Object { [System.IO.Path]::GetFileName($_) -ne "test_workflow.py" })
+          Write-Host "Root test shard 2/2: $($shard.Count) files (test_workflow.py isolated)"
+          python -X utf8=0 -m pytest -q --full-trace $shard
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Run SQLite workflow controller tests on native Windows
+        shell: pwsh
+        run: |
+          $sqliteStdout = Join-Path $env:RUNNER_TEMP "workflow-sqlite-diagnostic.stdout.log"
+          $sqliteStderr = Join-Path $env:RUNNER_TEMP "workflow-sqlite-diagnostic.stderr.log"
+          Remove-Item -Force -ErrorAction SilentlyContinue $sqliteStdout, $sqliteStderr
+          $pythonPath = (Get-Command python).Source
+          $sqliteProcess = Start-Process -FilePath $pythonPath -ArgumentList @("-X", "utf8=0", "tests/run_windows_sqlite_workflow_tests.py") -Wait -PassThru -WindowStyle Hidden -RedirectStandardOutput $sqliteStdout -RedirectStandardError $sqliteStderr
+          if (Test-Path $sqliteStdout) { Get-Content -Raw $sqliteStdout | Write-Host }
+          if (Test-Path $sqliteStderr) { Get-Content -Raw $sqliteStderr | Write-Host }
+          Write-Host "WINDOWS_SQLITE_NATIVE_PYTHON_EXIT_CODE=$($sqliteProcess.ExitCode)"
+          if ($sqliteProcess.ExitCode -ne 0) { exit $sqliteProcess.ExitCode }
+      - name: Run integration, model plugin, project, context and skill tests on native Windows
+        shell: pwsh
+        run: |
+          python -X utf8=0 -m pytest -q --full-trace tests/integration tests/model_plugins tests/projects tests/scientific_context tests/skills
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Run scientific planning tests on native Windows (shard 1/2)
+        shell: pwsh
+        run: |
+          $files = @(Get-ChildItem tests/scientific_planning -Recurse -File -Filter "test_*.py" | Sort-Object FullName | ForEach-Object { $_.FullName })
+          $split = [int][Math]::Ceiling($files.Count / 2)
+          $shard = @($files | Select-Object -First $split)
+          Write-Host "Scientific planning shard 1/2: $($shard.Count) files"
+          python -X utf8=0 -m pytest -q --full-trace $shard
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Run scientific planning tests on native Windows (shard 2/2)
+        shell: pwsh
+        run: |
+          $files = @(Get-ChildItem tests/scientific_planning -Recurse -File -Filter "test_*.py" | Sort-Object FullName | ForEach-Object { $_.FullName })
+          $split = [int][Math]::Ceiling($files.Count / 2)
+          $shard = @($files | Select-Object -Skip $split)
+          Write-Host "Scientific planning shard 2/2: $($shard.Count) files"
+          python -X utf8=0 -m pytest -q --full-trace $shard
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Run scientific planning engine tests on native Windows
+        shell: pwsh
+        run: |
+          python -X utf8=0 -m pytest -q --full-trace tests/scientific_planning_engines
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Compile all Python contracts and tests
+        if: always()
+        shell: pwsh
+        run: python -X utf8=0 -m compileall -q pipeline_contracts tests examples projects/corr_dft_v4_1/intake_compiler.py

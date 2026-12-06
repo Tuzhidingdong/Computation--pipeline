@@ -347,7 +347,11 @@ def _descriptor_blockers(
     requested_elements = set(composition) if isinstance(composition, Mapping) else set()
     if not isinstance(supported, Mapping) or supported.get("status") != "VERIFIED":
         blockers.append("element coverage is not verified")
-    elif requested_elements and not requested_elements.issubset(set(supported.get("elements") or [])):
+    elif (
+        requested_elements
+        and "*" not in set(supported.get("elements") or [])
+        and not requested_elements.issubset(set(supported.get("elements") or []))
+    ):
         blockers.append("one or more requested elements are outside the verified provider domain")
     dependencies = descriptor.get("dependencies")
     if not isinstance(dependencies, list) or any(
@@ -998,6 +1002,29 @@ def orchestrate_model_recipe_dag(
                     state = str(binding.get("candidate_state") or "INTERMEDIATE").upper()
                     if state in _APPROVED_STATES:
                         raise ConstructionStepError("AUTO_APPROVAL_PROHIBITED", f"{step_id}.{output_name}: execution may not approve or freeze candidates.")
+                    input_binding_index = {
+                        item.get("input_name"): item
+                        for item in (step.get("input_bindings") or [])
+                        if isinstance(item, Mapping)
+                    }
+                    input_records = {}
+                    for input_name, input_value in sorted(resolved.items()):
+                        input_binding = input_binding_index.get(input_name, {})
+                        input_record = {
+                            key: input_value.get(key)
+                            for key in (
+                                "path", "sha256", "data_type", "format_id",
+                                "schema_version", "output_id", "artifact_id", "evidence_id",
+                                "project_run_id",
+                            )
+                            if input_value.get(key) is not None
+                        }
+                        input_record.update({
+                            "source_kind": input_binding.get("source_kind"),
+                            "source_ref": input_binding.get("source_ref"),
+                            "value_path": input_binding.get("value_path", ""),
+                        })
+                        input_records[input_name] = input_record
                     record = {
                         "output_id": output_id,
                         "output_name": output_name,
@@ -1009,6 +1036,7 @@ def orchestrate_model_recipe_dag(
                         "path": str(path),
                         "sha256": digest,
                         "provenance": provenance,
+                        "input_records": input_records,
                     }
                     candidate_id = raw_output.get("candidate_id") or provenance.get("candidate_id")
                     if candidate_id:
