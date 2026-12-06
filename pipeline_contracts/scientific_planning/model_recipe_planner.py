@@ -2184,7 +2184,7 @@ def plan_model_recipe_from_context(
         inventory_binding = inventory_value.get("evidence_binding") if isinstance(inventory_value, Mapping) else {}
         inventory_ids = inventory_binding.get("evidence_ref_ids", []) if isinstance(inventory_binding, Mapping) else []
         inventory_refs = [
-            deepcopy(evidence_index[str(identifier)])
+            deepcopy(evidence_by_id[str(identifier)])
             for identifier in inventory_ids if str(identifier) in evidence_index
         ]
         recipe_composition = inventory_value.get("element_counts") if isinstance(inventory_value, Mapping) else None
@@ -2214,7 +2214,7 @@ def plan_model_recipe_from_context(
                 }
                 binding = recipe_topology.get("evidence_binding")
                 topology_refs = [
-                    deepcopy(evidence_index[str(identifier)])
+                    deepcopy(evidence_by_id[str(identifier)])
                     for identifier in (binding.get("evidence_ref_ids") or [])
                     if isinstance(binding, Mapping) and str(identifier) in evidence_index
                 ]
@@ -2223,7 +2223,7 @@ def plan_model_recipe_from_context(
             electronic_binding = recipe_electronic.get("evidence_binding")
             electronic_ids = electronic_binding.get("evidence_ref_ids", []) if isinstance(electronic_binding, Mapping) else []
             recipe_electronic_refs = [
-                deepcopy(evidence_index[str(identifier)])
+                deepcopy(evidence_by_id[str(identifier)])
                 for identifier in electronic_ids if str(identifier) in evidence_index
             ]
             recipe_charge = recipe_electronic.get("total_formal_charge")
