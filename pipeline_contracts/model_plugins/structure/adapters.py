@@ -1568,7 +1568,6 @@ def build_finite_metal_cluster(
             and len(owner_sha) == 64
             and all(char in "0123456789abcdef" for char in owner_sha)
         ):
-            temporary.unlink(missing_ok=True)
             return decision_result("Owner construction receipt is invalid or does not match its audited SHA-256", plugin=plugin)
     target = Path(output_path).expanduser().resolve()
     temporary = target.with_name(f".{target.name}.ase-building")
