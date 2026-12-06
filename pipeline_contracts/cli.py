@@ -698,7 +698,12 @@ def _project_cli(args) -> int:
                 factory_options={
                     "source_root": getattr(args, "data_analysis_source_root", None),
                     "data_analysis_project_root": getattr(args, "data_analysis_project_root", None),
+                    "owner_identity": args.revoked_by,
+                    "owner_authority": args.owner_authority,
+                    "authorization_ref": args.authorization_ref,
+                    "confirm_owner_decision": args.confirm_owner_decision,
                 },
+                required_keys=("owner_authorizer",),
             )
             result = pipeline.revoke_owner_scientific_decision(
                 args.project_run_id, args.decision_record_id,
@@ -1370,6 +1375,10 @@ def main(argv=None):
     p.add_argument("--authorization-ref",required=True)
     p.add_argument("--reason",required=True)
     p.add_argument("--integration-factory",required=True)
+    p.add_argument(
+        "--confirm-owner-decision", action="store_true",
+        help="explicitly confirm revocation of this exact Owner DecisionRecord for the declared Owner identity",
+    )
     p.add_argument("--data-analysis-project-root")
     p.add_argument("--data-analysis-source-root")
     p=project_sub.add_parser("approve-decision", help="approve one proposed scientific option and recompile a new Project Run revision")

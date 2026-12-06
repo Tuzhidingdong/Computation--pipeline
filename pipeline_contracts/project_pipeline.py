@@ -4880,11 +4880,73 @@ class ProjectPipeline:
         self, project_run_id: str, decision_record_id: str, *, revoked_by: str, owner_authority: str,
         authorization_ref: str, reason: str, owner_authorizer,
     ) -> dict:
-        """Revoke future Planner use after the same owner-scoped authorization check."""
+        """Revoke future Planner use after payload-bound explicit Owner authorization."""
+        from .scientific_planning.bundle import canonical_sha256
+
+        if not callable(owner_authorizer):
+            raise PermissionError("OWNER_AUTHORIZATION_PROVIDER_UNAVAILABLE; no revocation was written")
+        item = self.lifecycle.owner_scientific_decision_record(decision_record_id)
+        if str(item.get("project_run_id") or "") != str(project_run_id):
+            raise ValueError("Owner DecisionRecord does not belong to the requested Project Run")
+        run = self.lifecycle.run_info(str(project_run_id))
+        project_id = str((run or {}).get("project_id") or "").strip()
+        target_id = str(item.get("target_id") or "").strip()
+        decision_key = str(item.get("field_path") or "").strip()
+        owner_identity = str(revoked_by or "").strip()
+        authority = str(owner_authority or "").strip()
+        request_ref = str(authorization_ref or "").strip()
+        if not all((project_id, str(project_run_id).strip(), target_id, decision_key,
+                    owner_identity, authority, request_ref)):
+            raise ValueError("Owner revocation authorization requires complete Project/Run/target/decision/principal scope")
+        if "selected_value" not in item:
+            raise ValueError("Owner DecisionRecord has no verified selected value for payload-bound revocation")
+
+        decision_payload_sha256 = canonical_sha256({
+            "schema_version": "owner-decision-authorization-payload/v1",
+            "project_id": project_id,
+            "project_run_id": str(project_run_id),
+            "target_id": target_id,
+            "decision_key": decision_key,
+            "decision_value": item["selected_value"],
+            "owner_identity": owner_identity,
+            "owner_authority": authority,
+            "authorization_ref": request_ref,
+        })
+
+        def payload_bound_owner_authorizer(**kwargs):
+            authorization = owner_authorizer(
+                **kwargs,
+                decision_payload_sha256=decision_payload_sha256,
+            )
+            expected_auth = {
+                "project_id": project_id,
+                "project_run_id": str(project_run_id),
+                "target_id": target_id,
+                "principal": owner_identity,
+                "authority": authority,
+                "decision_key": decision_key,
+                "decision_payload_sha256": decision_payload_sha256,
+            }
+            if (
+                not isinstance(authorization, Mapping)
+                or authorization.get("authorized") is not True
+                or any(str(authorization.get(key) or "") != value for key, value in expected_auth.items())
+                or authorization.get("explicit_confirmation") is not True
+                or not str(authorization.get("actor_trust") or "").strip()
+                or not str(authorization.get("confirmation_method") or "").strip()
+                or not str(authorization.get("authorization_id") or "").strip()
+                or not str(authorization.get("provider") or "").strip()
+                or not str(authorization.get("verified_at") or "").strip()
+            ):
+                raise PermissionError(
+                    "OWNER_AUTHORIZATION_DENIED: verifier must explicitly confirm this exact principal, target and decision payload"
+                )
+            return authorization
+
         return self.lifecycle.revoke_owner_scientific_decision_record(
-            project_run_id, decision_record_id, revoked_by=revoked_by, owner_authority=owner_authority,
-            authorization_ref=authorization_ref, reason=reason,
-            owner_authorizer=owner_authorizer,
+            project_run_id, decision_record_id, revoked_by=owner_identity, owner_authority=authority,
+            authorization_ref=request_ref, reason=reason,
+            owner_authorizer=payload_bound_owner_authorizer,
         )
 
     def approve_evidence_review_owner(
