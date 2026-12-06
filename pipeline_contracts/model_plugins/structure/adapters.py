@@ -1627,7 +1627,7 @@ def build_finite_metal_cluster(
             plugin=plugin,
         )
 
-        target = Path(output_path).expanduser().resolve()
+    target = Path(output_path).expanduser().resolve()
     temporary = target.with_name(f".{target.name}.ase-building")
     if target.exists() or temporary.exists():
         return decision_result("Builder output path already exists; existing files are never overwritten", plugin=plugin)
