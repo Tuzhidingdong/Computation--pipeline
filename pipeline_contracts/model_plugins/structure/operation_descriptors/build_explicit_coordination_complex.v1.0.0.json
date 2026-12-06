@@ -47,6 +47,14 @@
       "required": true
     },
     {
+      "input_name": "source_artifact_refs",
+      "data_type": "registered_artifact_reference",
+      "accepted_data_types": [
+        "registered_artifact_reference"
+      ],
+      "required": false
+    },
+    {
       "input_name": "min_interatomic_distance_angstrom",
       "data_type": "positive_number",
       "accepted_data_types": [
@@ -62,11 +70,11 @@
   ],
   "output_contract": [
     {
-      "output_name": "build_result",
-      "data_type": "coordination_complex_build_result",
-      "format_id": "application/vnd.pipeline.structure-operation-result+json",
+      "output_name": "candidate_structure",
+      "data_type": "structure_candidate",
+      "format_id": "extxyz",
       "schema_version": "1.0.0",
-      "validator_operation_id": "validate_structure_operation_output",
+      "validator_operation_id": "validate_coordination_complex_build",
       "validator_status": "VERIFIED",
       "provenance_requirements": [
         "output_adapter_id",
@@ -76,9 +84,15 @@
         "verification_parameters_sha256",
         "scientific_approval",
         "artifact_registration",
-        "minimum_interatomic_distance"
+        "minimum_interatomic_distance",
+        "topology_sidecar_path",
+        "topology_sidecar_sha256",
+        "structure_artifact_id",
+        "structure_binding_id",
+        "builder_implementation_sha256",
+        "builder_parameter_schema_sha256"
       ],
-      "output_adapter_id": "json_operation_result.v1"
+      "output_adapter_id": "coordination_complex_structure.v1"
     }
   ],
   "integration_status": "VERIFIED",
@@ -108,5 +122,5 @@
   ],
   "required_limit_fields": [],
   "limits": {},
-  "reason": "The generic operation is executable through the shared StructurePluginRegistry and ModelPluginRegistry dispatch path. Caller-supplied inputs remain SHA-bound; the declared independent validator and existing scientific/authorization gates remain mandatory."
+  "reason": "The generic STK operation is executable through the shared StructurePluginRegistry and ModelRecipe DAG executor. The executor preserves exact extxyz and topology sidecar bytes, independently validates source FragmentRecord lineage, atom mapping, coordination topology, charge, stoichiometry and minimum interatomic distance, then registers the original extxyz bytes through the existing StructureArtifact/Data_analysis bridge after PASS. No optimization, calculator evaluation or scientific approval is implied."
 }
