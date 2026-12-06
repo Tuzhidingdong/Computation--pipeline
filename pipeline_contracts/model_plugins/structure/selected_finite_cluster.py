@@ -458,6 +458,7 @@ def _normalise_parameter_request(request: Mapping[str, Any]) -> dict[str, Any]:
         "selected_candidate_id": selected_id,
         "candidate_sha256": candidate_sha,
         "candidate_set_sha256": candidate_set_sha,
+        "owner_selection_decision": deepcopy(approved_decision),
         "element": element,
         "composition": dict(composition),
         "geometry_family": geometry,
@@ -666,6 +667,18 @@ def _normalise_request(request: Mapping[str, Any]) -> dict[str, Any]:
         "selected_candidate_id": selected_id,
         "candidate_sha256": candidate_sha,
         "candidate_set_sha256": candidate_set["candidate_set_sha256"],
+        "owner_selection_decision": deepcopy(next(
+            (
+                record.get("decision_record") if isinstance(record.get("decision_record"), Mapping) else record
+                for record in (request.get("approved_decision_records") or [])
+                if isinstance(record, Mapping)
+                and (
+                    (record.get("decision_record") if isinstance(record.get("decision_record"), Mapping) else record)
+                    .get("decision_id") in (selection.get("provenance", {}).get("approved_decision_ids") or [])
+                )
+            ),
+            {},
+        )),
         "element": element,
         "composition": dict(composition),
         "geometry_family": geometry,
@@ -731,6 +744,13 @@ def _embedded_metadata(normalised: Mapping[str, Any]) -> dict[str, Any]:
             "operation_descriptor_ref": normalised["operation_descriptor_ref"],
         },
         "source_evidence_refs": normalised["source_evidence_refs"],
+        "owner_selection_decision": deepcopy(normalised.get("owner_selection_decision") or {}),
+        "selected_candidate_binding": {
+            "candidate_set_id": normalised["candidate_set"]["candidate_set_id"],
+            "candidate_set_sha256": normalised["candidate_set_sha256"],
+            "selected_candidate_id": normalised["selected_candidate_id"],
+            "selected_candidate_sha256": normalised["candidate_sha256"],
+        },
         "build_request_sha256": request_sha,
         "ase_version": normalised["ase_version"],
         "output_format": "extxyz",
@@ -777,7 +797,56 @@ def build_selected_finite_cluster_candidate(
     if target.exists() or metadata_tmp.exists():
         return _blocked("selected finite-cluster output path already exists; existing outputs are never overwritten")
 
+    owner_record = normalised.get("owner_selection_decision")
+    approval_ref = owner_record.get("approval_ref") if isinstance(owner_record, Mapping) else None
+    if not isinstance(owner_record, Mapping) or not isinstance(approval_ref, Mapping):
+        return _blocked("exact Owner candidate-selection DecisionRecord and Lifecycle approval receipt are required")
+    owner_sha = str(approval_ref.get("sha256") or "").lower()
+    if (
+        owner_record.get("subject") != "finite_cluster_candidate_selection"
+        or owner_record.get("status") != "APPROVED_BY_USER"
+        or owner_record.get("selected_value") != normalised["selected_candidate_id"]
+        or owner_record.get("requires_user_approval") is not False
+        or not str(owner_record.get("owner_identity") or "").strip()
+        or owner_record.get("owner_authority") not in {"PROJECT_OWNER", "AUTHORIZED_DELEGATE"}
+        or approval_ref.get("object_type") != "LifecycleOwnerDecisionRecord"
+        or approval_ref.get("object_id") != owner_record.get("decision_id")
+        or len(owner_sha) != 64
+        or any(character not in "0123456789abcdef" for character in owner_sha)
+    ):
+        return _blocked("Owner selection DecisionRecord is not bound to an exact Lifecycle approval SHA")
+    plan_provenance = (
+        (normalised["request"].get("component_plan") or {}).get("provenance")
+        if isinstance(normalised["request"].get("component_plan"), Mapping) else {}
+    )
+    project_id = str(owner_record.get("project_id") or (plan_provenance or {}).get("project_id") or "")
+    project_run_id = str(owner_record.get("project_run_id") or (plan_provenance or {}).get("project_run_id") or "")
+    target_id = str(owner_record.get("target_id") or normalised["request"].get("target_id") or "")
+    if not project_id or not project_run_id or not target_id:
+        return _blocked("Owner selection DecisionRecord must bind the exact Project/Run/target")
     builder_recipe = {
+        "project_id": project_id,
+        "project_run_id": project_run_id,
+        "target_id": target_id,
+        "owner_construction_decision": {
+            "decision_id": owner_record.get("decision_id"),
+            "subject": owner_record.get("subject"),
+            "selected_value": owner_record.get("selected_value"),
+            "project_id": owner_record.get("project_id") or project_id,
+            "project_run_id": owner_record.get("project_run_id") or project_run_id,
+            "target_id": owner_record.get("target_id") or target_id,
+            "owner_identity": owner_record.get("owner_identity"),
+            "owner_authority": owner_record.get("owner_authority"),
+            "requires_user_approval": owner_record.get("requires_user_approval"),
+            "decision_sha256": owner_sha,
+            "approval_ref": deepcopy(dict(approval_ref)),
+        },
+        "selected_candidate_binding": {
+            "candidate_set_id": normalised["candidate_set"]["candidate_set_id"],
+            "candidate_set_sha256": normalised["candidate_set_sha256"],
+            "selected_candidate_id": normalised["selected_candidate_id"],
+            "selected_candidate_sha256": normalised["candidate_sha256"],
+        },
         "shape": normalised["constructor_shape"],
         "element": normalised["element"],
         **normalised["constructor_parameters"],
