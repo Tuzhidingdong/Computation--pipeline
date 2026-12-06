@@ -231,3 +231,29 @@ def test_recipe_electron_accounting_checks_all_three_declared_layers():
     assert support_systems["cu20"]["allowed_multiplicities"] == [1, 3]
     assert support_systems["sncu20"]["allowed_multiplicities"] == [2]
     assert electron_data["potential_asset"]["status"] == "REQUIRED_CUSTOM_ASSET_NOT_BUNDLED"
+
+
+def test_wp1_cu13_recipe_builds_fcc_icosahedron_with_physical_first_shell(tmp_path: Path):
+    pytest.importorskip("ase")
+    from ase.io import read
+    from pipeline_contracts.model_plugins.structure.adapters import build_finite_metal_cluster
+
+    recipe = _read("wp1_coordination_and_docking.json")
+    parameters = recipe["supported_cluster_docking"]["cluster_construction"]["parameters"]
+    output = tmp_path / "cu13.extxyz"
+
+    result = build_finite_metal_cluster(parameters, output_path=output)
+    assert result["status"] == "STRUCTURE_BUILT_FOR_REVIEW", result.get("errors")
+    atoms = read(str(output), format="extxyz")
+    assert len(atoms) == 13
+    assert atoms.get_chemical_symbols() == ["Cu"] * 13
+
+    distances = atoms.get_all_distances()
+    for atom_index in range(len(atoms)):
+        distances[atom_index, atom_index] = float("inf")
+    nearest_neighbor = float(distances.min())
+    assert 2.43 <= nearest_neighbor <= 2.56, nearest_neighbor
+    assert result["validation"]["minimum_interatomic_distance"]["status"] == "PASS"
+    assert result["validation"]["minimum_interatomic_distance"]["observed_minimum_distance_angstrom"] == pytest.approx(
+        nearest_neighbor
+    )
