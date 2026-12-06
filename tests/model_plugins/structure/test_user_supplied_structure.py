@@ -117,32 +117,55 @@ def test_existing_structure_never_calls_builder_and_importer_is_model_neutral(tm
     assert importer["supported_compositions"] == []
 
 
-def test_cu13_builder_scope_is_explicit_and_does_not_claim_generic_cluster_support():
+def test_registered_finite_cluster_builder_has_generic_ase_element_and_composition_scope():
     rows = STRUCTURE_PLUGIN_REGISTRY.descriptors("BUILDER")
-    assert [row["plugin_id"] for row in rows] == ["cu13_icosahedron_cartesian_seed"]
-    cu13 = rows[0]
-    assert cu13["model_types"] == ["FINITE_CLUSTER"]
-    assert cu13["supported_elements"] == ["Cu"]
-    assert cu13["supported_compositions"] == [{"Cu": 13}]
-    assert cu13["geometry_types"] == ["icosahedron"]
-    parameters = {
-        "geometry": "icosahedron", "element": "Cu", "coordinate_unit": "angstrom",
-        "number_of_shells": 2, "center_shell_distance_angstrom": 2.322,
-        "shell_nearest_neighbor_distance_angstrom": 2.441, "distance_tolerance_angstrom": 0.001,
-        "vacuum_padding_per_side_angstrom": 10.0,
-        "distance_evidence_refs": {"center_shell_distance": {"source_sha256": "a" * 64},
-                                   "shell_nearest_neighbor_distance": {"source_sha256": "b" * 64}}
-    }
-    assert len(STRUCTURE_PLUGIN_REGISTRY.query_builders(
-        "FINITE_CLUSTER", elements=["Cu"], composition={"Cu": 13}, geometry="icosahedron",
-        parameters=parameters, platform="linux")["selected"]) == 1
-    assert not STRUCTURE_PLUGIN_REGISTRY.query_builders(
-        "FINITE_CLUSTER", elements=["Cu"], composition={"Cu": 55}, geometry="icosahedron",
-        parameters={}, platform="linux")["selected"]
-    assert not STRUCTURE_PLUGIN_REGISTRY.query_builders(
-        "FINITE_CLUSTER", elements=["Ni"], composition={"Ni": 13}, geometry="icosahedron",
-        parameters={}, platform="linux")["selected"]
+    assert [row["plugin_id"] for row in rows] == ["ase_parameterized_finite_cluster"]
+    builder = rows[0]
+    assert builder["model_types"] == ["FINITE_CLUSTER"]
+    assert builder["element_scope"] == "ASE_PERIODIC_TABLE"
+    assert builder["composition_scope"] == "ANY_VALID_COMPOSITION"
+    assert {"icosahedron", "decahedron", "octahedron", "cuboctahedron", "wulff"}.issubset(
+        set(builder["geometry_types"])
+    )
+    assert builder["execution_status"] == "AVAILABLE"
+    assert builder["applicability_status"] == "VERIFIED_FOR_SCOPE"
+    schema = builder["parameter_schema"]
+    assert schema["additionalProperties"] is False
+    assert schema["properties"]["composition"]["minProperties"] == 1
 
+    for element, count, shape, parameters in (
+        ("Ni", 55, "icosahedron", {
+            "shape": "icosahedron", "composition": {"Ni": 55}, "element": "Ni",
+            "lattice_constant_angstrom": 3.52, "number_of_shells": 3,
+            "vacuum_padding_per_side_angstrom": 8.0,
+        }),
+        ("Pt", 7, "decahedron", {
+            "shape": "decahedron", "composition": {"Pt": 7}, "element": "Pt",
+            "lattice_constant_angstrom": 3.92, "p": 2, "q": 1, "r": 0,
+            "vacuum_padding_per_side_angstrom": 8.0,
+        }),
+    ):
+        result = STRUCTURE_PLUGIN_REGISTRY.query_builders(
+            "FINITE_CLUSTER", elements=[element], composition={element: count},
+            geometry=shape, parameters=parameters, platform="linux",
+        )
+        assert len(result["selected"]) == 1, result
+
+    alloy_parameters = {
+        "shape": "octahedron",
+        "composition": {"Au": 4, "Pt": 3},
+        "element": "Au",
+        "lattice_constant_angstrom": 4.08,
+        "length": 3,
+        "cutoff": 0,
+        "alloy_site_ordering": ["Au", "Pt", "Au", "Pt", "Au", "Pt", "Au"],
+        "vacuum_padding_per_side_angstrom": 8.0,
+    }
+    alloy = STRUCTURE_PLUGIN_REGISTRY.query_builders(
+        "FINITE_CLUSTER", elements=["Au", "Pt"], composition={"Au": 4, "Pt": 3},
+        geometry="octahedron", parameters=alloy_parameters, platform="linux",
+    )
+    assert len(alloy["selected"]) == 1, alloy
 
 def test_artifact_record_cannot_be_mutated_or_replayed_with_different_scope(tmp_path):
     path = tmp_path / "water.xyz"
