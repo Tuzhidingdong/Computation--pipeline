@@ -367,6 +367,78 @@ def test_planner_exposes_pending_owner_requirements_and_applies_only_exact_targe
 
 
 
+def test_finite_cluster_builder_parameters_can_be_owner_decided_independently(tmp_path, monkeypatch):
+    from pipeline_contracts.model_plugins.structure import STRUCTURE_PLUGIN_REGISTRY
+    import pipeline_contracts.scientific_planning.model_recipe_planner as planner_module
+
+    descriptor = {
+        "plugin_id": "SYNTHETIC_TEST_FINITE_CLUSTER_BUILDER",
+        "model_types": ["FINITE_CLUSTER"],
+        "applicability_status": "VERIFIED_FOR_SCOPE",
+        "execution_status": "AVAILABLE",
+        "geometry_types": ["icosahedron", "octahedron"],
+        "element_scope": "ASE_PERIODIC_TABLE",
+        "composition_scope": "ANY_VALID_COMPOSITION",
+        "parameter_schema": {
+            "properties": {
+                "shape": {"type": "string", "enum": ["icosahedron", "octahedron"]},
+                "composition": {
+                    "type": "object", "minProperties": 1,
+                    "additionalProperties": {"type": "integer", "minimum": 1},
+                },
+            },
+        },
+    }
+    monkeypatch.setattr(
+        STRUCTURE_PLUGIN_REGISTRY, "descriptors",
+        lambda _role: [descriptor],
+    )
+    monkeypatch.setattr(
+        planner_module, "_route_for",
+        lambda *_args, **_kwargs: {
+            "plugin_id": "SYNTHETIC_TEST_FINITE_CLUSTER_ROUTE",
+            "parameter_fields": ["shape", "composition"],
+            "parameter_schema": {"properties": descriptor["parameter_schema"]["properties"]},
+            "operations": [],
+        },
+    )
+
+    def submit_first(parameter_name, value):
+        pipeline = ProjectPipeline(
+            tmp_path / f"{parameter_name}.sqlite",
+            tmp_path / parameter_name,
+        )
+        try:
+            run_id = _create_run(pipeline)
+            _patch_run_validation(monkeypatch, pipeline)
+            model_family = _submit(pipeline, run_id)
+            assert model_family["status"] == "OWNER_DECISION_RECORDED"
+            result = pipeline.submit_owner_scientific_decision(
+                run_id,
+                target_id=TARGET,
+                decision_key=f"model_recipe.construction_steps.parameters.{parameter_name}",
+                decision_value=value,
+                owner_identity="SYNTHETIC_TEST_OWNER",
+                owner_authority="PROJECT_OWNER",
+                authorization_ref="SYNTHETIC_TEST_PARAMETER_AUTHORIZATION",
+                rationale="SYNTHETIC_TEST independently authorize a registered Builder parameter.",
+                source_evidence_ids=["SYNTHETIC_TEST_EVIDENCE"],
+                owner_authorizer=_authorized,
+            )
+            assert result["status"] == "OWNER_DECISION_RECORDED"
+            assert result["read_back_verified"] is True
+            assert result["decision_id"] != result["decision_record_id"]
+            assert result["builder_invoked"] is False
+            assert result["artifact_registered"] is False
+        finally:
+            pipeline.close()
+
+    # A shape decision can be recorded before a composition decision exists.
+    submit_first("shape", "icosahedron")
+    # A composition decision can be recorded before a shape decision exists.
+    submit_first("composition", {"He": 1})
+
+
 def test_owner_can_supply_registered_builder_parameter_via_verified_lifecycle_record(tmp_path, monkeypatch):
     from pipeline_contracts.scientific_planning.model_recipe_planner import plan_model_recipe_from_context
 

@@ -9,6 +9,7 @@
     "package_id",
     "evidence_review_package_sha256",
     "project",
+    "target_scope",
     "source_lineage",
     "evidence_refs",
     "owner_approvals",
@@ -45,6 +46,28 @@
         }
       },
       "additionalProperties": true
+    },
+    "target_scope": {
+      "type": "object",
+      "required": [
+        "selected_target_id",
+        "selected_target_evidence_ids",
+        "selection_bound"
+      ],
+      "properties": {
+        "selected_target_id": {
+          "type": ["string", "null"]
+        },
+        "selected_target_evidence_ids": {
+          "type": "array",
+          "items": {"type": "string", "minLength": 1},
+          "uniqueItems": true
+        },
+        "selection_bound": {
+          "type": "boolean"
+        }
+      },
+      "additionalProperties": false
     },
     "source_lineage": {
       "type": "object",
@@ -497,6 +520,9 @@
             "OWNER_CONFIRMATION_REQUIRED",
             "SCIENTIFIC_DECISION_REQUIRED",
             "SOURCE_EVIDENCE_MISSING",
+            "MENTION_ONLY_AWAITING_TARGET_SELECTION",
+            "MENTION_ONLY_OUT_OF_SCOPE",
+            "MENTION_ONLY_REQUIRES_OWNER_REVIEW",
             "SOURCE_CONFLICT",
             "IMPLEMENTATION_GAP",
             "TOOL_UNAVAILABLE"
