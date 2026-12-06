@@ -559,10 +559,16 @@ def _parse_cp2k_text(text: str) -> dict[str, Any]:
     includes: list[str] = []
     run_types: list[str] = []
     line_errors: list[str] = []
+    vibrational_units = {
+        "DX": "angstrom",
+        "TC_TEMPERATURE": "K",
+        "TC_PRESSURE": "Pa",
+    }
+    cp2k_number = r"[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[Ee][+-]?\d+)?"
 
     for line_number, raw_line in enumerate(text.splitlines(), start=1):
-        # This scanner only establishes section/RUN_TYPE structure. The pinned
-        # linter remains responsible for complete CP2K syntax and semantics.
+        # This scanner checks section/RUN_TYPE structure and VIB unit ordering;
+        # the pinned linter remains responsible for complete CP2K syntax and semantics.
         line = _strip_cp2k_comment(raw_line).strip()
         if not line:
             continue
@@ -587,6 +593,24 @@ def _parse_cp2k_text(text: str) -> dict[str, Any]:
                 sections.append(section_name)
                 stack.append(section_name)
             continue
+        if stack and stack[-1] == "VIBRATIONAL_ANALYSIS":
+            directive_match = re.match(
+                r"^(DX|TC_TEMPERATURE|TC_PRESSURE)\b(.*)$",
+                line,
+                flags=re.IGNORECASE,
+            )
+            if directive_match:
+                keyword = directive_match.group(1).upper()
+                unit = vibrational_units[keyword]
+                expected_value = rf"\s+\[{re.escape(unit)}\]\s+{cp2k_number}\s*"
+                if re.fullmatch(
+                    expected_value,
+                    directive_match.group(2),
+                    flags=re.IGNORECASE,
+                ) is None:
+                    line_errors.append(
+                        f"line {line_number}: {keyword} must use [{unit}] before its numeric value"
+                    )
         run_match = re.match(r"^RUN_TYPE\s+([^\s]+)", line, flags=re.IGNORECASE)
         if run_match and stack == ["GLOBAL"]:
             run_types.append(run_match.group(1).upper())
@@ -776,12 +800,12 @@ def add_cp2k_vibrational_analysis_section(
     settings = cp2k_vibrational_analysis_settings(plan, stage)
     directives: list[str] = []
     if settings["dx_angstrom"] is not None:
-        directives.append(f"  DX {settings['dx_angstrom']:.12g} [angstrom]")
+        directives.append(f"  DX [angstrom] {settings['dx_angstrom']:.12g}")
     if settings["thermochemistry"]:
         directives.extend([
             "  THERMOCHEMISTRY T",
-            f"  TC_TEMPERATURE {settings['temperature_k']:.12g} [K]",
-            f"  TC_PRESSURE {settings['pressure_pa']:.12g} [Pa]",
+            f"  TC_TEMPERATURE [K] {settings['temperature_k']:.12g}",
+            f"  TC_PRESSURE [Pa] {settings['pressure_pa']:.12g}",
         ])
     output_files = stage.get("output_files")
     output_files = output_files if isinstance(output_files, Mapping) else {}
