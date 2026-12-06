@@ -1033,10 +1033,11 @@ def test_vibrational_analysis_plan_tiers_preparation_and_prepared_execution_hand
         path = Path(input_path)
         deck = path.read_text(encoding="utf-8")
         assert "&VIBRATIONAL_ANALYSIS" in deck
-        assert "DX 0.01 [angstrom]" in deck
+        assert "DX [angstrom] 0.01" in deck
+        assert "DX 0.01 [angstrom]" not in deck
         assert "THERMOCHEMISTRY T" in deck
-        assert "TC_TEMPERATURE 298.15 [K]" in deck
-        assert "TC_PRESSURE 101325 [Pa]" in deck
+        assert "TC_TEMPERATURE [K] 298.15" in deck
+        assert "TC_PRESSURE [Pa] 101325" in deck
         assert "&PROGRAM_RUN_INFO ON" in deck
         assert "FILENAME =vibrations.vibLog" in deck
         assert "&CENTER_COORDINATES" in deck
