@@ -524,13 +524,10 @@ def _merge_source_resolutions_into_planning_input(
                     target_scope
                     and evidence_id in {str(item) for item in target_scope.get("source_evidence_ids", [])}
                 )
-                explicitly_bound = str(resolution.get("target_id") or "") == selected_target_id
-                if target_scope and not already_scoped and not explicitly_bound:
+                if target_scope and not already_scoped:
                     raise ValueError(
-                        f"target-specific source resolution {field_path!r} must either use an Inventory-owned EvidenceRef or explicitly declare target_id={selected_target_id!r}"
+                        f"target-specific source resolution {field_path!r} must reference an EvidenceRef already owned by the frozen Inventory target; source resolutions cannot widen target scope"
                     )
-                if target_scope and explicitly_bound and not already_scoped:
-                    target_scope["source_evidence_ids"].append(evidence_id)
 
         record = {
             "record_kind": "source_resolution",
