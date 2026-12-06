@@ -1,5 +1,5 @@
 from __future__ import annotations
-import json, subprocess, sys, tempfile, unittest
+import json, tempfile, unittest
 from contextlib import redirect_stdout
 from io import StringIO
 from pathlib import Path
@@ -136,43 +136,15 @@ class WorkflowTests(unittest.TestCase):
         try:
             self.assertEqual(ctl.run(rid,plan),"LOCKED")
             self.assertEqual(adapter.submissions,{})
-            child_code = (
-                "import sys\n"
-                "from pipeline_contracts.workflow import WorkflowStore\n"
-                "with WorkflowStore(sys.argv[1]) as child_store:\n"
-                "    token = child_store.acquire_run_lock(sys.argv[2])\n"
-                "    print('LOCKED' if token is None else 'ACQUIRED')\n"
-                "    if token:\n"
-                "        child_store.release_run_lock(sys.argv[2], token)\n"
-            )
-            child = subprocess.Popen(
-                [sys.executable, "-c", child_code, str(store.path), rid],
-                stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
-            )
-            try:
-                # The child emits only a small, single-line receipt. Wait for
-                # it to exit before draining the pipes so Windows does not
-                # need communicate()'s helper reader threads for this case.
-                child.wait(timeout=15)
-                child_stdout = child.stdout.read() if child.stdout is not None else ""
-                child_stderr = child.stderr.read() if child.stderr is not None else ""
-            except BaseException:
-                # KeyboardInterrupt can arrive while the child still owns the
-                # SQLite file. Terminate and reap it before TemporaryDirectory
-                # cleanup runs on Windows.
-                if child.poll() is None:
-                    try:
-                        child.kill()
-                    except OSError:
-                        pass
-                child.wait()
-                raise
-            finally:
-                for stream in (child.stdout, child.stderr):
-                    if stream is not None:
-                        stream.close()
-            self.assertEqual(child.returncode, 0, child_stderr)
-            self.assertEqual(child_stdout.strip(), "LOCKED")
+            # Use a second SQLite connection and controller to exercise the
+            # persisted lock without spawning a console-attached child process.
+            # Windows broadcasts CTRL+C to console process groups, which can
+            # interrupt both pytest and a Popen child during wait/read teardown.
+            second_adapter = MockCP2KWorkflowAdapter()
+            with WorkflowStore(store.path) as second_store:
+                second_controller = WorkflowController(second_store, second_adapter)
+                self.assertEqual(second_controller.run(rid, plan), "LOCKED")
+                self.assertEqual(second_adapter.submissions, {})
         finally:
             store.release_run_lock(rid,lock)
         self.assertEqual(ctl.run(rid,plan),"COMPLETED")
