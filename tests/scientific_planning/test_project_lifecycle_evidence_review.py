@@ -178,6 +178,80 @@ def _approve_source_identity(pipeline: ProjectPipeline, run_id: str) -> dict:
     )
 
 
+def test_decision_dossier_quarantines_unbacked_proposal_without_blocking_backed_one(tmp_path):
+    pipeline = ProjectPipeline(tmp_path / "workflow.sqlite", tmp_path / "runs")
+    try:
+        run_id, _root, _docx = _create_run(pipeline)
+        source_sha = hashlib.sha256(b"SYNTHETIC_TEST frozen DOCX bytes").hexdigest()
+        evidence_ref = {
+            "evidence_id": "SYNTHETIC_TEST-supported-evidence",
+            "source_sha256": source_sha,
+            "locator": {"kind": "fixture", "value": "SYNTHETIC_TEST paragraph 1"},
+        }
+        dossier = pipeline._persist_manifest_decision_dossier(
+            run_id,
+            {"evidence_refs": [evidence_ref], "decision_evidence_refs": []},
+            [
+                {
+                    "issue_id": "SYNTHETIC_TEST-supported-issue",
+                    "decision_id": "SYNTHETIC_TEST-supported-decision",
+                    "subject": "synthetic.supported_field",
+                    "question": "SYNTHETIC_TEST supported proposal",
+                    "source_evidence_refs": [evidence_ref],
+                    "options": [{
+                        "option_id": "supported",
+                        "value": "supported",
+                        "supporting_evidence_ids": ["SYNTHETIC_TEST-supported-evidence"],
+                    }],
+                },
+                {
+                    "issue_id": "SYNTHETIC_TEST-unbacked-issue",
+                    "decision_id": "SYNTHETIC_TEST-unbacked-decision",
+                    "subject": "synthetic.unbacked_field",
+                    "question": "SYNTHETIC_TEST unsupported proposal",
+                    "evidence_ids": ["SYNTHETIC_TEST-unknown-evidence-id"],
+                    "options": [{
+                        "option_id": "unbacked",
+                        "value": "unbacked",
+                        "supporting_evidence_ids": ["SYNTHETIC_TEST-unknown-evidence-id"],
+                    }],
+                },
+                {
+                    "issue_id": "SYNTHETIC_TEST-no-evidence-issue",
+                    "decision_id": "SYNTHETIC_TEST-no-evidence-decision",
+                    "subject": "synthetic.no_evidence_field",
+                    "question": "SYNTHETIC_TEST proposal with no evidence fields",
+                    "options": [{"option_id": "empty", "value": "empty"}],
+                },
+            ],
+            manifest_sha256=hashlib.sha256(
+                (pipeline._run_root(run_id) / "manifest.json").read_bytes()
+            ).hexdigest(),
+            origin="SYNTHETIC_TEST",
+        )
+        assert dossier["dossier_created"] is True
+        assert dossier["decision_ids"] == ["SYNTHETIC_TEST-supported-decision"]
+        rejected = {
+            item["decision_id"]: item for item in dossier["rejected_proposals"]
+        }
+        assert set(rejected) == {
+            "SYNTHETIC_TEST-unbacked-decision",
+            "SYNTHETIC_TEST-no-evidence-decision",
+        }
+        assert rejected["SYNTHETIC_TEST-unbacked-decision"]["status"] == (
+            "REJECTED_UNVERIFIABLE_SOURCE_EVIDENCE"
+        )
+        assert rejected["SYNTHETIC_TEST-no-evidence-decision"]["status"] == (
+            "REJECTED_NO_SOURCE_EVIDENCE"
+        )
+        persisted = json.loads(Path(dossier["json_path"]).read_text(encoding="utf-8"))
+        assert persisted["dossier_sha256"] == dossier["dossier_sha256"]
+        assert persisted["rejected_proposals"] == dossier["rejected_proposals"]
+        assert persisted["decisions"][0]["decision_id"] == "SYNTHETIC_TEST-supported-decision"
+    finally:
+        pipeline.close()
+
+
 def test_evidence_review_persists_immutable_package_and_owner_approval_in_existing_lifecycle(tmp_path):
     pipeline = ProjectPipeline(tmp_path / "workflow.sqlite", tmp_path / "runs")
     try:

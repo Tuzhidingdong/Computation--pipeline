@@ -4356,12 +4356,150 @@ class ProjectPipeline:
             planning_input["decision_evidence_refs"] = decision_evidence_refs
             planning_input["approved_decisions"] = approved_decisions
 
+            selected_target_id = None
+            selected_target_evidence_ids: list[str] = []
+            try:
+                selection_scope = self.validate_structure_selection(run_id)
+                selected_ids = [
+                    str(item) for item in (selection_scope.get("selection", {}).get("selected_target_ids") or [])
+                ]
+                if len(selected_ids) == 1:
+                    target_rows = [
+                        item for item in (selection_scope.get("inventory", {}).get("targets") or [])
+                        if isinstance(item, Mapping) and str(item.get("target_id") or "") == selected_ids[0]
+                    ]
+                    if len(target_rows) == 1:
+                        selected_target_id = selected_ids[0]
+                        collected: set[str] = set()
+
+                        def collect_target_evidence(value: Any) -> None:
+                            if isinstance(value, Mapping):
+                                for key, nested in value.items():
+                                    if key == "evidence_id" and isinstance(nested, str) and nested.strip():
+                                        collected.add(nested.strip())
+                                    elif key in {"evidence_ids", "source_evidence_ids"} and isinstance(nested, list):
+                                        collected.update(
+                                            str(item).strip() for item in nested
+                                            if isinstance(item, str) and item.strip()
+                                        )
+                                    else:
+                                        collect_target_evidence(nested)
+                            elif isinstance(value, list):
+                                for nested in value:
+                                    collect_target_evidence(nested)
+
+                        collect_target_evidence(target_rows[0])
+                        selected_target_evidence_ids = sorted(collected)
+            except (FileNotFoundError, KeyError, OSError, TypeError, ValueError, RuntimeError):
+                selected_target_id = None
+                selected_target_evidence_ids = []
+
+            raw_target_owner_reviews = stage_outputs.get("target_owner_reviews", [])
+            target_owner_reviews = [
+                dict(item) for item in raw_target_owner_reviews
+                if isinstance(item, Mapping)
+                and str(item.get("project_run_id") or "") == run_id
+            ] if isinstance(raw_target_owner_reviews, list) else []
+            # An Owner review is usable only while its exact pre-review package
+            # remains available and byte/canonical identities still match. This
+            # prevents replaying a valid decision against a changed review package.
+            verified_target_owner_reviews = []
+            seen_reviewed_item_ids: set[str] = set()
+            for review in target_owner_reviews:
+                payload = review.get("payload")
+                authorization = review.get("authorization")
+                if not isinstance(payload, Mapping) or not isinstance(authorization, Mapping):
+                    raise ValueError("stored target Owner review has no payload or authorization receipt")
+                package_id = str(payload.get("package_id") or "")
+                package_sha = str(payload.get("package_sha256") or "").lower()
+                if (
+                    not package_id or not re.fullmatch(r"[0-9a-f]{64}", package_sha)
+                    or payload.get("project_id") != project_id
+                    or payload.get("project_run_id") != run_id
+                    or payload.get("target_id") != selected_target_id
+                    or payload.get("manifest_sha256") != manifest_sha
+                    or payload.get("source_sha256") != source_sha
+                    or review.get("evidence_review_package_id") != package_id
+                    or review.get("evidence_review_package_sha256") != package_sha
+                    or review.get("manifest_sha256") != manifest_sha
+                    or review.get("source_sha256") != source_sha
+                ):
+                    raise ValueError("stored target Owner review is stale or belongs to another target/source/package")
+                archived_package_path = run_root / "evidence_review_packages" / f"{package_id}.json"
+                if archived_package_path.is_symlink() or not archived_package_path.is_file():
+                    raise ValueError("stored target Owner review's immutable Evidence Review package is missing")
+                archived_package = _load_json_mapping(
+                    archived_package_path, label="pre-review immutable Evidence Review package",
+                )
+                archived_body = dict(archived_package)
+                archived_sha = str(archived_body.pop("evidence_review_package_sha256", "")).lower()
+                if (
+                    archived_package.get("package_id") != package_id
+                    or archived_sha != package_sha
+                    or canonical_sha256(archived_body) != package_sha
+                    or archived_sha != str(payload.get("package_sha256") or "").lower()
+                ):
+                    raise ValueError("stored target Owner review's Evidence Review package digest failed verification")
+                if archived_package.get("target_scope", {}).get("selected_target_id") != selected_target_id:
+                    raise ValueError("stored target Owner review's archived package has a different target scope")
+                archived_items = {
+                    str(item.get("item_id")): item
+                    for item in (archived_package.get("review_items") or [])
+                    if isinstance(item, Mapping) and item.get("item_id")
+                }
+                payload_items = payload.get("items")
+                if not isinstance(payload_items, list) or not payload_items:
+                    raise ValueError("stored target Owner review has no explicitly selected review items")
+                for reviewed_item in payload_items:
+                    if not isinstance(reviewed_item, Mapping):
+                        raise ValueError("stored target Owner review item payload is malformed")
+                    item_id = str(reviewed_item.get("item_id") or "")
+                    archived_item = archived_items.get(item_id)
+                    if (
+                        not item_id or item_id in seen_reviewed_item_ids
+                        or not isinstance(archived_item, Mapping)
+                        or archived_item.get("category") != "MENTION_ONLY_REQUIRES_OWNER_REVIEW"
+                        or archived_item.get("selected_target_id") != selected_target_id
+                        or archived_item.get("target_scope_status") != "TARGET_REFERENCED"
+                        or archived_item.get("target_review_item_sha256") != reviewed_item.get("review_item_sha256")
+                    ):
+                        raise ValueError("stored target Owner review item no longer matches its archived package")
+                    seen_reviewed_item_ids.add(item_id)
+                payload_sha = str(review.get("decision_payload_sha256") or "").lower()
+                if canonical_sha256(payload) != payload_sha:
+                    raise ValueError("stored target Owner review payload SHA-256 failed verification")
+                expected_authorization = {
+                    "project_id": project_id,
+                    "project_run_id": run_id,
+                    "target_id": selected_target_id,
+                    "principal": payload.get("owner_identity"),
+                    "authority": payload.get("owner_authority"),
+                    "decision_key": "evidence_review.mention_only_review",
+                    "decision_payload_sha256": payload_sha,
+                }
+                if (
+                    authorization.get("authorized") is not True
+                    or authorization.get("explicit_confirmation") is not True
+                    or any(authorization.get(key) != value for key, value in expected_authorization.items())
+                    or not all(str(authorization.get(key) or "").strip() for key in (
+                        "authorization_id", "provider", "confirmation_method", "actor_trust", "verified_at",
+                    ))
+                    or payload.get("decision_key") != expected_authorization["decision_key"]
+                    or payload.get("disposition") not in {"APPROVE", "REJECT"}
+                ):
+                    raise PermissionError("stored target Owner review authorization receipt is not valid for this exact payload")
+                verified_target_owner_reviews.append(review)
+            target_owner_reviews = verified_target_owner_reviews
+
             package = build_manifest_evidence_review(
                 planning_manifest, planning_input,
                 expected_manifest_sha256=manifest_sha,
                 expected_source_sha256=source_sha,
                 source_type=source_type,
                 capability_routes=capability_routes,
+                selected_target_id=selected_target_id,
+                selected_target_evidence_ids=selected_target_evidence_ids,
+                target_owner_reviews=target_owner_reviews,
             )
             if not isinstance(package, Mapping):
                 return blocked(
@@ -4424,10 +4562,15 @@ class ProjectPipeline:
             )
             ready = package_gate.get("status") == "EVIDENCE_REVIEW_READY" and package_gate.get("ready") is True
             outputs = dict(stage_outputs)
-            if dossier_result:
+            if dossier_result and dossier_result.get("dossier_id"):
                 outputs["decision_dossier_id"] = dossier_result["dossier_id"]
                 outputs["decision_dossier_sha256"] = dossier_result["dossier_sha256"]
                 outputs["decision_dossier_path"] = dossier_result["json_path"]
+            if dossier_result:
+                outputs["decision_dossier_status"] = dossier_result.get("status", "PERSISTED")
+                outputs["decision_dossier_rejected_proposals"] = list(
+                    dossier_result.get("rejected_proposals") or []
+                )
             outputs.update({
                 "evidence_review_status": "EVIDENCE_REVIEW_READY" if ready else "EVIDENCE_REVIEW_BLOCKED",
                 "evidence_review_package_id": package_id,
@@ -4488,6 +4631,191 @@ class ProjectPipeline:
                 category, "EVIDENCE_REVIEW_BUILD_FAILED",
                 f"{type(exc).__name__}: {exc}",
             )
+
+    def review_evidence_mention_only(
+        self, run_id: str, *, target_id: str, item_ids: Sequence[str],
+        disposition: str, owner_identity: str, owner_authority: str,
+        authorization_ref: str, rationale: str, owner_authorizer,
+    ) -> dict:
+        """Review selected-target mention_only items with one payload-bound Owner authorization."""
+        from .scientific_planning.bundle import canonical_sha256
+
+        if disposition not in {"APPROVE", "REJECT"}:
+            raise ValueError("mention_only disposition must be APPROVE or REJECT")
+        if not str(target_id or "").strip():
+            raise ValueError("an exact selected target_id is required")
+        if not str(owner_identity or "").strip() or owner_authority not in {"PROJECT_OWNER", "AUTHORIZED_DELEGATE"}:
+            raise ValueError("owner_identity and a registered Owner authority are required")
+        if not str(authorization_ref or "").strip() or not str(rationale or "").strip():
+            raise ValueError("authorization_ref and a non-empty Owner rationale are required")
+        if not callable(owner_authorizer):
+            raise PermissionError("OWNER_AUTHORIZATION_PROVIDER_UNAVAILABLE; no Evidence Review decision was written")
+        normalized_ids = [str(item).strip() for item in item_ids if isinstance(item, str) and item.strip()]
+        if not normalized_ids or len(normalized_ids) != len(set(normalized_ids)):
+            raise ValueError("one or more unique --item-id values are required")
+
+        current = self.build_manifest_evidence_review(run_id)
+        package = current.get("package") if isinstance(current, Mapping) else None
+        if not isinstance(package, Mapping):
+            raise ValueError("a current, persisted Evidence Review package is required before mention_only review")
+        scope = self.validate_structure_selection(run_id)
+        selected_ids = [
+            str(item) for item in (scope.get("selection", {}).get("selected_target_ids") or [])
+        ]
+        if selected_ids != [str(target_id)]:
+            raise ValueError("mention_only review requires the exact single currently selected target")
+        package_scope = package.get("target_scope") if isinstance(package.get("target_scope"), Mapping) else {}
+        if package_scope.get("selected_target_id") != target_id:
+            raise ValueError("Evidence Review package is not bound to the exact selected target")
+
+        project_id = str((package.get("project") or {}).get("project_id") or "")
+        project_run_id = str((package.get("project") or {}).get("project_run_id") or "")
+        lineage = package.get("source_lineage") if isinstance(package.get("source_lineage"), Mapping) else {}
+        manifest_sha = str(lineage.get("manifest_sha256") or "").lower()
+        source_sha = str(lineage.get("source_sha256") or "").lower()
+        package_id = str(package.get("package_id") or "")
+        package_sha = str(package.get("evidence_review_package_sha256") or "").lower()
+        if (
+            project_run_id != run_id or not project_id
+            or not re.fullmatch(r"[0-9a-f]{64}", manifest_sha)
+            or not re.fullmatch(r"[0-9a-f]{64}", source_sha)
+            or not package_id or not re.fullmatch(r"[0-9a-f]{64}", package_sha)
+        ):
+            raise ValueError("Evidence Review package has incomplete exact-run source/package identity")
+
+        items_by_id = {
+            str(item.get("item_id")): item
+            for item in (package.get("review_items") or [])
+            if isinstance(item, Mapping) and item.get("item_id")
+        }
+        selected_items = []
+        for item_id in normalized_ids:
+            item = items_by_id.get(item_id)
+            if (
+                not isinstance(item, Mapping)
+                or item.get("category") != "MENTION_ONLY_REQUIRES_OWNER_REVIEW"
+                or item.get("selected_target_id") != target_id
+                or item.get("target_scope_status") != "TARGET_REFERENCED"
+                or item.get("target_owner_review_status") != "PENDING_OWNER_REVIEW"
+            ):
+                raise ValueError(f"Evidence Review item {item_id!r} is not a pending mention_only item for this exact target")
+            item_identity = {
+                "selected_target_id": target_id,
+                "claim_id": item.get("claim_id"),
+                "field_path": item.get("field_path"),
+                "raw_value": item.get("raw_value"),
+                "evidence_ref_ids": list(item.get("evidence_ref_ids") or []),
+                "source_manifest_path": item.get("source_manifest_path"),
+            }
+            item_sha = canonical_sha256(item_identity)
+            if item_sha != item.get("target_review_item_sha256"):
+                raise ValueError(f"Evidence Review item {item_id!r} identity digest is stale")
+            selected_items.append({"item_id": item_id, "review_item_sha256": item_sha})
+
+        decision_key = "evidence_review.mention_only_review"
+        payload = {
+            "schema_version": "evidence-review-mention-only-owner-decision/v1",
+            "project_id": project_id,
+            "project_run_id": run_id,
+            "target_id": target_id,
+            "package_id": package_id,
+            "package_sha256": package_sha,
+            "manifest_sha256": manifest_sha,
+            "source_sha256": source_sha,
+            "decision_key": decision_key,
+            "disposition": disposition,
+            "items": sorted(selected_items, key=lambda item: item["item_id"]),
+            "owner_identity": str(owner_identity).strip(),
+            "owner_authority": str(owner_authority).strip(),
+            "authorization_ref": str(authorization_ref).strip(),
+            "rationale": str(rationale).strip(),
+        }
+        payload_sha = canonical_sha256(payload)
+        authorization = owner_authorizer(
+            project_id=project_id, project_run_id=run_id, target_id=target_id,
+            decision_key=decision_key, decision_payload_sha256=payload_sha,
+            owner_identity=str(owner_identity).strip(),
+            owner_authority=str(owner_authority).strip(),
+            authorization_ref=str(authorization_ref).strip(),
+        )
+        expected_auth = {
+            "project_id": project_id, "project_run_id": run_id, "target_id": target_id,
+            "principal": str(owner_identity).strip(), "authority": str(owner_authority).strip(),
+            "decision_key": decision_key, "decision_payload_sha256": payload_sha,
+        }
+        if (
+            not isinstance(authorization, Mapping)
+            or authorization.get("authorized") is not True
+            or any(str(authorization.get(key) or "") != value for key, value in expected_auth.items())
+            or authorization.get("explicit_confirmation") is not True
+            or not str(authorization.get("actor_trust") or "").strip()
+            or not str(authorization.get("confirmation_method") or "").strip()
+            or not str(authorization.get("authorization_id") or "").strip()
+            or not str(authorization.get("provider") or "").strip()
+            or not str(authorization.get("verified_at") or "").strip()
+        ):
+            raise PermissionError("OWNER_AUTHORIZATION_DENIED: exact target, item list and Evidence Review package confirmation is required")
+        verified_authorization = {
+            "authorized": True,
+            **{key: authorization[key] for key in expected_auth},
+            "authorization_id": str(authorization["authorization_id"]),
+            "provider": str(authorization["provider"]).strip(),
+            "explicit_confirmation": True,
+            "confirmation_method": str(authorization["confirmation_method"]).strip(),
+            "actor_trust": str(authorization["actor_trust"]).strip(),
+            "verified_at": str(authorization["verified_at"]),
+        }
+        record_id = "mention-only-review-" + canonical_sha256({
+            "payload": payload, "authorization": verified_authorization,
+        })[:24]
+        record = {
+            "schema_version": "evidence-review-target-owner-review/v1",
+            "review_record_id": record_id,
+            "project_id": project_id,
+            "project_run_id": run_id,
+            "target_id": target_id,
+            "manifest_sha256": manifest_sha,
+            "source_sha256": source_sha,
+            "evidence_review_package_id": package_id,
+            "evidence_review_package_sha256": package_sha,
+            "disposition": "OWNER_APPROVED_FOR_TARGET" if disposition == "APPROVE" else "OWNER_REJECTED_FOR_TARGET",
+            "items": selected_items,
+            "payload": payload,
+            "decision_payload_sha256": payload_sha,
+            "authorization": verified_authorization,
+        }
+        stage = self.lifecycle.stage(run_id, "EVIDENCE_REVIEW")
+        outputs = dict(stage.get("outputs") or {})
+        existing = outputs.get("target_owner_reviews", [])
+        existing = list(existing) if isinstance(existing, list) else []
+        existing_ids = {
+            str(entry.get("review_record_id")) for entry in existing if isinstance(entry, Mapping)
+        }
+        existing_items = {
+            str(item.get("item_id"))
+            for entry in existing if isinstance(entry, Mapping)
+            for item in (entry.get("items") or []) if isinstance(item, Mapping)
+        }
+        if set(normalized_ids).intersection(existing_items) or record_id in existing_ids:
+            raise RuntimeError("a target-scoped mention_only Owner review already exists for one or more selected items")
+        outputs["target_owner_reviews"] = existing + [record]
+        self.lifecycle.transition(
+            run_id, "EVIDENCE_REVIEW", "BLOCKED",
+            inputs=stage.get("inputs") or {}, outputs=outputs,
+            error="target-scoped mention_only Owner review recorded; Evidence Review refresh is required",
+        )
+        refreshed = self.build_manifest_evidence_review(run_id)
+        return {
+            "status": "MENTION_ONLY_OWNER_REVIEW_RECORDED",
+            "project_run_id": run_id,
+            "target_id": target_id,
+            "review_record_id": record_id,
+            "disposition": record["disposition"],
+            "decision_payload_sha256": payload_sha,
+            "evidence_review": refreshed,
+            "builder_invoked": False,
+            "artifact_registered": False,
+        }
 
     def submit_owner_scientific_decision(
         self, run_id: str, *, target_id: str, decision_key: str, decision_value: Any,
@@ -4690,42 +5018,48 @@ class ProjectPipeline:
                     geometry = decision_value
                 if parameter_name == "composition":
                     composition = decision_value
-                if not isinstance(composition, Mapping) or not composition:
-                    raise ValueError("a same-Run source-backed or previously approved exact composition is required before Builder parameters are approved")
-                if not isinstance(geometry, str) or not geometry.strip():
-                    raise ValueError("a same-Run explicit geometry/shape decision is required before Builder parameters are approved")
                 if parameter_name == "shape" and decision_value != geometry:
                     raise ValueError("Owner shape decision does not match the exact requested geometry")
+                # Builder parameters are independently authorizable. Requiring
+                # composition and geometry simultaneously here creates a cycle:
+                # the first Owner decision cannot be submitted until the second
+                # exists, while the second is guarded by the first. Filter only
+                # by same-Run values that are already known; downstream Resolver
+                # and Builder contracts still require a complete valid request.
                 descriptors = [
                     row for row in STRUCTURE_PLUGIN_REGISTRY.descriptors("BUILDER")
                     if model_type in [str(item).upper() for item in row.get("model_types", [])]
                     and row.get("applicability_status") == "VERIFIED_FOR_SCOPE"
                     and row.get("execution_status") == "AVAILABLE"
-                    and geometry in (row.get("geometry_types") or [])
-                ]
-                from .scientific_planning.structure_builder_runtime import _normal_composition
-                normalized_composition = _normal_composition(composition)
-                try:
-                    from ase.data import atomic_numbers
-                    ase_symbols = set(atomic_numbers)
-                except Exception as exc:
-                    raise ValueError(f"trusted ASE periodic table is unavailable: {type(exc).__name__}: {exc}") from exc
-                descriptors = [
-                    row for row in descriptors
-                    if (
-                        str(row.get("element_scope") or "ENUMERATED").upper() == "ASE_PERIODIC_TABLE"
-                        and set(normalized_composition).issubset(ase_symbols)
-                        or str(row.get("element_scope") or "ENUMERATED").upper() != "ASE_PERIODIC_TABLE"
-                        and set(normalized_composition).issubset(set(row.get("supported_elements") or []))
-                    )
                     and (
-                        str(row.get("composition_scope") or "ENUMERATED").upper() == "ANY_VALID_COMPOSITION"
-                        or normalized_composition in [
-                            _normal_composition(item) for item in row.get("supported_compositions", [])
-                            if isinstance(item, Mapping)
-                        ]
+                        not isinstance(geometry, str) or not geometry.strip()
+                        or geometry in (row.get("geometry_types") or [])
                     )
                 ]
+                if isinstance(composition, Mapping) and composition:
+                    from .scientific_planning.structure_builder_runtime import _normal_composition
+                    normalized_composition = _normal_composition(composition)
+                    try:
+                        from ase.data import atomic_numbers
+                        ase_symbols = set(atomic_numbers)
+                    except Exception as exc:
+                        raise ValueError(f"trusted ASE periodic table is unavailable: {type(exc).__name__}: {exc}") from exc
+                    descriptors = [
+                        row for row in descriptors
+                        if (
+                            str(row.get("element_scope") or "ENUMERATED").upper() == "ASE_PERIODIC_TABLE"
+                            and set(normalized_composition).issubset(ase_symbols)
+                            or str(row.get("element_scope") or "ENUMERATED").upper() != "ASE_PERIODIC_TABLE"
+                            and set(normalized_composition).issubset(set(row.get("supported_elements") or []))
+                        )
+                        and (
+                            str(row.get("composition_scope") or "ENUMERATED").upper() == "ANY_VALID_COMPOSITION"
+                            or normalized_composition in [
+                                _normal_composition(item) for item in row.get("supported_compositions", [])
+                                if isinstance(item, Mapping)
+                            ]
+                        )
+                    ]
                 for descriptor in descriptors:
                     properties = (descriptor.get("parameter_schema") or {}).get("properties") or {}
                     registered_fields.update(str(name) for name in properties if isinstance(name, str))
@@ -5717,6 +6051,7 @@ class ProjectPipeline:
 
         evidence_matrix: dict[str, dict] = {}
         decisions_by_id: dict[str, dict] = {}
+        rejected_proposals_by_sha: dict[str, dict] = {}
         latest = self.lifecycle.latest_research_dossier(run_id)
         if isinstance(latest, Mapping):
             previous_path = latest.get("json_path")
@@ -5739,6 +6074,12 @@ class ProjectPipeline:
                     if not isinstance(row, Mapping) or not row.get("decision_id"):
                         raise ValueError("latest Decision Dossier decisions are malformed")
                     decisions_by_id[str(row["decision_id"])] = dict(row)
+                for row in previous.get("rejected_proposals") or []:
+                    if not isinstance(row, Mapping):
+                        raise ValueError("latest Decision Dossier rejected proposal audit is malformed")
+                    proposal_sha = str(row.get("proposal_sha256") or "")
+                    if re.fullmatch(r"[0-9a-f]{64}", proposal_sha):
+                        rejected_proposals_by_sha[proposal_sha] = dict(row)
 
         proposal_evidence_by_decision: dict[str, set[str]] = {}
         for proposal in proposals:
@@ -5757,20 +6098,29 @@ class ProjectPipeline:
             if not decision_id or not issue_id:
                 raise ValueError("Decision Dossier proposal lacks a stable decision/issue identity")
             common_ids = set()
+            unverified_source_reference = False
             explicit_source_refs = proposal.get("source_evidence_refs")
+            if explicit_source_refs is not None and not isinstance(explicit_source_refs, list):
+                unverified_source_reference = True
             if isinstance(explicit_source_refs, list):
                 for raw_ref in explicit_source_refs:
                     if not isinstance(raw_ref, Mapping) or not raw_ref.get("evidence_id"):
-                        raise ValueError("Decision Dossier proposal source EvidenceRef is malformed")
+                        unverified_source_reference = True
+                        continue
                     evidence_id = str(raw_ref["evidence_id"])
                     current = refs_by_id.get(evidence_id)
                     if current is None or canonical_sha256(current) != canonical_sha256(dict(raw_ref)):
-                        raise ValueError(f"Decision Dossier proposal EvidenceRef {evidence_id!r} is not current")
+                        unverified_source_reference = True
+                        continue
                     common_ids.add(evidence_id)
-            for raw_id in proposal.get("evidence_ids", []) if isinstance(proposal.get("evidence_ids"), list) else []:
+            raw_proposal_evidence_ids = proposal.get("evidence_ids", [])
+            if raw_proposal_evidence_ids is not None and not isinstance(raw_proposal_evidence_ids, list):
+                unverified_source_reference = True
+            for raw_id in raw_proposal_evidence_ids if isinstance(raw_proposal_evidence_ids, list) else []:
                 evidence_id = str(raw_id)
                 if evidence_id not in refs_by_id:
-                    raise ValueError(f"Decision Dossier proposal references missing EvidenceRef {evidence_id!r}")
+                    unverified_source_reference = True
+                    continue
                 common_ids.add(evidence_id)
 
             option_rows = proposal.get("options") if isinstance(proposal.get("options"), list) else []
@@ -5791,20 +6141,32 @@ class ProjectPipeline:
                 if not isinstance(option_refs, list):
                     option_refs = raw_option.get("evidence_refs")
                 option_refs = option_refs if isinstance(option_refs, list) else []
+                verified_option_refs = []
                 for raw_ref in option_refs:
                     if not isinstance(raw_ref, Mapping) or not raw_ref.get("evidence_id"):
-                        raise ValueError("Decision Dossier option contains a malformed EvidenceRef")
+                        unverified_source_reference = True
+                        continue
                     evidence_id = str(raw_ref["evidence_id"])
                     current = refs_by_id.get(evidence_id)
                     if current is None or canonical_sha256(current) != canonical_sha256(dict(raw_ref)):
-                        raise ValueError(f"Decision Dossier option EvidenceRef {evidence_id!r} is not current")
-                    support_ids.append(evidence_id)
-                support = sorted({str(value) for value in support_ids if str(value)})
-                challenge = sorted({str(value) for value in challenge_ids if str(value)})
-                for evidence_id in support + challenge:
-                    if evidence_id not in refs_by_id:
-                        raise ValueError(f"Decision Dossier option references missing EvidenceRef {evidence_id!r}")
-                    common_ids.add(evidence_id)
+                        unverified_source_reference = True
+                        continue
+                    verified_option_refs.append(evidence_id)
+                support_ids = list(support_ids) + verified_option_refs
+                support = sorted({
+                    str(value) for value in support_ids
+                    if str(value) in refs_by_id
+                })
+                challenge = sorted({
+                    str(value) for value in challenge_ids
+                    if str(value) in refs_by_id
+                })
+                if len(support) != len({str(value) for value in support_ids if str(value)}):
+                    unverified_source_reference = True
+                if len(challenge) != len({str(value) for value in challenge_ids if str(value)}):
+                    unverified_source_reference = True
+                common_ids.update(support)
+                common_ids.update(challenge)
                 options.append({
                     "option_id": option_id,
                     "label": str(raw_option.get("label") or option_id),
@@ -5812,6 +6174,28 @@ class ProjectPipeline:
                     "supporting_evidence_ids": support,
                     "challenging_evidence_ids": challenge,
                 })
+            if unverified_source_reference or not common_ids:
+                proposal_sha = canonical_sha256(dict(proposal))
+                rejected_proposals_by_sha[proposal_sha] = {
+                    "decision_id": decision_id,
+                    "issue_id": issue_id,
+                    "subject": subject,
+                    "status": (
+                        "REJECTED_UNVERIFIABLE_SOURCE_EVIDENCE"
+                        if unverified_source_reference else "REJECTED_NO_SOURCE_EVIDENCE"
+                    ),
+                    "reason": (
+                        "One or more proposal EvidenceRefs are missing, malformed, stale or cannot be matched "
+                        "to the current source SHA and locator. The entire proposal is quarantined from the "
+                        "approvable Dossier; an unverified reference cannot be replaced by a neighboring citation."
+                        if unverified_source_reference else
+                        "The proposal and all alternatives lack source EvidenceRefs. It is quarantined from "
+                        "the approvable Dossier; no Owner approval can promote it."
+                    ),
+                    "proposal_sha256": proposal_sha,
+                }
+                decisions_by_id.pop(decision_id, None)
+                continue
             proposal_evidence_by_decision[decision_id] = common_ids
             decision = {
                 "decision_id": decision_id,
@@ -5854,18 +6238,25 @@ class ProjectPipeline:
 
         decisions = [decisions_by_id[key] for key in sorted(decisions_by_id)]
         evidence_rows = [evidence_matrix[key] for key in sorted(evidence_matrix)]
-        if not decisions or any(not (
-            decision.get("assessment", {}).get("evidence_ids")
-            or any(option.get("supporting_evidence_ids") or option.get("challenging_evidence_ids")
-                   for option in decision.get("options", []))
-        ) for decision in decisions if decision.get("decision_id") in proposal_evidence_by_decision):
-            raise ValueError("Decision Dossier proposal has no source EvidenceRefs and cannot be approved")
+        rejected_proposals = [
+            rejected_proposals_by_sha[key] for key in sorted(rejected_proposals_by_sha)
+        ]
+        if not decisions:
+            return {
+                "status": "PROPOSALS_QUARANTINED_NO_SOURCE_EVIDENCE",
+                "decision_ids": [],
+                "rejected_proposals": rejected_proposals,
+                "dossier_created": False,
+            }
+        if any(not proposal_evidence_by_decision.get(key) for key in proposal_evidence_by_decision):
+            raise ValueError("an active Decision Dossier proposal has no source EvidenceRefs")
 
         identity_seed = {
             "project_run_id": run_id,
             "manifest_sha256": str(manifest_sha256).lower(),
             "decisions": decisions,
             "evidence_matrix": evidence_rows,
+            "rejected_proposals": rejected_proposals,
         }
         dossier_id = "manifest-evidence-" + canonical_sha256(identity_seed)[:24]
         dossier_root = self._run_root(run_id) / "scientific_research" / "decision_dossiers"
@@ -5886,6 +6277,7 @@ class ProjectPipeline:
                 ).lower(),
                 "decisions": previous.get("decisions") or [],
                 "evidence_matrix": previous.get("evidence_matrix") or [],
+                "rejected_proposals": previous.get("rejected_proposals") or [],
             }
             if (
                 str(previous.get("dossier_id") or "") != dossier_id
@@ -5907,6 +6299,7 @@ class ProjectPipeline:
                     ).lower(),
                     "decisions": previous.get("decisions") or [],
                     "evidence_matrix": previous.get("evidence_matrix") or [],
+                    "rejected_proposals": previous.get("rejected_proposals") or [],
                 }
                 if canonical_sha256(previous_seed) == canonical_sha256(identity_seed):
                     created_at = previous.get("created_at")
@@ -5919,6 +6312,7 @@ class ProjectPipeline:
             "status": "PROPOSED",
             "evidence_matrix": evidence_rows,
             "decisions": decisions,
+            "rejected_proposals": rejected_proposals,
         }
         dossier["dossier_sha256"] = canonical_sha256(dossier)
         markdown_path = dossier_root / f"{dossier_id}.md"
@@ -5935,6 +6329,15 @@ class ProjectPipeline:
             f"- Manifest SHA-256: {str(manifest_sha256).lower()}",
             f"- Dossier SHA-256: {dossier['dossier_sha256']}", "",
         ]
+        if rejected_proposals:
+            markdown_lines.extend([
+                "## Quarantined proposals (not approvable)", "",
+                *[
+                    f"- {item['decision_id']} ({item['status']}): {item['reason']}"
+                    for item in rejected_proposals
+                ],
+                "",
+            ])
         for decision in decisions:
             markdown_lines.extend([f"## {decision['decision_id']}: {decision['subject']}", "", decision["question"], ""])
             markdown_lines.extend([
@@ -5956,6 +6359,7 @@ class ProjectPipeline:
                 "manifest_sha256": str(manifest_sha256).lower(),
                 "decision_ids": [item["decision_id"] for item in decisions],
                 "evidence_ids": sorted(evidence_matrix),
+                "rejected_proposal_count": len(rejected_proposals),
             },
         )
         return {
@@ -5964,6 +6368,9 @@ class ProjectPipeline:
             "json_path": str(json_path),
             "markdown_path": str(markdown_path),
             "decision_ids": [item["decision_id"] for item in decisions],
+            "rejected_proposals": rejected_proposals,
+            "status": "PERSISTED_WITH_QUARANTINED_PROPOSALS" if rejected_proposals else "PERSISTED",
+            "dossier_created": True,
         }
 
     def _single_target_structure_selection_gate(

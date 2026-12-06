@@ -147,6 +147,9 @@ def _build(
     manifest_sha: str = MANIFEST_SHA,
     docx_sha: str = DOCX_SHA,
     capability_routes: dict | None = None,
+    selected_target_id: str | None = None,
+    selected_target_evidence_ids: list[str] | None = None,
+    target_owner_reviews: list[dict] | None = None,
 ) -> dict:
     planning_input = planning_input or _planning_input(
         manifest, manifest_sha=manifest_sha, docx_sha=docx_sha
@@ -157,6 +160,9 @@ def _build(
         expected_manifest_sha256=manifest_sha,
         expected_frozen_docx_sha256=docx_sha,
         capability_routes=capability_routes,
+        selected_target_id=selected_target_id,
+        selected_target_evidence_ids=selected_target_evidence_ids or [],
+        target_owner_reviews=target_owner_reviews or [],
     )
 
 
@@ -1232,6 +1238,164 @@ def test_issue206_run_metadata_without_manifest_secondary_registry_is_not_promot
         for item in package["source_lineage"]["evidence_sources"]
     }
     assert set(registry) == {"manifest-primary"}
+
+
+def test_mention_only_is_target_scoped_and_owner_review_binds_exact_payload():
+    manifest = _base_manifest()
+    manifest["claims"].extend([
+        {
+            **_claim("model_recipe.selected_fact", "SYNTHETIC_TEST target fact", "ev-goal", "mention_only"),
+            "claim_id": "SYNTHETIC_TEST-target-mention",
+            "target_id": "SYNTHETIC_TEST-target-selected",
+        },
+        {
+            "claim_id": "SYNTHETIC_TEST-target-mention-without-evidence",
+            "field": "model_recipe.owner_confirmed_fact",
+            "value": "SYNTHETIC_TEST explicitly assigned target fact without EvidenceRef",
+            "status": "mention_only",
+            "evidence_ids": [],
+            "source_text": "SYNTHETIC_TEST explicit target fact; no source EvidenceRef exists.",
+            "target_id": "SYNTHETIC_TEST-target-selected",
+        },
+        {
+            **_claim("literature.context", "SYNTHETIC_TEST unrelated mention", "ev-task", "mention_only"),
+            "claim_id": "SYNTHETIC_TEST-unrelated-mention",
+            "target_id": "SYNTHETIC_TEST-other-target",
+        },
+    ])
+    for index in range(147):
+        manifest["claims"].append({
+            "claim_id": f"SYNTHETIC_TEST-unrelated-mention-{index:03d}",
+            "field": f"literature.unrelated_context_{index:03d}",
+            "value": f"SYNTHETIC_TEST literature mention {index:03d}",
+            "status": "mention_only",
+            "evidence_ids": [],
+            "source_text": f"SYNTHETIC_TEST unrelated source mention {index:03d}",
+            "target_id": "SYNTHETIC_TEST-other-target",
+        })
+    target_id = "SYNTHETIC_TEST-target-selected"
+    package = _build(
+        manifest,
+        selected_target_id=target_id,
+        selected_target_evidence_ids=["ev-goal"],
+    )
+    pending = next(
+        item for item in package["review_items"]
+        if item.get("claim_id") == "SYNTHETIC_TEST-target-mention"
+    )
+    unbacked = next(
+        item for item in package["review_items"]
+        if item.get("claim_id") == "SYNTHETIC_TEST-target-mention-without-evidence"
+    )
+    unrelated = next(
+        item for item in package["review_items"]
+        if item.get("claim_id") == "SYNTHETIC_TEST-unrelated-mention"
+    )
+    assert pending["category"] == "MENTION_ONLY_REQUIRES_OWNER_REVIEW"
+    assert pending["blocks_evidence_review"] is True
+    assert pending["blocks_downstream_execution"] is True
+    assert unbacked["category"] == "MENTION_ONLY_REQUIRES_OWNER_REVIEW"
+    assert unbacked["source_evidence_status"] == "NO_COMPLETE_VERIFIABLE_EVIDENCE_REFS"
+    assert unbacked["evidence_ref_ids"] == []
+    assert unbacked["blocks_evidence_review"] is True
+    assert unbacked["blocks_downstream_execution"] is True
+    assert unrelated["category"] == "MENTION_ONLY_OUT_OF_SCOPE"
+    assert unrelated["blocks_evidence_review"] is False
+    assert unrelated["blocks_downstream_execution"] is False
+    unrelated_mentions = [
+        item for item in package["review_items"]
+        if item.get("category") == "MENTION_ONLY_OUT_OF_SCOPE"
+    ]
+    assert len(unrelated_mentions) == 148
+    assert package["gate"]["status"] == "EVIDENCE_REVIEW_BLOCKED"
+
+    item_identity = {
+        "selected_target_id": target_id,
+        "claim_id": pending["claim_id"],
+        "field_path": pending["field_path"],
+        "raw_value": pending["raw_value"],
+        "evidence_ref_ids": list(pending["evidence_ref_ids"]),
+        "source_manifest_path": pending["source_manifest_path"],
+    }
+    item_sha = canonical_sha256(item_identity)
+    unbacked_identity = {
+        "selected_target_id": target_id,
+        "claim_id": unbacked["claim_id"],
+        "field_path": unbacked["field_path"],
+        "raw_value": unbacked["raw_value"],
+        "evidence_ref_ids": list(unbacked["evidence_ref_ids"]),
+        "source_manifest_path": unbacked["source_manifest_path"],
+    }
+    unbacked_sha = canonical_sha256(unbacked_identity)
+    payload = {
+        "schema_version": "evidence-review-mention-only-owner-decision/v1",
+        "project_id": PROJECT_ID,
+        "project_run_id": PROJECT_RUN_ID,
+        "target_id": target_id,
+        "package_id": package["package_id"],
+        "package_sha256": package["evidence_review_package_sha256"],
+        "manifest_sha256": MANIFEST_SHA,
+        "source_sha256": DOCX_SHA,
+        "decision_key": "evidence_review.mention_only_review",
+        "disposition": "APPROVE",
+        "items": sorted([
+            {"item_id": pending["item_id"], "review_item_sha256": item_sha},
+            {"item_id": unbacked["item_id"], "review_item_sha256": unbacked_sha},
+        ], key=lambda item: item["item_id"]),
+        "owner_identity": "SYNTHETIC_TEST owner",
+        "owner_authority": "PROJECT_OWNER",
+        "authorization_ref": "SYNTHETIC_TEST exact review authorization",
+        "rationale": "SYNTHETIC_TEST explicit review of the selected target fact.",
+    }
+    payload_sha = canonical_sha256(payload)
+    authorization = {
+        "authorized": True,
+        "project_id": PROJECT_ID,
+        "project_run_id": PROJECT_RUN_ID,
+        "target_id": target_id,
+        "principal": payload["owner_identity"],
+        "authority": payload["owner_authority"],
+        "decision_key": payload["decision_key"],
+        "decision_payload_sha256": payload_sha,
+        "explicit_confirmation": True,
+        "authorization_id": "SYNTHETIC_TEST-authorization-id",
+        "provider": "SYNTHETIC_TEST owner authorizer",
+        "confirmation_method": "CLI_FLAG",
+        "actor_trust": "SYNTHETIC_TEST_DECLARED_IDENTITY",
+        "verified_at": "2026-12-06T00:00:00Z",
+    }
+    owner_review = {
+        "project_run_id": PROJECT_RUN_ID,
+        "review_record_id": "SYNTHETIC_TEST-review-record",
+        "payload": payload,
+        "decision_payload_sha256": payload_sha,
+        "authorization": authorization,
+    }
+    approved = _build(
+        manifest,
+        selected_target_id=target_id,
+        selected_target_evidence_ids=["ev-goal"],
+        target_owner_reviews=[owner_review],
+    )
+    approved_item = next(
+        item for item in approved["review_items"]
+        if item.get("claim_id") == "SYNTHETIC_TEST-target-mention"
+    )
+    assert approved_item["item_id"] == pending["item_id"]
+    assert approved_item["target_owner_review_status"] == "OWNER_APPROVED_FOR_TARGET"
+    assert approved_item["blocks_evidence_review"] is False
+    assert approved_item["blocks_downstream_execution"] is False
+    approved_unbacked = next(
+        item for item in approved["review_items"]
+        if item.get("claim_id") == "SYNTHETIC_TEST-target-mention-without-evidence"
+    )
+    assert approved_unbacked["item_id"] == unbacked["item_id"]
+    assert approved_unbacked["target_owner_review_status"] == "OWNER_APPROVED_FOR_TARGET"
+    assert approved_unbacked["evidence_ref_ids"] == []
+    assert approved_unbacked["source_evidence_status"] == "NO_COMPLETE_VERIFIABLE_EVIDENCE_REFS"
+    assert approved_unbacked["blocks_evidence_review"] is False
+    assert approved_unbacked["blocks_downstream_execution"] is False
+    assert approved["gate"]["status"] == "EVIDENCE_REVIEW_READY"
 
 
 def test_planner_decision_proposal_is_pending_downstream_not_evidence_review_blocker(monkeypatch):

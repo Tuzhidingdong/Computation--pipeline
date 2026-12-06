@@ -225,7 +225,7 @@ def _approved_candidate_selection(candidate_set: dict, plan: dict) -> dict:
         "requires_user_approval": False,
         "approval_ref": {
             "object_type": "LifecycleOwnerDecisionRecord",
-            "object_id": "decision-approved-" + candidate_set["candidate_set_id"][-12:],
+            "object_id": "immutable-decision-record-" + candidate_set["candidate_set_id"][-12:],
             "schema_version": "1.0.0",
             "sha256": "9" * 64,
         },
@@ -272,6 +272,13 @@ def test_approved_cu13_selection_invokes_registered_builder_and_independent_vali
 
     dag = result["construction_dag"]
     assert dag["status"] == "CANDIDATES_READY_FOR_REVIEW", dag["diagnostics"]
+    decision_identity = dag["provenance"]["decision_identity"]
+    assert len(decision_identity) == 1
+    assert decision_identity[0]["decision_id"] == approval["decision_id"]
+    assert decision_identity[0]["decision_record_id"] == approval["approval_ref"]["object_id"]
+    assert decision_identity[0]["decision_object_type"] == "LifecycleOwnerDecisionRecord"
+    assert decision_identity[0]["decision_record_sha256"] == approval["approval_ref"]["sha256"]
+    assert decision_identity[0]["decision_id"] != decision_identity[0]["decision_record_id"]
     assert dag["provenance"]["execution_order"] == [
         "prepare-selected-finite-cluster-build-request",
         "build-selected-finite-cluster-candidate",

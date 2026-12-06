@@ -1132,6 +1132,9 @@ def build_manifest_evidence_review(
     expected_source_sha256: str | None = None,
     source_type: str = "document",
     capability_routes: Mapping[str, Any] | None = None,
+    selected_target_id: str | None = None,
+    selected_target_evidence_ids: Sequence[str] = (),
+    target_owner_reviews: Sequence[Mapping[str, Any]] = (),
 ) -> dict:
     """Build a deterministic, read-only EvidenceReviewPackage.
 
@@ -1154,6 +1157,19 @@ def build_manifest_evidence_review(
         raise ValueError("source_type must be document or owner_intake")
     manifest_data = _plain(manifest, "manifest")
     planning_data = _plain(planning_input, "planning_input")
+    selected_target_id = (
+        str(selected_target_id).strip()
+        if isinstance(selected_target_id, str) and selected_target_id.strip()
+        else None
+    )
+    selected_target_evidence_ids = sorted({
+        str(item).strip() for item in selected_target_evidence_ids
+        if isinstance(item, str) and item.strip()
+    })
+    review_records = [
+        _plain(item, "target_owner_review")
+        for item in target_owner_reviews if isinstance(item, Mapping)
+    ]
     manifest_mapping_sha256 = canonical_sha256(manifest_data)
 
     integrity_issues: list[dict] = []
@@ -1648,6 +1664,166 @@ def build_manifest_evidence_review(
             "field_path": field_path, "value": value, "evidence_ids": ids,
             "raw": deepcopy(dict(raw)), "state": state, "source_manifest_path": path,
         }
+        claim_status = str(raw.get("status") or raw.get("claim_status") or "").strip().casefold()
+        if claim_status == "mention_only":
+            explicit_targets = []
+            explicit_target = raw.get("target_id")
+            if isinstance(explicit_target, str) and explicit_target.strip():
+                explicit_targets = [explicit_target.strip()]
+            elif isinstance(raw.get("target_ids"), list):
+                explicit_targets = [
+                    str(item).strip() for item in raw["target_ids"]
+                    if isinstance(item, str) and item.strip()
+                ]
+            explicitly_other_target = bool(
+                selected_target_id and explicit_targets
+                and selected_target_id not in explicit_targets
+            )
+            target_referenced = bool(
+                selected_target_id and not explicitly_other_target and (
+                    selected_target_id in explicit_targets
+                    or bool(set(ids).intersection(selected_target_evidence_ids))
+                )
+            )
+            if not selected_target_id:
+                append_item(make_item(
+                    "MENTION_ONLY_AWAITING_TARGET_SELECTION", field_path, value, ids,
+                    state,
+                    "The source labels this record mention_only. It is not a confirmed scientific fact; target relevance will be evaluated after an exact Structure Selection exists.",
+                    blocking=False, downstream=False, critical=False,
+                    extra={
+                        "claim_id": raw.get("claim_id"),
+                        "claim_status": raw.get("status"),
+                        "source_manifest_path": path,
+                        "target_scope_status": "AWAITING_SELECTION",
+                    },
+                ))
+            elif not target_referenced:
+                append_item(make_item(
+                    "MENTION_ONLY_OUT_OF_SCOPE", field_path, value, ids,
+                    {**state, "selected_target_id": selected_target_id},
+                    "This mention_only record is not explicitly assigned to or referenced by the currently selected target. It is retained for audit and is not promoted into the target's modeling facts.",
+                    blocking=False, downstream=False, critical=False,
+                    extra={
+                        "claim_id": raw.get("claim_id"),
+                        "claim_status": raw.get("status"),
+                        "source_manifest_path": path,
+                        "target_scope_status": "NOT_REFERENCED_BY_SELECTED_TARGET",
+                        "selected_target_id": selected_target_id,
+                    },
+                ))
+            else:
+                evidence_refs_verified = bool(ids) and all(
+                    item in refs_by_id for item in ids
+                )
+                review_identity = {
+                    "selected_target_id": selected_target_id,
+                    "claim_id": raw.get("claim_id"),
+                    "field_path": field_path,
+                    "raw_value": value,
+                    "evidence_ref_ids": ids,
+                    "source_manifest_path": path,
+                }
+                review_item_sha256 = canonical_sha256(review_identity)
+                review_item = make_item(
+                    "MENTION_ONLY_REQUIRES_OWNER_REVIEW", field_path, value, ids,
+                    {
+                        "manifest_status": "mention_only",
+                        "claim_id": raw.get("claim_id"),
+                        "selected_target_id": selected_target_id,
+                    },
+                    (
+                        "This source record is mention_only and is explicitly referenced by the selected target. "
+                        "Its EvidenceRefs are current and verifiable, but the fact is not source-confirmed; "
+                        "an exact, payload-bound Owner decision is required before downstream use."
+                        if evidence_refs_verified else
+                        "This source record is mention_only and is explicitly referenced by the selected target, "
+                        "but it has no complete, verifiable EvidenceRef set. It remains blocked until the Owner "
+                        "explicitly approves this exact fact through the payload-bound review channel; this "
+                        "approval does not create or repair an EvidenceRef."
+                    ),
+                    blocking=True, downstream=True, critical=True,
+                    required_decision={
+                        "type": "EXPLICIT_OWNER_REVIEW",
+                        "target_id": selected_target_id,
+                        "item_id": None,
+                    },
+                    extra={
+                        "claim_id": raw.get("claim_id"),
+                        "claim_status": raw.get("status"),
+                        "source_manifest_path": path,
+                        "selected_target_id": selected_target_id,
+                        "target_scope_status": "TARGET_REFERENCED",
+                        "source_evidence_status": (
+                            "VERIFIED_EVIDENCE_REFS" if evidence_refs_verified
+                            else "NO_COMPLETE_VERIFIABLE_EVIDENCE_REFS"
+                        ),
+                        "target_review_item_sha256": review_item_sha256,
+                        "target_owner_review_status": "PENDING_OWNER_REVIEW",
+                    },
+                )
+                review_item["required_decision"]["item_id"] = review_item["item_id"]
+                matching_reviews = []
+                for review in review_records:
+                    payload = review.get("payload")
+                    authorization = review.get("authorization")
+                    if not isinstance(payload, Mapping) or not isinstance(authorization, Mapping):
+                        continue
+                    payload_sha = str(review.get("decision_payload_sha256") or "").lower()
+                    if (
+                        canonical_sha256(payload) != payload_sha
+                        or payload.get("project_id") != str(input_project_id or "")
+                        or payload.get("project_run_id") != str(project_run_id or "")
+                        or payload.get("target_id") != selected_target_id
+                        or payload.get("manifest_sha256") != expected_manifest_sha256
+                        or payload.get("source_sha256") != expected_source_sha256
+                        or authorization.get("authorized") is not True
+                        or authorization.get("explicit_confirmation") is not True
+                        or authorization.get("project_id") != payload.get("project_id")
+                        or authorization.get("project_run_id") != payload.get("project_run_id")
+                        or authorization.get("target_id") != selected_target_id
+                        or authorization.get("decision_payload_sha256") != payload_sha
+                        or authorization.get("principal") != payload.get("owner_identity")
+                        or authorization.get("authority") != payload.get("owner_authority")
+                        or authorization.get("decision_key") != payload.get("decision_key")
+                        or not str(authorization.get("authorization_id") or "").strip()
+                        or not str(authorization.get("provider") or "").strip()
+                        or not str(authorization.get("confirmation_method") or "").strip()
+                        or not str(authorization.get("actor_trust") or "").strip()
+                        or not str(authorization.get("verified_at") or "").strip()
+                        or payload.get("disposition") not in {"APPROVE", "REJECT"}
+                    ):
+                        continue
+                    entries = payload.get("items")
+                    if not isinstance(entries, list):
+                        continue
+                    if any(
+                        isinstance(item, Mapping)
+                        and item.get("item_id") == review_item["item_id"]
+                        and item.get("review_item_sha256") == review_item_sha256
+                        for item in entries
+                    ):
+                        matching_reviews.append(review)
+                if len(matching_reviews) > 1:
+                    raise ValueError("multiple target-scoped Owner reviews claim the same mention_only item")
+                if matching_reviews:
+                    action = matching_reviews[0]
+                    disposition = str((action.get("payload") or {}).get("disposition") or "")
+                    review_item["target_owner_review_status"] = (
+                        "OWNER_APPROVED_FOR_TARGET" if disposition == "APPROVE"
+                        else "OWNER_REJECTED_FOR_TARGET" if disposition == "REJECT"
+                        else "INVALID_OWNER_REVIEW_DISPOSITION"
+                    )
+                    review_item["target_owner_review_record_id"] = action.get("review_record_id")
+                    review_item["target_owner_identity"] = (action.get("payload") or {}).get("owner_identity")
+                    review_item["target_owner_authorization_id"] = (
+                        (action.get("authorization") or {}).get("authorization_id")
+                    )
+                    if disposition == "APPROVE":
+                        review_item["blocks_evidence_review"] = False
+                        review_item["blocks_downstream_execution"] = False
+                append_item(review_item)
+            continue
         claim_records.append(entry)
         grouped_claims.setdefault(field_path, []).append(entry)
 
@@ -2634,6 +2810,8 @@ def build_manifest_evidence_review(
 
     source_lineage = {
         "manifest_sha256": expected_manifest_sha256,
+        "selected_target_id": selected_target_id,
+        "selected_target_evidence_ids": selected_target_evidence_ids,
         "manifest_mapping_canonical_sha256": manifest_mapping_sha256,
         "source_type": source_type,
         "source_sha256": expected_source_sha256,
@@ -2669,6 +2847,11 @@ def build_manifest_evidence_review(
         "project": {
             "project_id": str(input_project_id or ""),
             "project_run_id": str(project_run_id or ""),
+        },
+        "target_scope": {
+            "selected_target_id": selected_target_id,
+            "selected_target_evidence_ids": selected_target_evidence_ids,
+            "selection_bound": selected_target_id is not None,
         },
         "source_lineage": source_lineage,
         "evidence_refs": [

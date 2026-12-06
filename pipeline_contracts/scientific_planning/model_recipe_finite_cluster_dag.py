@@ -74,7 +74,10 @@ def _prepare_descriptor() -> dict[str, Any]:
                 "candidate_set_sha256",
                 "selected_candidate_id",
                 "selected_candidate_sha256",
+                "decision_id",
                 "decision_record_id",
+                "decision_object_type",
+                "decision_record_sha256",
                 "source_evidence_refs",
                 "build_request_sha256",
             ],
@@ -102,7 +105,8 @@ def _prepare_descriptor() -> dict[str, Any]:
     }
 
 
-def _decision_record_id(build_request: Mapping[str, Any]) -> str:
+def _approved_selection_identity(build_request: Mapping[str, Any]) -> dict[str, str]:
+    """Resolve both the semantic DecisionRecord ID and its immutable object identity."""
     selection = build_request.get("selection_result")
     if not isinstance(selection, Mapping):
         raise ValueError("Resolver selection result is missing")
@@ -127,7 +131,31 @@ def _decision_record_id(build_request: Mapping[str, Any]) -> str:
             matches.append(record)
     if len(matches) != 1:
         raise ValueError("the Resolver-approved owner DecisionRecord for this exact candidate selection did not resolve exactly once")
-    return str(matches[0]["decision_id"])
+    record = matches[0]
+    decision_id = str(record.get("decision_id") or "")
+    approval_ref = record.get("approval_ref")
+    if not decision_id or not isinstance(approval_ref, Mapping):
+        raise ValueError("the approved DecisionRecord has no immutable approval ObjectRef")
+    object_type = str(approval_ref.get("object_type") or "")
+    object_id = str(approval_ref.get("object_id") or "")
+    object_sha256 = str(approval_ref.get("sha256") or "").lower()
+    if object_type not in {"LifecycleOwnerDecisionRecord", "LifecycleScientificDecisionRecord"}:
+        raise ValueError("the approved DecisionRecord approval_ref has an unsupported immutable object type")
+    if not object_id or len(object_sha256) != 64 or any(ch not in "0123456789abcdef" for ch in object_sha256):
+        raise ValueError("the approved DecisionRecord approval_ref must pin an immutable object ID and SHA-256")
+    if record.get("decision_record_id") is not None and str(record.get("decision_record_id")) != object_id:
+        raise ValueError("DecisionRecord decision_record_id differs from approval_ref.object_id")
+    return {
+        "decision_id": decision_id,
+        "decision_record_id": object_id,
+        "decision_object_type": object_type,
+        "decision_record_sha256": object_sha256,
+    }
+
+
+def _decision_record_id(build_request: Mapping[str, Any]) -> str:
+    """Return the immutable approval object ID, never the semantic decision_id."""
+    return _approved_selection_identity(build_request)["decision_record_id"]
 
 
 def _validate_build_request(build_request: Mapping[str, Any]) -> dict[str, Any]:
@@ -193,6 +221,7 @@ def _validate_build_request(build_request: Mapping[str, Any]) -> dict[str, Any]:
     if not set(normalized_composition).issubset(set(atomic_numbers)):
         raise ValueError("selected candidate contains an element symbol not recognized by ASE")
     request_sha = canonical_sha256(request)
+    decision_identity = _approved_selection_identity(request)
     return {
         "request": request,
         "request_sha256": request_sha,
@@ -200,7 +229,7 @@ def _validate_build_request(build_request: Mapping[str, Any]) -> dict[str, Any]:
         "component_plan": deepcopy(dict(plan)),
         "candidate_set": deepcopy(dict(candidate_set)),
         "selection": deepcopy(dict(selection)),
-        "decision_record_id": _decision_record_id(request),
+        **decision_identity,
         "source_evidence_refs": deepcopy(refs),
     }
 
@@ -244,7 +273,10 @@ def run_selected_finite_cluster_builder_dag(
         "component_plan_sha256": plan.get("plan_sha256"),
         "candidate_set_sha256": candidate_set.get("candidate_set_sha256"),
         "selected_candidate_id": request.get("selected_candidate_id"),
+        "decision_id": checked["decision_id"],
         "decision_record_id": checked["decision_record_id"],
+        "decision_object_type": checked["decision_object_type"],
+        "decision_record_sha256": checked["decision_record_sha256"],
     }
     prepare_step_id = "prepare-selected-finite-cluster-build-request"
     builder_step_id = "build-selected-finite-cluster-candidate"
@@ -260,7 +292,8 @@ def run_selected_finite_cluster_builder_dag(
             "component_plan_id", "component_plan_sha256",
             "candidate_set_id", "candidate_set_sha256",
             "selected_candidate_id", "selected_candidate_sha256",
-            "decision_record_id", "source_evidence_refs",
+            "decision_id", "decision_record_id", "decision_object_type",
+            "decision_record_sha256", "source_evidence_refs",
             "build_request_sha256",
         ],
     }
@@ -288,16 +321,27 @@ def run_selected_finite_cluster_builder_dag(
         ],
     }
     decision_sources = [{
+        "parameter_path": "build_request.selected_candidate_id",
         "source_kind": "APPROVED_DECISION",
-        "decision_id": checked["decision_record_id"],
-        "subject": "finite_cluster_candidate_selection",
+        "decision_id": checked["decision_id"],
+        "decision_subject": "finite_cluster_candidate_selection",
+        "source_refs": [{
+            "object_type": checked["decision_object_type"],
+            "object_id": checked["decision_record_id"],
+            "schema_version": "1.0.0",
+            "sha256": checked["decision_record_sha256"],
+        }],
+        "value_sha256": canonical_sha256(request.get("selected_candidate_id")),
     }]
     evidence_sources = [{
+        "parameter_path": "build_request.source_evidence_refs",
         "source_kind": "MANIFEST_EVIDENCE",
-        "evidence_id": item["evidence_id"],
-        "source_sha256": item["source_sha256"],
-        "locator": deepcopy(item["locator"]),
-    } for item in checked["source_evidence_refs"]]
+        "evidence_ids": [
+            item["evidence_id"] for item in checked["source_evidence_refs"]
+        ],
+        "source_refs": deepcopy(checked["source_evidence_refs"]),
+        "value_sha256": canonical_sha256(request.get("source_evidence_refs")),
+    }]
     prepare_step = {
         "step_id": prepare_step_id,
         "operation_id": PREPARE_OPERATION,
@@ -311,7 +355,7 @@ def run_selected_finite_cluster_builder_dag(
         },
         "input_bindings": [],
         "output_bindings": [prepare_output_binding],
-        "parameters": {"build_request": request, "build_request_sha256": request_sha},
+        "parameters": {"build_request": request},
         "parameter_sources": evidence_sources + decision_sources,
         "execution_policy": {"max_attempts": 1, "retryable_error_codes": []},
     }
@@ -330,12 +374,11 @@ def run_selected_finite_cluster_builder_dag(
             "expected_schema_version": PREPARE_SCHEMA,
         }],
         "output_bindings": [builder_output_binding],
-        "parameters": {"max_output_bytes": 1048576},
-        "parameter_sources": evidence_sources + decision_sources + [{
-            "source_kind": "OPERATION_DESCRIPTOR",
-            "operation_id": BUILDER_OPERATION,
-            "descriptor_sha256": canonical_sha256(builder_descriptor),
-        }],
+        # Keep the exact content-addressed input visible to schema validation;
+        # the runtime binding still overwrites it with the byte-identical SHA-pinned
+        # STEP_OUTPUT produced by the preparation step.
+        "parameters": {"build_request": request},
+        "parameter_sources": evidence_sources + decision_sources,
         "execution_policy": {"max_attempts": 1, "retryable_error_codes": []},
     }
     recipe = {
@@ -344,6 +387,9 @@ def run_selected_finite_cluster_builder_dag(
         "model_type": "FINITE_CLUSTER",
         "plugin_id": "selected_finite_cluster_candidate_builder",
         "status": "READY_FOR_REVIEW",
+        "project_id": str(request.get("project_id") or ""),
+        "project_run_id": str(request.get("project_run_id") or ""),
+        "target_id": str(request.get("target_id") or ""),
         "input_artifact_refs": [],
         "source_artifact_refs": [],
         "target_definition": {
@@ -370,6 +416,10 @@ def run_selected_finite_cluster_builder_dag(
             "component_plan_sha256": plan.get("plan_sha256"),
             "candidate_set_sha256": candidate_set.get("candidate_set_sha256"),
             "selected_candidate_sha256": candidate.get("candidate_sha256"),
+            "decision_id": checked["decision_id"],
+            "decision_record_id": checked["decision_record_id"],
+            "decision_object_type": checked["decision_object_type"],
+            "decision_record_sha256": checked["decision_record_sha256"],
             "execution_only_transient_recipe": True,
             "scientific_approval": False,
         },
@@ -400,7 +450,10 @@ def run_selected_finite_cluster_builder_dag(
                 "candidate_set_sha256": candidate_set.get("candidate_set_sha256"),
                 "selected_candidate_id": request.get("selected_candidate_id"),
                 "selected_candidate_sha256": candidate.get("candidate_sha256"),
+                "decision_id": checked["decision_id"],
                 "decision_record_id": checked["decision_record_id"],
+                "decision_object_type": checked["decision_object_type"],
+                "decision_record_sha256": checked["decision_record_sha256"],
                 "source_evidence_refs": checked["source_evidence_refs"],
                 "build_request_sha256": request_sha,
             }

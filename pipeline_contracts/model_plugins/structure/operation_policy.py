@@ -178,10 +178,35 @@ def validate_operation_descriptor_provenance(recipe: Mapping[str,Any]) -> None:
                     raise ValueError(f"{path} OPERATION_DEFAULT does not match descriptor value/provenance class")
             elif kind=="APPROVED_DECISION":
                 decision=decisions.get(str(row.get("decision_id") or ""))
-                expected_subject=f"model_recipe.construction_steps.parameters.{path}"
+                expected_subject=str(
+                    row.get("decision_subject")
+                    or f"model_recipe.construction_steps.parameters.{path}"
+                )
+                approval_ref=decision.get("approval_ref") if isinstance(decision,Mapping) else None
+                source_refs=row.get("source_refs")
+                requires_immutable_ref = (
+                    row.get("decision_subject") is not None
+                    and expected_subject != f"model_recipe.construction_steps.parameters.{path}"
+                )
+                object_id=str(approval_ref.get("object_id") or "").strip() if isinstance(approval_ref,Mapping) else ""
+                object_sha=str(approval_ref.get("sha256") or "").lower() if isinstance(approval_ref,Mapping) else ""
+                invalid_immutable_ref = (
+                    not isinstance(approval_ref,Mapping)
+                    or approval_ref.get("object_type")!="LifecycleOwnerDecisionRecord"
+                    or not object_id or len(object_sha)!=64
+                    or any(char not in "0123456789abcdef" for char in object_sha)
+                    or (decision.get("decision_record_id") is not None
+                        and str(decision.get("decision_record_id"))!=object_id)
+                    or (source_refs is not None and (
+                        not isinstance(source_refs,list) or len(source_refs)!=1
+                        or not isinstance(source_refs[0],Mapping)
+                        or dict(source_refs[0])!=dict(approval_ref)
+                    ))
+                )
                 if (decision is None or decision.get("status")!="APPROVED_BY_USER"
-                    or decision.get("subject")!=expected_subject or decision.get("selected_value")!=value):
-                    raise ValueError(f"{path} does not resolve to a matching approved DecisionRecord subject/value")
+                    or decision.get("subject")!=expected_subject or decision.get("selected_value")!=value
+                    or ((requires_immutable_ref or source_refs is not None) and invalid_immutable_ref)):
+                    raise ValueError(f"{path} does not resolve to a matching approved DecisionRecord subject/value/immutable ObjectRef")
             elif kind == "USER_ANSWER":
                 answer_digest = row.get("user_answer_record_sha256")
                 if (

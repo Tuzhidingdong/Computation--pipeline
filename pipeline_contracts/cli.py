@@ -378,6 +378,30 @@ def _project_cli(args) -> int:
             )
         elif args.project_action == "evidence-review":
             result = pipeline.build_manifest_evidence_review(args.project_run_id)
+        elif args.project_action == "review-evidence-mention-only":
+            integrations = load_integration_factory(
+                args.integration_factory,
+                project_root=pipeline._run_root(args.project_run_id),
+                run_root=pipeline._run_root(args.project_run_id),
+                factory_options={
+                    "owner_identity": args.owner_identity,
+                    "owner_authority": args.owner_authority,
+                    "authorization_ref": args.authorization_ref,
+                    "confirm_owner_decision": args.confirm_owner_decision,
+                },
+                required_keys=("owner_authorizer",),
+            )
+            result = pipeline.review_evidence_mention_only(
+                args.project_run_id,
+                target_id=args.target_id,
+                item_ids=args.item_id or [],
+                disposition=args.disposition.upper(),
+                owner_identity=args.owner_identity,
+                owner_authority=args.owner_authority,
+                authorization_ref=args.authorization_ref,
+                rationale=args.rationale,
+                owner_authorizer=integrations.get("owner_authorizer"),
+            )
         elif args.project_action == "bind-secondary-evidence":
             binding_request = json.loads(
                 Path(args.binding_json).expanduser().resolve(strict=True).read_text(encoding="utf-8")
@@ -1156,6 +1180,25 @@ def main(argv=None):
     p.add_argument("project_run_id")
     p.add_argument("--state-db", required=True)
     p.add_argument("--output-root", required=True)
+    p=project_sub.add_parser(
+        "review-evidence-mention-only",
+        help="approve or reject selected-target mention_only facts with a payload-bound Owner authorization; never creates EvidenceRefs",
+    )
+    p.add_argument("project_run_id")
+    p.add_argument("--state-db", required=True)
+    p.add_argument("--output-root", required=True)
+    p.add_argument("--target-id", required=True)
+    p.add_argument("--item-id", action="append", required=True,
+                   help="pending mention_only Evidence Review item ID; repeat to authorize an exact batch")
+    p.add_argument("--disposition", choices=["approve", "reject"], required=True)
+    p.add_argument("--owner-identity", required=True)
+    p.add_argument("--owner-authority", choices=["PROJECT_OWNER", "AUTHORIZED_DELEGATE"], required=True)
+    p.add_argument("--authorization-ref", required=True)
+    p.add_argument("--rationale", required=True)
+    p.add_argument("--integration-factory", required=True,
+                   help="reuse the #362 owner_authorizer integration factory")
+    p.add_argument("--confirm-owner-decision", action="store_true",
+                   help="explicitly confirm this exact Evidence Review package, target and item payload")
     p=project_sub.add_parser(
         "bind-secondary-evidence",
         help="register custody-verified Data_analysis DOCX/PDF Evidence rows in one Owner Intake Run; accepts existing evidence_ids or exact Inventory claim_bindings; stores verified excerpts locally without copying original DOCX/PDF files",
