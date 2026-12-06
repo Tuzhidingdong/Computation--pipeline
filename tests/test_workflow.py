@@ -12,14 +12,15 @@ def example_plan():
 
 class WorkflowTests(unittest.TestCase):
     def run(self, result=None):
-        """Always release fixture resources, even when KeyboardInterrupt bypasses unittest cleanups."""
+        """Release fixtures when unittest's normal cleanup path is bypassed by BaseException."""
         try:
             return super().run(result)
-        finally:
+        except BaseException:
             # unittest.TestCase.run skips doCleanups() when a BaseException escapes
-            # from the test body. That leaves SQLite handles open on Windows while
-            # TemporaryDirectory's atexit finalizer tries to remove state.sqlite.
+            # from the test body. Do not call doCleanups() again on the normal path:
+            # pytest delegates unittest execution through TestCase.run().
             self.doCleanups()
+            raise
 
     def setup_run(self,*,converged=True,interrupt=False):
         temp=tempfile.TemporaryDirectory(); self.addCleanup(temp.cleanup)
@@ -99,7 +100,10 @@ class WorkflowTests(unittest.TestCase):
             for command in (["status",run_id,"--state-db",state_db],["resume",run_id,"--state-db",state_db,"--mock"],["report",run_id,"--state-db",state_db]):
                 with redirect_stdout(StringIO()): self.assertEqual(cli_main(command),0)
 
-    def test_testcase_cleanup_runs_when_keyboard_interrupt_escapes(self):
+    def test_testcase_cleanup_runs_when_base_exception_escapes(self):
+        class SimulatedTestInterrupt(BaseException):
+            pass
+
         class InterruptedWorkflowTest(WorkflowTests):
             def test_interrupted(self):
                 temp = tempfile.TemporaryDirectory()
@@ -107,10 +111,10 @@ class WorkflowTests(unittest.TestCase):
                 self.store = WorkflowStore(self.temp_path / "state.sqlite")
                 self.addCleanup(temp.cleanup)
                 self.addCleanup(self.store.close)
-                raise KeyboardInterrupt
+                raise SimulatedTestInterrupt
 
         interrupted = InterruptedWorkflowTest("test_interrupted")
-        with self.assertRaises(KeyboardInterrupt):
+        with self.assertRaises(SimulatedTestInterrupt):
             interrupted.run(unittest.TestResult())
 
         self.assertIsNone(interrupted.store._db)
