@@ -142,9 +142,14 @@ jobs:
         run: |
           $files = @(Get-ChildItem tests -File -Filter "test_*.py" | Sort-Object FullName | ForEach-Object { $_.FullName })
           $split = [int][Math]::Ceiling($files.Count / 2)
-          $shard = @($files | Select-Object -Skip $split)
-          Write-Host "Root test shard 2/2: $($shard.Count) files"
+          $shard = @($files | Select-Object -Skip $split | Where-Object { [System.IO.Path]::GetFileName($_) -ne "test_workflow.py" })
+          Write-Host "Root test shard 2/2: $($shard.Count) files (test_workflow.py isolated)"
           python -X utf8=0 -m pytest -q --full-trace $shard
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Run SQLite workflow controller tests on native Windows
+        shell: pwsh
+        run: |
+          python -X utf8=0 -m pytest -q --full-trace tests/test_workflow.py
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Run integration, model plugin, project, context and skill tests on native Windows
         shell: pwsh
