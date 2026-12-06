@@ -11,6 +11,16 @@ def example_plan():
     return CalculationPlan.load(Path(__file__).parents[1]/"examples"/"cp2k_geo_opt_energy_plan.json")
 
 class WorkflowTests(unittest.TestCase):
+    def run(self, result=None):
+        """Always release fixture resources, even when KeyboardInterrupt bypasses unittest cleanups."""
+        try:
+            return super().run(result)
+        finally:
+            # unittest.TestCase.run skips doCleanups() when a BaseException escapes
+            # from the test body. That leaves SQLite handles open on Windows while
+            # TemporaryDirectory's atexit finalizer tries to remove state.sqlite.
+            self.doCleanups()
+
     def setup_run(self,*,converged=True,interrupt=False):
         temp=tempfile.TemporaryDirectory(); self.addCleanup(temp.cleanup)
         store=WorkflowStore(Path(temp.name)/"state.sqlite"); self.addCleanup(store.close)
@@ -88,6 +98,23 @@ class WorkflowTests(unittest.TestCase):
             run_id=json.loads(output.getvalue())["workflow_run_id"]
             for command in (["status",run_id,"--state-db",state_db],["resume",run_id,"--state-db",state_db,"--mock"],["report",run_id,"--state-db",state_db]):
                 with redirect_stdout(StringIO()): self.assertEqual(cli_main(command),0)
+
+    def test_testcase_cleanup_runs_when_keyboard_interrupt_escapes(self):
+        class InterruptedWorkflowTest(WorkflowTests):
+            def test_interrupted(self):
+                temp = tempfile.TemporaryDirectory()
+                self.temp_path = Path(temp.name)
+                self.store = WorkflowStore(self.temp_path / "state.sqlite")
+                self.addCleanup(temp.cleanup)
+                self.addCleanup(self.store.close)
+                raise KeyboardInterrupt
+
+        interrupted = InterruptedWorkflowTest("test_interrupted")
+        with self.assertRaises(KeyboardInterrupt):
+            interrupted.run(unittest.TestResult())
+
+        self.assertIsNone(interrupted.store._db)
+        self.assertFalse(interrupted.temp_path.exists())
 
     def test_workflow_store_context_manager_closes_connection_on_exception(self):
         with tempfile.TemporaryDirectory() as tmp:
