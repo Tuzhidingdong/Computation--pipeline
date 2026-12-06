@@ -3398,9 +3398,18 @@ def plan_model_recipe_from_context(
                     "rejected_capabilities": deepcopy(rejected_capabilities),
                     "candidate_state": "UNAPPROVED; existing Review/Approval lifecycle required",
                     **({"semantic_candidate_handoff": deepcopy(candidate_handoff)} if candidate_handoff is not None else {}),
-                    "requested_geometry_type": coordination_values.get("geometry_type"),
+                    "requested_geometry_type": (
+                        "explicit_coordination_complex_recipe"
+                        if direct_coordination_recipe_ready and dag_plan_result.get("status") == "READY"
+                        else coordination_values.get("geometry_type")
+                    ),
                     "execution_platform": planning_input.get("execution_platform") or planning_input.get("platform"),
-                    "planner_execution_policy": "PLAN_ONLY; no Builder, optimizer, calculator, Artifact registration or approval is invoked",
+                    "dag_execution_adapter_status": dag_plan_result.get("dag_execution_adapter_status"),
+                    "planner_execution_policy": (
+                        "DELEGATE_TO_EXISTING_DAG_EXECUTOR; explicit source-bound STK construction and independent validation only"
+                        if direct_coordination_recipe_ready and dag_plan_result.get("status") == "READY"
+                        else "PLAN_ONLY; no Builder, optimizer, calculator, Artifact registration or approval is invoked"
+                    ),
                 } if model_type == "COORDINATION_COMPLEX" else {}),
             },
             "source_evidence_refs": evidence_refs,
