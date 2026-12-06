@@ -9,6 +9,7 @@ from __future__ import annotations
 
 from collections import defaultdict
 from collections.abc import Callable, Mapping, Sequence
+from copy import deepcopy
 from datetime import datetime, timezone
 import hashlib
 import json
@@ -678,7 +679,14 @@ def _resolve_inputs(
             raise ConstructionStepError("INPUT_SCHEMA_MISMATCH", f"{step['step_id']}: input {name!r} schema_version mismatch.")
         if binding.get("expected_sha256") and value.get("sha256") != binding["expected_sha256"]:
             raise ConstructionStepError("STALE_STEP_OUTPUT_SHA", f"{step['step_id']}: input {name!r} SHA-256 differs from the planned SHA.")
-        resolved[name] = value
+        if name in resolved:
+            previous = resolved[name]
+            if not isinstance(previous, list):
+                previous = [previous]
+            previous.append(value)
+            resolved[name] = previous
+        else:
+            resolved[name] = value
     return resolved
 
 
@@ -739,10 +747,18 @@ def _step_parameter_sources(step: Mapping[str, Any]) -> Any:
     return sources
 
 
-def _idempotency_key(recipe_sha: str, step: Mapping[str, Any], inputs: Mapping[str, Mapping[str, Any]], calculator_provenance: Mapping[str, Any] | None = None) -> str:
+def _idempotency_key(recipe_sha: str, step: Mapping[str, Any], inputs: Mapping[str, Any], calculator_provenance: Mapping[str, Any] | None = None) -> str:
+    def identity(value: Any) -> dict[str, Any]:
+        if isinstance(value, list):
+            return {"items": [identity(item) for item in value]}
+        if not isinstance(value, Mapping):
+            return {"invalid_type": type(value).__name__}
+        return {
+            "output_id": value.get("output_id") or value.get("artifact_id") or value.get("evidence_id"),
+            "sha256": value.get("sha256"),
+        }
     input_identity = {
-        name: {"output_id": value.get("output_id") or value.get("artifact_id") or value.get("evidence_id"),
-               "sha256": value.get("sha256")}
+        name: identity(value)
         for name, value in sorted(inputs.items())
     }
     return canonical_sha256({
@@ -871,14 +887,23 @@ def _write_step_receipt(
         "attempt": attempt,
         "status": status,
         "input_refs": {
-            name: {
-                "output_id": value.get("output_id") or value.get("artifact_id") or value.get("evidence_id"),
-                "data_type": value.get("data_type"),
-                "format_id": value.get("format_id"),
-                "schema_version": value.get("schema_version"),
-                "sha256": value.get("sha256"),
-            }
-            for name, value in sorted(inputs.items())
+            name: (
+                [{
+                    "output_id": value.get("output_id") or value.get("artifact_id") or value.get("evidence_id"),
+                    "data_type": value.get("data_type"),
+                    "format_id": value.get("format_id"),
+                    "schema_version": value.get("schema_version"),
+                    "sha256": value.get("sha256"),
+                } for value in values]
+                if isinstance(values, list) else {
+                    "output_id": values.get("output_id") or values.get("artifact_id") or values.get("evidence_id"),
+                    "data_type": values.get("data_type"),
+                    "format_id": values.get("format_id"),
+                    "schema_version": values.get("schema_version"),
+                    "sha256": values.get("sha256"),
+                }
+            )
+            for name, values in sorted(inputs.items())
         },
         "parameters_sha256": canonical_sha256(step.get("parameters") or {}),
         "calculator_provenance": _jsonable(calculator_provenance) if calculator_provenance else None,
@@ -1116,7 +1141,13 @@ def orchestrate_model_recipe_dag(
                         "operation_id": descriptor["operation_id"],
                         "operation_version": descriptor["operation_version"],
                         "provider_id": descriptor["provider_id"],
-                        "input_sha256s": {name: value.get("sha256") for name, value in sorted(resolved.items())},
+                        "input_sha256s": {
+                            name: (
+                                [item.get("sha256") for item in value]
+                                if isinstance(value, list) else value.get("sha256")
+                            )
+                            for name, value in sorted(resolved.items())
+                        },
                         "parameters_sha256": canonical_sha256(step.get("parameters") or {}),
                         "source_evidence_refs": _jsonable(model_recipe.get("source_evidence_refs") or []),
                         "decision_record_ids": [item.get("decision_id") for item in model_recipe.get("decision_records") or [] if isinstance(item, Mapping)],
@@ -1141,21 +1172,31 @@ def orchestrate_model_recipe_dag(
                     input_records = {}
                     for input_name, input_value in sorted(resolved.items()):
                         input_binding = input_binding_index.get(input_name, {})
-                        input_record = {
-                            key: input_value.get(key)
-                            for key in (
-                                "path", "sha256", "data_type", "format_id",
-                                "schema_version", "output_id", "artifact_id", "evidence_id",
-                                "project_run_id",
-                            )
-                            if input_value.get(key) is not None
-                        }
-                        input_record.update({
-                            "source_kind": input_binding.get("source_kind"),
-                            "source_ref": input_binding.get("source_ref"),
-                            "value_path": input_binding.get("value_path", ""),
-                        })
-                        input_records[input_name] = input_record
+                        def _input_record(value: Any) -> dict[str, Any]:
+                            if not isinstance(value, Mapping):
+                                raise ConstructionStepError(
+                                    "INPUT_BINDING_MISSING",
+                                    f"{step_id}: resolved input {input_name!r} is not an object.",
+                                )
+                            record_value = {
+                                key: value.get(key)
+                                for key in (
+                                    "path", "sha256", "data_type", "format_id",
+                                    "schema_version", "output_id", "artifact_id", "evidence_id",
+                                    "project_run_id",
+                                )
+                                if value.get(key) is not None
+                            }
+                            record_value.update({
+                                "source_kind": input_binding.get("source_kind"),
+                                "source_ref": value.get("artifact_id") or input_binding.get("source_ref"),
+                                "value_path": input_binding.get("value_path", ""),
+                            })
+                            return record_value
+                        if isinstance(input_value, list):
+                            input_records[input_name] = [_input_record(value) for value in input_value]
+                        else:
+                            input_records[input_name] = _input_record(input_value)
                     record = {
                         "output_id": output_id,
                         "output_name": output_name,
@@ -1169,6 +1210,9 @@ def orchestrate_model_recipe_dag(
                         "provenance": provenance,
                         "input_records": input_records,
                     }
+                    for passthrough_key in ("topology_path", "builder_topology_sidecar_path", "coordination"):
+                        if passthrough_key in raw_output:
+                            record[passthrough_key] = deepcopy(raw_output[passthrough_key])
                     candidate_id = raw_output.get("candidate_id") or provenance.get("candidate_id")
                     if candidate_id:
                         record["candidate_id"] = str(candidate_id)
@@ -1207,6 +1251,18 @@ def orchestrate_model_recipe_dag(
                     if preserved_reports_for_output:
                         record["independent_validation_reports"] = preserved_reports_for_output
                     validation = validator_runner(binding, record, attempt_root)
+                    if (
+                        str(binding.get("validator_operation_id") or "") == "validate_coordination_complex_build"
+                        and isinstance(validation, Mapping)
+                        and validation.get("status") == "PASS"
+                    ):
+                        # The composite coordination receipt is the independent
+                        # MODEL_VALIDATE report for this exact structure candidate.
+                        record["independent_validation_reports"] = [dict(validation)]
+                        if validation.get("data_analysis_artifact_ref"):
+                            record["data_analysis_artifact_ref"] = dict(
+                                validation["data_analysis_artifact_ref"]
+                            )
                     if not isinstance(validation, Mapping) or validation.get("status") != "PASS" or validation.get("operation_id") != binding.get("validator_operation_id"):
                         raise ConstructionStepError("CANDIDATE_VALIDATION_FAILED", f"{step_id}.{output_name}: independent validator {binding.get('validator_operation_id')!r} did not return a matching PASS report.")
                     validation_sha = canonical_sha256(validation)
@@ -1297,7 +1353,10 @@ def orchestrate_model_recipe_dag(
         structure_sha = str(candidate.get("sha256") or "")
         report_key = (candidate_id, structure_sha)
         reports = candidate_validation_reports.get(report_key, {}) if candidate_id and structure_sha else {}
+        existing_reports = candidate.get("independent_validation_reports") or []
         candidate["independent_validation_reports"] = [
+            item for item in existing_reports if isinstance(item, Mapping)
+        ] + [
             reports[validator_id] for validator_id in ("validate_candidate_geometry", "validate_candidate_topology")
             if validator_id in reports
         ]

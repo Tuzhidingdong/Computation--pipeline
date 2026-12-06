@@ -1981,6 +1981,338 @@ def validate_valence_electron_spin_parity(
     return _persist(report, output_dir)
 
 
+
+def validate_coordination_complex_build(
+    request: Mapping[str, Any],
+    *,
+    output_dir: str | Path | None = None,
+) -> dict[str, Any]:
+    """Independently validate one explicit STK coordination structure and its source custody.
+
+    This validator reopens the extxyz and topology sidecar; checks same-Run source
+    Artifact bytes and FragmentRecord atom lineage; verifies coordination edges,
+    exact stoichiometry and formal charge; and recomputes the hard all-pairs
+    minimum-distance gate. Builder-reported PASS flags are never trusted.
+    """
+    validator_id = "validate_coordination_complex_build"
+    checks: list[dict[str, Any]] = []
+    violations: list[dict[str, Any]] = []
+    blockers: list[dict[str, Any]] = []
+    warnings = ["Initial structure only: no energy calculation, geometry optimization or scientific approval is implied."]
+    hashes: dict[str, Any] = {}
+    source_ids: list[str] = []
+    recipe = request.get("model_recipe")
+    step = request.get("construction_step")
+    output_record = request.get("output_record")
+    input_records = request.get("input_records")
+    if not isinstance(recipe, Mapping) or not isinstance(step, Mapping) or not isinstance(output_record, Mapping):
+        return _persist(_report(
+            validator_id, request, checks, violations,
+            [{"code": "COORDINATION_VALIDATOR_INPUT_MISSING", "message": "ModelRecipe, exact construction step and typed output record are required."}],
+            warnings,
+        ), output_dir)
+    parameters = step.get("parameters") if isinstance(step.get("parameters"), Mapping) else {}
+    coordination_recipe = parameters.get("coordination_recipe")
+    fragment_records = parameters.get("fragment_records")
+    if not isinstance(coordination_recipe, Mapping) or not isinstance(fragment_records, list) or not fragment_records:
+        blockers.append({"code": "COORDINATION_SOURCE_CONTRACT_MISSING", "message": "The executable step must retain its full coordination recipe and source FragmentRecords."})
+
+    structure_path_value = request.get("structure_path") or output_record.get("path")
+    topology_path_value = output_record.get("provenance", {}).get("topology_sidecar_path") if isinstance(output_record.get("provenance"), Mapping) else None
+    topology_path_value = topology_path_value or request.get("topology_sidecar_path")
+    expected_structure_sha = _sha(request.get("expected_structure_sha256") or output_record.get("sha256"))
+    expected_topology_sha = _sha(
+        output_record.get("provenance", {}).get("topology_sidecar_sha256")
+        if isinstance(output_record.get("provenance"), Mapping) else None
+    )
+    if not structure_path_value or not topology_path_value or expected_structure_sha is None or expected_topology_sha is None:
+        blockers.append({"code": "COORDINATION_BUILDER_OUTPUT_INCOMPLETE", "message": "Exact extxyz and topology sidecar paths/SHA-256 values are required."})
+
+    structure_path = Path(str(structure_path_value or "")).expanduser()
+    topology_path = Path(str(topology_path_value or "")).expanduser()
+    if not blockers:
+        try:
+            if structure_path.is_symlink() or topology_path.is_symlink():
+                raise ValueError("structure and topology sidecar must be regular non-symlink files")
+            structure_bytes, structure_sha = _file_bytes(structure_path)
+            topology_bytes, topology_sha = _file_bytes(topology_path)
+            if structure_sha != expected_structure_sha:
+                raise ValueError("extxyz structure bytes differ from the exact DAG output SHA-256")
+            if topology_sha != expected_topology_sha:
+                raise ValueError("topology sidecar bytes differ from the exact DAG output SHA-256")
+            sidecar = json.loads(topology_bytes.decode("utf-8"))
+            if not isinstance(sidecar, Mapping):
+                raise ValueError("topology sidecar root must be a JSON object")
+            derived = sidecar.get("derived_structure")
+            if not isinstance(derived, Mapping) or derived.get("sha256") != structure_sha:
+                raise ValueError("topology sidecar does not bind the exact extxyz bytes")
+            hashes.update({"builder_structure": structure_sha, "topology_sidecar": topology_sha})
+            _check(checks, violations, "structure_and_sidecar_sha256", True,
+                   "extxyz and topology sidecar bytes were independently reopened and hashed.",
+                   observed={"structure": structure_sha, "topology_sidecar": topology_sha})
+        except Exception as exc:
+            violations.append({"code": "COORDINATION_OUTPUT_READBACK_FAILED", "message": str(exc)})
+            sidecar = {}
+    else:
+        sidecar = {}
+
+    input_rows = input_records.get("source_artifact_refs") if isinstance(input_records, Mapping) else None
+    if not isinstance(input_rows, list) or not input_rows:
+        blockers.append({"code": "COORDINATION_SOURCE_ARTIFACT_INPUTS_MISSING", "message": "Every source FragmentRecord Artifact must be reopened through the DAG external-input resolver."})
+        input_rows = []
+    external_by_id: dict[str, Mapping[str, Any]] = {}
+    for row in input_rows:
+        if not isinstance(row, Mapping):
+            violations.append({"code": "COORDINATION_SOURCE_ARTIFACT_INPUT_INVALID", "message": "Resolved source Artifact input is malformed."})
+            continue
+        artifact_id = str(row.get("artifact_id") or row.get("source_ref") or "")
+        digest = _sha(row.get("sha256"))
+        source_path = Path(str(row.get("path") or "")).expanduser()
+        if not artifact_id or digest is None or row.get("source_kind") != "DATA_ANALYSIS_ARTIFACT":
+            violations.append({"code": "COORDINATION_SOURCE_ARTIFACT_INPUT_INVALID", "message": "Source Artifact inputs require Artifact ID, exact SHA and Data_analysis source kind."})
+            continue
+        if source_path.is_symlink():
+            violations.append({"code": "COORDINATION_SOURCE_ARTIFACT_SYMLINK", "message": f"Source Artifact {artifact_id!r} resolved to a symlink."})
+            continue
+        try:
+            raw, actual = _file_bytes(source_path)
+            if actual != digest:
+                raise ValueError("resolved source Artifact bytes do not match the registered ObjectRef SHA-256")
+        except Exception as exc:
+            violations.append({"code": "COORDINATION_SOURCE_ARTIFACT_READBACK_FAILED", "message": f"{artifact_id}: {exc}"})
+            continue
+        external_by_id[artifact_id] = row
+        source_ids.append(artifact_id)
+        hashes[f"source:{artifact_id}"] = actual
+
+    fragment_by_id: dict[str, Mapping[str, Any]] = {}
+    fragment_artifact_ids: set[str] = set()
+    evidence_by_id = {
+        str(item.get("evidence_id")): dict(item)
+        for item in (recipe.get("source_evidence_refs") or [])
+        if isinstance(item, Mapping) and item.get("evidence_id")
+    }
+    for index, fragment in enumerate(fragment_records if isinstance(fragment_records, list) else []):
+        if not isinstance(fragment, Mapping) or fragment.get("schema_version") != "fragment_record/1.0.0":
+            violations.append({"code": "FRAGMENT_RECORD_SCHEMA_INVALID", "message": f"FragmentRecord[{index}] must use fragment_record/1.0.0."})
+            continue
+        fragment_id = str(fragment.get("fragment_id") or "")
+        if not fragment_id or fragment_id in fragment_by_id:
+            violations.append({"code": "FRAGMENT_RECORD_ID_INVALID", "message": f"FragmentRecord[{index}] has a missing or duplicate ID."})
+            continue
+        source = fragment.get("source_artifact_ref", fragment.get("source"))
+        artifact_id = str(source.get("artifact_id") or source.get("object_id") or "") if isinstance(source, Mapping) else ""
+        artifact_sha = _sha(source.get("sha256") or source.get("artifact_sha256")) if isinstance(source, Mapping) else None
+        input_ref = external_by_id.get(artifact_id)
+        if input_ref is None or input_ref.get("sha256") != artifact_sha:
+            violations.append({"code": "FRAGMENT_RECORD_SOURCE_ARTIFACT_UNVERIFIED", "message": f"FragmentRecord {fragment_id!r} does not resolve unchanged to a reopened source Artifact."})
+            continue
+        evidence = fragment.get("evidence_ref")
+        evidence_id = str(evidence.get("evidence_id") or "") if isinstance(evidence, Mapping) else ""
+        if not evidence_id or evidence_by_id.get(evidence_id) != dict(evidence):
+            violations.append({"code": "FRAGMENT_RECORD_EVIDENCE_UNVERIFIED", "message": f"FragmentRecord {fragment_id!r} EvidenceRef is not bound unchanged to the ModelRecipe."})
+            continue
+        atoms = fragment.get("atoms")
+        atom_ids = fragment.get("atom_ids")
+        declared_ids = [str(atom.get("source_atom_id") or "") for atom in atoms if isinstance(atom, Mapping)] if isinstance(atoms, list) else []
+        if (
+            not isinstance(atoms, list) or not isinstance(atom_ids, list)
+            or not declared_ids or len(declared_ids) != len(atoms)
+            or declared_ids != [str(value) for value in atom_ids]
+            or len(set(declared_ids)) != len(declared_ids)
+        ):
+            violations.append({"code": "FRAGMENT_RECORD_ATOM_ORDER_INVALID", "message": f"FragmentRecord {fragment_id!r} atom IDs do not exactly preserve atom record order."})
+            continue
+        fragment_by_id[fragment_id] = fragment
+        fragment_artifact_ids.add(artifact_id)
+
+    builder_provenance = _mapping(sidecar.get("provider"))
+    atom_map = sidecar.get("source_atom_mapping")
+    if not isinstance(atom_map, list) or not atom_map:
+        violations.append({"code": "COORDINATION_ATOM_MAPPING_MISSING", "message": "Topology sidecar has no source_atom_mapping array."})
+        atom_map = []
+    mapped_by_block: dict[str, dict[str, Mapping[str, Any]]] = {}
+    for atom in atom_map:
+        if not isinstance(atom, Mapping):
+            violations.append({"code": "COORDINATION_ATOM_MAPPING_INVALID", "message": "Source atom mapping record must be an object."})
+            continue
+        block_id = str(atom.get("building_block_id") or "")
+        source_atom_id = str(atom.get("source_atom_id") or "")
+        output_atom_id = str(atom.get("output_atom_id") or "")
+        if not block_id or not source_atom_id or not output_atom_id:
+            violations.append({"code": "COORDINATION_ATOM_MAPPING_INVALID", "message": "Source atom mapping requires building block, source atom and output atom identities."})
+            continue
+        mapped_by_block.setdefault(block_id, {})[source_atom_id] = atom
+
+    for fragment_id, fragment in fragment_by_id.items():
+        rows = mapped_by_block.get(fragment_id, {})
+        expected_atoms = {
+            str(atom.get("source_atom_id")): str(atom.get("element") or "")
+            for atom in fragment.get("atoms") or [] if isinstance(atom, Mapping)
+        }
+        observed_atoms = {
+            source_id: str(item.get("element") or "")
+            for source_id, item in rows.items()
+        }
+        if observed_atoms != expected_atoms:
+            violations.append({"code": "COORDINATION_FRAGMENT_ATOM_LINEAGE_MISMATCH", "message": f"Built atom mapping for FragmentRecord {fragment_id!r} does not preserve every source atom and element."})
+    if fragment_by_id:
+        _check(checks, violations, "fragment_record_source_atom_lineage", not any(
+            item.get("code") == "COORDINATION_FRAGMENT_ATOM_LINEAGE_MISMATCH" for item in violations
+        ), "Every source FragmentRecord atom is mapped exactly once to the built atom identity.")
+
+    topology = _mapping(sidecar.get("coordination_graph"))
+    topology_edges = topology.get("edges")
+    expected_topology = _mapping(coordination_recipe.get("topology"))
+    expected_edges = expected_topology.get("edges")
+    if not isinstance(topology_edges, list) or not isinstance(expected_edges, list) or not expected_edges:
+        violations.append({"code": "COORDINATION_TOPOLOGY_MISSING", "message": "Both source recipe edges and Builder topology sidecar edges are required."})
+    else:
+        expected_edge_keys = {
+            (
+                int(item.get("metal_vertex_id")),
+                int(item.get("ligand_vertex_id")),
+                int(item.get("donor_atom_local_id")),
+            )
+            for item in expected_edges if isinstance(item, Mapping)
+        }
+        observed_edge_keys = {
+            (
+                int(item.get("metal_vertex_id")),
+                int(item.get("ligand_vertex_id")),
+                int(item.get("ligand_donor_local_atom_id")),
+            )
+            for item in topology_edges if isinstance(item, Mapping)
+        }
+        if len(expected_edge_keys) != len(expected_edges) or observed_edge_keys != expected_edge_keys:
+            violations.append({"code": "COORDINATION_TOPOLOGY_MISMATCH", "message": "Independently reopened STK coordination edges differ from source recipe topology."})
+        else:
+            _check(checks, violations, "explicit_coordination_topology", True,
+                   "Builder coordination graph exactly matches the source recipe coordination edges.",
+                   observed=sorted(observed_edge_keys))
+
+    symbols = []
+    positions = None
+    atom_ids = []
+    try:
+        from ase.io import read as ase_read
+        atoms = ase_read(str(structure_path), format="extxyz", index=0)
+        symbols = [str(value) for value in atoms.get_chemical_symbols()]
+        positions = atoms.get_positions()
+        atom_ids = [str(value) for value in atoms.arrays["atom_id"].tolist()]
+        if len(atom_ids) != len(symbols) or len(set(atom_ids)) != len(atom_ids) or any(not value for value in atom_ids):
+            raise ValueError("extxyz atom_id values are missing or duplicated")
+        if not all(math.isfinite(float(value)) for row in positions for value in row):
+            raise ValueError("extxyz coordinates contain non-finite values")
+        if atoms.pbc.tolist() != [False, False, False]:
+            raise ValueError("coordination-complex structure must retain PBC=false")
+        if len(atom_ids) != len(atom_map):
+            raise ValueError("extxyz atom count differs from sidecar source atom mapping length")
+        observed_output_ids = {str(item.get("output_atom_id")) for item in atom_map if isinstance(item, Mapping)}
+        if set(atom_ids) != observed_output_ids:
+            raise ValueError("extxyz atom_id array differs from sidecar output atom IDs")
+    except Exception as exc:
+        violations.append({"code": "COORDINATION_EXTXYZ_READBACK_FAILED", "message": str(exc)})
+
+    composition: dict[str, int] = {}
+    for symbol in symbols:
+        composition[symbol] = composition.get(symbol, 0) + 1
+    composition = dict(sorted(composition.items()))
+    expected_composition = recipe.get("composition")
+    recipe_inventory = _mapping(coordination_recipe.get("atom_inventory"))
+    recipe_composition = recipe_inventory.get("element_counts")
+    if composition != dict(sorted((str(key), int(value)) for key, value in _mapping(expected_composition).items())):
+        violations.append({"code": "COORDINATION_STOICHIOMETRY_MISMATCH", "message": "Independently reopened extxyz element counts differ from ModelRecipe composition."})
+    if composition != dict(sorted((str(key), int(value)) for key, value in _mapping(recipe_composition).items())):
+        violations.append({"code": "COORDINATION_RECIPE_INVENTORY_MISMATCH", "message": "Independently reopened extxyz element counts differ from coordination recipe AtomInventory."})
+    if composition and not any(item.get("code") in {"COORDINATION_STOICHIOMETRY_MISMATCH", "COORDINATION_RECIPE_INVENTORY_MISMATCH"} for item in violations):
+        _check(checks, violations, "exact_element_stoichiometry", True,
+               "Reopened extxyz element inventory matches both independent ModelRecipe and coordination recipe inventories.",
+               observed=composition)
+
+    mapped_charge = sum(
+        int(item.get("formal_charge", 0))
+        for item in atom_map if isinstance(item, Mapping)
+    )
+    electronic = _mapping(recipe.get("electronic_state"))
+    recipe_electronic = _mapping(coordination_recipe.get("electronic_state"))
+    expected_charge = electronic.get("charge")
+    recipe_charge = recipe_electronic.get("total_formal_charge")
+    if (
+        isinstance(expected_charge, bool) or not isinstance(expected_charge, int)
+        or isinstance(recipe_charge, bool) or not isinstance(recipe_charge, int)
+        or mapped_charge != expected_charge or mapped_charge != recipe_charge
+    ):
+        violations.append({"code": "COORDINATION_FORMAL_CHARGE_MISMATCH", "message": "Recomputed atom-map formal charge differs from both ModelRecipe and coordination recipe total charge."})
+    else:
+        _check(checks, violations, "formal_charge_recomputed", True,
+               "Formal charge was recomputed from mapped atom records and matches both declared electronic-state contracts.",
+               observed=mapped_charge, expected=expected_charge)
+
+    min_distance = parameters.get("min_interatomic_distance_angstrom")
+    if isinstance(min_distance, bool) or not isinstance(min_distance, (int, float)) or not math.isfinite(float(min_distance)) or float(min_distance) <= 0:
+        blockers.append({"code": "COORDINATION_STERIC_POLICY_MISSING", "message": "A positive finite, descriptor-pinned minimum interatomic distance is required."})
+    elif positions is not None and len(symbols) == len(positions):
+        distance_report = minimum_interatomic_distance_report(
+            positions, species=symbols, atom_ids=atom_ids,
+            min_interatomic_distance_angstrom=float(min_distance),
+        )
+        _check(
+            checks, violations, "minimum_interatomic_distance_gate",
+            distance_report.get("status") == "PASS",
+            "All-pairs interatomic distance is independently recomputed from reopened extxyz coordinates.",
+            observed=distance_report, expected={"minimum_angstrom": float(min_distance)},
+        )
+
+    candidate_sha = canonical_sha256({
+        "model_recipe_id": recipe.get("recipe_id"),
+        "model_recipe_sha256": canonical_sha256(recipe),
+        "coordination_recipe": coordination_recipe,
+        "fragment_records": fragment_records,
+        "structure_sha256": expected_structure_sha,
+        "topology_sidecar_sha256": expected_topology_sha,
+    })
+    builder_request_id = canonical_sha256({
+        "operation_id": "build_explicit_coordination_complex",
+        "candidate_sha256": candidate_sha,
+    })
+    policy = {
+        "policy_id": "pipeline.coordination_complex.independent_validation/1.0.0",
+        "minimum_interatomic_distance_angstrom": min_distance,
+        "must_match_recipe_coordination_edges": True,
+        "must_reopen_source_fragment_artifacts": True,
+        "must_recompute_charge_and_stoichiometry": True,
+    }
+    report = _report(
+        validator_id, request, checks, violations, blockers, warnings,
+        input_sha256s={"candidate": candidate_sha, **hashes},
+        output_sha256s={"builder_structure": expected_structure_sha, "topology_sidecar": expected_topology_sha},
+        candidate_id=str(output_record.get("candidate_id") or ""),
+        builder_request_id=builder_request_id,
+        source_artifact_ids=sorted(set(source_ids)),
+        policy=policy,
+    )
+    report.update({
+        "builder_structure_path": str(structure_path.resolve()) if structure_path.exists() else str(structure_path),
+        "topology_sidecar_path": str(topology_path.resolve()) if topology_path.exists() else str(topology_path),
+        "topology_sidecar_sha256": expected_topology_sha,
+        "candidate_sha256": candidate_sha,
+        "builder_request_id": builder_request_id,
+        "atom_count": len(symbols),
+        "composition": composition,
+        "formal_charge": mapped_charge,
+        "minimum_interatomic_distance_angstrom": min_distance,
+        "coordination_edges": list(topology_edges) if isinstance(topology_edges, list) else [],
+        "source_atom_mapping": list(atom_map) if isinstance(atom_map, list) else [],
+        "scientific_approval": False,
+        "artifact_registration": "NOT_PERFORMED",
+    })
+    report.pop("report_id", None)
+    report.pop("output_report_sha256", None)
+    report["report_id"] = f"validation-report-{canonical_sha256(report)[:24]}"
+    report["output_report_sha256"] = canonical_sha256(report)
+    return _persist(report, output_dir)
+
 def validate_structure_operation_output(
     request: Mapping[str, Any],
     *,

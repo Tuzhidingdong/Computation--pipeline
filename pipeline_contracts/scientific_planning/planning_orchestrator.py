@@ -273,7 +273,7 @@ def _engine_request(config: Mapping[str, Any], structure: Mapping[str, Any] | No
     )
     return {
         "engine": str(method_config.get("engine") or config.get("engine") or ""),
-        "task_type": str(config.get("task_type") or ""),
+        "task_type": str(method_config.get("task_type") or config.get("task_type") or ""),
         "execution_mode": agent_mode if agent_mode is not None else "blocked",
         "execution_backend": backend,
         "execution_backend_registered": agent_mode is not None,
@@ -398,6 +398,334 @@ def _route_scientific_field_path(field_path: str) -> tuple[str, list[str]]:
         raise ValueError("only explicit object field paths are supported")
     return section, tokens
 
+
+
+def _merge_source_resolutions_into_planning_input(
+    planning_input: Mapping[str, Any],
+    source_resolutions: Sequence[Mapping[str, Any]] | None,
+    *,
+    selected_target_id: str | None,
+) -> tuple[dict[str, Any], dict[str, Any]]:
+    """Project hash-pinned source resolutions into Task-2 claims without widening target scope.
+
+    The Planning Core already consumes these rows when it builds the Project Profile,
+    but Task 2 runs first. This bridge makes the same exact values and EvidenceRefs
+    visible to the ModelRecipe/semantic planners before their immutable input is written.
+    """
+    projected = deepcopy(dict(planning_input))
+    projection: dict[str, Any] = {}
+    rows = list(source_resolutions or [])
+    if not rows:
+        return projected, projection
+
+    refs = projected.get("evidence_refs")
+    if not isinstance(refs, list):
+        raise ValueError("source resolutions require a list-valued PlanningInput.evidence_refs")
+    evidence_by_id: dict[str, dict[str, Any]] = {
+        str(item.get("evidence_id")): dict(item)
+        for item in refs if isinstance(item, Mapping) and item.get("evidence_id")
+    }
+    target_scope = projected.get("target_scope")
+    target_scope = dict(target_scope) if isinstance(target_scope, Mapping) else None
+    if target_scope is not None:
+        target_scope["source_evidence_ids"] = list(target_scope.get("source_evidence_ids") or [])
+        owners = target_scope.get("evidence_owners")
+        target_scope["evidence_owners"] = dict(owners) if isinstance(owners, Mapping) else {}
+
+    group_by_root = {
+        "model_recipe": "model_requirements",
+        "model": "model_requirements",
+        "scientific_intent": "task_intents",
+        "intent": "task_intents",
+        "research_goal": "task_intents",
+        "requested_task_families": "task_intents",
+        "method_plan": "method_requirements",
+        "method": "method_requirements",
+        "execution_plan": "scientific_constraints",
+        "execution": "scientific_constraints",
+    }
+    projected_groups: dict[str, list[dict[str, Any]]] = {}
+    seen_paths: dict[tuple[str, str], str] = {}
+
+    for index, raw in enumerate(rows):
+        if not isinstance(raw, Mapping):
+            raise ValueError(f"source_resolutions[{index}] must be an object")
+        resolution = dict(raw)
+        issue_id = str(resolution.get("issue_id") or "").strip()
+        field_path = str(resolution.get("field_path") or "").strip()
+        if not issue_id or not field_path:
+            raise ValueError(f"source_resolutions[{index}] requires issue_id and field_path")
+        if "value" not in resolution:
+            raise ValueError(f"source_resolutions[{index}] requires the canonical value field")
+        value = deepcopy(resolution["value"])
+        if value is None:
+            raise ValueError(f"source_resolutions[{index}] resolved value must not be null")
+        evidence_rows = resolution.get("source_evidence_refs")
+        if not isinstance(evidence_rows, list) or not evidence_rows:
+            raise ValueError(f"source_resolutions[{index}] requires at least one source_evidence_ref")
+
+        clean_refs: list[dict[str, Any]] = []
+        evidence_ids: list[str] = []
+        for ref_index, raw_ref in enumerate(evidence_rows):
+            if not isinstance(raw_ref, Mapping):
+                raise ValueError(f"source_resolutions[{index}].source_evidence_refs[{ref_index}] must be an object")
+            ref = dict(raw_ref)
+            evidence_id = str(ref.get("evidence_id") or "").strip()
+            source_sha = str(ref.get("source_sha256") or "").lower()
+            locator = ref.get("locator")
+            if (
+                not evidence_id
+                or not re.fullmatch(r"[0-9a-f]{64}", source_sha)
+                or not isinstance(locator, Mapping)
+                or not str(locator.get("kind") or "").strip()
+                or not str(locator.get("value") or "").strip()
+                or not str(ref.get("source_type") or "").strip()
+            ):
+                raise ValueError(
+                    f"source_resolutions[{index}].source_evidence_refs[{ref_index}] lacks an EvidenceRef ID, source type, SHA-256 or precise locator"
+                )
+            try:
+                validate_object(ref, "EvidenceRef")
+            except Exception as exc:
+                raise ValueError(
+                    f"source_resolutions[{index}].source_evidence_refs[{ref_index}] violates the EvidenceRef schema: {exc}"
+                ) from exc
+            existing = evidence_by_id.get(evidence_id)
+            if existing is not None and canonical_sha256(existing) != canonical_sha256(ref):
+                raise ValueError(f"source EvidenceRef {evidence_id!r} conflicts with the current Run's frozen EvidenceRef")
+            if existing is None:
+                evidence_by_id[evidence_id] = ref
+                refs.append(ref)
+            if evidence_id not in evidence_ids:
+                evidence_ids.append(evidence_id)
+                clean_refs.append(deepcopy(evidence_by_id[evidence_id]))
+
+        raw_tokens = [part for part in field_path.split(".") if part]
+        if raw_tokens and raw_tokens[0] == "scientific_planning":
+            raw_tokens = raw_tokens[1:]
+        if not raw_tokens or raw_tokens[0] not in group_by_root:
+            raise ValueError(f"source resolution field_path is not a supported Task-2 field: {field_path!r}")
+        section, tokens = _route_scientific_field_path(field_path)
+        group = group_by_root[raw_tokens[0]]
+        if not tokens:
+            raise ValueError(f"source resolution field_path has no field selector: {field_path!r}")
+
+        is_target_model_field = group == "model_requirements"
+        if is_target_model_field and selected_target_id:
+            for evidence_id in evidence_ids:
+                claimed_owners = target_scope["evidence_owners"].get(evidence_id, []) if target_scope else []
+                if claimed_owners and selected_target_id not in {str(owner) for owner in claimed_owners}:
+                    raise ValueError(
+                        f"source EvidenceRef {evidence_id!r} belongs to another target, not {selected_target_id!r}"
+                    )
+                already_scoped = bool(
+                    target_scope
+                    and evidence_id in {str(item) for item in target_scope.get("source_evidence_ids", [])}
+                )
+                if target_scope and not already_scoped:
+                    raise ValueError(
+                        f"target-specific source resolution {field_path!r} must reference an EvidenceRef already owned by the frozen Inventory target; source resolutions cannot widen target scope"
+                    )
+
+        record = {
+            "record_kind": "source_resolution",
+            "field_path": field_path,
+            "value": value,
+            "claim_status": "SOURCE_CONFIRMED",
+            "evidence_ids": evidence_ids,
+            "evidence_refs": clean_refs,
+            "source_resolution_issue_id": issue_id,
+        }
+        source_path = resolution.get("source_manifest_path") or resolution.get("source_path")
+        if isinstance(source_path, str) and source_path.strip():
+            record["source_manifest_path"] = source_path.strip()
+        if selected_target_id and resolution.get("target_id") is not None:
+            if str(resolution.get("target_id")) != selected_target_id:
+                raise ValueError(
+                    f"source_resolutions[{index}].target_id does not match the selected target"
+                )
+            record["target_id"] = selected_target_id
+
+        key = (group, field_path)
+        value_digest = canonical_sha256(value)
+        previous = seen_paths.get(key)
+        if previous is not None:
+            if previous != value_digest:
+                raise ValueError(f"conflicting source resolutions target the same field {field_path!r}")
+            continue
+        seen_paths[key] = value_digest
+        projected_groups.setdefault(group, []).append(record)
+
+        leaf = tokens[-1].casefold().replace("-", "_")
+        if leaf in {"fragment_records", "source_fragment_records"}:
+            if not isinstance(value, list) or not value:
+                raise ValueError("model_recipe.fragment_records must be a non-empty list of source FragmentRecords")
+            validated_records = []
+            for fragment_index, fragment in enumerate(value):
+                if not isinstance(fragment, Mapping) or fragment.get("schema_version") != "fragment_record/1.0.0":
+                    raise ValueError(f"FragmentRecord[{fragment_index}] must use fragment_record/1.0.0")
+                fragment_value = dict(fragment)
+                fragment_id = str(fragment_value.get("fragment_id") or "").strip()
+                source = fragment_value.get("source_artifact_ref", fragment_value.get("source"))
+                source_evidence = fragment_value.get("evidence_ref")
+                if not fragment_id or not isinstance(source, Mapping):
+                    raise ValueError(f"FragmentRecord[{fragment_index}] requires fragment_id and source_artifact_ref")
+                artifact_id = str(source.get("artifact_id") or source.get("object_id") or "").strip()
+                artifact_sha = str(source.get("sha256") or source.get("artifact_sha256") or "").lower()
+                if not artifact_id or not re.fullmatch(r"[0-9a-f]{64}", artifact_sha):
+                    raise ValueError(f"FragmentRecord[{fragment_index}] source Artifact requires exact object ID and SHA-256")
+                if not isinstance(source_evidence, Mapping) or not source_evidence.get("evidence_id"):
+                    raise ValueError(f"FragmentRecord[{fragment_index}] requires its own source EvidenceRef")
+                source_evidence_id = str(source_evidence.get("evidence_id"))
+                canonical_source_evidence = evidence_by_id.get(source_evidence_id)
+                if (
+                    canonical_source_evidence is None
+                    or canonical_sha256(dict(source_evidence)) != canonical_sha256(canonical_source_evidence)
+                ):
+                    raise ValueError(f"FragmentRecord[{fragment_index}] source EvidenceRef is not bound unchanged to this PlanningInput")
+                artifact_ref = {
+                    "object_type": "DataAnalysisArtifact",
+                    "object_id": artifact_id,
+                    "schema_version": "1.0.0",
+                    "sha256": artifact_sha,
+                }
+                existing_artifacts = projected.get("source_artifact_refs") or []
+                if not isinstance(existing_artifacts, list):
+                    raise ValueError("PlanningInput.source_artifact_refs must be a list")
+                exact = next((
+                    item for item in existing_artifacts
+                    if isinstance(item, Mapping) and str(item.get("object_id") or "") == artifact_id
+                ), None)
+                if exact is not None and canonical_sha256(dict(exact)) != canonical_sha256(artifact_ref):
+                    raise ValueError(f"FragmentRecord[{fragment_index}] source Artifact conflicts with its existing ObjectRef")
+                if exact is None:
+                    existing_artifacts.append(artifact_ref)
+                    projected["source_artifact_refs"] = existing_artifacts
+                atom_ids = fragment_value.get("atom_ids")
+                atoms = fragment_value.get("atoms")
+                record_atom_ids = [
+                    str(atom.get("source_atom_id") or "")
+                    for atom in atoms if isinstance(atom, Mapping)
+                ] if isinstance(atoms, list) else []
+                if (
+                    not isinstance(atom_ids, list) or not atom_ids
+                    or any(not str(item).strip() for item in atom_ids)
+                    or len(set(map(str, atom_ids))) != len(atom_ids)
+                    or len(record_atom_ids) != len(atoms)
+                    or record_atom_ids != [str(item) for item in atom_ids]
+                ):
+                    raise ValueError(f"FragmentRecord[{fragment_index}] atom_ids must exactly preserve its unique, explicit atom record order")
+                validated_records.append(fragment_value)
+            if "fragment_records" in projection and canonical_sha256(projection["fragment_records"]) != canonical_sha256(validated_records):
+                raise ValueError("multiple source resolutions provide conflicting FragmentRecord collections")
+            projection["fragment_records"] = validated_records
+
+        if leaf in {"coordination_complex_recipe", "coordination_recipe"}:
+            if not isinstance(value, Mapping):
+                raise ValueError("model_recipe.coordination_complex_recipe must be an explicit object")
+            recipe_value = deepcopy(dict(value))
+            if recipe_value.get("schema_version") != "1.0.0":
+                raise ValueError("coordination_complex_recipe must use schema_version 1.0.0")
+            schema_path = Path(__file__).resolve().parents[1] / "schemas" / "coordination_complex_recipe.schema.json"
+            try:
+                import jsonschema
+                schema = json.loads(schema_path.read_text(encoding="utf-8"))
+                errors = sorted(
+                    jsonschema.Draft202012Validator(schema).iter_errors(recipe_value),
+                    key=lambda error: (list(error.absolute_path), error.message),
+                )
+            except Exception as exc:
+                raise ValueError(f"coordination_complex_recipe schema could not be validated: {type(exc).__name__}: {exc}") from exc
+            if errors:
+                first = errors[0]
+                field = ".".join(str(part) for part in first.absolute_path) or "$"
+                raise ValueError(f"coordination_complex_recipe.{field}: {first.message}")
+
+            recipe_evidence_ids: set[str] = set()
+            def collect_bound_evidence(item: Any) -> None:
+                if isinstance(item, Mapping):
+                    binding = item.get("evidence_binding")
+                    if isinstance(binding, Mapping):
+                        ids = binding.get("evidence_ref_ids")
+                        if isinstance(ids, list):
+                            recipe_evidence_ids.update(str(value) for value in ids if str(value))
+                    for child in item.values():
+                        collect_bound_evidence(child)
+                elif isinstance(item, list):
+                    for child in item:
+                        collect_bound_evidence(child)
+            collect_bound_evidence(recipe_value)
+            if not recipe_evidence_ids:
+                raise ValueError("coordination_complex_recipe must bind every scientific construction block to source EvidenceRefs")
+            target_source_ids = (
+                {str(item) for item in target_scope.get("source_evidence_ids", [])}
+                if isinstance(target_scope, Mapping) else set()
+            )
+            missing_ids = sorted(recipe_evidence_ids - set(evidence_by_id))
+            out_of_scope_ids = sorted(recipe_evidence_ids - target_source_ids) if target_scope is not None else []
+            if missing_ids or out_of_scope_ids:
+                raise ValueError(
+                    "coordination_complex_recipe EvidenceBindings must resolve to unchanged EvidenceRefs "
+                    f"owned by this frozen target; missing={missing_ids}, out_of_scope={out_of_scope_ids}"
+                )
+
+            geometry = recipe_value.get("geometry") or {}
+            if isinstance(geometry, Mapping) and geometry.get("geometry_source") == "FRAGMENT_ASSEMBLY_SEED":
+                seed = geometry.get("seed_structure")
+                if not isinstance(seed, Mapping):
+                    raise ValueError("FRAGMENT_ASSEMBLY_SEED requires an Artifact-backed seed_structure")
+                artifact_id = str(seed.get("artifact_id") or "").strip()
+                artifact_sha = str(seed.get("artifact_sha256") or "").lower()
+                if not artifact_id or not re.fullmatch(r"[0-9a-f]{64}", artifact_sha):
+                    raise ValueError("fragment seed must include its exact Data_analysis Artifact ID and SHA-256")
+                if str(seed.get("sha256") or "").lower() != artifact_sha:
+                    raise ValueError("fragment seed path SHA-256 and Data_analysis Artifact SHA-256 must match exactly")
+                artifact_ref = {
+                    "object_type": "DataAnalysisArtifact",
+                    "object_id": artifact_id,
+                    "schema_version": "1.0.0",
+                    "sha256": artifact_sha,
+                }
+                existing_artifacts = projected.get("source_artifact_refs") or []
+                if not isinstance(existing_artifacts, list):
+                    raise ValueError("PlanningInput.source_artifact_refs must be a list")
+                existing = next((
+                    item for item in existing_artifacts
+                    if isinstance(item, Mapping) and str(item.get("object_id") or "") == artifact_id
+                ), None)
+                if existing is not None and canonical_sha256(dict(existing)) != canonical_sha256(artifact_ref):
+                    raise ValueError("fragment seed Artifact conflicts with its existing source ObjectRef")
+                if existing is None:
+                    existing_artifacts.append(artifact_ref)
+                    projected["source_artifact_refs"] = existing_artifacts
+
+            if (
+                "coordination_complex_recipe" in projection
+                and canonical_sha256(projection["coordination_complex_recipe"]) != canonical_sha256(recipe_value)
+            ):
+                raise ValueError("multiple source resolutions provide conflicting coordination_complex_recipe objects")
+            projection["coordination_complex_recipe"] = recipe_value
+
+        if leaf in {"fragment_assembly_recipe", "coordination_assembly_recipe"}:
+            if not isinstance(value, Mapping) or not isinstance(value.get("fragments"), list) or not value.get("fragments"):
+                raise ValueError("fragment_assembly_recipe must contain an explicit non-empty fragments list")
+            if not isinstance(value.get("coordination_edges"), list) or not value.get("coordination_edges"):
+                raise ValueError("fragment_assembly_recipe must contain explicit coordination_edges")
+            if "fragment_assembly_recipe" in projection and canonical_sha256(projection["fragment_assembly_recipe"]) != canonical_sha256(value):
+                raise ValueError("multiple source resolutions provide conflicting fragment assembly recipes")
+            projection["fragment_assembly_recipe"] = deepcopy(dict(value))
+
+    for group, records in projected_groups.items():
+        current = projected.get(group)
+        if not isinstance(current, list):
+            current = []
+        current.extend(records)
+        projected[group] = current
+    if target_scope is not None:
+        target_scope["source_evidence_ids"] = sorted(set(map(str, target_scope["source_evidence_ids"])))
+        projected["target_scope"] = target_scope
+    projected["evidence_refs"] = refs
+    return projected, projection
 
 def filter_resolved_manifest_fields(
     manifest: Mapping[str, Any],
@@ -1173,7 +1501,7 @@ def plan_project_run(pipeline, run_id: str, *, profile_path: str | Path | None =
     )
 
     method_config = dict(config.get("method") or {})
-    task_type = str(config.get("task_type") or "")
+    task_type = str(method_config.get("task_type") or config.get("task_type") or "")
     dft_profile_config = method_config.get("dft_profile", config.get("dft_profile", {}))
     if not isinstance(dft_profile_config, Mapping):
         raise ValueError("method.dft_profile must be an object")
@@ -2768,6 +3096,11 @@ def prepare_manifest_model_planning(
             or str(provenance.get("manifest_sha256") or "").lower() != manifest_sha.lower()):
         raise ValueError("Task 1 adapter output does not match this immutable Project Run")
     planning_input = dict(planning_input)
+    raw_source_resolutions = (
+        source_resolutions if source_resolutions is not None
+        else manifest.get("source_resolutions")
+    )
+    resolved_source_rows = deepcopy(raw_source_resolutions) if isinstance(raw_source_resolutions, list) else []
     # Load the current Project Profile, immutable target Inventory and explicit
     # Selection before semantic compilation. A selected multi-target Run is
     # compiled only for the exact target_id supplied by its dispatcher.
@@ -2890,6 +3223,26 @@ def prepare_manifest_model_planning(
             "no_builder_invoked": True,
             "no_artifact_registered": True,
             "workflow_created": False,
+        }
+
+    try:
+        planning_input, source_resolution_projection = _merge_source_resolutions_into_planning_input(
+            planning_input, resolved_source_rows, selected_target_id=selected_target_id,
+        )
+    except (TypeError, ValueError) as exc:
+        return {
+            "status": "BLOCKED",
+            "stage": "SOURCE_RESOLUTIONS",
+            "diagnostics": [{
+                "code": "SOURCE_RESOLUTION_EVIDENCE_INVALID",
+                "error_type": type(exc).__name__,
+                "message": str(exc),
+            }],
+            "planning_input": planning_input,
+            "no_builder_invoked": True,
+            "no_artifact_registered": True,
+            "workflow_created": False,
+            "calculation_plan_created": False,
         }
 
     scope_root = (
@@ -3285,7 +3638,7 @@ def prepare_manifest_model_planning(
             }
         planner_kwargs["user_answer_context"] = deepcopy(user_answer_context)
     optional_candidate_inputs = {
-        "fragment_records": fragment_records,
+        "fragment_records": fragment_records if fragment_records is not None else source_resolution_projection.get("fragment_records"),
         "candidate_space": candidate_space,
         "candidate_limits": candidate_limits,
         "builder_context": builder_context,

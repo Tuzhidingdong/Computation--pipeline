@@ -36,6 +36,8 @@ _FAMILY_ALIASES = {
     "ADSORPTION": "adsorption",
     "EXPLICIT_SOLVENT": "explicit solvation",
     "TRANSITION_STATE_PATH": "transition-state initial path",
+    "COORDINATION_COMPLEX": "coordination complex / fragment workflow",
+    "COORDINATION": "coordination complex / fragment workflow",
 }
 _REQUIRED_PARAMETERS = {
     "FINITE_CLUSTER": ("shape", "composition", "vacuum_padding_per_side_angstrom"),
