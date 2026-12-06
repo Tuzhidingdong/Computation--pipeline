@@ -875,8 +875,9 @@ def test_issue166_synthetic_complete_inputs_use_registered_finite_cluster_builde
     synthetic_parameters = {
         "shape": "icosahedron",
         "element": "Cu",
-        "number_of_shells": 1,
-        "lattice_constant_angstrom": 3.14159,
+        "number_of_shells": 2,
+        "composition": {"Cu": 13},
+        "lattice_constant_angstrom": 3.615,
     }
     materialized = materialize_operation_parameters(
         "build_finite_metal_cluster",
