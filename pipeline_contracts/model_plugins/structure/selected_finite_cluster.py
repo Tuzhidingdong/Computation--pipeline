@@ -832,13 +832,26 @@ def build_selected_finite_cluster_candidate(
     project_id = str(owner_record.get("project_id") or "")
     project_run_id = str(owner_record.get("project_run_id") or "")
     target_id = str(owner_record.get("target_id") or "")
+    plan_has_binding = bool(
+        str((plan_provenance or {}).get("project_id") or "").strip()
+        or str((plan_provenance or {}).get("project_run_id") or "").strip()
+    )
+    request_project_id = str(normalised["request"].get("project_id") or "")
+    request_project_run_id = str(normalised["request"].get("project_run_id") or "")
     if not (
         project_id and project_run_id and target_id
-        and project_id == str((plan_provenance or {}).get("project_id") or "")
-        and project_run_id == str((plan_provenance or {}).get("project_run_id") or "")
         and target_id == str(normalised["request"].get("target_id") or "")
+        and (not request_project_id or request_project_id == project_id)
+        and (not request_project_run_id or request_project_run_id == project_run_id)
+        and (
+            not plan_has_binding
+            or (
+                project_id == str((plan_provenance or {}).get("project_id") or "")
+                and project_run_id == str((plan_provenance or {}).get("project_run_id") or "")
+            )
+        )
     ):
-        return _blocked("Owner selection DecisionRecord must itself bind the exact Project/Run/target and match the ComponentPlan")
+        return _blocked("Owner selection DecisionRecord must itself bind the exact Project/Run/target and match any supplied ComponentPlan")
     builder_recipe = {
         "project_id": project_id,
         "project_run_id": project_run_id,
