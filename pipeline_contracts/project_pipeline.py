@@ -695,8 +695,9 @@ def _build_candidate_validation_receipt(
     model_recipe_sha256: str,
     receipt_path: str | Path,
     target_id: str | None = None,
+    model_type: str = "",
 ) -> dict:
-    """Re-open #169 Geometry/Topology report bytes and bind them to one Run/Artifact."""
+    """Re-open independent structure-validation reports and bind them to one Run/Artifact."""
     from .scientific_planning.bundle import canonical_sha256
 
     root = Path(run_root).expanduser().resolve(strict=True)
@@ -735,7 +736,11 @@ def _build_candidate_validation_receipt(
     if not isinstance(independent_validation_reports, Sequence) or isinstance(independent_validation_reports, (str, bytes)):
         raise ValueError("independent_validation_reports must be an array of immutable report receipts")
 
-    expected_validators = {"validate_candidate_geometry", "validate_candidate_topology"}
+    expected_validators = (
+        {"validate_coordination_complex_build"}
+        if str(model_type or "").upper() == "COORDINATION_COMPLEX"
+        else {"validate_candidate_geometry", "validate_candidate_topology"}
+    )
     seen: dict[str, dict[str, Any]] = {}
     candidate_hashes: set[str] = set()
     builder_request_ids: set[str] = set()
@@ -846,9 +851,14 @@ def _build_candidate_validation_receipt(
 
     if set(seen) != expected_validators:
         missing = sorted(expected_validators - set(seen))
-        raise ValueError("both independent Geometry and Topology PASS reports are required; missing: " + ", ".join(missing))
+        requirement = (
+            "the composite coordination topology/geometry/steric/charge/stoichiometry PASS report"
+            if str(model_type or "").upper() == "COORDINATION_COMPLEX"
+            else "both independent Geometry and Topology PASS reports"
+        )
+        raise ValueError(requirement + " is required; missing: " + ", ".join(missing))
     if len(candidate_hashes) != 1 or len(builder_request_ids) != 1:
-        raise ValueError("Geometry and Topology reports do not describe the same candidate definition and Builder request")
+        raise ValueError("independent validation reports do not describe the same candidate definition and Builder request")
 
     payload = {
         "schema_version": "ProjectCandidateValidationReceipt/1.0.0",
@@ -866,7 +876,7 @@ def _build_candidate_validation_receipt(
         "source_artifact_ids": source_ids,
         "candidate_definition_sha256": next(iter(candidate_hashes)),
         "builder_request_id": next(iter(builder_request_ids)),
-        "validator_reports": [seen[key] for key in ("validate_candidate_geometry", "validate_candidate_topology")],
+        "validator_reports": [seen[key] for key in sorted(expected_validators)],
         "status": "PASS",
     }
     payload["receipt_sha256"] = canonical_sha256(payload)
@@ -7995,6 +8005,7 @@ class ProjectPipeline:
                     model_recipe_sha256=recipe_sha,
                     receipt_path=receipt_path,
                     target_id=str((scope.get("target") or {}).get("target_id") or ""),
+                    model_type=str(recipe.get("model_type") or ""),
                 )
                 candidate_result["independent_validation_receipt"] = receipt
                 candidate_result["independent_validation_receipt_path"] = receipt["receipt_path"]
@@ -8012,10 +8023,13 @@ class ProjectPipeline:
                     "output_report_sha256": str(report.get("output_report_sha256") or ""),
                 } for report in candidate_result.get("independent_validation_reports") or []
                     if isinstance(report, Mapping)]
-                if {item["validator_id"] for item in validator_report_refs} != {
-                    "validate_candidate_geometry", "validate_candidate_topology",
-                }:
-                    raise ValueError("Artifact provenance requires exactly one Geometry and one Topology receipt")
+                required_validator_ids = (
+                    {"validate_coordination_complex_build"}
+                    if str(recipe.get("model_type") or "").upper() == "COORDINATION_COMPLEX"
+                    else {"validate_candidate_geometry", "validate_candidate_topology"}
+                )
+                if {item["validator_id"] for item in validator_report_refs} != required_validator_ids:
+                    raise ValueError("Artifact provenance is missing the exact model-family independent validation receipt set")
                 provenance_body = {
                     "schema_version": "ProjectCandidateArtifactProvenance/1.0.0",
                     "project_id": str(run_info["project_id"]),
@@ -8160,13 +8174,19 @@ class ProjectPipeline:
                 outputs={
                     "candidate_ids": [item["candidate_id"] for item in candidate_results],
                     "validation_diagnostics": independent_validation_diagnostics,
-                    "required_validators": [
-                        "validate_candidate_geometry", "validate_candidate_topology",
-                    ],
+                    "required_validators": (
+                        ["validate_coordination_complex_build"]
+                        if str(recipe.get("model_type") or "").upper() == "COORDINATION_COMPLEX"
+                        else ["validate_candidate_geometry", "validate_candidate_topology"]
+                    ),
                     "pipeline_result": str(pending_path),
                     "no_approval_created": True,
                 },
-                error="Independent Geometry + Topology PASS reports are missing or invalid for one or more exact candidate Artifacts.",
+                error=(
+                    "Independent coordination topology/geometry/steric/charge/stoichiometry PASS report is missing or invalid."
+                    if str(recipe.get("model_type") or "").upper() == "COORDINATION_COMPLEX"
+                    else "Independent Geometry + Topology PASS reports are missing or invalid for one or more exact candidate Artifacts."
+                ),
             )
             return persist_status(
                 "INDEPENDENT_VALIDATION_BLOCKED",
@@ -9070,6 +9090,7 @@ class ProjectPipeline:
                 model_recipe_id=str(pipeline_result.get("model_recipe_id") or ""),
                 model_recipe_sha256=model_recipe_sha,
                 receipt_path=receipt_path_value,
+                model_type=str(pipeline_result.get("model_type") or ""),
             )
             stored_receipt = current.get("independent_validation_receipt")
             if isinstance(stored_receipt, Mapping):
@@ -9166,7 +9187,11 @@ class ProjectPipeline:
             outputs={
                 "candidate_ids": [str(item.get("candidate_id")) for item in candidates],
                 "validation_receipts": verified_receipts,
-                "required_validators": ["validate_candidate_geometry", "validate_candidate_topology"],
+                "required_validators": (
+                    ["validate_coordination_complex_build"]
+                    if str(pipeline_result.get("model_type") or "").upper() == "COORDINATION_COMPLEX"
+                    else ["validate_candidate_geometry", "validate_candidate_topology"]
+                ),
                 "pipeline_result": str(pipeline_path),
             },
         )
@@ -9405,6 +9430,7 @@ class ProjectPipeline:
             model_recipe_sha256=model_recipe_sha,
             receipt_path=receipt_path,
             target_id=candidate_target_id or None,
+            model_type=str(pipeline_result.get("model_type") or ""),
         )
         if (str(candidate.get("independent_validation_receipt_sha256") or "").lower()
                 != str(receipt.get("receipt_sha256") or "").lower()
@@ -9492,7 +9518,7 @@ class ProjectPipeline:
             if candidate is None:
                 raise KeyError(f"unknown Planning Core model candidate {candidate_id!r}")
             if _stage_status(self.lifecycle, run_id, "MODEL_VALIDATE") != "COMPLETED":
-                raise RuntimeError("model approval requires completed independent Geometry + Topology validation")
+                raise RuntimeError("model approval requires completed independent model-structure validation")
             if _stage_status(self.lifecycle, run_id, "MODEL_REVIEW") != "COMPLETED":
                 raise RuntimeError("model approval requires a completed target-scoped Review package")
             context, receipt = self._validated_candidate_approval_context(
