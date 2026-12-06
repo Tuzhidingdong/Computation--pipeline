@@ -406,7 +406,16 @@ def _validate_construction_parameter_sources(
                 or not isinstance(approval_ref, Mapping)
                 or (
                     row.get("decision_subject") is not None
+                    and expected_subject != f"model_recipe.construction_steps.parameters.{name}"
                     and (
+                        not isinstance(source_refs, list)
+                        or len(source_refs) != 1
+                        or not isinstance(source_refs[0], Mapping)
+                        or dict(source_refs[0]) != dict(approval_ref)
+                    )
+                )
+                or (
+                    source_refs is not None and (
                         not isinstance(source_refs, list)
                         or len(source_refs) != 1
                         or not isinstance(source_refs[0], Mapping)

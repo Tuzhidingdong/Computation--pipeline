@@ -194,7 +194,14 @@ def validate_operation_descriptor_provenance(recipe: Mapping[str,Any]) -> None:
                     or any(char not in "0123456789abcdef" for char in object_sha)
                     or (decision.get("decision_record_id") is not None
                         and str(decision.get("decision_record_id"))!=object_id)
-                    or (row.get("decision_subject") is not None and (
+                    or (row.get("decision_subject") is not None
+                        and expected_subject != f"model_recipe.construction_steps.parameters.{path}"
+                        and (
+                            not isinstance(source_refs,list) or len(source_refs)!=1
+                            or not isinstance(source_refs[0],Mapping)
+                            or dict(source_refs[0])!=dict(approval_ref)
+                        ))
+                    or (source_refs is not None and (
                         not isinstance(source_refs,list) or len(source_refs)!=1
                         or not isinstance(source_refs[0],Mapping)
                         or dict(source_refs[0])!=dict(approval_ref)
