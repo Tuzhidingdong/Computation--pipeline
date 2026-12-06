@@ -214,7 +214,7 @@
                 ],
                 "protonation_state": "C7H5O5 monoanion; three phenolic O-H retained; carboxylate O atoms 0 and 2 used as bidentate donors",
                 "position_angstrom": [
-                  17.6,
+                  16.9,
                   15,
                   15
                 ],
@@ -346,7 +346,7 @@
                 "protonation_state": "C7H5O5 monoanion; three phenolic O-H retained; carboxylate O atoms 0 and 2 used as bidentate donors",
                 "position_angstrom": [
                   15,
-                  17.6,
+                  16.9,
                   15
                 ],
                 "evidence_binding": {
@@ -476,7 +476,7 @@
                 ],
                 "protonation_state": "C7H5O5 monoanion; three phenolic O-H retained; carboxylate O atoms 0 and 2 used as bidentate donors",
                 "position_angstrom": [
-                  12.4,
+                  13.1,
                   15,
                   15
                 ],
@@ -608,7 +608,7 @@
                 "protonation_state": "C7H5O5 monoanion; three phenolic O-H retained; carboxylate O atoms 0 and 2 used as bidentate donors",
                 "position_angstrom": [
                   15,
-                  12.4,
+                  13.1,
                   15
                 ],
                 "evidence_binding": {
@@ -953,7 +953,7 @@
                 ],
                 "protonation_state": "C7H5O5 monoanion; carboxylate O donors",
                 "position_angstrom": [
-                  17.7,
+                  16.9,
                   15,
                   15
                 ],
@@ -1084,7 +1084,7 @@
                 ],
                 "protonation_state": "C7H5O5 monoanion; carboxylate O donors",
                 "position_angstrom": [
-                  12.3,
+                  13.1,
                   15,
                   15
                 ],
@@ -1204,13 +1204,13 @@
                   ]
                 },
                 "donor_atom_local_ids": [
-                  2,
-                  6
+                  0,
+                  2
                 ],
                 "protonation_state": "C7H4O5 dianion; carboxylate and phenoxide O atom 6 deprotonated",
                 "position_angstrom": [
                   15,
-                  17.7,
+                  16.9,
                   15
                 ],
                 "evidence_binding": {
@@ -1329,13 +1329,13 @@
                   ]
                 },
                 "donor_atom_local_ids": [
-                  2,
-                  6
+                  0,
+                  2
                 ],
                 "protonation_state": "C7H4O5 dianion; carboxylate and phenoxide O atom 6 deprotonated",
                 "position_angstrom": [
                   15,
-                  12.3,
+                  13.1,
                   15
                 ],
                 "evidence_binding": {
@@ -1423,25 +1423,25 @@
                   "edge_id": "sncu20-gallate-di-1-metal-a",
                   "metal_vertex_id": 10,
                   "ligand_vertex_id": 22,
-                  "donor_atom_local_id": 2
+                  "donor_atom_local_id": 0
                 },
                 {
                   "edge_id": "sncu20-gallate-di-1-metal-b",
                   "metal_vertex_id": 11,
                   "ligand_vertex_id": 22,
-                  "donor_atom_local_id": 6
+                  "donor_atom_local_id": 2
                 },
                 {
                   "edge_id": "sncu20-gallate-di-2-metal-a",
                   "metal_vertex_id": 10,
                   "ligand_vertex_id": 23,
-                  "donor_atom_local_id": 2
+                  "donor_atom_local_id": 0
                 },
                 {
                   "edge_id": "sncu20-gallate-di-2-metal-b",
                   "metal_vertex_id": 11,
                   "ligand_vertex_id": 23,
-                  "donor_atom_local_id": 6
+                  "donor_atom_local_id": 2
                 },
                 {
                   "edge_id": "sncu20-axial-water-axial-metal",

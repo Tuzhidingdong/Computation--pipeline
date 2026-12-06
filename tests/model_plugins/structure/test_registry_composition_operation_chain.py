@@ -138,6 +138,7 @@ def test_registry_invokes_rigid_docking_then_mock_mace_relaxation():
         {
             "candidate_set": docked,
             "topology": _topology(),
+            "min_interatomic_distance_angstrom": 0.3,
             "calculator": _MockCalculator(),
             "relaxer": _mock_relaxer,
             "fmax": 0.05,
@@ -406,6 +407,7 @@ def test_v41_recipe_data_drives_registry_wp1_wp2_wp3_wp4_chain(tmp_path):
         {
             "candidate_set": docked,
             "topology": topology,
+            "min_interatomic_distance_angstrom": 0.3,
             "calculator": object(),
             "relaxer": recipe_mock_relaxer,
             "fmax": relax_parameters["fmax"],

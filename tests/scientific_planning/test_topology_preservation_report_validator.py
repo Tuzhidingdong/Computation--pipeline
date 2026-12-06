@@ -100,6 +100,7 @@ def _make_result(tmp_path: Path):
         "bond_stretch_factor": 1.6,
         "bond_tolerance_angstrom": 0.35,
         "topology_failure_policy": "reject",
+        "min_interatomic_distance_angstrom": 0.3,
     }
     result = pre_relax_and_filter_candidates(
         candidate_set,
@@ -113,6 +114,7 @@ def _make_result(tmp_path: Path):
         bond_stretch_factor=expected["bond_stretch_factor"],
         bond_tolerance_angstrom=expected["bond_tolerance_angstrom"],
         topology_failure_policy=expected["topology_failure_policy"],
+        min_interatomic_distance_angstrom=expected["min_interatomic_distance_angstrom"],
     )
     envelope = {
         "schema_version": "1.0.0",
@@ -235,6 +237,7 @@ def test_registered_dag_json_adapter_passes_topology_and_candidate_sha_records_t
         "bond_stretch_factor": 1.6,
         "bond_tolerance_angstrom": 0.35,
         "topology_failure_policy": "reject",
+        "min_interatomic_distance_angstrom": 0.3,
     }
 
     class Registry:
@@ -252,6 +255,7 @@ def test_registered_dag_json_adapter_passes_topology_and_candidate_sha_records_t
                 bond_stretch_factor=arguments["bond_stretch_factor"],
                 bond_tolerance_angstrom=arguments["bond_tolerance_angstrom"],
                 topology_failure_policy=arguments["topology_failure_policy"],
+                min_interatomic_distance_angstrom=arguments["min_interatomic_distance_angstrom"],
             )
 
     recipe = {
