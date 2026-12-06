@@ -1396,6 +1396,29 @@ def build_finite_metal_cluster(
     if unknown:
         return decision_result(f"unsupported {shape} parameter(s): {unknown}", plugin=plugin)
 
+        owner_decision = values.get("owner_construction_decision")
+        if not isinstance(owner_decision, Mapping):
+            return decision_result("exact Owner construction DecisionRecord provenance is required", plugin=plugin)
+        approval_ref = owner_decision.get("approval_ref")
+        owner_sha = str(owner_decision.get("decision_sha256") or "").lower()
+        if (
+            owner_decision.get("subject") != "model_recipe.construction_mode"
+            or owner_decision.get("selected_value") != "OWNER_APPROVED_BUILDER_GENERATION"
+            or owner_decision.get("project_id") != values.get("project_id")
+            or owner_decision.get("project_run_id") != values.get("project_run_id")
+            or owner_decision.get("target_id") != values.get("target_id")
+            or not str(owner_decision.get("owner_identity") or "").strip()
+            or owner_decision.get("owner_authority") not in {"PROJECT_OWNER", "AUTHORIZED_DELEGATE"}
+            or owner_decision.get("requires_user_approval") is not False
+            or not isinstance(approval_ref, Mapping)
+            or approval_ref.get("object_type") != "LifecycleOwnerDecisionRecord"
+            or not isinstance(approval_ref.get("sha256"), str)
+            or approval_ref.get("sha256").lower() != owner_sha
+            or len(owner_sha) != 64
+            or any(char not in "0123456789abcdef" for char in owner_sha)
+        ):
+            temporary.unlink(missing_ok=True)
+            return decision_result("Owner construction receipt is invalid or does not match its audited SHA-256", plugin=plugin)
     target = Path(output_path).expanduser().resolve()
     temporary = target.with_name(f".{target.name}.ase-building")
     if target.exists() or temporary.exists():
@@ -1521,29 +1544,6 @@ def build_finite_metal_cluster(
             "sha256": output_sha256,
             "size_bytes": output_size,
         }
-        owner_decision = values.get("owner_construction_decision")
-        if not isinstance(owner_decision, Mapping):
-            return decision_result("exact Owner construction DecisionRecord provenance is required", plugin=plugin)
-        approval_ref = owner_decision.get("approval_ref")
-        owner_sha = str(owner_decision.get("decision_sha256") or "").lower()
-        if (
-            owner_decision.get("subject") != "model_recipe.construction_mode"
-            or owner_decision.get("selected_value") != "OWNER_APPROVED_BUILDER_GENERATION"
-            or owner_decision.get("project_id") != values.get("project_id")
-            or owner_decision.get("project_run_id") != values.get("project_run_id")
-            or owner_decision.get("target_id") != values.get("target_id")
-            or not str(owner_decision.get("owner_identity") or "").strip()
-            or owner_decision.get("owner_authority") not in {"PROJECT_OWNER", "AUTHORIZED_DELEGATE"}
-            or owner_decision.get("requires_user_approval") is not False
-            or not isinstance(approval_ref, Mapping)
-            or approval_ref.get("object_type") != "LifecycleOwnerDecisionRecord"
-            or not isinstance(approval_ref.get("sha256"), str)
-            or approval_ref.get("sha256").lower() != owner_sha
-            or len(owner_sha) != 64
-            or any(char not in "0123456789abcdef" for char in owner_sha)
-        ):
-            temporary.unlink(missing_ok=True)
-            return decision_result("Owner construction receipt is invalid or does not match its audited SHA-256", plugin=plugin)
         metadata = {
             "builder_api": api,
             "shape": shape,
