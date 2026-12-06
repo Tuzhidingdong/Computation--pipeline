@@ -87,7 +87,7 @@ class FakeDataAnalysisAPI:
             "source_sha256": hashlib.sha256(Path(path).read_bytes()).hexdigest(),
             "data": data,
             "warnings": [],
-            "error": "synthetic unavailable reader" if self.reader_status == "unavailable" else None,
+            "error": "synthetic unavailable reader" if self.reader_status in {"reader_unavailable", "unsupported_format"} else None,
         }
 
     def list_dft_operations(self):
