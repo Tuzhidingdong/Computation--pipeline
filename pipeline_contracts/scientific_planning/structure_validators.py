@@ -1577,13 +1577,28 @@ def validate_finite_cluster_build_readback(
             "Embedded output metadata preserves the exact geometry and composition values.",
             observed=embedded_metadata if isinstance(embedded_metadata, Mapping) else None,
         )
+        expected_embedded_owner = {
+            "decision_id": owner_row.get("decision_id"),
+            "subject": owner_row.get("subject"),
+            "selected_value": owner_row.get("selected_value"),
+            "applicable_scope": owner_row.get("applicable_scope"),
+            "project_id": owner_row.get("project_id"),
+            "project_run_id": owner_row.get("project_run_id"),
+            "target_id": owner_row.get("target_id"),
+            "owner_identity": owner_row.get("owner_identity"),
+            "owner_authority": owner_row.get("owner_authority"),
+            "decision_sha256": approval_sha,
+            "approval_ref": dict(approval) if isinstance(approval, Mapping) else None,
+        }
         if isinstance(embedded_metadata, Mapping):
+            observed_embedded_owner = embedded_metadata.get("owner_construction_decision")
             _check(
                 checks, violations, "embedded_owner_decision_lineage",
-                embedded_metadata.get("owner_construction_decision") == owner_provenance,
-                "Builder bytes preserve the exact Owner construction DecisionRecord identity and SHA.",
-                observed=embedded_metadata.get("owner_construction_decision"),
-                expected=owner_provenance,
+                isinstance(observed_embedded_owner, Mapping)
+                and dict(observed_embedded_owner) == expected_embedded_owner,
+                "Builder bytes preserve the exact Owner DecisionRecord fields and Lifecycle SHA/approval reference.",
+                observed=observed_embedded_owner,
+                expected=expected_embedded_owner,
             )
         else:
             _check(
