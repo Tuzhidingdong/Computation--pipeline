@@ -365,12 +365,47 @@ def _valid_approved_owner_decisions(recipe: Mapping[str, Any], step: Mapping[str
         if record.get("requires_user_approval") is not False:
             return False
         approval_ref = record.get("approval_ref")
+        approval_object_id = (
+            str(approval_ref.get("object_id") or "").strip()
+            if isinstance(approval_ref, Mapping) else ""
+        )
+        approval_sha256 = (
+            str(approval_ref.get("sha256") or "").lower()
+            if isinstance(approval_ref, Mapping) else ""
+        )
+        recorded_object_id = record.get("decision_record_id")
         if (
             not isinstance(approval_ref, Mapping)
             or approval_ref.get("object_type") != "LifecycleOwnerDecisionRecord"
-            or str(approval_ref.get("object_id") or "") != decision_id
-            or not isinstance(approval_ref.get("sha256"), str)
-            or not _SHA256.fullmatch(approval_ref["sha256"])
+            or not approval_object_id
+            or (
+                recorded_object_id is not None
+                and str(recorded_object_id).strip() != approval_object_id
+            )
+            or not _SHA256.fullmatch(approval_sha256)
+        ):
+            return False
+        # The semantic decision_id identifies the record in the Resolver;
+        # approval_ref.object_id identifies the immutable Lifecycle object.
+        # They are separate identities and must not be compared for equality.
+        declared_source_refs = [
+            row.get("source_refs")
+            for row in sources
+            if isinstance(row, Mapping)
+            and row.get("source_kind") == "APPROVED_DECISION"
+            and str(row.get("decision_id") or "") == decision_id
+        ]
+        if len(declared_source_refs) != 1:
+            return False
+        source_refs = declared_source_refs[0]
+        if (
+            not isinstance(source_refs, list)
+            or len(source_refs) != 1
+            or not isinstance(source_refs[0], Mapping)
+            or source_refs[0].get("object_type") != approval_ref.get("object_type")
+            or source_refs[0].get("object_id") != approval_object_id
+            or source_refs[0].get("schema_version") != approval_ref.get("schema_version")
+            or str(source_refs[0].get("sha256") or "").lower() != approval_sha256
         ):
             return False
         decision_refs = record.get("source_evidence_refs")
