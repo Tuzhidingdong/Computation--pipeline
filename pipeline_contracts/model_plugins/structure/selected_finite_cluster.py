@@ -292,8 +292,18 @@ def _normalise_parameter_request(request: Mapping[str, Any]) -> dict[str, Any]:
         for ref in approved_decision.get("source_evidence_refs", [])
         if isinstance(ref, Mapping) and ref.get("evidence_id")
     }
-    if not set(request_refs).issubset(decision_refs):
-        raise SelectedFiniteClusterBuildError("approved DecisionRecord does not cite all source EvidenceRefs supplied to Builder")
+    candidate_source_refs = {
+        str(ref.get("evidence_id")): dict(ref)
+        for ref in candidate_set.get("source_evidence_refs", [])
+        if isinstance(ref, Mapping) and ref.get("evidence_id")
+    }
+    if not set(candidate_source_refs).issubset(decision_refs) or any(
+        decision_refs.get(evidence_id) != ref
+        for evidence_id, ref in candidate_source_refs.items()
+    ):
+        raise SelectedFiniteClusterBuildError(
+            "approved DecisionRecord must cite the exact same-Run EvidenceRefs used to generate this CandidateSet"
+        )
 
     composition = candidate.get("composition_hypothesis")
     if not isinstance(composition, Mapping) or not composition:
