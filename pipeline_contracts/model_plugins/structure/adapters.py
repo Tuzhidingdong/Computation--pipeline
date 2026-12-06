@@ -1389,6 +1389,9 @@ def build_finite_metal_cluster(
     values = dict(raw_parameters) if isinstance(raw_parameters, Mapping) else dict(envelope)
     for metadata_key in (
         "owner_construction_decision", "project_id", "project_run_id", "target_id",
+        "model_recipe", "model_recipe_sha256", "construction_parameter_sources",
+        "construction_parameters_sha256", "construction_parameter_sources_sha256",
+        "operation_descriptor_ref", "construction_step_id",
     ):
         if metadata_key in envelope:
             values[metadata_key] = envelope[metadata_key]
@@ -1526,52 +1529,114 @@ def build_finite_metal_cluster(
     if unknown:
         return decision_result(f"unsupported {shape} parameter(s): {unknown}", plugin=plugin)
 
-        owner_decision = values.get("owner_construction_decision")
-        if not isinstance(owner_decision, Mapping):
-            return decision_result("exact Owner construction DecisionRecord provenance is required", plugin=plugin)
-        approval_ref = owner_decision.get("approval_ref")
-        owner_sha = str(owner_decision.get("decision_sha256") or "").lower()
-        selected_binding = values.get("selected_candidate_binding")
-        standard_construction_approval = (
-            owner_decision.get("subject") == "model_recipe.construction_mode"
-            and owner_decision.get("selected_value") == "OWNER_APPROVED_BUILDER_GENERATION"
+    unknown = sorted(set(values) - allowed)
+    if unknown:
+        return decision_result(f"unsupported {shape} parameter(s): {unknown}", plugin=plugin)
+
+    owner_decision = values.get("owner_construction_decision")
+    if not isinstance(owner_decision, Mapping):
+        return decision_result("exact Owner construction DecisionRecord provenance is required", plugin=plugin)
+    approval_ref = owner_decision.get("approval_ref")
+    owner_sha = str(owner_decision.get("decision_sha256") or "").lower()
+    selected_binding = values.get("selected_candidate_binding")
+    standard_construction_approval = (
+        owner_decision.get("subject") == "model_recipe.construction_mode"
+        and owner_decision.get("selected_value") == "OWNER_APPROVED_BUILDER_GENERATION"
+    )
+    selected_candidate_approval = (
+        owner_decision.get("subject") == "finite_cluster_candidate_selection"
+        and isinstance(selected_binding, Mapping)
+        and owner_decision.get("selected_value") == selected_binding.get("selected_candidate_id")
+        and owner_decision.get("applicable_scope") == (
+            f"CandidateSet {selected_binding.get('candidate_set_id')}"
         )
-        selected_candidate_approval = (
-            owner_decision.get("subject") == "finite_cluster_candidate_selection"
-            and isinstance(selected_binding, Mapping)
-            and owner_decision.get("selected_value") == selected_binding.get("selected_candidate_id")
-            and owner_decision.get("applicable_scope") == (
-                f"CandidateSet {selected_binding.get('candidate_set_id')}"
-            )
-            and all(
-                isinstance(selected_binding.get(key), str)
-                and len(selected_binding.get(key)) == 64
-                and all(char in "0123456789abcdef" for char in selected_binding.get(key).lower())
-                for key in ("candidate_set_sha256", "selected_candidate_sha256")
-            )
-            and isinstance(selected_binding.get("candidate_set_id"), str)
-            and bool(selected_binding.get("candidate_set_id").strip())
-            and isinstance(selected_binding.get("selected_candidate_id"), str)
-            and bool(selected_binding.get("selected_candidate_id").strip())
+        and all(
+            isinstance(selected_binding.get(key), str)
+            and len(selected_binding.get(key)) == 64
+            and all(char in "0123456789abcdef" for char in selected_binding.get(key).lower())
+            for key in ("candidate_set_sha256", "selected_candidate_sha256")
         )
-        if not (
-            (standard_construction_approval or selected_candidate_approval)
-            and owner_decision.get("project_id") == values.get("project_id")
-            and owner_decision.get("project_run_id") == values.get("project_run_id")
-            and owner_decision.get("target_id") == values.get("target_id")
-            and not str(owner_decision.get("owner_identity") or "").strip() == ""
-            and owner_decision.get("owner_authority") in {"PROJECT_OWNER", "AUTHORIZED_DELEGATE"}
-            and owner_decision.get("requires_user_approval") is False
-            and isinstance(approval_ref, Mapping)
-            and approval_ref.get("object_type") == "LifecycleOwnerDecisionRecord"
-            and approval_ref.get("object_id") == owner_decision.get("decision_id")
-            and isinstance(approval_ref.get("sha256"), str)
-            and approval_ref.get("sha256").lower() == owner_sha
-            and len(owner_sha) == 64
-            and all(char in "0123456789abcdef" for char in owner_sha)
-        ):
-            return decision_result("Owner construction receipt is invalid or does not match its audited SHA-256", plugin=plugin)
-    target = Path(output_path).expanduser().resolve()
+        and isinstance(selected_binding.get("candidate_set_id"), str)
+        and bool(selected_binding.get("candidate_set_id").strip())
+        and isinstance(selected_binding.get("selected_candidate_id"), str)
+        and bool(selected_binding.get("selected_candidate_id").strip())
+    )
+    if not (
+        (standard_construction_approval or selected_candidate_approval)
+        and owner_decision.get("project_id") == values.get("project_id")
+        and owner_decision.get("project_run_id") == values.get("project_run_id")
+        and owner_decision.get("target_id") == values.get("target_id")
+        and not str(owner_decision.get("owner_identity") or "").strip() == ""
+        and owner_decision.get("owner_authority") in {"PROJECT_OWNER", "AUTHORIZED_DELEGATE"}
+        and owner_decision.get("requires_user_approval") is False
+        and isinstance(approval_ref, Mapping)
+        and approval_ref.get("object_type") == "LifecycleOwnerDecisionRecord"
+        and approval_ref.get("object_id") == owner_decision.get("decision_id")
+        and isinstance(approval_ref.get("sha256"), str)
+        and approval_ref.get("sha256").lower() == owner_sha
+        and len(owner_sha) == 64
+        and all(char in "0123456789abcdef" for char in owner_sha)
+    ):
+        return decision_result("Owner construction receipt is invalid or does not match its audited SHA-256", plugin=plugin)
+    model_recipe = envelope.get("model_recipe")
+    validated_parameter_sources: list[dict[str, Any]] | None = None
+    model_recipe_sha256 = envelope.get("model_recipe_sha256")
+    if isinstance(model_recipe, Mapping):
+        raw_source_rows = envelope.get("construction_parameter_sources")
+        if not isinstance(raw_parameters, Mapping):
+            return decision_result("construction_parameters mapping is required with ModelRecipe provenance", plugin=plugin)
+        try:
+            from pipeline_contracts.scientific_planning.structure_builder_runtime import (
+                _validate_construction_parameter_sources,
+            )
+            from pipeline_contracts.scientific_planning.bundle import canonical_sha256
+            actual_recipe_sha = canonical_sha256(dict(model_recipe))
+            if model_recipe_sha256 != actual_recipe_sha:
+                raise ValueError("ModelRecipe SHA-256 does not match the exact frozen ModelRecipe")
+            if model_recipe.get("project_id") != values.get("project_id") or model_recipe.get("project_run_id") != values.get("project_run_id") or model_recipe.get("target_id") != values.get("target_id"):
+                raise ValueError("ModelRecipe Project/Run/target binding differs from the Owner construction request")
+            model_owner_rows = [
+                row for row in (model_recipe.get("decision_records") or [])
+                if isinstance(row, Mapping) and row.get("subject") == "model_recipe.construction_mode"
+            ]
+            if len(model_owner_rows) != 1 or dict(model_owner_rows[0]) != {
+                key: model_owner_rows[0].get(key)
+                for key in model_owner_rows[0]
+            }:
+                raise ValueError("ModelRecipe must carry exactly one construction-mode DecisionRecord")
+            model_owner = model_owner_rows[0]
+            model_owner_ref = model_owner.get("approval_ref")
+            if (
+                model_owner.get("decision_id") != owner_decision.get("decision_id")
+                or not isinstance(model_owner_ref, Mapping)
+                or dict(model_owner_ref) != dict(approval_ref)
+                or model_owner_ref.get("sha256") != owner_sha
+            ):
+                raise ValueError("Builder Owner receipt does not match the ModelRecipe DecisionRecord")
+            validated_parameter_sources = _validate_construction_parameter_sources(
+                model_recipe,
+                dict(raw_parameters),
+                raw_source_rows,
+                envelope.get("operation_descriptor_ref"),
+            )
+            expected_parameters_sha = canonical_sha256(dict(raw_parameters))
+            if envelope.get("construction_parameters_sha256") != expected_parameters_sha:
+                raise ValueError("construction parameter SHA-256 does not match exact Builder parameters")
+            expected_sources_sha = canonical_sha256(validated_parameter_sources)
+            if envelope.get("construction_parameter_sources_sha256") != expected_sources_sha:
+                raise ValueError("construction parameter sources SHA-256 does not match exact verified provenance rows")
+        except Exception as exc:
+            return decision_result(
+                f"finite-cluster parameter provenance validation failed: {type(exc).__name__}: {exc}",
+                plugin=plugin,
+            )
+    elif not selected_candidate_approval:
+        return decision_result(
+            "a frozen ModelRecipe and exact per-parameter source provenance are required for generic finite-cluster generation",
+            plugin=plugin,
+        )
+
+        target = Path(output_path).expanduser().resolve()
     temporary = target.with_name(f".{target.name}.ase-building")
     if target.exists() or temporary.exists():
         return decision_result("Builder output path already exists; existing files are never overwritten", plugin=plugin)
