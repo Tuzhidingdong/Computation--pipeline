@@ -597,6 +597,7 @@ def test_declared_bonded_pair_is_exempt_from_explicit_geometry_clash_policy(tmp_
         "pbc": [False, False, False],
         "minimum_separations": [{"elements": ["H", "H"], "minimum_distance_angstrom": 1.0}],
         "exempt_declared_bonded_pairs": True,
+        "min_interatomic_distance_angstrom": 0.2,
     }
     report = validators.validate_candidate_geometry({
         "candidate": candidate,

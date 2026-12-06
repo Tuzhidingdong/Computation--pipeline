@@ -1650,8 +1650,8 @@ def build_finite_metal_cluster(
         ):
             return decision_result("lattice_constant_angstrom conflicts with the resolved scale semantics", plugin=plugin)
         lattice = resolved_lattice
-    elif scale_value is not None or lattice_structure is not None:
-        return decision_result("scale_value_angstrom/lattice_structure require an explicit scale_meaning", plugin=plugin)
+    elif scale_value is not None:
+        return decision_result("scale_value_angstrom requires an explicit scale_meaning", plugin=plugin)
     minimum_distance = values.get(
         "min_interatomic_distance_angstrom", DEFAULT_MIN_INTERATOMIC_DISTANCE_ANGSTROM
     )
