@@ -573,9 +573,33 @@ def build_coordination_complex_steps(
         if not any(row.get("object_id") == seed_id and str(row.get("sha256") or "").lower() == seed_sha for row in artifact_refs):
             return blocked("COORDINATION_SEED_ARTIFACT_UNREGISTERED", "The fragment assembly seed must be a ModelRecipe source Artifact ObjectRef.")
 
+    try:
+        from pipeline_contracts.model_plugins.structure.operation_policy import (
+            load_operation_descriptor, operation_descriptor_ref,
+        )
+        pinned_operation_descriptor = load_operation_descriptor(
+            "build_explicit_coordination_complex", "1.0.0",
+        )
+        pinned_operation_ref = operation_descriptor_ref(pinned_operation_descriptor)
+        defaults = pinned_operation_descriptor.get("default_parameters") or {}
+        minimum_distance_default = defaults.get("min_interatomic_distance_angstrom")
+        if not isinstance(minimum_distance_default, Mapping) or minimum_distance_default.get("provenance_class") != "OPERATION_DEFAULT":
+            raise ValueError("the pinned STK operation descriptor has no declared steric-distance default")
+        min_interatomic_distance = minimum_distance_default.get("value")
+        if (
+            isinstance(min_interatomic_distance, bool)
+            or not isinstance(min_interatomic_distance, (int, float))
+            or not math.isfinite(float(min_interatomic_distance))
+            or float(min_interatomic_distance) <= 0
+        ):
+            raise ValueError("the pinned STK operation descriptor steric-distance default is invalid")
+    except Exception as exc:
+        return blocked("COORDINATION_STERIC_POLICY_UNAVAILABLE", f"The exact operation descriptor did not provide a verified steric policy: {type(exc).__name__}: {exc}")
+
     parameter_values = {
         "coordination_recipe": deepcopy(dict(coordination_recipe)),
         "fragment_records": [deepcopy(dict(item)) for item in fragment_records],
+        "min_interatomic_distance_angstrom": float(min_interatomic_distance),
     }
     source_rows = [
         {
@@ -589,6 +613,15 @@ def build_coordination_complex_steps(
             "source_kind": "MANIFEST_EVIDENCE",
             "evidence_ids": sorted(fragment_evidence_ids),
             "value_sha256": canonical_sha256(parameter_values["fragment_records"]),
+        },
+        {
+            "parameter_path": "min_interatomic_distance_angstrom",
+            "source_kind": "OPERATION_DEFAULT",
+            "operation_descriptor_id": pinned_operation_ref.get("descriptor_id"),
+            "operation_descriptor_version": pinned_operation_ref.get("descriptor_version"),
+            "operation_descriptor_sha256": pinned_operation_ref.get("descriptor_sha256"),
+            "default_id": minimum_distance_default.get("default_id"),
+            "value_sha256": canonical_sha256(parameter_values["min_interatomic_distance_angstrom"]),
         },
     ]
     input_bindings = []
@@ -617,6 +650,7 @@ def build_coordination_complex_steps(
             "operation_version": str(descriptor.get("operation_version") or ""),
             "provider_id": str(descriptor.get("provider_id") or ""),
         },
+        "operation_descriptor_ref": deepcopy(dict(pinned_operation_ref)),
         "inputs": ["coordination_recipe"] + (["source_artifact_refs"] if input_bindings else []),
         "input_bindings": input_bindings,
         "parameters": parameter_values,
