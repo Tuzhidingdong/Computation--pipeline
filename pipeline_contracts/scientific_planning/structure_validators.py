@@ -1478,12 +1478,18 @@ def validate_finite_cluster_build_readback(
             and owner_row.get("owner_authority") in {"PROJECT_OWNER", "AUTHORIZED_DELEGATE"}
             and isinstance(approval, Mapping)
             and approval.get("object_type") == "LifecycleOwnerDecisionRecord"
-            and approval.get("object_id") == owner_row.get("decision_id")
+            and isinstance(approval.get("object_id"), str)
+            and bool(approval.get("object_id").strip())
+            and (
+                owner_row.get("decision_record_id") is None
+                or str(owner_row.get("decision_record_id")).strip() == approval.get("object_id")
+            )
             and approval_sha is not None
         ):
             raise _Blocked("Owner construction decision is not approved and bound to this exact Project/Run/target with SHA-256 receipt")
         owner_provenance = {
             "decision_id": owner_row.get("decision_id"),
+            "decision_record_id": approval.get("object_id"),
             "subject": owner_row.get("subject"),
             "decision_sha256": approval_sha,
             "approval_ref": dict(approval),
@@ -1604,6 +1610,7 @@ def validate_finite_cluster_build_readback(
         )
         expected_embedded_owner = {
             "decision_id": owner_row.get("decision_id"),
+            "decision_record_id": approval.get("object_id") if isinstance(approval, Mapping) else None,
             "subject": owner_row.get("subject"),
             "selected_value": owner_row.get("selected_value"),
             "applicable_scope": owner_row.get("applicable_scope"),
@@ -1717,7 +1724,12 @@ def validate_finite_cluster_build_readback(
                     and decision.get("requires_user_approval") is False
                     and isinstance(decision_ref, Mapping)
                     and decision_ref.get("object_type") == "LifecycleOwnerDecisionRecord"
-                    and decision_ref.get("object_id") == decision.get("decision_id")
+                    and isinstance(decision_ref.get("object_id"), str)
+                    and bool(decision_ref.get("object_id").strip())
+                    and (
+                        decision.get("decision_record_id") is None
+                        or str(decision.get("decision_record_id")).strip() == decision_ref.get("object_id")
+                    )
                     and decision_sha == source_row.get("decision_record_sha256")
                     and dict(decision_ref) == source_row.get("decision_record_ref")
                 ):
