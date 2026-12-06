@@ -838,6 +838,7 @@ def build_selected_finite_cluster_candidate(
             "owner_identity": owner_record.get("owner_identity"),
             "owner_authority": owner_record.get("owner_authority"),
             "requires_user_approval": owner_record.get("requires_user_approval"),
+            "applicable_scope": owner_record.get("applicable_scope"),
             "decision_sha256": owner_sha,
             "approval_ref": deepcopy(dict(approval_ref)),
         },
