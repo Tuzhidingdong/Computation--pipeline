@@ -80,6 +80,25 @@ def _is_sha256(value: Any) -> bool:
     return True
 
 
+def _has_exact_owner_approval_object_ref(decision: Mapping[str, Any]) -> bool:
+    """Validate the immutable ObjectRef independently from the semantic decision_id."""
+    approval_ref = decision.get("approval_ref")
+    if not isinstance(approval_ref, Mapping):
+        return False
+    object_id = str(approval_ref.get("object_id") or "").strip()
+    digest = str(approval_ref.get("sha256") or "").lower()
+    recorded_object_id = decision.get("decision_record_id")
+    return bool(
+        approval_ref.get("object_type") == "LifecycleOwnerDecisionRecord"
+        and object_id
+        and _is_sha256(digest)
+        and (
+            recorded_object_id is None
+            or str(recorded_object_id).strip() == object_id
+        )
+    )
+
+
 def _require_sha256(value: Any, field: str) -> str:
     if not _is_sha256(value):
         raise SelectedFiniteClusterBuildError(f"{field} must be a 64-character SHA-256 digest")
@@ -311,10 +330,7 @@ def _normalise_parameter_request(request: Mapping[str, Any]) -> dict[str, Any]:
             and str(decision.get("project_id") or "").strip()
             and str(decision.get("project_run_id") or "").strip()
             and str(decision.get("target_id") or "").strip()
-            and isinstance(decision.get("approval_ref"), Mapping)
-            and decision["approval_ref"].get("object_type") == "LifecycleOwnerDecisionRecord"
-            and decision["approval_ref"].get("object_id") == decision.get("decision_id")
-            and _is_sha256(decision["approval_ref"].get("sha256"))
+            and _has_exact_owner_approval_object_ref(decision)
         ):
             approved.append(decision)
     if len(approved) != 1:
@@ -923,8 +939,7 @@ def build_selected_finite_cluster_candidate(
         or owner_record.get("requires_user_approval") is not False
         or not str(owner_record.get("owner_identity") or "").strip()
         or owner_record.get("owner_authority") not in {"PROJECT_OWNER", "AUTHORIZED_DELEGATE"}
-        or approval_ref.get("object_type") != "LifecycleOwnerDecisionRecord"
-        or approval_ref.get("object_id") != owner_record.get("decision_id")
+        or not _has_exact_owner_approval_object_ref(owner_record)
         or len(owner_sha) != 64
         or any(character not in "0123456789abcdef" for character in owner_sha)
     ):
@@ -962,6 +977,7 @@ def build_selected_finite_cluster_candidate(
         "target_id": target_id,
         "owner_construction_decision": {
             "decision_id": owner_record.get("decision_id"),
+            "decision_record_id": approval_ref.get("object_id"),
             "subject": owner_record.get("subject"),
             "selected_value": owner_record.get("selected_value"),
             "project_id": owner_record.get("project_id"),
@@ -1181,9 +1197,7 @@ def _require_owner_selection_receipt(normalised: Mapping[str, Any]) -> dict[str,
         and target_id == str(request.get("target_id") or "")
         and str(owner.get("owner_identity") or "").strip()
         and owner.get("owner_authority") in {"PROJECT_OWNER", "AUTHORIZED_DELEGATE"}
-        and isinstance(approval_ref, Mapping)
-        and approval_ref.get("object_type") == "LifecycleOwnerDecisionRecord"
-        and approval_ref.get("object_id") == owner.get("decision_id")
+        and _has_exact_owner_approval_object_ref(owner)
         and len(digest) == 64
         and all(char in "0123456789abcdef" for char in digest)
         and (

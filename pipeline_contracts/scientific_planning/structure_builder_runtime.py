@@ -45,6 +45,27 @@ def _normal_composition(value: Any) -> dict[str, int]:
     return dict(sorted(result.items()))
 
 
+def _exact_owner_decision_object_ref(record: Mapping[str, Any]) -> Mapping[str, Any] | None:
+    """Return the immutable approval ObjectRef without conflating it with decision_id."""
+    approval_ref = record.get("approval_ref")
+    if not isinstance(approval_ref, Mapping):
+        return None
+    object_id = str(approval_ref.get("object_id") or "").strip()
+    digest = str(approval_ref.get("sha256") or "").lower()
+    recorded_object_id = record.get("decision_record_id")
+    if (
+        approval_ref.get("object_type") != "LifecycleOwnerDecisionRecord"
+        or not object_id
+        or not re.fullmatch(r"[0-9a-f]{64}", digest)
+        or (
+            recorded_object_id is not None
+            and str(recorded_object_id).strip() != object_id
+        )
+    ):
+        return None
+    return approval_ref
+
+
 def builder_scope_candidates(
     registry: Any,
     model_type: str,
@@ -346,8 +367,9 @@ def _validate_construction_parameter_sources(
             record = matches[0]
             subject = str(record.get("subject") or "")
             expected_subject = f"model_recipe.construction_steps.parameters.{name}"
-            approval_ref = record.get("approval_ref")
+            approval_ref = _exact_owner_decision_object_ref(record)
             decision_sha = str(approval_ref.get("sha256") or "").lower() if isinstance(approval_ref, Mapping) else ""
+            source_refs = row.get("source_refs")
             if (
                 subject not in ({expected_subject, "model_recipe.composition"} if name == "composition" else {expected_subject})
                 or record.get("status") != "APPROVED_BY_USER"
@@ -359,8 +381,15 @@ def _validate_construction_parameter_sources(
                 or record.get("owner_authority") not in {"PROJECT_OWNER", "AUTHORIZED_DELEGATE"}
                 or record.get("requires_user_approval") is not False
                 or not isinstance(approval_ref, Mapping)
-                or approval_ref.get("object_type") != "LifecycleOwnerDecisionRecord"
-                or approval_ref.get("object_id") != record.get("decision_id")
+                or (
+                    source_refs is not None
+                    and (
+                        not isinstance(source_refs, list)
+                        or len(source_refs) != 1
+                        or not isinstance(source_refs[0], Mapping)
+                        or dict(source_refs[0]) != dict(approval_ref)
+                    )
+                )
                 or len(decision_sha) != 64
                 or any(char not in "0123456789abcdef" for char in decision_sha)
             ):
@@ -492,7 +521,7 @@ def invoke_registered_structure_builder(
     if len(decision_rows) != 1:
         raise ValueError("exactly one Owner construction-mode DecisionRecord is required before finite-cluster Builder invocation")
     owner_decision = decision_rows[0]
-    approval_ref = owner_decision.get("approval_ref")
+    approval_ref = _exact_owner_decision_object_ref(owner_decision)
     approval_sha = str(approval_ref.get("sha256") or "").lower() if isinstance(approval_ref, Mapping) else ""
     if not (
         owner_decision.get("status") == "APPROVED_BY_USER"
@@ -504,14 +533,13 @@ def invoke_registered_structure_builder(
         and owner_decision.get("owner_authority") in {"PROJECT_OWNER", "AUTHORIZED_DELEGATE"}
         and owner_decision.get("requires_user_approval") is False
         and isinstance(approval_ref, Mapping)
-        and approval_ref.get("object_type") == "LifecycleOwnerDecisionRecord"
-        and approval_ref.get("object_id") == owner_decision.get("decision_id")
         and len(approval_sha) == 64
         and all(char in "0123456789abcdef" for char in approval_sha)
     ):
         raise ValueError("Owner construction DecisionRecord is not exact Project/Run/target-bound with a SHA-256 approval receipt")
     builder_recipe["owner_construction_decision"] = {
         "decision_id": owner_decision.get("decision_id"),
+        "decision_record_id": approval_ref.get("object_id"),
         "subject": owner_decision.get("subject"),
         "selected_value": owner_decision.get("selected_value"),
         "project_id": owner_decision.get("project_id"),
