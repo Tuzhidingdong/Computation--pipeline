@@ -420,8 +420,8 @@ def _finite_cluster_operation_descriptors() -> list[dict[str, Any]]:
                 "provenance_requirements": [
                     "model_recipe_sha256", "owner_decision_record_ids",
                     "owner_decision_record_sha256s", "constructor_parameters",
-                    "output_structure_sha256", "actual_atom_count",
-                    "composition_readback", "independent_validation_receipt",
+                    "composition_readback", "actual_atom_count",
+                    "output_structure_sha256", "independent_validation_receipt",
                 ],
             }],
             "validation_receipt_contract": {
