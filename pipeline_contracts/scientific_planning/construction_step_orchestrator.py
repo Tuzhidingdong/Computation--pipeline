@@ -851,14 +851,23 @@ def _write_step_receipt(
         "attempt": attempt,
         "status": status,
         "input_refs": {
-            name: {
-                "output_id": value.get("output_id") or value.get("artifact_id") or value.get("evidence_id"),
-                "data_type": value.get("data_type"),
-                "format_id": value.get("format_id"),
-                "schema_version": value.get("schema_version"),
-                "sha256": value.get("sha256"),
-            }
-            for name, value in sorted(inputs.items())
+            name: (
+                [{
+                    "output_id": value.get("output_id") or value.get("artifact_id") or value.get("evidence_id"),
+                    "data_type": value.get("data_type"),
+                    "format_id": value.get("format_id"),
+                    "schema_version": value.get("schema_version"),
+                    "sha256": value.get("sha256"),
+                } for value in values]
+                if isinstance(values, list) else {
+                    "output_id": values.get("output_id") or values.get("artifact_id") or values.get("evidence_id"),
+                    "data_type": values.get("data_type"),
+                    "format_id": values.get("format_id"),
+                    "schema_version": values.get("schema_version"),
+                    "sha256": values.get("sha256"),
+                }
+            )
+            for name, values in sorted(inputs.items())
         },
         "parameters_sha256": canonical_sha256(step.get("parameters") or {}),
         "calculator_provenance": _jsonable(calculator_provenance) if calculator_provenance else None,
@@ -1096,7 +1105,13 @@ def orchestrate_model_recipe_dag(
                         "operation_id": descriptor["operation_id"],
                         "operation_version": descriptor["operation_version"],
                         "provider_id": descriptor["provider_id"],
-                        "input_sha256s": {name: value.get("sha256") for name, value in sorted(resolved.items())},
+                        "input_sha256s": {
+                            name: (
+                                [item.get("sha256") for item in value]
+                                if isinstance(value, list) else value.get("sha256")
+                            )
+                            for name, value in sorted(resolved.items())
+                        },
                         "parameters_sha256": canonical_sha256(step.get("parameters") or {}),
                         "source_evidence_refs": _jsonable(model_recipe.get("source_evidence_refs") or []),
                         "decision_record_ids": [item.get("decision_id") for item in model_recipe.get("decision_records") or [] if isinstance(item, Mapping)],
