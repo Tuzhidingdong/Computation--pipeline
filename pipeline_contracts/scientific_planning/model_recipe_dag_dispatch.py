@@ -263,6 +263,18 @@ def _registry_operation_runner(
             "project_run_id": model_recipe.get("project_run_id"),
             "data_classification": model_recipe.get("data_classification", "UNSPECIFIED"),
         })
+        if str(step.get("operation_id") or "") == "build_explicit_coordination_complex":
+            electronic_state = model_recipe.get("electronic_state") or {}
+            arguments.setdefault("source_evidence_refs", list(model_recipe.get("source_evidence_refs") or []))
+            arguments.setdefault("decision_records", list(model_recipe.get("decision_records") or []))
+            arguments.setdefault("model_composition", dict(model_recipe.get("composition") or {}))
+            arguments.setdefault("model_electronic_state", {
+                "charge": electronic_state.get("charge"),
+                "multiplicity": electronic_state.get("multiplicity"),
+            })
+            # StructureArtifact custody is created before the independent
+            # validator, but Data_analysis registration remains after PASS only.
+            arguments.setdefault("fragment_records", list(step.get("parameters", {}).get("fragment_records") or []))
         binding = (calculator_bindings or {}).get(step["step_id"])
         if binding is not None:
             arguments["calculator"] = binding["calculator"]
@@ -394,6 +406,213 @@ def _registry_operation_runner(
                 "STEP_OUTPUT_INVALID",
                 f"{step['step_id']}: registered public provider returned a non-Mapping result.",
             )
+        if (
+            len(step.get("output_bindings") or []) == 1
+            and isinstance(step["output_bindings"][0], Mapping)
+            and step["output_bindings"][0].get("output_adapter_id") == "coordination_complex_structure.v1"
+        ):
+            if result.get("status") != "STRUCTURE_BUILT_FOR_REVIEW":
+                return dict(result)
+            artifacts = result.get("artifacts")
+            if not isinstance(artifacts, list) or len(artifacts) != 2:
+                raise ConstructionStepError(
+                    "COORDINATION_BUILDER_ARTIFACTS_INVALID",
+                    "STK coordination Builder must return exactly the original extxyz and topology sidecar artifacts.",
+                )
+            located = {}
+            for item in artifacts:
+                if not isinstance(item, Mapping) or not isinstance(item.get("path"), str):
+                    raise ConstructionStepError("COORDINATION_BUILDER_ARTIFACTS_INVALID", "Builder artifact records require relative paths.")
+                source_path = (attempt_root / item["path"]).resolve(strict=True)
+                try:
+                    source_path.relative_to(attempt_root.resolve())
+                except ValueError as exc:
+                    raise ConstructionStepError("COORDINATION_BUILDER_PATH_INVALID", "Builder output escaped its DAG attempt directory.") from exc
+                if source_path.is_symlink() or not source_path.is_file():
+                    raise ConstructionStepError("COORDINATION_BUILDER_PATH_INVALID", "Builder output must be a regular non-symlink file.")
+                actual_sha = sha256_file(source_path)
+                if actual_sha != item.get("sha256"):
+                    raise ConstructionStepError("COORDINATION_BUILDER_SHA_MISMATCH", "Builder artifact record SHA differs from exact output bytes.")
+                suffix = source_path.suffix.casefold()
+                if suffix == ".extxyz":
+                    located["structure"] = source_path
+                    located["structure_sha256"] = actual_sha
+                elif suffix == ".json":
+                    located["sidecar"] = source_path
+                    located["sidecar_sha256"] = actual_sha
+            if set(located) != {"structure", "structure_sha256", "sidecar", "sidecar_sha256"}:
+                raise ConstructionStepError("COORDINATION_BUILDER_ARTIFACTS_INVALID", "Builder must return one extxyz and one topology JSON sidecar.")
+            sidecar = json.loads(located["sidecar"].read_text(encoding="utf-8"))
+            mapping = sidecar.get("source_atom_mapping")
+            graph = (sidecar.get("coordination_graph") or {})
+            edges = graph.get("edges")
+            if not isinstance(mapping, list) or not isinstance(edges, list):
+                raise ConstructionStepError("COORDINATION_BUILDER_SIDECAR_INVALID", "Topology sidecar must retain source atom mapping and coordination edges.")
+            output_atom_by_source = {
+                (str(item.get("placement_id") or ""), str(item.get("source_atom_id") or "")): str(item.get("output_atom_id") or "")
+                for item in mapping if isinstance(item, Mapping)
+            }
+            preview_bonds = []
+            for fragment in step.get("parameters", {}).get("fragment_records") or []:
+                if not isinstance(fragment, Mapping):
+                    continue
+                fragment_id = str(fragment.get("fragment_id") or "")
+                source_ref = fragment.get("source_artifact_ref", fragment.get("source"))
+                artifact_id = str(source_ref.get("artifact_id") or source_ref.get("object_id") or "") if isinstance(source_ref, Mapping) else ""
+                for bond in fragment.get("bonds") or []:
+                    if not isinstance(bond, Mapping):
+                        raise ConstructionStepError("COORDINATION_FRAGMENT_BOND_INVALID", "FragmentRecord bond must be an object.")
+                    left = str(bond.get("atom1_source_atom_id") or "")
+                    right = str(bond.get("atom2_source_atom_id") or "")
+                    left_output = output_atom_by_source.get((fragment_id, left))
+                    right_output = output_atom_by_source.get((fragment_id, right))
+                    if not left_output or not right_output:
+                        raise ConstructionStepError("COORDINATION_FRAGMENT_BOND_UNMAPPED", "A source FragmentRecord internal edge has no exact output atom mapping.")
+                    preview_bonds.append({
+                        "atom1": left_output,
+                        "atom2": right_output,
+                        "kind": "covalent",
+                        "bond_order": bond.get("bond_order"),
+                        "provenance": deepcopy(bond.get("provenance") or {}),
+                        "source_artifact_id": artifact_id,
+                    })
+            coordination_edges = []
+            for edge in edges:
+                if not isinstance(edge, Mapping):
+                    raise ConstructionStepError("COORDINATION_TOPOLOGY_EDGE_INVALID", "Builder coordination edge must be an object.")
+                metal_output = output_atom_by_source.get((str(edge.get("metal_placement_id") or ""), str(edge.get("metal_atom_id") or "")))
+                ligand_output = output_atom_by_source.get((str(edge.get("ligand_placement_id") or ""), str(edge.get("ligand_atom_id") or "")))
+                if not metal_output or not ligand_output:
+                    raise ConstructionStepError("COORDINATION_TOPOLOGY_EDGE_UNMAPPED", "Builder coordination edge cannot be resolved to exact output atom IDs.")
+                edge_record = {
+                    "atom1": metal_output,
+                    "atom2": ligand_output,
+                    "kind": "coordination",
+                    "bond_order": edge.get("bond_order"),
+                    "metal_vertex_id": edge.get("metal_vertex_id"),
+                    "ligand_vertex_id": edge.get("ligand_vertex_id"),
+                    "provenance": {
+                        "evidence_ref_ids": sorted({
+                            str(identifier)
+                            for item in (
+                                (step.get("parameters", {}).get("coordination_recipe") or {}).get("topology", {}).get("evidence_binding", {}).get("evidence_ref_ids", [])
+                            )
+                            for identifier in [item]
+                        }),
+                    },
+                }
+                preview_bonds.append(edge_record)
+                coordination_edges.append(edge_record)
+            preview_topology = {
+                "schema_version": "coordination_review_topology/1.0.0",
+                "bonds": preview_bonds,
+                "coordination_edges": coordination_edges,
+                "coordination_graph": graph,
+                "source_atom_mapping": mapping,
+            }
+            preview_topology_path = attempt_root / "coordination_review_topology.json"
+            preview_topology_path.write_text(json.dumps(preview_topology, ensure_ascii=False, sort_keys=True, indent=2), encoding="utf-8")
+
+            from pipeline_contracts.model_plugins.structure import STRUCTURE_PLUGIN_REGISTRY
+            from pipeline_contracts.model_plugins.structure.structure_builder_handoff import write_pipeline_generated_structure_handoff
+            capability_descriptor = STRUCTURE_PLUGIN_REGISTRY.resolve_capability(
+                "structure.coordination_complex.stk_explicit_build", platform=sys.platform,
+            )
+            from pipeline_contracts.model_plugins.structure import coordination_complex as coordination_builder_module
+            import hashlib as _hashlib
+            implementation_sha = _hashlib.sha256(Path(coordination_builder_module.__file__).read_bytes()).hexdigest()
+            parameter_schema_sha = canonical_sha256(capability_descriptor.get("parameter_schema") or {})
+            builder_handoff_provenance = {
+                "plugin_id": capability_descriptor["plugin_id"],
+                "capability_id": capability_descriptor["capability_id"],
+                "capability_version": capability_descriptor["capability_version"],
+                "implementation_sha256": implementation_sha,
+                "parameter_schema_sha256": parameter_schema_sha,
+            }
+            custody_root = (
+                getattr(structure_artifact_registrar, "custody_root", None)
+                if structure_artifact_registrar is not None else None
+            ) or (attempt_root / "structure-custody")
+            scope = {
+                "project_id": str(model_recipe.get("project_id") or ""),
+                "project_run_id": str(model_recipe.get("project_run_id") or ""),
+                "target_id": str(model_recipe.get("target_id") or ""),
+            }
+            technical_handoff = write_pipeline_generated_structure_handoff(
+                located["structure"],
+                custody_root=custody_root,
+                **scope,
+                format_id="extxyz",
+                expected_composition=model_recipe.get("composition") or {},
+                builder_provenance=builder_handoff_provenance,
+                recipe_id=str(model_recipe.get("recipe_id") or ""),
+                step_id=str(step.get("step_id") or ""),
+            )
+            if isinstance(handoffs, dict):
+                handoffs[str(step["step_id"])] = {
+                    "artifact": technical_handoff["artifact"],
+                    "validation_report": technical_handoff["validation_report"],
+                    "binding": technical_handoff["binding"],
+                    "custody_root": technical_handoff["custody_root"],
+                    "builder_provenance": builder_handoff_provenance,
+                    "structure_path": str(located["structure"]),
+                    "topology_path": str(located["sidecar"]),
+                    "topology_sidecar_sha256": located["sidecar_sha256"],
+                    "preview_topology_path": str(preview_topology_path),
+                    "coordination_edges": coordination_edges,
+                }
+            input_sha256s = {}
+            for name, values in resolved_inputs.items():
+                rows = values if isinstance(values, list) else [values]
+                for row in rows:
+                    if isinstance(row, Mapping) and row.get("sha256"):
+                        input_sha256s[str(row.get("artifact_id") or row.get("evidence_id") or name)] = str(row["sha256"])
+            result_record = dict(result)
+            verification_parameters = {
+                "min_interatomic_distance_angstrom": arguments.get("min_interatomic_distance_angstrom"),
+            }
+            provenance = dict(result.get("provenance") or {})
+            provenance.update({
+                "output_adapter_id": "coordination_complex_structure.v1",
+                "operation_id": operation_id,
+                "operation_result_sha256": canonical_sha256(result_record),
+                "source_input_sha256s": input_sha256s,
+                "verification_parameters_sha256": canonical_sha256(verification_parameters),
+                "scientific_approval": False,
+                "artifact_registration": "NOT_PERFORMED",
+                "minimum_interatomic_distance": {
+                    "threshold_angstrom": arguments.get("min_interatomic_distance_angstrom"),
+                    "independent_validator": "validate_coordination_complex_build",
+                },
+                "topology_sidecar_path": str(located["sidecar"]),
+                "topology_sidecar_sha256": located["sidecar_sha256"],
+                "structure_artifact_id": technical_handoff["artifact"]["artifact_id"],
+                "structure_binding_id": technical_handoff["binding"]["binding_id"],
+                "builder_implementation_sha256": implementation_sha,
+                "builder_parameter_schema_sha256": parameter_schema_sha,
+                "builder_plugin_id": capability_descriptor["plugin_id"],
+                "builder_capability_id": capability_descriptor["capability_id"],
+                "builder_capability_version": capability_descriptor["capability_version"],
+            })
+            return {
+                "status": "SUCCEEDED",
+                "outputs": {
+                    "candidate_structure": {
+                        "path": str(located["structure"]),
+                        "sha256": located["structure_sha256"],
+                        "data_type": "structure_candidate",
+                        "format_id": "extxyz",
+                        "schema_version": "1.0.0",
+                        "candidate_id": f"coordination-complex-{canonical_sha256(result_record)[:16]}",
+                        "candidate_state": "CANDIDATE",
+                        "topology_path": str(preview_topology_path),
+                        "builder_topology_sidecar_path": str(located["sidecar"]),
+                        "builder_validation": dict(result.get("validation") or {}),
+                        "coordination": coordination_edges,
+                        "provenance": provenance,
+                    }
+                },
+            }
         candidate_validator_output = _candidate_validator_step_output(step, result, attempt_root)
         if candidate_validator_output is not None:
             return candidate_validator_output
