@@ -118,7 +118,7 @@ def test_existing_structure_never_calls_builder_and_importer_is_model_neutral(tm
 
 
 def test_registered_finite_cluster_builder_has_generic_ase_element_and_composition_scope():
-    rows = STRUCTURE_PLUGIN_REGISTRY.descriptors("BUILDER")
+    rows = STRUCTURE_PLUGIN_REGISTRY.descriptors("BUILDER", include_model_neutral=True)
     model_scoped = [row for row in rows if row.get("model_type_scope") == "MODEL_SCOPED"]
     model_neutral = [row for row in rows if row.get("model_type_scope") == "MODEL_NEUTRAL"]
     assert [row["plugin_id"] for row in model_scoped] == ["ase_parameterized_finite_cluster"]

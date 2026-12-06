@@ -649,6 +649,7 @@ def _candidate_record(
     ase_candidate: Mapping[str, Any],
     geometry_scale: Mapping[str, Any],
     lattice_resolution: Mapping[str, Any] | None,
+    crystal_structure: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
     constructor_shape = ase_candidate["constructor_shape"]
     if constructor_shape == "icosahedron":
@@ -695,7 +696,21 @@ def _candidate_record(
         "constructor_version": ase_candidate["constructor_version"],
         "constructor_shape": constructor_shape,
         "geometry_family": ase_candidate["geometry_family"],
-        "constructor_parameters": deepcopy(dict(ase_candidate["parameters"])),
+        "constructor_parameters": {
+            **deepcopy(dict(ase_candidate["parameters"])),
+            # Carry an explicit, source-backed lattice family into the typed
+            # candidate so the registered Builder can convert a nearest-neighbor
+            # distance. Never infer a default lattice from the element.
+            **(
+                {"lattice_structure": str(
+                    crystal_structure.get("value") or ""
+                ).strip().lower()}
+                if isinstance(crystal_structure, Mapping)
+                and str(crystal_structure.get("value") or "").strip().lower()
+                in {"fcc", "bcc", "sc"}
+                else {}
+            ),
+        },
         "constructor_parameter_provenance": {
             "source_kind": "ASE_ENUMERATION",
             "library": "ase",
@@ -1044,6 +1059,7 @@ def build_finite_cluster_parameter_candidates(
                     ase_candidate=ase_candidate,
                     geometry_scale=scale_result,
                     lattice_resolution=lattice_resolution,
+                    crystal_structure=claims.get("crystal_structure"),
                 )
                 geometry_candidates.append(candidate)
                 if len(geometry_candidates) >= engine_limits["max_total_geometry_candidates"]:

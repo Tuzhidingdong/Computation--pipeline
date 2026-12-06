@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from copy import deepcopy
+from hashlib import sha256
 import json
 
 import pytest
@@ -35,6 +36,47 @@ FORMULA_EVIDENCE = {
     "locator": {"kind": "line", "value": "systems.Cu-20.cluster.formula:4"},
     "scope": "SYNTHETIC_TEST ONLY",
 }
+
+
+def _owner_decision(subject, selected_value, *, project_id, project_run_id, target_id, suffix):
+    """A same-Run, target-bound synthetic Owner DecisionRecord for planner fixtures.
+
+    This is a test-fixture approval for a synthetic project only: it carries the
+    exact binding, Owner identity/authority and SHA-256 approval receipt the
+    production Owner gate requires. It never changes the scientific status of
+    generated geometry or selects a geometry candidate.
+    """
+    decision_id = f"SYNTHETIC_TEST-owner-decision-{suffix}"
+    return {
+        "decision_id": decision_id,
+        "subject": subject,
+        "selection_mode": "A_EVIDENCE_OR_APPROVED_FACT",
+        "status": "APPROVED_BY_USER",
+        "selected_value": deepcopy(selected_value),
+        "source_evidence_refs": [],
+        "policy_ref": None,
+        "applicable_scope": target_id,
+        "candidates": [{
+            "candidate_id": f"{suffix}-approved",
+            "value": deepcopy(selected_value),
+            "compatibility_status": "EVIDENCE_BACKED",
+        }],
+        "excluded_candidates": [],
+        "assumptions": ["SYNTHETIC_TEST fixture approval; not a real scientific approval."],
+        "uncertainties": [],
+        "requires_user_approval": False,
+        "project_id": project_id,
+        "project_run_id": project_run_id,
+        "target_id": target_id,
+        "owner_identity": "SYNTHETIC_TEST owner",
+        "owner_authority": "PROJECT_OWNER",
+        "approval_ref": {
+            "object_type": "LifecycleOwnerDecisionRecord",
+            "object_id": decision_id,
+            "schema_version": "1.0.0",
+            "sha256": sha256(f"{subject}|{suffix}".encode("utf-8")).hexdigest(),
+        },
+    }
 
 
 def _semantic_context(*, target_evidence=None, target_family="FINITE_CLUSTER"):
@@ -380,8 +422,19 @@ def test_owner_intake_cu13_reaches_component_plan_candidate_pool_and_model_recip
         "decision_record_refs": [],
     }
 
+    target_id = target["target_id"]
+    owner_mode_decision = _owner_decision(
+        "model_recipe.construction_mode",
+        "OWNER_APPROVED_BUILDER_GENERATION",
+        project_id=planning_input["project"]["project_id"],
+        project_run_id=planning_input["project"]["project_run_id"],
+        target_id=target_id,
+        suffix="cu13-construction-mode",
+    )
     result = plan_model_recipe_from_context(
         planning_input,
+        approved_decisions=[owner_mode_decision],
+        target_id=target_id,
         semantic_context=semantic_context,
         semantic_transport=lambda request: deepcopy(provider_output),
     )
@@ -598,8 +651,19 @@ def test_project_neutral_owner_intake_finite_cluster_fixtures_reach_modelrecipe_
         "decision_record_refs": [],
     }
 
+    target_id = target["target_id"]
+    owner_mode_decision = _owner_decision(
+        "model_recipe.construction_mode",
+        "OWNER_APPROVED_BUILDER_GENERATION",
+        project_id=planning_input["project"]["project_id"],
+        project_run_id=planning_input["project"]["project_run_id"],
+        target_id=target_id,
+        suffix=f"{element.lower()}-construction-mode",
+    )
     result = plan_model_recipe_from_context(
         planning_input,
+        approved_decisions=[owner_mode_decision],
+        target_id=target_id,
         semantic_context=semantic_context,
         semantic_transport=lambda request: deepcopy(provider_output),
     )

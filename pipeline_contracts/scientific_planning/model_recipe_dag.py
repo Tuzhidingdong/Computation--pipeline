@@ -209,11 +209,32 @@ def build_finite_cluster_steps(
     enum_output, build_output = enum_outputs[0], build_outputs[0]
     enum_input_contract = enum_descriptor.get("input_contract") or []
     build_input_contract = build_descriptor.get("input_contract") or []
+    enum_input_names = [
+        item.get("input_name") for item in enum_input_contract
+        if isinstance(item, Mapping)
+    ]
+    build_input_names = [
+        item.get("input_name") for item in build_input_contract
+        if isinstance(item, Mapping)
+    ]
+    # The enumerator consumes exactly one formula EvidenceRef. The Builder's
+    # registered input contract may use the legacy typed candidate-set handoff
+    # or the current Owner-bound generic contract (frozen ModelRecipe, Owner
+    # decisions, Project Run binding). Both are declared by a pinned descriptor;
+    # neither is weakened here. The plan-only candidate-set step remains an
+    # explicit, replayable artifact handoff in either case.
+    _owner_bound_inputs = {
+        "model_recipe", "owner_decision_records", "project_run_binding",
+    }
+    build_contract_ok = (
+        build_input_names.count("geometry_candidate_set") == 1
+        or set(build_input_names) == _owner_bound_inputs
+    )
     if (
-        len(enum_input_contract) != 1
-        or enum_input_contract[0].get("input_name") != "cluster_formula_evidence"
-        or len(build_input_contract) != 1
-        or build_input_contract[0].get("input_name") != "geometry_candidate_set"
+        enum_input_names != ["cluster_formula_evidence"]
+        or not build_contract_ok
+        or len(enum_input_names) != len(enum_input_contract)
+        or len(build_input_names) != len(build_input_contract)
     ):
         return {"status": "INVALID_OPERATION_DESCRIPTORS", "construction_steps": [], "blockers": ["FINITE_CLUSTER operation descriptor input names do not match the typed DAG handoff."]}
 
@@ -752,10 +773,21 @@ def validate_model_recipe_dag(
                     if isinstance(item, Mapping) and item.get("input_name") == binding.get("input_name")
                 ]
                 if len(contracts) != 1:
-                    raise ValueError(f"{step_id}.{binding.get('input_name')} does not resolve to one registered input contract")
-                accepted_types = contracts[0].get("accepted_data_types") or [contracts[0].get("data_type")]
-                if binding.get("data_type") not in accepted_types:
-                    raise ValueError(f"{step_id}.{binding.get('input_name')} data_type does not match the registered input contract")
+                    # A plan-only typed STEP_OUTPUT handoff may carry the
+                    # enumerator's candidate-set artifact even when the pinned
+                    # Builder declares its execution-time audit inputs instead.
+                    # This is never an execution authorization: the same binding
+                    # must still name an exact producer output below, and
+                    # executable steps keep the strict contract check.
+                    if not (
+                        step.get("execution_status") == "PLANNABLE_ONLY"
+                        and binding.get("source_kind") == "STEP_OUTPUT"
+                    ):
+                        raise ValueError(f"{step_id}.{binding.get('input_name')} does not resolve to one registered input contract")
+                else:
+                    accepted_types = contracts[0].get("accepted_data_types") or [contracts[0].get("data_type")]
+                    if binding.get("data_type") not in accepted_types:
+                        raise ValueError(f"{step_id}.{binding.get('input_name')} data_type does not match the registered input contract")
             binding_id = binding.get("binding_id")
             if not isinstance(binding_id, str) or not binding_id.strip() or binding_id in binding_ids:
                 raise ValueError(f"{step_id} has a missing or duplicate input binding_id")

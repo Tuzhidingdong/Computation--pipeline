@@ -6,6 +6,12 @@ from ase.cluster import Decahedron
 from ase.io import read
 
 from pipeline_contracts.model_plugins.structure.adapters import build_finite_metal_cluster
+from pipeline_contracts.model_plugins.structure.operation_policy import (
+    list_operation_descriptors,
+    load_operation_descriptor,
+    materialize_operation_parameters,
+    operation_descriptor_ref,
+)
 
 
 def _recipe(parameters, *, parameter_sources=None, operation_descriptor_ref=None):
@@ -116,6 +122,37 @@ def _recipe(parameters, *, parameter_sources=None, operation_descriptor_ref=None
     if isinstance(operation_descriptor_ref, dict):
         result["operation_descriptor_ref"] = deepcopy(operation_descriptor_ref)
     return result
+
+def test_compat_descriptor_versions_keep_distinct_pins_and_one_capability_identity():
+    from pipeline_contracts.scientific_planning.bundle import canonical_sha256
+
+    descriptor_dir = Path(__file__).resolve().parents[3] / "pipeline_contracts" / "model_plugins" / "structure" / "operation_descriptors"
+    rows = list_operation_descriptors("build_finite_metal_cluster")
+    assert [row["descriptor_version"] for row in rows] == ["1.0.0", "1.0.1", "1.0.2"]
+    assert {(row["capability_id"], row["capability_version"], row["operation_id"]) for row in rows} == {
+        ("structure.finite_cluster.ase_builder", "2.0.0", "build_finite_metal_cluster")
+    }
+    for row in rows:
+        version = row["descriptor_version"]
+        assert (descriptor_dir / f"finite_cluster_construct_cluster.v{version}.json").is_file()
+        assert row["schema_version"] in {"1.0.0", "1.1.0"}
+        pinned = load_operation_descriptor("build_finite_metal_cluster", version)
+        assert pinned["descriptor_version"] == version
+        assert operation_descriptor_ref(pinned) == operation_descriptor_ref(row)
+        default = pinned["default_parameters"]["vacuum_padding_per_side_angstrom"]
+        assert default["default_id"] == "finite_cluster.vacuum_padding_per_side_angstrom"
+        assert default["provenance_class"] == "OPERATION_DEFAULT"
+
+    materialized = materialize_operation_parameters("build_finite_metal_cluster", {}, {})
+    source = materialized["parameter_sources"]["vacuum_padding_per_side_angstrom"][0]
+    assert source["source_kind"] == "OPERATION_DEFAULT"
+    assert source["operation_descriptor_version"] == "1.0.2"
+    assert source["operation_descriptor_sha256"] == materialized["operation_descriptor_ref"]["descriptor_sha256"]
+    assert source["default_id"] == "finite_cluster.vacuum_padding_per_side_angstrom"
+    assert source["value_sha256"] == canonical_sha256(
+        materialized["parameters"]["vacuum_padding_per_side_angstrom"]
+    )
+
 
 def test_ase_builder_applies_padding_on_both_faces_of_every_axis():
     with tempfile.TemporaryDirectory() as temp:

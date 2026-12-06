@@ -2315,9 +2315,11 @@ def plan_model_recipe_from_context(
         implementation_gaps.extend(dag_plan_result.get("implementation_gaps") or [])
         route_status = "PLANNABLE_ONLY"
 
-    if model_type == "FINITE_CLUSTER" and not existing_structure_input and not owner_approved_builder_generation:
+    if model_type == "FINITE_CLUSTER" and not existing_structure_input:
         # FINITE_CLUSTER uses the same registry facade as the other structure
         # operations. Missing descriptors remain an explicit integration gap.
+        # Owner approval authorizes generation; it does not remove the need for
+        # the registered, versioned candidate-enumeration and Builder contracts.
         try:
             from .plugin_registry import MODEL_PLUGIN_REGISTRY
             general_query = MODEL_PLUGIN_REGISTRY.query_operations("FINITE_CLUSTER")
@@ -2537,7 +2539,7 @@ def plan_model_recipe_from_context(
                     "scientific_approval": False,
                     "artifact_registration": "NOT_PERFORMED",
                 }
-            elif model_type == "FINITE_CLUSTER" and not existing_structure_input and not owner_approved_builder_generation:
+            elif model_type == "FINITE_CLUSTER" and not existing_structure_input:
                 try:
                     from .finite_cluster_planning import (
                         apply_finite_cluster_component_plan_handoff,
@@ -2645,7 +2647,11 @@ def plan_model_recipe_from_context(
             }
 
 
-    if model_type == "FINITE_CLUSTER" and not existing_structure_input and not owner_approved_builder_generation and isinstance(candidate_pipeline_result, Mapping):
+    # Owner approval authorizes construction; it does not make source-backed
+    # candidate composition/element facts disappear. Project the exact parsed
+    # candidate identity into the recipe in both the plan-only and the approved
+    # routes, with the same conflict checks.
+    if model_type == "FINITE_CLUSTER" and not existing_structure_input and isinstance(candidate_pipeline_result, Mapping):
         composition_record = candidate_pipeline_result.get("composition_record")
         if isinstance(composition_record, Mapping) and composition_record.get("status") == "PARSED":
             parsed_composition = deepcopy(dict(composition_record.get("normalized_composition") or {}))
@@ -3023,7 +3029,8 @@ def plan_model_recipe_from_context(
                 "builder_capability_ref": deepcopy(structure_builder_capability_ref),
                 **(
                     {"operation_descriptor_ref": deepcopy(finite_cluster_operation_descriptor_ref)}
-                    if isinstance(finite_cluster_operation_descriptor_ref, Mapping) else {}
+                    if model_type != "FINITE_CLUSTER"
+                    and isinstance(finite_cluster_operation_descriptor_ref, Mapping) else {}
                 ),
                 "expected_artifacts": ["candidate_structure", "builder_provenance", "readback_validation"],
             })

@@ -578,6 +578,22 @@ def run_finite_cluster_parameter_pipeline(
                         deepcopy(dict(item)) for item in approved_decision_records
                         if isinstance(item, Mapping)
                     ],
+                    # The selected-candidate Builder binds the Owner selection
+                    # DecisionRecord to an exact Project/Run/target. Carry that
+                    # same binding from the ComponentPlan provenance; never
+                    # infer it from candidate geometry or file paths.
+                    "project_id": str(plan_provenance.get("project_id") or ""),
+                    "project_run_id": str(plan_provenance.get("project_run_id") or ""),
+                    "target_id": next(
+                        (
+                            str(item.get("target_id") or "")
+                            for item in approved_decision_records
+                            if isinstance(item, Mapping)
+                            and item.get("subject") == "finite_cluster_candidate_selection"
+                            and str(item.get("target_id") or "").strip()
+                        ),
+                        str(plan_provenance.get("target_id") or ""),
+                    ),
                     "output_format": "extxyz",
                 }
                 if isinstance(intent, Mapping):

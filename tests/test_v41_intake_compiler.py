@@ -891,28 +891,104 @@ def test_issue166_synthetic_complete_inputs_use_registered_finite_cluster_builde
 
     output = tmp_path / "SYNTHETIC_TEST_ONLY-finite-cluster.extxyz"
     owner_sha = hashlib.sha256(b"SYNTHETIC_TEST_ONLY finite-cluster Owner construction approval").hexdigest()
-    builder_request = {
-        **materialized["parameters"],
-        "project_id": "SYNTHETIC_TEST_ONLY_PROJECT",
-        "project_run_id": "SYNTHETIC_TEST_ONLY_RUN",
-        "target_id": "SYNTHETIC_TEST_ONLY_TARGET",
-        "owner_construction_decision": {
-            "decision_id": "SYNTHETIC_TEST_ONLY_OWNER_DECISION",
-            "subject": "model_recipe.construction_mode",
-            "selected_value": "OWNER_APPROVED_BUILDER_GENERATION",
-            "project_id": "SYNTHETIC_TEST_ONLY_PROJECT",
-            "project_run_id": "SYNTHETIC_TEST_ONLY_RUN",
-            "target_id": "SYNTHETIC_TEST_ONLY_TARGET",
+    project_id = "SYNTHETIC_TEST_ONLY_PROJECT"
+    project_run_id = "SYNTHETIC_TEST_ONLY_RUN"
+    target_id = "SYNTHETIC_TEST_ONLY_TARGET"
+    decision_id = "SYNTHETIC_TEST_ONLY_OWNER_DECISION"
+    step_id = "SYNTHETIC_TEST_ONLY-cluster"
+
+    def owner_record(subject, selected_value, suffix):
+        return {
+            "decision_id": f"{decision_id}-{suffix}",
+            "subject": subject,
+            "status": "APPROVED_BY_USER",
+            "selected_value": selected_value,
+            "project_id": project_id,
+            "project_run_id": project_run_id,
+            "target_id": target_id,
             "owner_identity": "SYNTHETIC_TEST_ONLY_OWNER",
             "owner_authority": "PROJECT_OWNER",
             "requires_user_approval": False,
-            "decision_sha256": owner_sha,
+            "applicable_scope": target_id,
             "approval_ref": {
                 "object_type": "LifecycleOwnerDecisionRecord",
-                "object_id": "SYNTHETIC_TEST_ONLY_OWNER_DECISION",
+                "object_id": f"{decision_id}-{suffix}",
                 "schema_version": "1.0.0",
-                "sha256": owner_sha,
+                "sha256": hashlib.sha256(f"{subject}|{suffix}".encode("utf-8")).hexdigest(),
             },
+        }
+
+    mode = owner_record(
+        "model_recipe.construction_mode", "OWNER_APPROVED_BUILDER_GENERATION", "construction-mode"
+    )
+    mode["decision_id"] = decision_id
+    mode["approval_ref"] = {
+        "object_type": "LifecycleOwnerDecisionRecord",
+        "object_id": decision_id,
+        "schema_version": "1.0.0",
+        "sha256": owner_sha,
+    }
+    decisions = [mode]
+    source_rows = []
+    for name, value in materialized["parameters"].items():
+        if name in materialized["parameter_sources"]:
+            # The vacuum value is materialized from the pinned descriptor default.
+            source_rows.extend(materialized["parameter_sources"][name])
+            continue
+        record = owner_record(f"model_recipe.construction_steps.parameters.{name}", value, name)
+        decisions.append(record)
+        source_rows.append({
+            "parameter_path": name,
+            "source_kind": "APPROVED_DECISION",
+            "decision_id": record["decision_id"],
+            "value_sha256": canonical_sha256(value),
+        })
+    recipe = {
+        "schema_version": "1.0.0",
+        "recipe_id": "SYNTHETIC_TEST_ONLY-finite-cluster-recipe",
+        "model_type": "FINITE_CLUSTER",
+        "composition": dict(synthetic_parameters["composition"]),
+        "project_id": project_id,
+        "project_run_id": project_run_id,
+        "target_id": target_id,
+        "construction_steps": [{
+            "step_id": step_id,
+            "operation_id": "build_finite_metal_cluster",
+            "parameters": dict(materialized["parameters"]),
+            "parameter_sources": source_rows,
+            "operation_descriptor_ref": dict(materialized["operation_descriptor_ref"]),
+        }],
+        "decision_records": decisions,
+        "source_evidence_refs": [],
+    }
+    # The generic Builder only accepts an exact frozen ModelRecipe envelope with
+    # per-parameter source provenance; a bare Owner receipt is not sufficient.
+    builder_request = {
+        **materialized["parameters"],
+        "project_id": project_id,
+        "project_run_id": project_run_id,
+        "target_id": target_id,
+        "composition": dict(recipe["composition"]),
+        "model_recipe": recipe,
+        "model_recipe_sha256": canonical_sha256(recipe),
+        "construction_parameters": dict(materialized["parameters"]),
+        "construction_parameters_sha256": canonical_sha256(materialized["parameters"]),
+        "construction_parameter_sources": source_rows,
+        "construction_parameter_sources_sha256": canonical_sha256(source_rows),
+        "operation_descriptor_ref": dict(materialized["operation_descriptor_ref"]),
+        "construction_step_id": step_id,
+        "owner_construction_decision": {
+            "decision_id": mode["decision_id"],
+            "subject": mode["subject"],
+            "selected_value": mode["selected_value"],
+            "project_id": project_id,
+            "project_run_id": project_run_id,
+            "target_id": target_id,
+            "owner_identity": mode["owner_identity"],
+            "owner_authority": mode["owner_authority"],
+            "requires_user_approval": False,
+            "decision_sha256": owner_sha,
+            "approval_ref": dict(mode["approval_ref"]),
         },
     }
     result = build_finite_metal_cluster(builder_request, output_path=output)

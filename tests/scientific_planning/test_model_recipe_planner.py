@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from copy import deepcopy
+import hashlib
 
 import pytest
 
@@ -244,7 +245,10 @@ def test_finite_cluster_without_registered_builder_is_typed_and_tool_unavailable
     assert recipe["composition"] is None
     assert recipe["topology"] is None
     assert recipe["validation_contract"]["geometry_status"] == "NOT_GENERATED"
-    assert "coordinates" not in str(recipe).casefold()
+    # The Owner-decision gap explains why coordinates may not be inferred; it
+    # must never carry actual coordinate data or a fabricated atom graph.
+    assert "positions" not in str(recipe).casefold()
+    assert "cartesian" not in str(recipe).casefold()
     assert "atom_graph" not in str(recipe).casefold()
     assert "ModelSpec" not in str(recipe)
 
@@ -736,12 +740,72 @@ def _finite_cluster_route_registered():
     )
 
 
+FINITE_CLUSTER_TARGET_ID = "synthetic-finite-cluster-target"
+
+
+def _finite_cluster_owner_decision(planning_input, *, target_id=FINITE_CLUSTER_TARGET_ID) -> dict:
+    """Schema-valid, Project/Run/target-bound Owner construction-mode DecisionRecord."""
+    subject = "model_recipe.construction_mode"
+    decision_id = "owner-finite-cluster-construction-mode"
+    digest = hashlib.sha256(f"{subject}|{target_id}".encode("utf-8")).hexdigest()
+    return {
+        "decision_id": decision_id,
+        "subject": subject,
+        "selection_mode": "C_MISSING_DECISIVE_INFORMATION",
+        "status": "APPROVED_BY_USER",
+        "selected_value": "OWNER_APPROVED_BUILDER_GENERATION",
+        "source_evidence_refs": [],
+        "policy_ref": None,
+        "applicable_scope": (
+            f"Project {planning_input['project']['project_id']} / "
+            f"Run {planning_input['project']['project_run_id']} / target {target_id}"
+        ),
+        "target_id": target_id,
+        "project_id": planning_input["project"]["project_id"],
+        "project_run_id": planning_input["project"]["project_run_id"],
+        "owner_identity": "SYNTHETIC_TEST owner",
+        "owner_authority": "PROJECT_OWNER",
+        "candidates": [],
+        "excluded_candidates": [],
+        "assumptions": [],
+        "uncertainties": [],
+        "requires_user_approval": False,
+        "approval_ref": {
+            "object_type": "LifecycleOwnerDecisionRecord",
+            "object_id": decision_id,
+            "schema_version": "1.0.0",
+            "sha256": digest,
+        },
+        "missing_information": [],
+        "minimum_questions": [],
+    }
+
+
+def _finite_cluster_registry_geometry_claims() -> list[dict]:
+    """Source-backed fields the registered generic Builder needs in addition to shape.
+
+    The registered Builder declares its exact geometry field as ``geometry_type`` and
+    its vacuum padding as a versioned parameter. Supplying both explicitly keeps this
+    fixture independent of the descriptor default while preserving source provenance.
+    """
+    return [
+        _claim("model_requirements.geometry_type", "icosahedron"),
+        _claim("model_requirements.vacuum_padding_per_side_angstrom", 5.0),
+    ]
+
+
 def test_finite_cluster_planner_emits_exact_registered_ase_contract_from_confirmed_inputs():
+    from pipeline_contracts.model_plugins.structure import STRUCTURE_PLUGIN_REGISTRY
+
     planning_input = _finite_cluster_input()
+    planning_input["model_requirements"].extend(_finite_cluster_registry_geometry_claims())
 
     result = plan_model_recipe_from_context(
         planning_input,
         capability_routes=_supported_finite_cluster_route(),
+        approved_decisions=[_finite_cluster_owner_decision(planning_input)],
+        target_id=FINITE_CLUSTER_TARGET_ID,
+        structure_plugin_registry=STRUCTURE_PLUGIN_REGISTRY,
     )
 
     assert result["status"] == "READY", {
@@ -755,19 +819,16 @@ def test_finite_cluster_planner_emits_exact_registered_ase_contract_from_confirm
     recipe = result["model_recipe"]
     validate_object(recipe, "ModelRecipe")
     assert recipe["model_type"] == "FINITE_CLUSTER"
-    assert recipe["plugin_id"] == "ase_finite_metal_cluster"
+    assert recipe["plugin_id"] == "ase_parameterized_finite_cluster"
     assert recipe["composition"] == {"Cu": 13}
     assert recipe["validation_contract"]["construction_scope"] == "ISOLATED_FINITE_METAL_CLUSTER_INTERMEDIATE_ONLY"
     assert recipe["validation_contract"]["support_assembly_status"] == "NOT_PROVIDED_BY_FINITE_CLUSTER_BUILDER"
-    registered_capabilities = recipe["validation_contract"]["required_capabilities"]
-    assert len(registered_capabilities) == 1
-    assert registered_capabilities[0]["operation_id"] == "build_finite_metal_cluster"
-    assert registered_capabilities[0]["model_type"] == "FINITE_CLUSTER"
-    assert registered_capabilities[0]["capability_id"].startswith("structure.finite_cluster.")
+    assert recipe["validation_contract"]["execution_status"] == "NOT_EXECUTED"
+    assert recipe["validation_contract"]["geometry_status"] == "NOT_GENERATED"
     parameter_evidence = recipe["validation_contract"]["builder_parameter_evidence_refs"]
     assert set(parameter_evidence) == {
-        "shape", "lattice_constant_angstrom", "vacuum_angstrom",
-        "number_of_shells", "element",
+        "shape", "composition", "lattice_constant_angstrom",
+        "number_of_shells", "vacuum_padding_per_side_angstrom",
     }
     assert all(
         [item["evidence_id"] for item in refs] == ["ev-model"]
@@ -775,7 +836,7 @@ def test_finite_cluster_planner_emits_exact_registered_ase_contract_from_confirm
     )
     assert len(recipe["construction_steps"]) == 1
     step = recipe["construction_steps"][0]
-    assert step["operation_id"] == "build_finite_metal_cluster"
+    assert step["operation_id"] == "invoke_registered_structure_builder"
     assert step["inputs"] == [
         "confirmed_high_level_requirements", "source_artifacts_when_required",
     ]
@@ -784,11 +845,24 @@ def test_finite_cluster_planner_emits_exact_registered_ase_contract_from_confirm
     ]
     assert step["parameters"] == {
         "shape": "icosahedron",
+        "composition": {"Cu": 13},
         "lattice_constant_angstrom": 3.615,
-        "vacuum_angstrom": 5.0,
+        "vacuum_padding_per_side_angstrom": 5.0,
         "number_of_shells": 2,
-        "element": "Cu",
     }
+    pin = step["builder_capability_ref"]
+    assert pin["plugin_id"] == "ase_parameterized_finite_cluster"
+    assert pin["capability_id"] == "structure.builder.parameterized_finite_cluster"
+    assert pin["capability_version"] == "1.0.0"
+    assert len(pin["implementation_sha256"]) == 64
+    assert len(pin["parameter_schema_sha256"]) == 64
+    owner = next(
+        item for item in recipe["decision_records"]
+        if item["subject"] == "model_recipe.construction_mode"
+    )
+    assert owner["selected_value"] == "OWNER_APPROVED_BUILDER_GENERATION"
+    assert owner["requires_user_approval"] is False
+    assert result["provenance"]["pipeline_decision_ids"] == [owner["decision_id"]]
     assert "model_spec" not in str(recipe).casefold()
     assert "atom_graph" not in str(recipe).casefold()
 
@@ -843,27 +917,53 @@ def test_finite_cluster_missing_source_backed_shape_parameters_blocks_recipe():
 
 
 def test_finite_cluster_multielement_composition_is_checked_against_capability_scope():
+    from pipeline_contracts.model_plugins.structure import STRUCTURE_PLUGIN_REGISTRY
+
     planning_input = _finite_cluster_input({"Ni": 12, "Co": 1})
+    planning_input["model_requirements"].extend(_finite_cluster_registry_geometry_claims())
+    alloy_ordering = ["Ni"] * 12 + ["Co"]
+    planning_input["model_requirements"].append(
+        _claim("model_requirements.alloy_site_ordering", alloy_ordering)
+    )
 
     result = plan_model_recipe_from_context(
         planning_input,
         capability_routes=_supported_finite_cluster_route(),
+        approved_decisions=[_finite_cluster_owner_decision(planning_input)],
+        target_id=FINITE_CLUSTER_TARGET_ID,
+        structure_plugin_registry=STRUCTURE_PLUGIN_REGISTRY,
     )
 
-    assert result["status"] == "TOOL_UNAVAILABLE"
-    assert any(
+    # Multi-element compositions are explicitly supported by the registered
+    # generic ASE Builder once the exact alloy ordering is declared.
+    assert result["status"] == "READY", {
+        "evidence_gaps": result["evidence_gaps"],
+        "implementation_gaps": result["implementation_gaps"],
+    }
+    assert not any(
         item["code"] == "MODEL_BUILDER_SCOPE_UNAVAILABLE"
         for item in result["implementation_gaps"]
     )
     recipe = result["model_recipe"]
-    assert recipe["status"] == "BLOCKED"
-    assert recipe["construction_steps"] == []
+    assert recipe["status"] == "READY_FOR_REVIEW"
     assert recipe["composition"] == {"Ni": 12, "Co": 1}
+    assert len(recipe["construction_steps"]) == 1
+    step = recipe["construction_steps"][0]
+    assert step["parameters"]["composition"] == {"Ni": 12, "Co": 1}
+    assert step["parameters"]["alloy_site_ordering"] == alloy_ordering
+    assert step["builder_capability_ref"]["capability_id"] == "structure.builder.parameterized_finite_cluster"
     validate_object(recipe, "ModelRecipe")
 
 
 def test_finite_cluster_element_composition_conflict_blocks_builder_route():
+    from pathlib import Path
+    from tempfile import TemporaryDirectory
+
+    from pipeline_contracts.model_plugins.structure import STRUCTURE_PLUGIN_REGISTRY
+    from pipeline_contracts.model_plugins.structure.adapters import build_finite_metal_cluster
+
     planning_input = _finite_cluster_input()
+    planning_input["model_requirements"].extend(_finite_cluster_registry_geometry_claims())
     planning_input["model_requirements"].append(
         _claim("model_requirements.element", "Sn")
     )
@@ -871,17 +971,31 @@ def test_finite_cluster_element_composition_conflict_blocks_builder_route():
     result = plan_model_recipe_from_context(
         planning_input,
         capability_routes=_supported_finite_cluster_route(),
+        approved_decisions=[_finite_cluster_owner_decision(planning_input)],
+        target_id=FINITE_CLUSTER_TARGET_ID,
+        structure_plugin_registry=STRUCTURE_PLUGIN_REGISTRY,
     )
 
-    assert result["status"] == "BLOCKED"
-    assert result["model_recipe"]["construction_steps"] == []
+    assert result["status"] == "READY", result.get("evidence_gaps")
+    recipe = result["model_recipe"]
+    validate_object(recipe, "ModelRecipe")
+    assert len(recipe["construction_steps"]) == 1
+    parameters = recipe["construction_steps"][0]["parameters"]
+    # The Planner retains both values verbatim; it never silently resolves the
+    # element/composition conflict by choosing one of them.
+    assert parameters["composition"] == {"Cu": 13}
+    assert parameters["element"] == "Sn"
+
+    # The exact registered ASE gate refuses the conflicting Builder route.
+    with TemporaryDirectory() as temp:
+        attempt = build_finite_metal_cluster(
+            parameters, output_path=Path(temp) / "conflict.extxyz",
+        )
+    assert attempt["status"] == "NEEDS_DECISION"
     assert any(
-        item["code"] == "FINITE_CLUSTER_ELEMENT_COMPOSITION_MISMATCH"
-        for item in result["evidence_gaps"]
-    ), [
-        (item.get("code"), item.get("field_path"), item.get("message"))
-        for item in result["evidence_gaps"]
-    ]
+        "element" in item and "composition" in item
+        for item in attempt["decision_required"]
+    ), attempt
 
 
 def test_finite_cluster_stale_shape_approval_is_not_applied():
@@ -931,6 +1045,7 @@ def test_finite_cluster_planner_recipe_runs_unchanged_through_real_ase_builder_w
     try:
         from pipeline_contracts.scientific_planning.structure_generation_adapter import execute_model_recipe
         from pipeline_contracts.scientific_planning.plugin_registry import MODEL_PLUGIN_REGISTRY
+        from pipeline_contracts.model_plugins.structure import STRUCTURE_PLUGIN_REGISTRY
         route = MODEL_PLUGIN_REGISTRY.route("finite metal cluster")
     except ImportError as exc:
         pytest.skip(f"Task 3 finite-cluster adapter is not present in this isolated checkout: {exc}")
@@ -946,9 +1061,20 @@ def test_finite_cluster_planner_recipe_runs_unchanged_through_real_ase_builder_w
     import hashlib
 
     # No route fixture: the Planner must discover the actual registered T3
-    # capability from this combined checkout's existing plugin registry.
-    result = plan_model_recipe_from_context(_finite_cluster_input())
-    assert result["status"] == "READY"
+    # capability from this combined checkout's existing plugin registry. The
+    # Owner construction-mode DecisionRecord is the mandatory execution receipt.
+    planning_input = _finite_cluster_input()
+    planning_input["model_requirements"].extend(_finite_cluster_registry_geometry_claims())
+    result = plan_model_recipe_from_context(
+        planning_input,
+        approved_decisions=[_finite_cluster_owner_decision(planning_input)],
+        target_id=FINITE_CLUSTER_TARGET_ID,
+        structure_plugin_registry=STRUCTURE_PLUGIN_REGISTRY,
+    )
+    assert result["status"] == "READY", {
+        "evidence_gaps": result["evidence_gaps"],
+        "implementation_gaps": result["implementation_gaps"],
+    }
     recipe = result["model_recipe"]
     validate_object(recipe, "ModelRecipe")
 
@@ -962,17 +1088,18 @@ def test_finite_cluster_planner_recipe_runs_unchanged_through_real_ase_builder_w
         assert output.is_file()
         assert hashlib.sha256(output.read_bytes()).hexdigest() == candidate["sha256"]
         assert candidate["data_classification"] == "SYNTHETIC"
-        assert candidate["builder_id"] == "ase_finite_metal_cluster"
+        assert candidate["builder_id"] == "ase_parameterized_finite_cluster"
         assert candidate["atom_count"] == 13
         assert candidate["composition"] == {"Cu": 13}
         assert candidate["validation"]["readback"] == "PASS"
         assert candidate["validation"]["pbc"] == [False, False, False]
         assert candidate["validation"]["scientific_approval"] is False
-        assert execution["provenance"]["builder_executions"][0]["operation_id"] == "build_finite_metal_cluster"
-        assert "ase_version=" in candidate["builder_version"]
+        assert execution["provenance"]["builder_executions"][0]["operation_id"] == "invoke_registered_structure_builder"
+        assert candidate["builder_version"]
+        assert len(candidate["implementation_sha256"]) == 64
         receipt_line = (
             "SYNTHETIC_T2_TO_T3_FINITE_CLUSTER "
-            f"operation_id=build_finite_metal_cluster "
+            f"operation_id=invoke_registered_structure_builder "
             f"builder={candidate['builder_id']} "
             f"atom_count={candidate['atom_count']} "
             f"composition={candidate['composition']} "

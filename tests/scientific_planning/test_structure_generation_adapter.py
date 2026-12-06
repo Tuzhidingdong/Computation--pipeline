@@ -78,6 +78,55 @@ def _schema_recipe(step: dict, *, model_type: str, plugin_id: str) -> dict:
     return recipe
 
 
+def _finite_cluster_builder_request(recipe: dict) -> dict:
+    """Flatten an exact Owner-bound Recipe into the direct Builder envelope.
+
+    The generic finite-cluster Builder requires the frozen ModelRecipe, exact
+    parameter SHA bindings and per-parameter source provenance; supplying bare
+    parameters plus an Owner receipt is deliberately rejected.
+    """
+    from pipeline_contracts.scientific_planning.bundle import canonical_sha256
+
+    step = recipe["construction_steps"][0]
+    parameters = dict(step["parameters"])
+    sources = list(step.get("parameter_sources") or [])
+    mode = next(
+        row for row in recipe["decision_records"]
+        if row.get("subject") == "model_recipe.construction_mode"
+    )
+    approval = mode["approval_ref"]
+    return {
+        **parameters,
+        "project_id": recipe["project_id"],
+        "project_run_id": recipe["project_run_id"],
+        "target_id": recipe["target_id"],
+        "composition": dict(recipe["composition"]),
+        "model_recipe": dict(recipe),
+        "model_recipe_sha256": canonical_sha256(dict(recipe)),
+        "construction_parameters": parameters,
+        "construction_parameters_sha256": canonical_sha256(parameters),
+        "construction_parameter_sources": sources,
+        "construction_parameter_sources_sha256": canonical_sha256(sources),
+        "operation_descriptor_ref": dict(step["operation_descriptor_ref"]),
+        "construction_step_id": step["step_id"],
+        "owner_construction_decision": {
+            "decision_id": mode["decision_id"],
+            "subject": mode["subject"],
+            "status": mode["status"],
+            "selected_value": mode["selected_value"],
+            "project_id": mode["project_id"],
+            "project_run_id": mode["project_run_id"],
+            "target_id": mode["target_id"],
+            "owner_identity": mode["owner_identity"],
+            "owner_authority": mode["owner_authority"],
+            "requires_user_approval": mode["requires_user_approval"],
+            "applicable_scope": mode["applicable_scope"],
+            "decision_sha256": approval["sha256"],
+            "approval_ref": dict(approval),
+        },
+    }
+
+
 def _finite_cluster_recipe(parameters: dict, expected_composition: dict | None = None) -> dict:
     """Build a synthetic but fully Owner- and parameter-provenance-bound Recipe."""
     from pipeline_contracts.model_plugins.structure.operation_policy import (
@@ -699,33 +748,13 @@ class TestStructureGenerationAdapter(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temp:
             for name, parameters in cases:
                 with self.subTest(shape=name):
-                    decision_id = f"SYNTHETIC_TEST_OWNER_{name}"
-                    owner_sha = hashlib.sha256(decision_id.encode("utf-8")).hexdigest()
-                    request = {
-                        **parameters,
-                        "project_id": "SYNTHETIC_TEST_PROJECT",
-                        "project_run_id": "SYNTHETIC_TEST_RUN",
-                        "target_id": f"SYNTHETIC_TEST_TARGET_{name}",
-                        "owner_construction_decision": {
-                            "decision_id": decision_id,
-                            "subject": "model_recipe.construction_mode",
-                            "selected_value": "OWNER_APPROVED_BUILDER_GENERATION",
-                            "project_id": "SYNTHETIC_TEST_PROJECT",
-                            "project_run_id": "SYNTHETIC_TEST_RUN",
-                            "target_id": f"SYNTHETIC_TEST_TARGET_{name}",
-                            "owner_identity": "SYNTHETIC_TEST_OWNER",
-                            "owner_authority": "PROJECT_OWNER",
-                            "requires_user_approval": False,
-                            "applicable_scope": f"SYNTHETIC_TEST_TARGET_{name}",
-                            "decision_sha256": owner_sha,
-                            "approval_ref": {
-                                "object_type": "LifecycleOwnerDecisionRecord",
-                                "object_id": decision_id,
-                                "schema_version": "1.0.0",
-                                "sha256": owner_sha,
-                            },
-                        },
-                    }
+                    # The generic Builder requires a frozen ModelRecipe and
+                    # exact per-parameter provenance, not bare parameters with
+                    # an Owner receipt.
+                    recipe = _finite_cluster_recipe(
+                        parameters, expected_composition=parameters["composition"]
+                    )
+                    request = _finite_cluster_builder_request(recipe)
                     output = Path(temp) / f"{name}.extxyz"
                     result = build_finite_metal_cluster(request, output_path=output)
                     self.assertEqual(result["status"], "STRUCTURE_BUILT_FOR_REVIEW", result)

@@ -96,6 +96,25 @@ def _validate_evidence_ref(value: Any, field: str) -> dict[str, Any]:
     return ref
 
 
+# The checked-in build-request schemas keep additionalProperties=false. The
+# Owner decision receipts and the exact Project/Run/target binding are
+# legitimate, fail-closed audit inputs consumed by this adapter, so declare
+# them explicitly here rather than relaxing the schema or bypassing validation.
+# setdefault() preserves any stricter declaration already published by a
+# schema document.
+_BUILD_REQUEST_AUDIT_PROPERTIES: dict[str, dict[str, Any]] = {
+    "approved_decision_records": {
+        "type": "array",
+        "minItems": 1,
+        "items": {"type": "object", "minProperties": 1},
+    },
+    "target_id": {"type": "string", "minLength": 1},
+    "project_id": {"type": "string", "minLength": 1},
+    "project_run_id": {"type": "string", "minLength": 1},
+    "component_plan": {"type": "object", "minProperties": 1},
+}
+
+
 def _validate_request_schema(request: Mapping[str, Any]) -> None:
     schema_name = (
         "selected-finite-cluster-parameter-build-request.schema.json"
@@ -112,6 +131,9 @@ def _validate_request_schema(request: Mapping[str, Any]) -> None:
     except ImportError as exc:
         raise RuntimeError("jsonschema is required for selected finite-cluster build validation") from exc
     schema = json.loads(schema_path.read_text(encoding="utf-8"))
+    properties = schema.setdefault("properties", {})
+    for field, declaration in _BUILD_REQUEST_AUDIT_PROPERTIES.items():
+        properties.setdefault(field, deepcopy(declaration))
     errors = sorted(
         jsonschema.Draft202012Validator(schema).iter_errors(dict(request)),
         key=lambda error: (list(error.absolute_path), error.message),
@@ -391,7 +413,10 @@ def _normalise_parameter_request(request: Mapping[str, Any]) -> dict[str, Any]:
     if not isinstance(constructor_parameters, Mapping) or not constructor_parameters:
         raise SelectedFiniteClusterBuildError("selected parameter candidate requires explicit constructor parameters")
     shape_required = {
-        "icosahedron": ({"number_of_shells", "noshells", "layers"},),
+        # The pinned parameter schema admits any one of these registered ASE
+        # size aliases; requiring all three would reject the exact candidate
+        # the ParameterEngine emits.
+        "icosahedron": ({"number_of_shells"}, {"noshells"}, {"layers"}),
         "decahedron": ({"p", "q", "r"},),
         "octahedron": ({"length", "cutoff"},),
         "wulff": ({"surfaces", "surface_energies_ev_angstrom2", "target_atom_count", "lattice_structure", "rounding"},),

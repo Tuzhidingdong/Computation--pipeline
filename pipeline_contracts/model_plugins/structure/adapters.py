@@ -391,6 +391,70 @@ def _finite_cluster_operation_descriptors() -> list[dict[str, Any]]:
     geometry_types = ["icosahedron", "decahedron", "octahedron", "cuboctahedron", "wulff"]
     descriptors = [
         {
+            # Planning-only candidate enumeration. The Planner discovers a
+            # versioned enumerator through the existing registry facade instead
+            # of hardcoding an algorithm. This declaration is deliberately
+            # generic (any ASE element, any valid composition, every declared
+            # geometry) and never materializes coordinates or grants approval.
+            "schema_version": "1.0.0",
+            "capability_id": "structure.finite_cluster.ase_candidate_enumerator",
+            "capability_version": "1.0.0",
+            "operation_id": "enumerate_ase_cluster_candidates",
+            "operation_version": "1.0.0",
+            "operation_type": "geometry_candidate_enumeration",
+            "provider_id": "ase_finite_cluster_candidate_enumerator",
+            "provider": "Generic ASE finite-cluster geometry candidate enumeration engine",
+            "model_families": ["FINITE_CLUSTER"],
+            "supported_elements": {"status": element_status, "elements": elements},
+            "geometry_types": geometry_types,
+            "geometry_applicability_status": element_status,
+            "platform_applicability_status": "VERIFIED",
+            "parameter_schema": {
+                "type": "object",
+                "required": ["composition", "shape"],
+                "properties": {
+                    "composition": {"type": "object", "minProperties": 1},
+                    "shape": {"enum": geometry_types},
+                },
+                "additionalProperties": False,
+            },
+            "input_contract": [{
+                "input_name": "cluster_formula_evidence",
+                "data_type": "source_evidence_ref",
+                "accepted_data_types": ["source_evidence_ref"],
+                "required": True,
+            }],
+            "output_contract": [{
+                "output_name": "geometry_candidate_set",
+                "data_type": "finite_cluster_candidate_set",
+                "format_id": "application/vnd.pipeline.finite-cluster-candidate-set+json",
+                "schema_version": "finite_cluster_candidate_set/1.0.0",
+                "validator_operation_id": "validate_finite_cluster_candidate_set",
+                "validator_status": "VERIFIED",
+                "provenance_requirements": [
+                    "composition_source_sha256", "composition_evidence_id",
+                    "ase_version", "constructor_parameters", "actual_atom_count",
+                    "candidate_sha256", "candidate_set_sha256",
+                ],
+            }],
+            "dependencies": [{"name": "ASE", "version": "runtime", "required": True, "status": element_status}],
+            "source_evidence_refs": [],
+            "source_evidence_status": "EVIDENCE_OR_EXPLICIT_OWNER_APPROVAL_REQUIRED",
+            "license_status": "VERIFIED",
+            "applicability_status": "VERIFIED_FOR_SCOPE" if element_status == "VERIFIED" else "NOT_ASSESSED",
+            "platforms": ["linux", "win32", "darwin"],
+            "invariants": [
+                "NO_AUTO_SELECTION", "NO_COORDINATES_MATERIALIZED",
+                "EXPLICIT_COMPOSITION_AND_GEOMETRY", "NO_SCIENTIFIC_APPROVAL",
+            ],
+            "limits": {"status": "BOUNDED_BY_FINITE_CLUSTER_CANDIDATE_SET_LIMITS"},
+            "required_limit_fields": ["max_target_atoms", "max_candidates", "max_constructor_calls"],
+            "known_failure_modes": ["FORMULA_EVIDENCE_MISSING", "ALLOY_ORDERING_UNRESOLVED", "GEOMETRY_PARAMETERS_INVALID"],
+            "integration_status": "PLANNABLE_ONLY",
+            "execution_status": "PLANNABLE_ONLY",
+            "reason": "Generic geometry candidate enumeration is integrated for planning only. No geometry is selected, no coordinates are materialized and no scientific approval is implied.",
+        },
+        {
             "schema_version": "1.0.0",
             "capability_id": "structure.finite_cluster.ase_builder",
             "capability_version": "2.0.0",
@@ -721,7 +785,7 @@ def plugin_routes() -> dict[str, dict[str, Any]]:
         "finite metal cluster": {
             "status": "SUPPORTED" if ase_available else "UNSUPPORTED",
             "plugin_id": "ase_finite_metal_cluster",
-            "provider": "ASE native parameterized finite-cluster constructors",
+            "provider": "Registered ASE native cluster constructors with explicit unary/alloy ordering parameters",
             "entrypoint": "build_finite_metal_cluster",
             "builder_operation_id": "build_finite_metal_cluster",
             "parameter_fields": [
@@ -1715,43 +1779,10 @@ def build_finite_metal_cluster(
         if not all(math.isfinite(float(value)) for row in positions for value in row):
             return decision_result("ASE returned non-finite cluster coordinates", plugin=plugin)
 
-        target.parent.mkdir(parents=True, exist_ok=True)
-        write(str(temporary), atoms, format="extxyz")
-        readback = read(str(temporary), format="extxyz")
-        if (
-            len(readback) != len(atoms)
-            or readback.get_chemical_symbols() != symbols
-            or readback.pbc.tolist() != [False, False, False]
-            or not all(math.isfinite(float(value)) for row in readback.get_positions() for value in row)
-        ):
-            temporary.unlink(missing_ok=True)
-            return {
-                "schema_version": PLUGIN_SCHEMA_VERSION, "plugin": plugin, "status": "FAILED",
-                "errors": ["ASE extxyz read-back did not preserve atom count, composition, finite coordinates or non-periodic boundary conditions"],
-                "artifacts": [], "provenance": {"ase_version": dependency_version("ase", "ase"), "builder_api": api},
-            }
-        coordinate_tolerance = 1e-8
-        coordinate_delta = np.abs(readback.get_positions() - positions)
-        max_coordinate_delta = float(np.max(coordinate_delta)) if coordinate_delta.size else 0.0
-        if max_coordinate_delta > coordinate_tolerance:
-            temporary.unlink(missing_ok=True)
-            return {
-                "schema_version": PLUGIN_SCHEMA_VERSION, "plugin": plugin, "status": "FAILED",
-                "errors": ["ASE extxyz read-back changed Cartesian coordinates"],
-                "artifacts": [], "provenance": {"ase_version": dependency_version("ase", "ase"), "builder_api": api},
-            }
-        temporary.replace(target)
-        from .core import sha256_file
-        output_sha256 = sha256_file(target)
-        output_size = target.stat().st_size
-        record = {
-            **artifact_record(target, target.parent),
-            "path": str(target.resolve()),
-            "format": "extxyz",
-            "format_id": "extxyz",
-            "sha256": output_sha256,
-            "size_bytes": output_size,
-        }
+        # The independent Validator reopens the exact output bytes. Embed the
+        # SHA-bound provenance into those bytes so Owner lineage, ModelRecipe
+        # SHA and every parameter source remain auditable without trusting the
+        # in-memory return value of this Builder.
         metadata = {
             "builder_api": api,
             "shape": shape,
@@ -1791,7 +1822,47 @@ def build_finite_metal_cluster(
             "relaxation_status": "NOT_PERFORMED",
             "scientific_approval": False,
             "atom_id_semantics": "The outer adapter assigns builder-local deterministic indices; these are not source atom IDs.",
-            "readback_coordinate_tolerance_angstrom": coordinate_tolerance,
+            "readback_coordinate_tolerance_angstrom": 1e-8,
+        }
+        atoms.info["pipeline_finite_cluster_build"] = json.dumps(
+            metadata, ensure_ascii=False, sort_keys=True, separators=(",", ":")
+        )
+        target.parent.mkdir(parents=True, exist_ok=True)
+        write(str(temporary), atoms, format="extxyz")
+        readback = read(str(temporary), format="extxyz")
+        if (
+            len(readback) != len(atoms)
+            or readback.get_chemical_symbols() != symbols
+            or readback.pbc.tolist() != [False, False, False]
+            or not all(math.isfinite(float(value)) for row in readback.get_positions() for value in row)
+        ):
+            temporary.unlink(missing_ok=True)
+            return {
+                "schema_version": PLUGIN_SCHEMA_VERSION, "plugin": plugin, "status": "FAILED",
+                "errors": ["ASE extxyz read-back did not preserve atom count, composition, finite coordinates or non-periodic boundary conditions"],
+                "artifacts": [], "provenance": {"ase_version": dependency_version("ase", "ase"), "builder_api": api},
+            }
+        coordinate_tolerance = 1e-8
+        coordinate_delta = np.abs(readback.get_positions() - positions)
+        max_coordinate_delta = float(np.max(coordinate_delta)) if coordinate_delta.size else 0.0
+        if max_coordinate_delta > coordinate_tolerance:
+            temporary.unlink(missing_ok=True)
+            return {
+                "schema_version": PLUGIN_SCHEMA_VERSION, "plugin": plugin, "status": "FAILED",
+                "errors": ["ASE extxyz read-back changed Cartesian coordinates"],
+                "artifacts": [], "provenance": {"ase_version": dependency_version("ase", "ase"), "builder_api": api},
+            }
+        temporary.replace(target)
+        from .core import sha256_file
+        output_sha256 = sha256_file(target)
+        output_size = target.stat().st_size
+        record = {
+            **artifact_record(target, target.parent),
+            "path": str(target.resolve()),
+            "format": "extxyz",
+            "format_id": "extxyz",
+            "sha256": output_sha256,
+            "size_bytes": output_size,
         }
         return {
             "schema_version": PLUGIN_SCHEMA_VERSION,

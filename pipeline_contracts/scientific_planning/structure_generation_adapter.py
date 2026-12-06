@@ -61,7 +61,12 @@ _REQUIRED_ARGUMENTS = {
     "build_adsorbate_candidates": ("slab_source", "adsorbate_mapping", "recipe"),
     "build_explicit_solvent_box": ("recipe",),
     "build_neb_initial_path": ("initial_structure", "final_structure", "recipe"),
-    "build_finite_metal_cluster": (),
+    # The geometry selector must be explicit in the construction step. The
+    # remaining finite-cluster inputs are resolved from the exact ModelRecipe
+    # (composition) and the pinned operation descriptor/provenance (vacuum),
+    # and are validated by _finite_cluster_preflight_error so that every
+    # missing input is reported with a typed diagnostic.
+    "build_finite_metal_cluster": ("shape",),
 }
 _VALID_PLUGIN_STATUSES = {
     "STRUCTURE_BUILT_FOR_REVIEW",
@@ -404,9 +409,12 @@ def _finite_cluster_preflight_error(arguments: Mapping[str, Any], recipe: Mappin
         return "shape must explicitly select a registered ASE finite-cluster constructor"
     shape = shape.strip().lower()
 
+    # Composition is read only from the exact construction step or the exact
+    # ModelRecipe identity fields; it is never inferred from geometry/element.
+    recipe_composition = _expected_composition(recipe)
     composition = arguments.get("composition", arguments.get("expected_composition"))
     if composition is None:
-        composition = recipe.get("composition")
+        composition = recipe_composition
     if not isinstance(composition, Mapping) or not composition:
         return "composition must be an explicit element-symbol to positive-integer count mapping"
     if any(
@@ -415,7 +423,6 @@ def _finite_cluster_preflight_error(arguments: Mapping[str, Any], recipe: Mappin
         for symbol, count in composition.items()
     ):
         return "composition must contain valid element symbols and positive integer counts"
-    recipe_composition = recipe.get("composition")
     if not isinstance(recipe_composition, Mapping) or dict(recipe_composition) != dict(composition):
         return "Builder composition must exactly match ModelRecipe.composition"
 
@@ -510,6 +517,39 @@ def _finite_cluster_preflight_error(arguments: Mapping[str, Any], recipe: Mappin
             return "multi-element composition requires explicit alloy_site_ordering or RANDOM_SEEDED ordering"
 
     return None
+
+
+def _finite_cluster_provenance_error(
+    arguments: Mapping[str, Any],
+    step: Mapping[str, Any],
+    recipe: Mapping[str, Any],
+) -> str | None:
+    """Bind every generic-generation parameter to exact same-Run provenance.
+
+    The Builder repeats this check, but the adapter must reject absent or
+    mismatched parameter_sources *before* an output directory is created and
+    classify it as FINITE_CLUSTER_INPUTS_INVALID. Operation-default vacuum
+    values are accepted only when they match the pinned descriptor and its
+    audited value SHA-256. Source-coordinate replay of an already Owner-selected
+    candidate is a distinct registered route and never bypasses the Owner
+    construction-mode receipt required by _finite_cluster_preflight_error.
+    """
+    rows = step.get("parameter_sources")
+    if not isinstance(rows, list):
+        return "construction-step parameter_sources must be an explicit list"
+    try:
+        from .structure_builder_runtime import _validate_construction_parameter_sources
+
+        _validate_construction_parameter_sources(
+            recipe,
+            dict(arguments),
+            rows,
+            step.get("operation_descriptor_ref"),
+        )
+    except Exception as exc:
+        return f"finite-cluster parameter provenance is incomplete: {type(exc).__name__}: {exc}"
+    return None
+
 
 def _preflight(
     recipe: Mapping[str, Any],
@@ -761,6 +801,8 @@ def _preflight(
             continue
         if operation == "build_finite_metal_cluster":
             issue = _finite_cluster_preflight_error(args, recipe)
+            if not issue:
+                issue = _finite_cluster_provenance_error(args, raw_step, recipe)
             if issue:
                 diagnostics.append({"code": "FINITE_CLUSTER_INPUTS_INVALID", "message": f"{step_id}: {issue}."})
                 continue
@@ -1291,10 +1333,13 @@ def execute_model_recipe(
                     "validation": {
                         "status": "PASS",
                         "readback": "PASS",
+                        "pbc": _jsonable(validation_report.get("periodic_boundary_conditions")),
+                        "cell_angstrom": _jsonable(validation_report.get("cell_angstrom")),
                         "independent_report": _jsonable(validation_report),
                         "scientific_approval": False,
                     },
                     "data_analysis_artifact_ref": _jsonable(data_analysis_ref),
+                    "data_classification": _data_classification(model_recipe),
                 }
                 records.append(candidate)
                 executions.append({

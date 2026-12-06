@@ -260,8 +260,17 @@ def test_registry_selects_generic_finite_cluster_builder_and_selected_candidate_
                 "FINITE_CLUSTER", platform=platform, elements=elements,
                 geometry=geometry, composition=composition,
             )
-            selected = [row["operation_id"] for row in result["selected"]]
-            assert selected == ["build_finite_metal_cluster"], (platform, composition, geometry, result)
+            selected = {row["operation_id"] for row in result["selected"]}
+            # The generic planning-only enumerator is registered through the
+            # same facade; it is visible for planning but never executable.
+            assert selected == {
+                "build_finite_metal_cluster", "enumerate_ase_cluster_candidates",
+            }, (platform, composition, geometry, result)
+            enumerator = next(
+                row for row in result["selected"]
+                if row["operation_id"] == "enumerate_ase_cluster_candidates"
+            )
+            assert enumerator["execution_status"] == "PLANNABLE_ONLY"
 
 
 @pytest.mark.parametrize("mutation", [
@@ -363,8 +372,9 @@ def test_readback_validator_detects_wrong_atom_count_and_composition(tmp_path):
 
 def test_selected_builder_unicode_path_and_metadata_survive_utf8_round_trip(tmp_path):
     request = _request("Cu", "icosahedron")
+    unicode_locator = "铜团簇最近邻距离证据：原始资料第13段"
     scale_ref = request["parameter_candidate"]["scale_parameter"]["evidence_ref"]
-    scale_ref["locator"]["value"] = "铜团簇最近邻距离证据：原始资料第13段"
+    scale_ref["locator"]["value"] = unicode_locator
     output_dir = tmp_path / "铜团簇-候选结构输出"
 
     built = MODEL_PLUGIN_REGISTRY.invoke(
@@ -388,7 +398,5 @@ def test_selected_builder_unicode_path_and_metadata_survive_utf8_round_trip(tmp_
     from json import loads
     atoms = read(StringIO(output_path.read_bytes().decode("utf-8")), format="extxyz")
     embedded = loads(atoms.info["pipeline_finite_cluster_build"])
-    assert embedded["scale_parameter"]["evidence_ref"]["locator"]["value"] == (
-        "铜13 最近邻距离证据：原始资料第十三行"
-    )
+    assert embedded["scale_parameter"]["evidence_ref"]["locator"]["value"] == unicode_locator
     assert report["output_sha256"] == built["output_record"]["sha256"]

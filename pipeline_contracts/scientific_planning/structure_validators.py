@@ -1546,7 +1546,7 @@ def validate_finite_cluster_build_readback(
             positions.shape == (sum(expected.values()), 3) and bool(np.isfinite(positions).all()),
             "All returned Cartesian coordinates are finite and atom count matches the composition.",
             observed={"shape": list(positions.shape), "finite": bool(np.isfinite(positions).all()) if positions.size else False},
-            expected_atom_count=sum(expected.values()),
+            expected={"atom_count": sum(expected.values())},
         )
         pbc = [bool(value) for value in atoms.pbc.tolist()]
         _check(
@@ -1560,7 +1560,7 @@ def validate_finite_cluster_build_readback(
             checks, violations, "finite_cell",
             cell.shape == (3, 3) and bool(np.isfinite(cell).all()),
             "The extxyz cell is a finite 3x3 matrix.",
-            observed_shape=list(cell.shape),
+            observed={"shape": list(cell.shape)},
         )
         embedded = atoms.info.get("pipeline_finite_cluster_build")
         embedded_metadata = None
@@ -1760,7 +1760,7 @@ def validate_finite_cluster_build_readback(
             len(provenance_results) == len(construction_parameters),
             "Every exact Builder parameter is traceable to a verified same-Run Owner DecisionRecord or EvidenceRef.",
             observed=provenance_results,
-            expected_parameter_paths=sorted(construction_parameters),
+            expected={"parameter_paths": sorted(construction_parameters)},
         )
     except _Blocked as exc:
         blockers.append({"code": "FINITE_CLUSTER_READBACK_BLOCKED", "message": str(exc)})
