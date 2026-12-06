@@ -34,7 +34,7 @@ from pipeline_contracts.scientific_planning.structure_sources.lattice_reference 
 PARAMETER_ENGINE_SCHEMA_VERSION = "finite_cluster_parameter_candidate_set/1.0.0"
 INTENT_ADAPTER_SCHEMA_VERSION = "finite_cluster_intent_adapter/1.0.0"
 SIZE_POLICY_SCHEMA_VERSION = "finite_cluster_size_enumeration_policy/1.0.0"
-DEFAULT_OPERATION_DESCRIPTOR_VERSION = "1.0.1"
+DEFAULT_OPERATION_DESCRIPTOR_VERSION = "1.0.2"
 DEFAULT_ENGINE_LIMITS = {
     "max_size_candidates": 8,
     "max_total_geometry_candidates": 256,
