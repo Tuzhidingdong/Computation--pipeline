@@ -15,7 +15,15 @@
     }
   },
   "default_parameters": {
-    "min_interatomic_distance_angstrom": 0.75
+    "min_interatomic_distance_angstrom": {
+      "default_id": "stk_assembled_min_interatomic_distance_0_75_angstrom.v1",
+      "value": 0.75,
+      "unit": "angstrom",
+      "semantics": "Hard all-pairs minimum distance for the serialized STK-assembled structure.",
+      "default_source": "registered_operation_descriptor",
+      "rationale": "Prevent coincident or collapsed atoms from leaving the Builder read-back boundary.",
+      "provenance_class": "OPERATION_DEFAULT"
+    }
   },
   "scope": "Build one explicit coordination complex from a caller-supplied atom-mapped STK recipe and evidence references.",
   "excluded_scopes": [

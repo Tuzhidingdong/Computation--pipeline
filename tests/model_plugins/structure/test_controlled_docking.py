@@ -286,7 +286,9 @@ def test_registered_operation_descriptors_expose_generic_interfaces():
         "candidate_set", "fmax", "selection_policy", "topology",
         "optimizer_name", "maxstep_angstrom", "min_interatomic_distance_angstrom"
     }
-    assert relax["default_parameters"] == {
+    assert {
+        key: value["value"] for key, value in relax["default_parameters"].items()
+    } == {
         "optimizer_name": "BFGS",
         "maxstep_angstrom": 0.05,
         "min_interatomic_distance_angstrom": 0.75,

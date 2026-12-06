@@ -55,9 +55,33 @@
     }
   },
   "default_parameters": {
-    "optimizer_name": "BFGS",
-    "maxstep_angstrom": 0.05,
-    "min_interatomic_distance_angstrom": 0.75
+    "optimizer_name": {
+      "default_id": "ase_bfgs_conservative_default.v1",
+      "value": "BFGS",
+      "unit": "identifier",
+      "semantics": "Use ASE BFGS unless the caller explicitly selects another supported optimizer.",
+      "default_source": "registered_operation_descriptor",
+      "rationale": "Retain the existing broadly supported optimizer while combining it with an explicit conservative maximum step.",
+      "provenance_class": "OPERATION_DEFAULT"
+    },
+    "maxstep_angstrom": {
+      "default_id": "ase_relax_maxstep_0_05_angstrom.v1",
+      "value": 0.05,
+      "unit": "angstrom",
+      "semantics": "ASE optimizer maximum atomic step length.",
+      "default_source": "registered_operation_descriptor",
+      "rationale": "Bound optimizer movement to a conservative 0.05 Angstrom per step.",
+      "provenance_class": "OPERATION_DEFAULT"
+    },
+    "min_interatomic_distance_angstrom": {
+      "default_id": "all_pairs_steric_minimum_0_75_angstrom.v1",
+      "value": 0.75,
+      "unit": "angstrom",
+      "semantics": "Hard all-pairs minimum distance applied before calculator construction and after relaxation.",
+      "default_source": "registered_operation_descriptor",
+      "rationale": "Block near-coincident atoms without relying on chemistry-specific exemptions.",
+      "provenance_class": "OPERATION_DEFAULT"
+    }
   },
   "scope": "Optional ASE Calculator pre-relaxation, topology conservation validation, and structural-diversity filtering for supplied structure candidates.",
   "excluded_scopes": [
