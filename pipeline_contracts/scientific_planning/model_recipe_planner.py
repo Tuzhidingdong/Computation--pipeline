@@ -1448,10 +1448,7 @@ def plan_model_recipe_from_context(
     # retain their fragment-first DAG and all other families keep the same path.
     if (
         not existing_structure_input
-        and (
-            model_type not in {"FINITE_CLUSTER", "COORDINATION_COMPLEX"}
-            or (model_type == "FINITE_CLUSTER" and owner_approved_builder_generation)
-        )
+        and model_type != "COORDINATION_COMPLEX"
         and structure_plugin_registry is not None
     ):
         try:
@@ -2043,7 +2040,6 @@ def plan_model_recipe_from_context(
     candidate_pipeline_result: dict[str, Any] | None = None
     finite_cluster_parameter_pipeline_result: dict[str, Any] | None = None
     finite_cluster_dag_result: dict[str, Any] | None = None
-    finite_cluster_operation_descriptor_ref: dict[str, Any] | None = None
     finite_cluster_builder_descriptor: Mapping[str, Any] | None = None
     finite_cluster_parameter_source_rows: list[dict[str, Any]] = []
     import_capability = None
@@ -2999,7 +2995,11 @@ def plan_model_recipe_from_context(
                 },
                 "expected_artifacts": ["verified_input_structure", "source_readback_provenance"],
             })
-        elif structure_builder_capability_ref is not None and not existing_structure_input:
+        elif (
+            structure_builder_capability_ref is not None
+            and not existing_structure_input
+            and (model_type != "FINITE_CLUSTER" or owner_approved_builder_generation)
+        ):
             construction_steps.append({
                 "step_id": "construct-model-001",
                 "operation_id": "invoke_registered_structure_builder",
