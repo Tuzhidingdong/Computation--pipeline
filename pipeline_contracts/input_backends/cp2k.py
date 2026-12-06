@@ -265,23 +265,23 @@ def _rewrite_cp2k_coordinate_kind_labels(
     atoms: list[tuple[str, float, float, float]],
 ) -> str:
     """Bind COORD labels to the exact input atom order used by the frozen structure."""
-    number = r"[+-]?(?:\\d+(?:\\.\\d*)?|\\.\\d+)(?:[Ee][+-]?\\d+)?"
+    number = r"[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[Ee][+-]?\d+)?"
     coordinate_line = re.compile(
-        rf"^(?P<indent>[ \\t]*)(?P<label>\\S+)(?P<sep1>[ \\t]+)(?P<x>{number})"
-        rf"(?P<sep2>[ \\t]+)(?P<y>{number})(?P<sep3>[ \\t]+)(?P<z>{number})(?P<tail>.*)$"
+        rf"^(?P<indent>[ \t]*)(?P<label>\S+)(?P<sep1>[ \t]+)(?P<x>{number})"
+        rf"(?P<sep2>[ \t]+)(?P<y>{number})(?P<sep3>[ \t]+)(?P<z>{number})(?P<tail>.*)$"
     )
     lines = input_text.splitlines(keepends=True)
     in_coord = False
     coord_sections = 0
     coordinate_index = 0
     for line_index, line in enumerate(lines):
-        content = line.rstrip("\\r\\n")
+        content = line.rstrip("\r\n")
         stripped = content.strip()
-        if not in_coord and re.match(r"^&COORD(?:\\s|$)", stripped, flags=re.IGNORECASE):
+        if not in_coord and re.match(r"^&COORD(?:\s|$)", stripped, flags=re.IGNORECASE):
             coord_sections += 1
             in_coord = True
             continue
-        if in_coord and re.match(r"^&END\\s+COORD\\b", stripped, flags=re.IGNORECASE):
+        if in_coord and re.match(r"^&END\s+COORD\b", stripped, flags=re.IGNORECASE):
             in_coord = False
             continue
         if not in_coord:
@@ -316,8 +316,8 @@ def _inject_cp2k_broken_symmetry_sections(
     for group in groups:
         kind_label = group["kind_label"]
         pattern = re.compile(
-            rf"(?im)^(?P<indent>[ \\t]*)&KIND[ \\t]+{re.escape(kind_label)}(?:[ \\t]+[^\\r\\n]*)?[ \\t]*\\r?\\n"
-            rf"(?P<body>.*?)(?P<end>^[ \\t]*&END[ \\t]+KIND\\b[^\\r\\n]*)",
+            rf"(?im)^(?P<indent>[ \t]*)&KIND[ \t]+{re.escape(kind_label)}(?:[ \t]+[^\r\n]*)?[ \t]*\r?\n"
+            rf"(?P<body>.*?)(?P<end>^[ \t]*&END[ \t]+KIND\b[^\r\n]*)",
             flags=re.DOTALL,
         )
         matches = list(pattern.finditer(input_text))
@@ -327,7 +327,7 @@ def _inject_cp2k_broken_symmetry_sections(
             )
         match = matches[0]
         body = match.group("body")
-        if re.search(r"(?im)^\\s*&BS\\b", body):
+        if re.search(r"(?im)^\s*&BS\b", body):
             raise _cp2k_bs_error(
                 f"generated &KIND {kind_label} already contains &BS; refusing duplicate occupation declarations"
             )
@@ -344,7 +344,7 @@ def _inject_cp2k_broken_symmetry_sections(
                 spin_indent + f"&END {spin.upper()}",
             ])
         lines.append(bs_indent + "&END BS")
-        block = "\\n".join(lines) + "\\n"
+        block = "\n".join(lines) + "\n"
         insertion = match.start("end")
         input_text = input_text[:insertion] + block + input_text[insertion:]
     return input_text
