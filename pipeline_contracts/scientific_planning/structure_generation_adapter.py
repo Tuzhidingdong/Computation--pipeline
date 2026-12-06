@@ -1361,21 +1361,18 @@ def execute_model_recipe(
                 mode_record = dict(mode_records[0])
                 approval_ref = mode_record.get("approval_ref")
                 approval_sha = str(approval_ref.get("sha256") or "").lower() if isinstance(approval_ref, Mapping) else ""
+                from pipeline_contracts.scientific_planning.bundle import canonical_sha256
                 plugin_arguments.update({
                     "project_id": model_recipe.get("project_id"),
                     "project_run_id": model_recipe.get("project_run_id"),
                     "target_id": model_recipe.get("target_id"),
                     "composition": plugin_arguments.get("composition") or _expected_composition(model_recipe),
                     "model_recipe": dict(model_recipe),
-                    "model_recipe_sha256": recipe_sha256,
+                    "model_recipe_sha256": canonical_sha256(dict(model_recipe)),
                     "construction_parameters": dict(step["arguments"]),
-                    "construction_parameters_sha256": __import__(
-                        "pipeline_contracts.scientific_planning.bundle", fromlist=["canonical_sha256"]
-                    ).canonical_sha256(dict(step["arguments"])),
+                    "construction_parameters_sha256": canonical_sha256(dict(step["arguments"])),
                     "construction_parameter_sources": list(step.get("parameter_sources") or []),
-                    "construction_parameter_sources_sha256": __import__(
-                        "pipeline_contracts.scientific_planning.bundle", fromlist=["canonical_sha256"]
-                    ).canonical_sha256(list(step.get("parameter_sources") or [])),
+                    "construction_parameter_sources_sha256": canonical_sha256(list(step.get("parameter_sources") or [])),
                     "operation_descriptor_ref": step.get("operation_descriptor_ref"),
                     "construction_step_id": step["step_id"],
                     "owner_construction_decision": {
