@@ -16,6 +16,7 @@ from .decision_policy import evidence_gap
 from .model_recipe_dag import (
     MODEL_RECIPE_DAG_VERSION,
     build_fragment_first_steps,
+    build_coordination_complex_steps,
     validate_model_recipe_dag,
 )
 
@@ -44,7 +45,8 @@ _CONTAINER_VALUE_FIELDS = {
     "bonding", "coordination_topology", "metal_core_topology", "metal_site_assignment",
     "ligand_identity", "ligand_identities", "ligand_protonation", "protonation_state",
     "ligand_denticity", "donor_atom_ids", "donor_atoms", "coordination_mode", "oxidation_state",
-    "geometry_type", "method_fingerprint",
+    "geometry_type", "method_fingerprint", "coordination_complex_recipe", "coordination_recipe",
+    "fragment_records", "source_fragment_records",
     "box", "endpoint_context", "idpp", "validation",
     "source_artifact_ref", "slab_artifact_ref", "solute_artifact_ref",
     "initial_artifact_ref", "final_artifact_ref", "adsorbate", "solvents",
@@ -74,6 +76,8 @@ _SCIENTIFIC_FIELD_ALIASES = {
     "oxidation_state": {"oxidation_state", "metal_oxidation_state"},
     "geometry_type": {"geometry_type", "coordination_geometry", "molecular_geometry"},
     "method_fingerprint": {"method_fingerprint", "calculation_method_fingerprint"},
+    "coordination_complex_recipe": {"coordination_complex_recipe", "coordination_recipe"},
+    "fragment_records": {"fragment_records", "source_fragment_records"},
 }
 
 
@@ -2162,6 +2166,87 @@ def plan_model_recipe_from_context(
             found = next((x["evidence_refs"] for x in options if _equivalent(x["value"], value)), [])
             electronic_refs.extend(ref for ref in found if ref["evidence_id"] not in {r["evidence_id"] for r in electronic_refs})
 
+    coordination_recipe_value, coordination_recipe_options, _ = _unique_confirmed(
+        fields, "coordination_complex_recipe",
+    )
+    fragment_record_value, fragment_record_options, _ = _unique_confirmed(
+        fields, "fragment_records",
+    )
+    coordination_fragment_records = (
+        fragment_records if fragment_records is not None
+        else fragment_record_value
+    )
+    coordination_recipe_refs: list[dict] = []
+    if len(coordination_recipe_options) == 1:
+        coordination_recipe_refs = deepcopy(coordination_recipe_options[0].get("evidence_refs") or [])
+    if model_type == "COORDINATION_COMPLEX" and isinstance(coordination_recipe_value, Mapping):
+        inventory_value = coordination_recipe_value.get("atom_inventory")
+        inventory_binding = inventory_value.get("evidence_binding") if isinstance(inventory_value, Mapping) else {}
+        inventory_ids = inventory_binding.get("evidence_ref_ids", []) if isinstance(inventory_binding, Mapping) else []
+        inventory_refs = [
+            deepcopy(evidence_index[str(identifier)])
+            for identifier in inventory_ids if str(identifier) in evidence_index
+        ]
+        recipe_composition = inventory_value.get("element_counts") if isinstance(inventory_value, Mapping) else None
+        if composition is None and isinstance(recipe_composition, Mapping) and inventory_refs:
+            composition = deepcopy(dict(recipe_composition))
+            composition_refs = inventory_refs
+        elif isinstance(recipe_composition, Mapping) and isinstance(composition, Mapping) and not _equivalent(recipe_composition, composition):
+            evidence_gaps.append(evidence_gap(
+                "COORDINATION_COMPOSITION_CONFLICT", "model_recipe.composition",
+                "The explicit coordination recipe AtomInventory conflicts with the source-confirmed ModelRecipe composition.",
+                "Resolve the two source-backed composition values to one exact element/count mapping.",
+                composition_refs + inventory_refs,
+            ))
+        recipe_topology = coordination_recipe_value.get("topology")
+        if topology is None and isinstance(recipe_topology, Mapping):
+            edges = recipe_topology.get("edges")
+            metals = coordination_recipe_value.get("metals")
+            ligands = coordination_recipe_value.get("ligands")
+            if isinstance(edges, list) and edges and isinstance(metals, list) and metals and isinstance(ligands, list) and ligands:
+                topology = {
+                    "vertices": [
+                        {"vertex_id": item.get("vertex_id"), "placement_id": item.get("placement_id"),
+                         "role": "metal" if index < len(metals) else item.get("role", "ligand")}
+                        for index, item in enumerate(list(metals) + list(ligands))
+                    ],
+                    "edges": deepcopy(edges),
+                }
+                binding = recipe_topology.get("evidence_binding")
+                topology_refs = [
+                    deepcopy(evidence_index[str(identifier)])
+                    for identifier in (binding.get("evidence_ref_ids") or [])
+                    if isinstance(binding, Mapping) and str(identifier) in evidence_index
+                ]
+        recipe_electronic = coordination_recipe_value.get("electronic_state")
+        if isinstance(recipe_electronic, Mapping):
+            electronic_binding = recipe_electronic.get("evidence_binding")
+            electronic_ids = electronic_binding.get("evidence_ref_ids", []) if isinstance(electronic_binding, Mapping) else []
+            recipe_electronic_refs = [
+                deepcopy(evidence_index[str(identifier)])
+                for identifier in electronic_ids if str(identifier) in evidence_index
+            ]
+            recipe_charge = recipe_electronic.get("total_formal_charge")
+            recipe_multiplicity = recipe_electronic.get("multiplicity")
+            if charge is None and isinstance(recipe_charge, int) and not isinstance(recipe_charge, bool) and recipe_electronic_refs:
+                charge = recipe_charge
+            elif charge is not None and recipe_charge != charge:
+                evidence_gaps.append(evidence_gap(
+                    "COORDINATION_CHARGE_CONFLICT", "model_recipe.electronic_state.charge",
+                    "The coordination recipe charge conflicts with the confirmed ModelRecipe charge.",
+                    "Resolve the source-backed charge conflict before construction.", electronic_refs + recipe_electronic_refs,
+                ))
+            if multiplicity is None and isinstance(recipe_multiplicity, int) and not isinstance(recipe_multiplicity, bool) and recipe_multiplicity > 0 and recipe_electronic_refs:
+                multiplicity = recipe_multiplicity
+            elif multiplicity is not None and recipe_multiplicity != multiplicity:
+                evidence_gaps.append(evidence_gap(
+                    "COORDINATION_MULTIPLICITY_CONFLICT", "model_recipe.electronic_state.multiplicity",
+                    "The coordination recipe multiplicity conflicts with the confirmed ModelRecipe multiplicity.",
+                    "Resolve the source-backed multiplicity conflict before construction.", electronic_refs + recipe_electronic_refs,
+                ))
+            existing_evidence_ids = {str(item.get("evidence_id")) for item in electronic_refs}
+            electronic_refs.extend(item for item in recipe_electronic_refs if str(item.get("evidence_id")) not in existing_evidence_ids)
+
     if model_type == "COORDINATION_COMPLEX":
         composition_is_normalized = (
             isinstance(composition, Mapping) and bool(composition)
@@ -2199,23 +2284,21 @@ def plan_model_recipe_from_context(
                 evidence_refs,
             ))
 
-        operation_descriptors = route.get("operations")
         rejected_registry_routes: list[dict] = []
-        if not isinstance(operation_descriptors, list):
-            try:
-                from .plugin_registry import MODEL_PLUGIN_REGISTRY
-                query_result = MODEL_PLUGIN_REGISTRY.query_operations("COORDINATION_COMPLEX")
-                operation_descriptors = query_result.get("selected", [])
-                rejected_registry_routes = query_result.get("rejected", [])
-            except Exception as exc:
-                operation_descriptors = []
-                implementation_gaps.append(evidence_gap(
-                    "MODEL_RECIPE_OPERATION_REGISTRY_UNAVAILABLE",
-                    "model_recipe.construction_steps",
-                    f"The existing ModelPluginRegistry operation catalogue could not be queried: {type(exc).__name__}: {exc}",
-                    "Restore the existing registry facade; no manual coordinates or custom provider names are requested.",
-                    evidence_refs,
-                ))
+        try:
+            from .plugin_registry import MODEL_PLUGIN_REGISTRY
+            operation_descriptors = MODEL_PLUGIN_REGISTRY.operation_descriptors("COORDINATION_COMPLEX")
+            if not isinstance(operation_descriptors, list):
+                raise TypeError("ModelPluginRegistry.operation_descriptors must return a list")
+        except Exception as exc:
+            operation_descriptors = []
+            implementation_gaps.append(evidence_gap(
+                "MODEL_RECIPE_OPERATION_REGISTRY_UNAVAILABLE",
+                "model_recipe.construction_steps",
+                f"The existing ModelPluginRegistry operation catalogue could not be queried: {type(exc).__name__}: {exc}",
+                "Restore the existing registry facade; no manual coordinates or custom provider names are requested.",
+                evidence_refs,
+            ))
         rejected_capabilities.extend(rejected_registry_routes)
         semantic_operation_descriptors = [
             item for item in operation_descriptors if isinstance(item, Mapping)
@@ -2300,47 +2383,72 @@ def plan_model_recipe_from_context(
                 "value_sha256": canonical_sha256(required_elements),
             }]
 
-        dag_plan_result = build_fragment_first_steps(
-            operation_descriptors=operation_descriptors if isinstance(operation_descriptors, list) else [],
-            source_artifact_refs=input_artifact_refs + source_artifact_refs,
-            source_evidence_refs=evidence_refs,
-            parameter_values=operation_parameters,
-            parameter_sources=operation_parameter_sources,
-            decision_blocked=bool(decision_proposals),
-            evidence_blocked=(
-                bool(evidence_gaps)
-                or not composition_is_normalized
-                or not topology_is_explicit
-            ),
-            include_discovery=include_source_discovery,
-            requested_elements=list(composition) if composition_is_normalized else [],
-            geometry_type=(
-                str(coordination_values["geometry_type"])
-                if isinstance(coordination_values.get("geometry_type"), str) else None
-            ),
-            platform=(
-                str(planning_input.get("execution_platform") or planning_input.get("platform"))
-                if planning_input.get("execution_platform") or planning_input.get("platform") else None
-            ),
-            method_context_confirmed=(
-                isinstance(method_fingerprint, Mapping)
-                and bool(coordination_value_sources.get("method_fingerprint"))
-                and isinstance(charge, int) and not isinstance(charge, bool)
-                and isinstance(multiplicity, int) and not isinstance(multiplicity, bool)
-                and multiplicity > 0 and bool(electronic_refs)
-            ),
-            method_evidence_ids=list(dict.fromkeys(
-                [
-                    str(identifier)
-                    for source in coordination_value_sources.get("method_fingerprint", [])
-                    for identifier in source.get("evidence_ids", [])
-                ] + [str(item["evidence_id"]) for item in electronic_refs]
-            )),
+        direct_coordination_recipe_ready = (
+            isinstance(coordination_recipe_value, Mapping)
+            and isinstance(coordination_fragment_records, Sequence)
+            and not isinstance(coordination_fragment_records, (str, bytes))
+            and bool(coordination_fragment_records)
+            and composition_is_normalized and topology_is_explicit
+            and not decision_proposals and not evidence_gaps
         )
+        if direct_coordination_recipe_ready:
+            dag_plan_result = build_coordination_complex_steps(
+                operation_descriptors=operation_descriptors,
+                coordination_recipe=coordination_recipe_value,
+                fragment_records=coordination_fragment_records,
+                source_evidence_refs=evidence_refs,
+                source_artifact_refs=input_artifact_refs + source_artifact_refs,
+                composition=composition,
+                electronic_state={"charge": charge, "multiplicity": multiplicity},
+                platform=str(planning_input.get("execution_platform") or planning_input.get("platform") or ""),
+            )
+        else:
+            dag_plan_result = build_fragment_first_steps(
+                operation_descriptors=operation_descriptors,
+                source_artifact_refs=input_artifact_refs + source_artifact_refs,
+                source_evidence_refs=evidence_refs,
+                parameter_values=operation_parameters,
+                parameter_sources=operation_parameter_sources,
+                decision_blocked=bool(decision_proposals),
+                evidence_blocked=(
+                    bool(evidence_gaps)
+                    or not composition_is_normalized
+                    or not topology_is_explicit
+                ),
+                include_discovery=include_source_discovery,
+                requested_elements=list(composition) if composition_is_normalized else [],
+                geometry_type=(
+                    str(coordination_values["geometry_type"])
+                    if isinstance(coordination_values.get("geometry_type"), str) else None
+                ),
+                platform=(
+                    str(planning_input.get("execution_platform") or planning_input.get("platform"))
+                    if planning_input.get("execution_platform") or planning_input.get("platform") else None
+                ),
+                method_context_confirmed=(
+                    isinstance(method_fingerprint, Mapping)
+                    and bool(coordination_value_sources.get("method_fingerprint"))
+                    and isinstance(charge, int) and not isinstance(charge, bool)
+                    and isinstance(multiplicity, int) and not isinstance(multiplicity, bool)
+                    and multiplicity > 0 and bool(electronic_refs)
+                ),
+                method_evidence_ids=list(dict.fromkeys(
+                    [
+                        str(identifier)
+                        for source in coordination_value_sources.get("method_fingerprint", [])
+                        for identifier in source.get("evidence_ids", [])
+                    ] + [str(item["evidence_id"]) for item in electronic_refs]
+                )),
+            )
         required_capabilities = list(dag_plan_result.get("required_capabilities") or [])
         rejected_capabilities.extend(dag_plan_result.get("rejected_capabilities") or [])
         implementation_gaps.extend(dag_plan_result.get("implementation_gaps") or [])
-        route_status = "PLANNABLE_ONLY"
+        if direct_coordination_recipe_ready and dag_plan_result.get("status") == "READY":
+            route_status = "READY"
+            plugin_id = "stk_explicit_coordination_complex_builder"
+            operation = "build_explicit_coordination_complex"
+        else:
+            route_status = "PLANNABLE_ONLY"
 
     if model_type == "FINITE_CLUSTER" and not existing_structure_input:
         # FINITE_CLUSTER uses the same registry facade as the other structure
