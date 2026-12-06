@@ -57,7 +57,7 @@ def _support():
 def _cluster():
     return {
         "species": ["Y", "Y"],
-        "positions_angstrom": [[0.0, 0.0, 0.0], [0.0, 0.5, 0.0]],
+        "positions_angstrom": [[0.0, 0.0, 0.0], [0.0, 1.0, 0.0]],
         "arrays": {
             "atom_id": ["c0", "c1"],
             "fragment_id": ["cluster-fragment", "cluster-fragment"],
@@ -72,7 +72,7 @@ def _topology():
         "bonds": [
             {"atom1_id": "s0", "atom2_id": "s1", "distance_range_angstrom": [0.9, 1.1]},
             {"atom1_id": "s0", "atom2_id": "s2", "distance_range_angstrom": [0.9, 1.1]},
-            {"atom1_id": "c0", "atom2_id": "c1", "distance_range_angstrom": [0.45, 0.55]},
+            {"atom1_id": "c0", "atom2_id": "c1", "distance_range_angstrom": [0.95, 1.05]},
         ],
         "new_bond_cutoffs_angstrom": {"X-Y": 0.75},
     }
@@ -138,7 +138,6 @@ def test_registry_invokes_rigid_docking_then_mock_mace_relaxation():
         {
             "candidate_set": docked,
             "topology": _topology(),
-            "min_interatomic_distance_angstrom": 0.3,
             "calculator": _MockCalculator(),
             "relaxer": _mock_relaxer,
             "fmax": 0.05,
@@ -407,7 +406,6 @@ def test_v41_recipe_data_drives_registry_wp1_wp2_wp3_wp4_chain(tmp_path):
         {
             "candidate_set": docked,
             "topology": topology,
-            "min_interatomic_distance_angstrom": 0.3,
             "calculator": object(),
             "relaxer": recipe_mock_relaxer,
             "fmax": relax_parameters["fmax"],
