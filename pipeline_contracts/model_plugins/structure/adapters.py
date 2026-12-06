@@ -1987,6 +1987,7 @@ def build_finite_metal_cluster(
             },
             "owner_construction_decision": {
                 "decision_id": owner_decision.get("decision_id"),
+                "decision_record_id": approval_ref.get("object_id"),
                 "subject": owner_decision.get("subject"),
                 "selected_value": owner_decision.get("selected_value"),
                 "applicable_scope": owner_decision.get("applicable_scope"),
