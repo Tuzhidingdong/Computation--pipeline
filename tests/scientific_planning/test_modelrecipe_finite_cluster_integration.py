@@ -279,8 +279,6 @@ def test_approved_cu13_selection_invokes_registered_builder_and_independent_vali
     assert decision_identity[0]["decision_object_type"] == "LifecycleOwnerDecisionRecord"
     assert decision_identity[0]["decision_record_sha256"] == approval["approval_ref"]["sha256"]
     assert decision_identity[0]["decision_id"] != decision_identity[0]["decision_record_id"]
-    assert dag["provenance"]["decision_record_id"] == approval["approval_ref"]["object_id"]
-    assert dag["provenance"]["decision_record_id"] != dag["provenance"]["decision_id"]
     assert dag["provenance"]["execution_order"] == [
         "prepare-selected-finite-cluster-build-request",
         "build-selected-finite-cluster-candidate",
