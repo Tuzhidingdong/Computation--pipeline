@@ -734,7 +734,10 @@ def _idempotency_key(recipe_sha: str, step: Mapping[str, Any], inputs: Mapping[s
     })
 
 
-_CANDIDATE_VALIDATOR_IDS = {"validate_candidate_geometry", "validate_candidate_topology"}
+_CANDIDATE_VALIDATOR_IDS = {
+    "validate_candidate_geometry", "validate_candidate_topology",
+    "validate_coordination_complex_build",
+}
 
 
 def _candidate_validation_report(
@@ -1177,6 +1180,10 @@ def orchestrate_model_recipe_dag(
                     candidate_id = raw_output.get("candidate_id") or provenance.get("candidate_id")
                     if candidate_id:
                         record["candidate_id"] = str(candidate_id)
+                    for extra_field in ("topology_path", "builder_topology_sidecar_path", "coordination", "builder_validation"):
+                        extra_value = raw_output.get(extra_field)
+                        if extra_value is not None:
+                            record[extra_field] = _jsonable(extra_value)
                     raw_candidate_reports = raw_output.get("independent_validation_reports") or []
                     if not isinstance(raw_candidate_reports, list):
                         raise ConstructionStepError(
@@ -1221,6 +1228,13 @@ def orchestrate_model_recipe_dag(
                         "report_sha256": validation_sha,
                         "report": _jsonable(validation),
                     }
+                    if binding.get("validator_operation_id") == "validate_coordination_complex_build":
+                        # The coordination validator is a single composite
+                        # independent MODEL_VALIDATE contract covering geometry,
+                        # topology, steric distance, charge and stoichiometry.
+                        record["independent_validation_reports"] = [_jsonable(dict(validation))]
+                        if isinstance(validation.get("data_analysis_artifact_ref"), Mapping):
+                            record["data_analysis_artifact_ref"] = _jsonable(dict(validation["data_analysis_artifact_ref"]))
                     record["project_run_id"] = model_recipe.get("project_run_id")
                     output_records.append(record)
                     validation_records.append(record["validation"])
@@ -1302,8 +1316,13 @@ def orchestrate_model_recipe_dag(
         structure_sha = str(candidate.get("sha256") or "")
         report_key = (candidate_id, structure_sha)
         reports = candidate_validation_reports.get(report_key, {}) if candidate_id and structure_sha else {}
+        expected_candidate_validators = (
+            ("validate_coordination_complex_build",)
+            if str(provenance.get("operation_id") or "") == "build_explicit_coordination_complex"
+            else ("validate_candidate_geometry", "validate_candidate_topology")
+        )
         candidate["independent_validation_reports"] = [
-            reports[validator_id] for validator_id in ("validate_candidate_geometry", "validate_candidate_topology")
+            reports[validator_id] for validator_id in expected_candidate_validators
             if validator_id in reports
         ]
         if reports:
