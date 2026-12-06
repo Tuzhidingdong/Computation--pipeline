@@ -563,6 +563,65 @@ def _finite_cluster_operation_descriptors() -> list[dict[str, Any]]:
         "execution_status": "AVAILABLE" if element_status == "VERIFIED" else "UNAVAILABLE",
         "reason": "Executes one already-selected and Owner-approved candidate. It does not rank or select candidates and does not impose a fixed element, composition, atom-count or geometry scope.",
     })
+
+    descriptors.append({
+        "schema_version": "1.0.0",
+        "capability_id": "structure.finite_cluster.selected_candidate_readback",
+        "capability_version": "1.0.0",
+        "operation_id": "validate_selected_finite_cluster_candidate_readback",
+        "operation_version": "1.0.0",
+        "operation_type": "independent_validation",
+        "provider_id": "selected_finite_cluster_independent_validator",
+        "provider": "Independent read-back for exact selected-candidate bytes and Owner selection lineage",
+        "model_families": ["FINITE_CLUSTER"],
+        "supported_elements": {"status": element_status, "elements": elements},
+        "geometry_types": geometry_types,
+        "geometry_applicability_status": element_status,
+        "platform_applicability_status": "VERIFIED",
+        "input_contract": [
+            {
+                "input_name": "build_request",
+                "data_type": "selected_finite_cluster_parameter_build_request",
+                "accepted_data_types": ["selected_finite_cluster_parameter_build_request"],
+                "required": True,
+            },
+            {
+                "input_name": "output_record",
+                "data_type": "builder_output_record",
+                "accepted_data_types": ["builder_output_record"],
+                "required": True,
+            },
+        ],
+        "output_contract": [{
+            "output_name": "validation_report",
+            "data_type": "validation_report",
+            "format_id": "application/vnd.pipeline.structure-validation-report+json",
+            "schema_version": "1.0.0",
+            "validator_operation_id": "self",
+            "validator_status": "VERIFIED",
+            "provenance_requirements": [
+                "candidate_set_sha256", "selected_candidate_sha256",
+                "owner_selection_decision_record_sha256",
+                "output_sha256", "report_sha256",
+            ],
+        }],
+        "dependencies": [{"name": "ASE", "version": "runtime", "required": True, "status": element_status}],
+        "source_evidence_refs": [],
+        "source_evidence_status": "SAME_RUN_EVIDENCE_AND_OWNER_SELECTION_REQUIRED",
+        "license_status": "VERIFIED",
+        "applicability_status": "VERIFIED_FOR_SCOPE" if element_status == "VERIFIED" else "NOT_ASSESSED",
+        "platforms": ["linux", "win32", "darwin"],
+        "invariants": [
+            "REOPEN_EXACT_OUTPUT_BYTES", "RECOMPUTE_SHA256",
+            "EXACT_CANDIDATE_AND_SELECTION_LINEAGE", "NO_SCIENTIFIC_APPROVAL",
+        ],
+        "limits": {"output_format": "extxyz"},
+        "required_limit_fields": [],
+        "known_failure_modes": ["OUTPUT_SHA_MISMATCH", "CANDIDATE_LINEAGE_MISMATCH", "READBACK_MISMATCH"],
+        "integration_status": "VERIFIED_FOR_SCOPE" if element_status == "VERIFIED" else "NOT_ASSESSED",
+        "execution_status": "AVAILABLE" if element_status == "VERIFIED" else "UNAVAILABLE",
+        "reason": "Reopens the exact selected Builder output and verifies candidate bytes, composition, coordinate and Owner-selection lineage.",
+    })
     return descriptors
 
 def _molecule_conformer_operation_descriptor(*, rdkit_available: bool, ase_available: bool) -> dict[str, Any]:
