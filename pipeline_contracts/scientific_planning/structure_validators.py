@@ -1688,6 +1688,7 @@ def validate_finite_cluster_build_readback(
                     and decision.get("requires_user_approval") is False
                     and isinstance(decision_ref, Mapping)
                     and decision_ref.get("object_type") == "LifecycleOwnerDecisionRecord"
+                    and decision_ref.get("object_id") == decision.get("decision_id")
                     and decision_sha == source_row.get("decision_record_sha256")
                     and dict(decision_ref) == source_row.get("decision_record_ref")
                 ):
