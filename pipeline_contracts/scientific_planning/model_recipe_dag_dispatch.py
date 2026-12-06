@@ -237,13 +237,24 @@ def _registry_operation_runner(
         }
         for input_name, record in resolved_inputs.items():
             binding = input_binding_index.get(input_name, {})
-            value = dict(record)
-            source_format = str(record.get("format_id") or "").strip().lower()
+            if isinstance(record, list):
+                value = [dict(item) for item in record if isinstance(item, Mapping)]
+                if len(value) != len(record):
+                    raise ConstructionStepError(
+                        "INPUT_BINDING_MISSING",
+                        f"{step['step_id']}: repeated input {input_name!r} contains a non-object record.",
+                    )
+                source_format = ""
+            else:
+                value = dict(record)
+                source_format = str(record.get("format_id") or "").strip().lower()
             is_json_source = (
                 source_format in {"json", "application/json"}
                 or source_format.endswith("+json")
             )
             if binding.get("source_kind") == "STEP_OUTPUT" and is_json_source:
+                if isinstance(record, list):
+                    raise ConstructionStepError("INPUT_VALUE_PATH_INVALID", "STEP_OUTPUT JSON value paths do not accept repeated input collections.")
                 source_path = Path(str(record.get("path") or ""))
                 try:
                     source_payload = json.loads(source_path.read_text(encoding="utf-8"))
