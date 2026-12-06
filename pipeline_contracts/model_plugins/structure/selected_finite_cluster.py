@@ -829,11 +829,16 @@ def build_selected_finite_cluster_candidate(
         (normalised["request"].get("component_plan") or {}).get("provenance")
         if isinstance(normalised["request"].get("component_plan"), Mapping) else {}
     )
-    project_id = str(owner_record.get("project_id") or (plan_provenance or {}).get("project_id") or "")
-    project_run_id = str(owner_record.get("project_run_id") or (plan_provenance or {}).get("project_run_id") or "")
-    target_id = str(owner_record.get("target_id") or normalised["request"].get("target_id") or "")
-    if not project_id or not project_run_id or not target_id:
-        return _blocked("Owner selection DecisionRecord must bind the exact Project/Run/target")
+    project_id = str(owner_record.get("project_id") or "")
+    project_run_id = str(owner_record.get("project_run_id") or "")
+    target_id = str(owner_record.get("target_id") or "")
+    if not (
+        project_id and project_run_id and target_id
+        and project_id == str((plan_provenance or {}).get("project_id") or "")
+        and project_run_id == str((plan_provenance or {}).get("project_run_id") or "")
+        and target_id == str(normalised["request"].get("target_id") or "")
+    ):
+        return _blocked("Owner selection DecisionRecord must itself bind the exact Project/Run/target and match the ComponentPlan")
     builder_recipe = {
         "project_id": project_id,
         "project_run_id": project_run_id,
@@ -842,9 +847,9 @@ def build_selected_finite_cluster_candidate(
             "decision_id": owner_record.get("decision_id"),
             "subject": owner_record.get("subject"),
             "selected_value": owner_record.get("selected_value"),
-            "project_id": owner_record.get("project_id") or project_id,
-            "project_run_id": owner_record.get("project_run_id") or project_run_id,
-            "target_id": owner_record.get("target_id") or target_id,
+            "project_id": owner_record.get("project_id"),
+            "project_run_id": owner_record.get("project_run_id"),
+            "target_id": owner_record.get("target_id"),
             "owner_identity": owner_record.get("owner_identity"),
             "owner_authority": owner_record.get("owner_authority"),
             "requires_user_approval": owner_record.get("requires_user_approval"),
