@@ -16,6 +16,7 @@ from .decision_policy import evidence_gap
 from .model_recipe_dag import (
     MODEL_RECIPE_DAG_VERSION,
     build_fragment_first_steps,
+    build_coordination_complex_steps,
     validate_model_recipe_dag,
 )
 
@@ -46,6 +47,7 @@ _CONTAINER_VALUE_FIELDS = {
     "ligand_denticity", "donor_atom_ids", "donor_atoms", "coordination_mode", "oxidation_state",
     "geometry_type", "method_fingerprint",
     "box", "endpoint_context", "idpp", "validation",
+    "coordination_complex_recipe", "coordination_recipe", "fragment_records", "source_fragment_records",
     "source_artifact_ref", "slab_artifact_ref", "solute_artifact_ref",
     "initial_artifact_ref", "final_artifact_ref", "adsorbate", "solvents",
 }
@@ -74,6 +76,8 @@ _SCIENTIFIC_FIELD_ALIASES = {
     "oxidation_state": {"oxidation_state", "metal_oxidation_state"},
     "geometry_type": {"geometry_type", "coordination_geometry", "molecular_geometry"},
     "method_fingerprint": {"method_fingerprint", "calculation_method_fingerprint"},
+    "coordination_complex_recipe": {"coordination_complex_recipe", "coordination_recipe"},
+    "fragment_records": {"fragment_records", "source_fragment_records"},
 }
 
 
