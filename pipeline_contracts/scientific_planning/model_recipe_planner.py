@@ -2324,23 +2324,21 @@ def plan_model_recipe_from_context(
                 evidence_refs,
             ))
 
-        operation_descriptors = route.get("operations")
         rejected_registry_routes: list[dict] = []
-        if not isinstance(operation_descriptors, list):
-            try:
-                from .plugin_registry import MODEL_PLUGIN_REGISTRY
-                query_result = MODEL_PLUGIN_REGISTRY.query_operations("COORDINATION_COMPLEX")
-                operation_descriptors = query_result.get("selected", [])
-                rejected_registry_routes = query_result.get("rejected", [])
-            except Exception as exc:
-                operation_descriptors = []
-                implementation_gaps.append(evidence_gap(
-                    "MODEL_RECIPE_OPERATION_REGISTRY_UNAVAILABLE",
-                    "model_recipe.construction_steps",
-                    f"The existing ModelPluginRegistry operation catalogue could not be queried: {type(exc).__name__}: {exc}",
-                    "Restore the existing registry facade; no manual coordinates or custom provider names are requested.",
-                    evidence_refs,
-                ))
+        try:
+            from .plugin_registry import MODEL_PLUGIN_REGISTRY
+            operation_descriptors = MODEL_PLUGIN_REGISTRY.operation_descriptors("COORDINATION_COMPLEX")
+            if not isinstance(operation_descriptors, list):
+                raise TypeError("ModelPluginRegistry.operation_descriptors did not return a list")
+        except Exception as exc:
+            operation_descriptors = []
+            implementation_gaps.append(evidence_gap(
+                "MODEL_RECIPE_OPERATION_REGISTRY_UNAVAILABLE",
+                "model_recipe.construction_steps",
+                f"The existing ModelPluginRegistry operation catalogue could not be queried: {type(exc).__name__}: {exc}",
+                "Restore the existing registry facade; no manual coordinates or custom provider names are requested.",
+                evidence_refs,
+            ))
         rejected_capabilities.extend(rejected_registry_routes)
         semantic_operation_descriptors = [
             item for item in operation_descriptors if isinstance(item, Mapping)
@@ -2425,47 +2423,74 @@ def plan_model_recipe_from_context(
                 "value_sha256": canonical_sha256(required_elements),
             }]
 
-        dag_plan_result = build_fragment_first_steps(
-            operation_descriptors=operation_descriptors if isinstance(operation_descriptors, list) else [],
-            source_artifact_refs=input_artifact_refs + source_artifact_refs,
-            source_evidence_refs=evidence_refs,
-            parameter_values=operation_parameters,
-            parameter_sources=operation_parameter_sources,
-            decision_blocked=bool(decision_proposals),
-            evidence_blocked=(
-                bool(evidence_gaps)
-                or not composition_is_normalized
-                or not topology_is_explicit
-            ),
-            include_discovery=include_source_discovery,
-            requested_elements=list(composition) if composition_is_normalized else [],
-            geometry_type=(
-                str(coordination_values["geometry_type"])
-                if isinstance(coordination_values.get("geometry_type"), str) else None
-            ),
-            platform=(
-                str(planning_input.get("execution_platform") or planning_input.get("platform"))
-                if planning_input.get("execution_platform") or planning_input.get("platform") else None
-            ),
-            method_context_confirmed=(
-                isinstance(method_fingerprint, Mapping)
-                and bool(coordination_value_sources.get("method_fingerprint"))
-                and isinstance(charge, int) and not isinstance(charge, bool)
-                and isinstance(multiplicity, int) and not isinstance(multiplicity, bool)
-                and multiplicity > 0 and bool(electronic_refs)
-            ),
-            method_evidence_ids=list(dict.fromkeys(
-                [
-                    str(identifier)
-                    for source in coordination_value_sources.get("method_fingerprint", [])
-                    for identifier in source.get("evidence_ids", [])
-                ] + [str(item["evidence_id"]) for item in electronic_refs]
-            )),
+        direct_coordination_recipe_ready = (
+            isinstance(coordination_recipe_value, Mapping)
+            and isinstance(coordination_fragment_records, Sequence)
+            and not isinstance(coordination_fragment_records, (str, bytes))
+            and bool(coordination_fragment_records)
+            and composition_is_normalized
+            and topology_is_explicit
+            and not decision_proposals
         )
+        if direct_coordination_recipe_ready:
+            dag_plan_result = build_coordination_complex_steps(
+                operation_descriptors=operation_descriptors,
+                coordination_recipe=coordination_recipe_value,
+                fragment_records=coordination_fragment_records,
+                source_evidence_refs=evidence_refs,
+                source_artifact_refs=input_artifact_refs + source_artifact_refs,
+                composition=composition,
+                electronic_state={"charge": charge, "multiplicity": multiplicity},
+                platform=str(planning_input.get("execution_platform") or planning_input.get("platform") or ""),
+            )
+        else:
+            dag_plan_result = build_fragment_first_steps(
+                operation_descriptors=operation_descriptors,
+                source_artifact_refs=input_artifact_refs + source_artifact_refs,
+                source_evidence_refs=evidence_refs,
+                parameter_values=operation_parameters,
+                parameter_sources=operation_parameter_sources,
+                decision_blocked=bool(decision_proposals),
+                evidence_blocked=(
+                    bool(evidence_gaps)
+                    or not composition_is_normalized
+                    or not topology_is_explicit
+                ),
+                include_discovery=include_source_discovery,
+                requested_elements=list(composition) if composition_is_normalized else [],
+                geometry_type=(
+                    str(coordination_values["geometry_type"])
+                    if isinstance(coordination_values.get("geometry_type"), str) else None
+                ),
+                platform=(
+                    str(planning_input.get("execution_platform") or planning_input.get("platform"))
+                    if planning_input.get("execution_platform") or planning_input.get("platform") else None
+                ),
+                method_context_confirmed=(
+                    isinstance(method_fingerprint, Mapping)
+                    and bool(coordination_value_sources.get("method_fingerprint"))
+                    and isinstance(charge, int) and not isinstance(charge, bool)
+                    and isinstance(multiplicity, int) and not isinstance(multiplicity, bool)
+                    and multiplicity > 0 and bool(electronic_refs)
+                ),
+                method_evidence_ids=list(dict.fromkeys(
+                    [
+                        str(identifier)
+                        for source in coordination_value_sources.get("method_fingerprint", [])
+                        for identifier in source.get("evidence_ids", [])
+                    ] + [str(item["evidence_id"]) for item in electronic_refs]
+                )),
+            )
         required_capabilities = list(dag_plan_result.get("required_capabilities") or [])
         rejected_capabilities.extend(dag_plan_result.get("rejected_capabilities") or [])
         implementation_gaps.extend(dag_plan_result.get("implementation_gaps") or [])
-        route_status = "PLANNABLE_ONLY"
+        if dag_plan_result.get("status") == "READY" and direct_coordination_recipe_ready:
+            selected_direct = (dag_plan_result.get("required_capabilities") or [{}])[0]
+            plugin_id = str(selected_direct.get("provider_id") or "stk_explicit_coordination_complex_builder")
+            operation = "build_explicit_coordination_complex"
+            route_status = "READY"
+        else:
+            route_status = "PLANNABLE_ONLY"
 
     if model_type == "FINITE_CLUSTER" and not existing_structure_input:
         # FINITE_CLUSTER uses the same registry facade as the other structure
