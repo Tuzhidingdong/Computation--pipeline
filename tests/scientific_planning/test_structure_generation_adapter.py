@@ -694,11 +694,13 @@ class TestStructureGenerationAdapter(unittest.TestCase):
                         "element": "Cu",
                         "vacuum_padding_per_side_angstrom": 5.0,
                         "number_of_shells": 2,
-                        "expected_composition": {"Cu": 13},
+                        "composition": {"Cu": 13},
                         **{key: value for key, value in case.items() if not key.startswith("expected_")},
                     }
+                    recipe = _finite_cluster_recipe(parameters)
+                    build_request = _finite_cluster_builder_request(recipe)
                     output = Path(temp) / f"scale-{index}.extxyz"
-                    result = build_finite_metal_cluster(parameters, output_path=output)
+                    result = build_finite_metal_cluster(build_request, output_path=output)
                     self.assertEqual(result["status"], "STRUCTURE_BUILT_FOR_REVIEW", result)
                     report = result["validation"]["nearest_neighbor_distance_validation"]
                     self.assertEqual(report["status"], "PASS")
@@ -735,15 +737,17 @@ class TestStructureGenerationAdapter(unittest.TestCase):
             parameters = {
                 "shape": "icosahedron",
                 "element": "Cu",
-                "expected_composition": {"Cu": 13},
+                "composition": {"Cu": 13},
                 "scale_value_angstrom": 2.56,
                 "scale_meaning": "nearest_neighbor_distance",
                 "lattice_structure": "fcc",
                 "vacuum_padding_per_side_angstrom": 5.0,
                 "number_of_shells": 2,
             }
+            recipe = _finite_cluster_recipe(parameters)
+            build_request = _finite_cluster_builder_request(recipe)
             with patch.object(ase.cluster, "Icosahedron", compressed_constructor):
-                result = build_finite_metal_cluster(parameters, output_path=output)
+                result = build_finite_metal_cluster(build_request, output_path=output)
             self.assertNotEqual(result["status"], "STRUCTURE_BUILT_FOR_REVIEW")
             message = " ".join(result.get("errors", []) + result.get("decision_required", []))
             self.assertIn("nearest-neighbor distance", message.lower())
