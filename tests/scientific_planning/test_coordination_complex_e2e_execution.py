@@ -319,15 +319,50 @@ def test_gm_coord_e2e(tmp_path):
                  "evidence_review_source_sha256": flow["DOCX_SHA"]},
     )
     try:
+        from unittest.mock import patch as _patch
+        scope = flow["_confirm_synthetic_scope_selection"](pipeline, run_id)
+        inventory_result, _ = scope
+        target_id = inventory_result["inventory"]["targets"][0]["target_id"]
+        manifest = pipeline.lifecycle.manifest(run_id)
+        for row in manifest.get("model_targets") or []:
+            row["model_type"] = "COORDINATION_COMPLEX"
+            row.pop("smiles", None)
+        pipeline.lifecycle.update_manifest(run_id, manifest)
+        flow["_write_json"](pipeline._run_root(run_id) / "manifest.json", manifest)
+        coordination_route = {
+            "coordination complex / fragment workflow": {
+                "status": "SUPPORTED", "provider": "SYNTHETIC_TEST",
+                "entrypoint": "synthetic_test_coordination_builder",
+            }
+        }
+        with _patch("pipeline_contracts.model_plugins.structure.plugin_routes",
+                    return_value=coordination_route), _patch(
+                    "pipeline_contracts.model_plugins.structure.adapters.plugin_routes",
+                    return_value=coordination_route):
+            inventory_result = pipeline.build_structure_inventory(run_id)
+            pipeline.select_structure_targets(
+                run_id, mode="ALL", selected_by="SYNTHETIC_TEST reviewer",
+                rationale="SYNTHETIC_TEST selects the coordination target.",
+                expected_inventory_sha256=inventory_result["inventory_sha256"],
+            )
+            pipeline.validate_structure_selection(run_id)
+
         merged, _, external, _ = _fixture(tmp_path / "run-fixture")
         recipe = plan_model_recipe_from_context(merged, target_id="target-001")["model_recipe"]
         # Rebind the recipe and planning input to the real Project Run identity.
         recipe = deepcopy(recipe)
         recipe["project_run_id"] = run_id
-        recipe["target_id"] = "target-001"
+        recipe["target_id"] = target_id
         merged = deepcopy(merged)
         merged["project"]["project_run_id"] = run_id
+        merged["project"]["target_id"] = target_id
+        merged["target_scope"] = {
+            "target_id": target_id,
+            "source_evidence_ids": list(merged["target_scope"]["source_evidence_ids"]),
+            "evidence_owners": {},
+        }
         api = flow["_FakeDataAnalysis"](tmp_path / "data-analysis")
+        api.resolve_artifact_path = lambda root, artifact_id: external[str(artifact_id)]["path"]
         with patch(
             "pipeline_contracts.scientific_planning.planning_orchestrator.prepare_manifest_model_planning",
             return_value={"status": "READY", "planning_input": merged,
