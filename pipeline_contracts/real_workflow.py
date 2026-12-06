@@ -33,6 +33,45 @@ class RealWorkflowUnavailable(RuntimeError):
     pass
 
 
+_REAL_CP2K_EXECUTOR_REGISTRY: dict[str, dict[str, Any]] = {
+    "cp2k.geo_opt": {
+        "run_type": "GEO_OPT",
+        "collection_type": "GEO_OPT",
+        "structure_read_index": 0,
+        "required_output_roles": ("optimized_structure",),
+        "requires_geometry_optimization_completion": True,
+        "builder_supported": True,
+    },
+    "cp2k.energy": {
+        "run_type": "ENERGY",
+        "collection_type": "ENERGY",
+        "structure_read_index": -1,
+        "required_output_roles": (),
+        "requires_geometry_optimization_completion": False,
+        "builder_supported": True,
+    },
+    "cp2k.vibrational_analysis": {
+        "run_type": "VIBRATIONAL_ANALYSIS",
+        # VIBRATIONAL_ANALYSIS has no geometry-optimization trajectory:
+        # reuse ENERGY's bounded single-point collection policy, while requiring
+        # and registering the dedicated frequency log as a separate output.
+        "collection_type": "ENERGY",
+        "structure_read_index": None,
+        "required_output_roles": ("vibrational_analysis",),
+        "requires_geometry_optimization_completion": False,
+        "builder_supported": False,
+    },
+}
+
+
+def _real_cp2k_executor_spec(operation: Any) -> dict[str, Any]:
+    if not isinstance(operation, str) or operation not in _REAL_CP2K_EXECUTOR_REGISTRY:
+        raise BackendCallableBlocked(
+            f"no real CP2K executor is registered for {operation!r}"
+        )
+    return dict(_REAL_CP2K_EXECUTOR_REGISTRY[operation])
+
+
 def _add_source_root(path: str | None) -> None:
     if not path:
         return
@@ -225,6 +264,12 @@ class RealCP2KWorkflowAdapter:
 
     def preflight(self, task: Mapping[str, Any]) -> Mapping[str, Any]:
         try:
+            executor_spec = _real_cp2k_executor_spec(task.get("operation"))
+            prepared_mode = bool(getattr(self, "_prepared_execution", False))
+            if not executor_spec["builder_supported"] and not prepared_mode:
+                raise BackendCallableBlocked(
+                    f"{task.get('operation')!r} requires a registered prepared CP2K input handoff"
+                )
             if not self.project_root.is_dir():
                 raise RealWorkflowUnavailable(f"Data_analysis project root does not exist: {self.project_root}")
             if not self.active_project_root.is_dir():
@@ -233,7 +278,6 @@ class RealCP2KWorkflowAdapter:
                 )
             # Validate exact public upstream callables without creating Artifacts or submitting jobs.
             builder_cls, workflows, _style = self.cst._load_components()
-            prepared_mode = bool(getattr(self, "_prepared_execution", False))
             if not prepared_mode and not callable(getattr(builder_cls, "build_finite_system", None)):
                 raise RealWorkflowUnavailable("chem-scitoolkit CP2KInputBuilder.build_finite_system is unavailable")
             try:
@@ -279,8 +323,6 @@ class RealCP2KWorkflowAdapter:
                     raise RealWorkflowUnavailable(
                         f"Data_analysis DFT operation {operation_id!r} is not implemented"
                     )
-            if task.get("operation") not in {"cp2k.geo_opt", "cp2k.energy"}:
-                raise RealWorkflowUnavailable(f"no real CP2K executor is registered for {task.get('operation')!r}")
             structure_cfg = dict(self.plan.structure)
             if structure_cfg.get("artifact_id"):
                 self.da.resolve_artifact_path(ArtifactRef(artifact_id=str(structure_cfg["artifact_id"])))
@@ -298,6 +340,9 @@ class RealCP2KWorkflowAdapter:
                 "capabilities": list(hpc.capabilities),
                 "structure_reference": structure_cfg.get("artifact_id") or str(structure_cfg.get("path")),
             }
+        except BackendCallableBlocked as exc:
+            self._preflight_error = str(exc)
+            return {"ready": False, "status": "BLOCKED", "reason": str(exc)}
         except Exception as exc:
             self._preflight_error = str(exc)
             return {"ready": False, "status": "UNAVAILABLE", "reason": str(exc)}
@@ -446,8 +491,13 @@ class RealCP2KWorkflowAdapter:
         return dict(stage)
 
     def _prepare_task(self, task: Mapping[str, Any], runtime_state: Mapping[str, Any] | None) -> dict[str, Any]:
+        executor_spec = _real_cp2k_executor_spec(task.get("operation"))
         if runtime_state and runtime_state.get("prepared_input_handoff"):
             return self._prepare_prepared_task(task, runtime_state)
+        if not executor_spec["builder_supported"]:
+            raise BackendCallableBlocked(
+                f"{task.get('operation')!r} requires a registered prepared CP2K input handoff"
+            )
         cached = self._prepared.get(str(task["task_id"]))
         if cached:
             return cached
@@ -465,10 +515,12 @@ class RealCP2KWorkflowAdapter:
         else:
             structure = self._register_structure()
         structure_path = Path(self.da.resolve_artifact_path(structure))
-        atoms, cell = self._read_structure(structure, read_index=-1 if task["operation"] == "cp2k.energy" else 0)
+        atoms, cell = self._read_structure(
+            structure, read_index=int(executor_spec["structure_read_index"])
+        )
         method = dict(self.plan.method)
         kind_defs = dict(method["kind_definitions"])
-        stage_type = "GEO_OPT" if task["operation"] == "cp2k.geo_opt" else "ENERGY"
+        stage_type = str(executor_spec["run_type"])
         builder_parameters = {
             "atoms": atoms,
             "cell": cell,
@@ -591,8 +643,9 @@ class RealCP2KWorkflowAdapter:
         requested_outputs = list(output_files) or ["cp2k_output"]
         if "cp2k_output" not in requested_outputs:
             requested_outputs.insert(0, "cp2k_output")
-        if task["operation"] == "cp2k.geo_opt" and "optimized_structure" not in requested_outputs:
-            requested_outputs.append("optimized_structure")
+        for required_role in executor_spec["required_output_roles"]:
+            if required_role not in requested_outputs:
+                requested_outputs.append(required_role)
         input_refs = (structure, derived_input_ref)
         data = {
             "structure_artifact_id": structure.artifact_id,
@@ -626,6 +679,7 @@ class RealCP2KWorkflowAdapter:
         """Re-resolve the exact input and approved parent through Data_analysis before staging."""
         from .prepared_input import canonical_json_sha256
 
+        _real_cp2k_executor_spec(task.get("operation"))
         handoff = validate_prepared_input_handoff(value)
         if str(task.get("task_id")) != handoff["task_id"] or str(task.get("stage_id")) != handoff["stage_id"]:
             raise RealWorkflowUnavailable("prepared input handoff task/stage identity mismatch")
@@ -713,6 +767,7 @@ class RealCP2KWorkflowAdapter:
         the selected backend's own read-only capability/preflight operations.
         """
         try:
+            _real_cp2k_executor_spec(task.get("operation"))
             self._verify_prepared_input_handoff(task, handoff)
             self._prepared_execution = True
             if hpc_preflight:
@@ -739,14 +794,16 @@ class RealCP2KWorkflowAdapter:
         self._prepared_execution = True
         handoff = verified["handoff"]
         stage = self._stage_spec(task)
-        stage_type = "GEO_OPT" if task["operation"] == "cp2k.geo_opt" else "ENERGY"
+        executor_spec = _real_cp2k_executor_spec(task.get("operation"))
+        stage_type = str(executor_spec["run_type"])
         input_name = "input.inp"
         output_files = dict(stage.get("output_files") or {})
         requested_outputs = list(output_files) or ["cp2k_output"]
         if "cp2k_output" not in requested_outputs:
             requested_outputs.insert(0, "cp2k_output")
-        if task["operation"] == "cp2k.geo_opt" and "optimized_structure" not in requested_outputs:
-            requested_outputs.append("optimized_structure")
+        for required_role in executor_spec["required_output_roles"]:
+            if required_role not in requested_outputs:
+                requested_outputs.append(required_role)
         local_files = [{
             "path": str(verified["input_path"]),
             "name": input_name,
@@ -1013,15 +1070,15 @@ class RealCP2KWorkflowAdapter:
                 )).resolve(strict=True)
             except (OSError, ValueError) as exc:
                 raise RealWorkflowUnavailable("retrieved output files do not share a safe collection root") from exc
-            calculation_type = str(task.get("operation") or "").split(".")[-1]
+            executor_spec = _real_cp2k_executor_spec(task.get("operation"))
             collection_plan = plan_output_collection(
-                calculation_type,
+                str(executor_spec["collection_type"]),
                 declared_outputs=[
                     {
                         "role": role,
                         "required": (
                             role == "cp2k_output"
-                            or (task.get("operation") == "cp2k.geo_opt" and role == "optimized_structure")
+                            or role in executor_spec["required_output_roles"]
                         ),
                     }
                     for role in output_roles
@@ -1133,7 +1190,7 @@ class RealCP2KWorkflowAdapter:
                     execution_mode="real", runtime=runtime_receipt,
                 )
             converged = True
-            if task["operation"] == "cp2k.geo_opt":
+            if executor_spec["requires_geometry_optimization_completion"]:
                 if validation.get("geometry_optimization_completed") is not True:
                     return ExecutionResult(
                         status="FAILED_PERMANENT", job_id=job.job_id,
@@ -1150,6 +1207,21 @@ class RealCP2KWorkflowAdapter:
                     "artifact_id": structure_ref.artifact_id,
                     "sha256": structure_ref.sha256,
                     "kind": "optimized_structure",
+                })
+            for required_role in executor_spec["required_output_roles"]:
+                if required_role == "optimized_structure":
+                    continue
+                if required_role not in accepted_roles:
+                    raise RealWorkflowUnavailable(
+                        f"{task['operation']} requires a declared {required_role} output"
+                    )
+                required_ref = self._register_retrieved(
+                    required_role, accepted_roles[required_role], job.job_id,
+                )
+                outputs.append({
+                    "artifact_id": required_ref.artifact_id,
+                    "sha256": required_ref.sha256,
+                    "kind": required_role,
                 })
             return ExecutionResult(
                 status="COMPLETED", job_id=job.job_id, scheduler_state="COMPLETED",
@@ -1202,7 +1274,14 @@ class RealCP2KWorkflowAdapter:
         if not isinstance(existing_job_id, str) or not existing_job_id.strip():
             raise ValueError("status synchronization requires a persisted Job ID")
         state = dict(runtime_state or {})
-        prepared = self._prepare_task(task, state)
+        try:
+            prepared = self._prepare_task(task, state)
+        except BackendCallableBlocked as exc:
+            return {
+                "status": "BLOCKED", "job_id": existing_job_id,
+                "diagnostics": [f"{type(exc).__name__}: {exc}"],
+                "runtime": {},
+            }
         if not prepared.get("pipeline_reference"):
             prepared["pipeline_reference"] = dict(state.get("pipeline_reference") or {
                 "task_id": str(task["task_id"]),
@@ -1321,7 +1400,8 @@ class RealCP2KWorkflowAdapter:
                 validation.get("program_normal_termination") is True
                 and validation.get("scf_converged") is True
             )
-            if task.get("operation") == "cp2k.geo_opt":
+            executor_spec = _real_cp2k_executor_spec(task.get("operation"))
+            if executor_spec["requires_geometry_optimization_completion"]:
                 passed = passed and validation.get("geometry_optimization_completed") is True
             return {
                 "status": "COMPLETED" if passed else "FAILED_QC",
@@ -1334,6 +1414,13 @@ class RealCP2KWorkflowAdapter:
                 "diagnostics": [] if passed else [
                     "CP2K normal termination, SCF convergence, or geometry optimization completion was not confirmed"
                 ],
+            }
+        except BackendCallableBlocked as exc:
+            diagnostic = f"{type(exc).__name__}: {exc}"
+            return {
+                "status": "BLOCKED",
+                "qc": {"status": "BLOCKED", "error": diagnostic},
+                "diagnostics": [diagnostic],
             }
         except Exception as exc:
             return {
@@ -1772,6 +1859,7 @@ class UserSuppliedRealCP2KWorkflowAdapter(RealCP2KWorkflowAdapter):
                 diagnostics=(f"{type(exc).__name__}: {exc}",), execution_mode="real")
 
     def _prepare_task(self, task: Mapping[str, Any], runtime_state: Mapping[str, Any] | None) -> dict[str, Any]:
+        executor_spec = _real_cp2k_executor_spec(task.get("operation"))
         handoff = dict(runtime_state or {}).get("user_supplied_input_handoff")
         if handoff is None:
             return super()._prepare_task(task, runtime_state)
@@ -1784,8 +1872,9 @@ class UserSuppliedRealCP2KWorkflowAdapter(RealCP2KWorkflowAdapter):
         requested_outputs = list(output_files) or ["cp2k_output"]
         if "cp2k_output" not in requested_outputs:
             requested_outputs.insert(0, "cp2k_output")
-        if task["operation"] == "cp2k.geo_opt" and "optimized_structure" not in requested_outputs:
-            requested_outputs.append("optimized_structure")
+        for required_role in executor_spec["required_output_roles"]:
+            if required_role not in requested_outputs:
+                requested_outputs.append(required_role)
         local_files = [{
             "path": str(verified["deck_path"]),
             "name": deck_relative,
