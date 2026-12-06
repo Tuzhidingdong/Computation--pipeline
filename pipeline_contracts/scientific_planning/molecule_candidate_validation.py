@@ -365,7 +365,27 @@ def validate_molecule_candidate(
             or (report.get("input_sha256s") or {}).get("candidate") != candidate_sha256
             or (report.get("output_sha256s") or {}).get("builder_structure") != structure_sha256
         ):
-            raise ValueError(f"{expected_id} did not persist a matching independent PASS receipt")
+            details = {
+                "status": report.get("status") if isinstance(report, Mapping) else None,
+                "violations": report.get("violations") if isinstance(report, Mapping) else None,
+                "blockers": report.get("blockers") if isinstance(report, Mapping) else None,
+                "minimum_interatomic_distance": next(
+                    (
+                        item for item in report.get("checks", [])
+                        if isinstance(item, Mapping)
+                        and item.get("check_id") == "minimum_interatomic_distance"
+                    ),
+                    None,
+                ) if isinstance(report, Mapping) else None,
+                "builder_request_id_matches": (
+                    report.get("builder_request_id") == builder_request_id
+                    if isinstance(report, Mapping) else False
+                ),
+            }
+            raise ValueError(
+                f"{expected_id} did not persist a matching independent PASS receipt; "
+                f"diagnostics={details}"
+            )
 
     return {
         "candidate_sha256": candidate_sha256,
