@@ -1959,8 +1959,12 @@ def build_finite_metal_cluster(
             metadata, ensure_ascii=False, sort_keys=True, separators=(",", ":")
         )
         target.parent.mkdir(parents=True, exist_ok=True)
-        write(str(temporary), atoms, format="extxyz")
-        readback = read(str(temporary), format="extxyz")
+        # Owner/OCR provenance can contain Unicode; force UTF-8 so the exact
+        # bytes are stable on Windows where the default codec is cp1252.
+        with temporary.open("w", encoding="utf-8", newline="") as stream:
+            write(stream, atoms, format="extxyz")
+        with temporary.open("r", encoding="utf-8") as stream:
+            readback = read(stream, format="extxyz")
         if (
             len(readback) != len(atoms)
             or readback.get_chemical_symbols() != symbols

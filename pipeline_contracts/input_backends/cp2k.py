@@ -162,10 +162,14 @@ def refine_cp2k_generated_input(
 class CP2KGeneratedDraft(str):
     """String-compatible generated deck carrying its non-authorizing advisor receipt."""
 
-    def __new__(cls, value: str, *, generation_status: str, receipt: Mapping[str, Any]):
+    def __new__(cls, value: str, *, generation_status: str, receipt: Mapping[str, Any],
+                resources: Mapping[str, Any] | None = None):
         instance = str.__new__(cls, value)
         instance.generation_status = str(generation_status)
         instance.cp2k_advisor_receipt = dict(receipt)
+        # Preserve the exact resource context that produced this deck so
+        # callers can audit MPI/grid decisions against the registered receipt.
+        instance.resources = dict(resources or {})
         return instance
 
 
@@ -1258,6 +1262,7 @@ class CP2KCalculationInputBackend:
             advised["draft"],
             generation_status=advised["status"],
             receipt=advised["cp2k_advisor_receipt"],
+            resources=advised["resources"],
         )
 
     def compile_initial_tasks(

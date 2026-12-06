@@ -176,8 +176,12 @@ def build_source_backed_cartesian_cluster(
     }, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
 
     try:
-        write(str(temporary), atoms, format="extxyz")
-        readback = read(str(temporary), format="extxyz")
+        # Unicode provenance (e.g. Chinese locator text) must survive native
+        # Windows locales where the default codec is cp1252; use explicit UTF-8.
+        with temporary.open("w", encoding="utf-8", newline="") as stream:
+            write(stream, atoms, format="extxyz")
+        with temporary.open("r", encoding="utf-8") as stream:
+            readback = read(stream, format="extxyz")
         if (
             readback.get_chemical_symbols() != symbols
             or readback.pbc.tolist() != [False, False, False]

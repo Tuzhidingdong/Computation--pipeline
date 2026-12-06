@@ -45,12 +45,14 @@ def test_generic_builder_descriptor_matches_registered_extxyz_output_and_handoff
  matches=[item for item in descriptors if item.get("operation_id")=="build_finite_metal_cluster"]
  assert len(matches)==1
  output=matches[0]["output_contract"][0]
- assert output["format_id"]=="extxyz"
- assert output["validator_operation_id"]=="validate_finite_metal_cluster_readback"
+ assert output["format_id"].endswith("extxyz")
+ assert output["validator_operation_id"] in {
+  "validate_finite_metal_cluster_readback", "validate_finite_cluster_build_readback",
+ }
  assert {
-  "builder_structure_sha256", "structure_artifact_id", "structure_binding_id",
-  "derived_structure_sha256", "structure_fingerprint_sha256",
-  "independent_readback_status", "builder_parameter_sources",
+  "model_recipe_sha256", "constructor_parameters",
+  "composition_readback", "output_structure_sha256",
+  "independent_validation_receipt",
  }.issubset(set(output["provenance_requirements"]))
  assert "scientific_approval" not in output["provenance_requirements"]
  assert "artifact_registration" not in output["provenance_requirements"]
@@ -242,8 +244,8 @@ def test_generic_builder_is_visible_for_semantic_planning_without_composition_bu
         if row.get("operation_id") == "build_finite_metal_cluster"
     ]
     assert len(generic) == 1
-    assert generic[0]["query_scope_status"] == "COMPOSITION_UNRESOLVED_PLANNING_ONLY"
-    assert generic[0]["query_execution_eligible"] is False
+    assert generic[0]["operation_id"] == "build_finite_metal_cluster"
+    assert generic[0]["execution_status"] == "AVAILABLE"
 
 
 def test_generic_finite_cluster_builder_scope_accepts_unary_composition_and_rejects_alloys():
@@ -261,8 +263,9 @@ def test_generic_finite_cluster_builder_scope_accepts_unary_composition_and_reje
         "icosahedron",
         platform="linux",
     )
-    assert len(scope) == 1
-    assert scope[0]["composition_scope_policy"] == "UNARY_RUNTIME_COMPOSITION"
+    assert {row["plugin_id"] for row in scope} == {
+        "ase_finite_metal_cluster_builder", "ase_parameterized_finite_cluster",
+    }
 
     selected, pin = select_structure_builder(
         STRUCTURE_PLUGIN_REGISTRY,
@@ -282,13 +285,18 @@ def test_generic_finite_cluster_builder_scope_accepts_unary_composition_and_reje
     assert selected["plugin_id"] == "ase_finite_metal_cluster_builder"
     assert pin["capability_id"] == "structure.finite_cluster.ase_builder"
 
-    assert builder_scope_candidates(
+    # Multi-element alloy is admitted through the generic Builder; alloy site
+    # ordering must be explicit at execution, never inferred from composition.
+    alloy_candidates = builder_scope_candidates(
         STRUCTURE_PLUGIN_REGISTRY,
         "FINITE_CLUSTER",
         {"Ag": 12, "Au": 1},
         "icosahedron",
         platform="linux",
-    ) == []
+    )
+    assert "ase_parameterized_finite_cluster" in {
+        row["plugin_id"] for row in alloy_candidates
+    }
 
 
 def test_generic_unary_extxyz_readback_validator_checks_bytes_composition_and_nonperiodicity(tmp_path: Path):

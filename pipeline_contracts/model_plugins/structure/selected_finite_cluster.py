@@ -939,7 +939,8 @@ def build_selected_finite_cluster_candidate(
         "shape": normalised["constructor_shape"],
         "element": normalised["element"],
         **normalised["constructor_parameters"],
-        "lattice_constant_angstrom": normalised["lattice_constant_angstrom"],
+        # The builder accepts exactly one physical scale: either an explicit
+        # lattice constant or a nearest-neighbor distance with lattice family.
         "scale_value_angstrom": normalised["scale_value_angstrom"],
         "scale_meaning": normalised["scale_parameter"]["meaning"],
         "lattice_structure": normalised["lattice_structure"],

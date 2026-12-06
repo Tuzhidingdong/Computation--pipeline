@@ -530,7 +530,8 @@ def test_unicode_provenance_survives_extxyz_round_trip(tmp_path: Path):
     path = Path(result["artifact"]["path"])
     assert path == output.resolve()
     assert hashlib.sha256(path.read_bytes()).hexdigest() == result["artifact"]["sha256"]
-    atoms = read(path, format="extxyz")
+    with path.open("r", encoding="utf-8") as stream:
+        atoms = read(stream, format="extxyz")
     assert atoms.get_chemical_symbols() == request["elements"]
     assert atoms.pbc.tolist() == [False, False, False]
     assert np.isfinite(atoms.get_positions()).all()
