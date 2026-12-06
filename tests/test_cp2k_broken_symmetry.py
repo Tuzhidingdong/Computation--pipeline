@@ -285,6 +285,12 @@ def test_kind_label_may_not_collide_with_an_existing_kind(monkeypatch):
         _generate(monkeypatch, method=_method(broken_symmetry=groups))
 
 
+def test_broken_symmetry_kind_labels_must_be_unique_case_insensitively(monkeypatch):
+    groups = [_group("Fe_alpha", [0]), _group("fe_ALPHA", [1])]
+    with pytest.raises(CalculationInputError, match="conflicts with another broken-symmetry KIND"):
+        _generate(monkeypatch, method=_method(broken_symmetry=groups))
+
+
 def test_broken_symmetry_changes_frozen_plan_and_task_parameter_hashes():
     method = _method()
     without_bs = CalculationPlan.from_mapping({
@@ -293,7 +299,7 @@ def test_broken_symmetry_changes_frozen_plan_and_task_parameter_hashes():
         "title": "Hash test",
         "scientific_question": "Hash explicit spin declaration",
         "project_root": ".",
-        "structure": {"path": "structure.xyz"},
+        "structure": {"path": "structure.xyz", **_structure()},
         "method": method,
         "calculations": [_stage()],
         "execution": {"backend": "local", "resources": {"mpi_ranks": 4}},
