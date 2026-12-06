@@ -360,7 +360,7 @@ def test_vibrational_analysis_collects_and_registers_required_frequency_output(t
 
         def get_status(self, job):
             return SimpleNamespace(
-                state=HpcState.COMPLETED,
+                state=HpcState.SUCCEEDED,
                 scheduler_state="COMPLETED",
                 diagnostics=(),
             )
