@@ -643,7 +643,14 @@ def _resolve_inputs(
             raise ConstructionStepError("INPUT_SCHEMA_MISMATCH", f"{step['step_id']}: input {name!r} schema_version mismatch.")
         if binding.get("expected_sha256") and value.get("sha256") != binding["expected_sha256"]:
             raise ConstructionStepError("STALE_STEP_OUTPUT_SHA", f"{step['step_id']}: input {name!r} SHA-256 differs from the planned SHA.")
-        resolved[name] = value
+        if name in resolved:
+            previous = resolved[name]
+            if not isinstance(previous, list):
+                previous = [previous]
+            previous.append(value)
+            resolved[name] = previous
+        else:
+            resolved[name] = value
     return resolved
 
 
@@ -704,10 +711,18 @@ def _step_parameter_sources(step: Mapping[str, Any]) -> Any:
     return sources
 
 
-def _idempotency_key(recipe_sha: str, step: Mapping[str, Any], inputs: Mapping[str, Mapping[str, Any]], calculator_provenance: Mapping[str, Any] | None = None) -> str:
+def _idempotency_key(recipe_sha: str, step: Mapping[str, Any], inputs: Mapping[str, Any], calculator_provenance: Mapping[str, Any] | None = None) -> str:
+    def identity(value: Any) -> dict[str, Any]:
+        if isinstance(value, list):
+            return {"items": [identity(item) for item in value]}
+        if not isinstance(value, Mapping):
+            return {"invalid_type": type(value).__name__}
+        return {
+            "output_id": value.get("output_id") or value.get("artifact_id") or value.get("evidence_id"),
+            "sha256": value.get("sha256"),
+        }
     input_identity = {
-        name: {"output_id": value.get("output_id") or value.get("artifact_id") or value.get("evidence_id"),
-               "sha256": value.get("sha256")}
+        name: identity(value)
         for name, value in sorted(inputs.items())
     }
     return canonical_sha256({
@@ -1106,21 +1121,31 @@ def orchestrate_model_recipe_dag(
                     input_records = {}
                     for input_name, input_value in sorted(resolved.items()):
                         input_binding = input_binding_index.get(input_name, {})
-                        input_record = {
-                            key: input_value.get(key)
-                            for key in (
-                                "path", "sha256", "data_type", "format_id",
-                                "schema_version", "output_id", "artifact_id", "evidence_id",
-                                "project_run_id",
-                            )
-                            if input_value.get(key) is not None
-                        }
-                        input_record.update({
-                            "source_kind": input_binding.get("source_kind"),
-                            "source_ref": input_binding.get("source_ref"),
-                            "value_path": input_binding.get("value_path", ""),
-                        })
-                        input_records[input_name] = input_record
+                        def _input_record(value: Any) -> dict[str, Any]:
+                            if not isinstance(value, Mapping):
+                                raise ConstructionStepError(
+                                    "INPUT_BINDING_MISSING",
+                                    f"{step_id}: resolved input {input_name!r} is not an object.",
+                                )
+                            record_value = {
+                                key: value.get(key)
+                                for key in (
+                                    "path", "sha256", "data_type", "format_id",
+                                    "schema_version", "output_id", "artifact_id", "evidence_id",
+                                    "project_run_id",
+                                )
+                                if value.get(key) is not None
+                            }
+                            record_value.update({
+                                "source_kind": input_binding.get("source_kind"),
+                                "source_ref": value.get("artifact_id") or input_binding.get("source_ref"),
+                                "value_path": input_binding.get("value_path", ""),
+                            })
+                            return record_value
+                        if isinstance(input_value, list):
+                            input_records[input_name] = [_input_record(value) for value in input_value]
+                        else:
+                            input_records[input_name] = _input_record(input_value)
                     record = {
                         "output_id": output_id,
                         "output_name": output_name,
