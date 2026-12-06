@@ -110,6 +110,43 @@ def test_wp1_recipe_has_complete_atom_maps_and_real_stk_builds(
     assert all(1.92 <= distance <= 2.10 for distance in cu_o_distances), (system_id, cu_o_distances)
 
 
+def test_wp1_sncu20_dianion_ligands_use_carboxylate_bridging_donors():
+    """The dianionic gallates bridge Cu(v10)/Sn(v11) through carboxylate O 0/2.
+
+    The cross-ring phenoxide donor pair (2, 6) is 6.09 A apart and cannot form
+    an isomorphic bridge with the Cu-20/monoanion gallate geometry.
+    """
+    recipe = _read("wp1_coordination_and_docking.json")
+    coordination = recipe["systems"]["sncu20"]["explicit_stk_build_request"]["arguments"]["coordination_recipe"]
+
+    placements = {
+        item["placement_id"]: item
+        for item in coordination["metals"] + coordination["ligands"]
+    }
+    for ligand_id in ("sncu20-gallate-di-1-placement", "sncu20-gallate-di-2-placement"):
+        placement = placements[ligand_id]
+        block = placement["building_block"]
+        assert block["smiles"] == "O=C([O-])c1cc([O-])c(O)c(O)c1"
+        assert block["formal_charge"] == -2
+        assert len(block["atoms"]) == 16
+        assert placement["donor_atom_local_ids"] == [0, 2]
+        assert [item["element"] for item in block["atoms"][:3]] == ["O", "C", "O"]
+
+    edges = [
+        (item["metal_vertex_id"], item["ligand_vertex_id"], item["donor_atom_local_id"])
+        for item in coordination["topology"]["edges"]
+    ]
+    for ligand_vertex_id in (22, 23):
+        assert (10, ligand_vertex_id, 0) in edges  # Cu(v10) <- carboxylate O atom 0
+        assert (11, ligand_vertex_id, 2) in edges  # Sn(v11) <- carboxylate O atom 2
+
+    assert coordination["atom_inventory"]["atom_count"] == 71
+    assert coordination["electronic_state"]["total_formal_charge"] == 0
+    assert recipe["electronic_accounting"]["layers"]["support"]["systems"]["sncu20"]["electron_count_by_map"] == 283
+    assert recipe["electronic_accounting"]["layers"]["cluster"]["systems"]["cu13"]["electron_count_by_map"] == 143
+    assert recipe["electronic_accounting"]["layers"]["complete_model"]["systems"]["sncu20"]["electron_count_by_map"] == 426
+
+
 def test_wp2_wp3_wp4_recipes_preserve_requested_model_contracts():
     wp1 = _read("wp1_coordination_and_docking.json")
     wp2 = _read("wp2_fixed_grid_slicing.json")

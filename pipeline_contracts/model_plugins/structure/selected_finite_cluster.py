@@ -16,7 +16,12 @@ from pathlib import Path
 from typing import Any, Mapping
 
 from pipeline_contracts.scientific_planning.bundle import canonical_sha256
-from pipeline_contracts.cluster_scale import resolve_ase_lattice_constant_angstrom
+from pipeline_contracts.cluster_scale import (
+    DEFAULT_NEAREST_NEIGHBOR_DISTANCE_TOLERANCE_ANGSTROM,
+    nearest_neighbor_scale_validation_report,
+    resolve_ase_lattice_constant_angstrom,
+    resolve_ase_nearest_neighbor_distance_angstrom,
+)
 from pipeline_contracts.interatomic_distance import (
     DEFAULT_MIN_INTERATOMIC_DISTANCE_ANGSTROM,
     minimum_interatomic_distance_report,
@@ -471,6 +476,13 @@ def _normalise_parameter_request(request: Mapping[str, Any]) -> dict[str, Any]:
         "lattice_constant_angstrom": resolve_ase_lattice_constant_angstrom(
             scale_value, scale_meaning="NEAREST_NEIGHBOR_DISTANCE", lattice_structure="fcc"
         ),
+        "expected_nearest_neighbor_distance_angstrom": resolve_ase_nearest_neighbor_distance_angstrom(
+            resolve_ase_lattice_constant_angstrom(
+                scale_value, scale_meaning="NEAREST_NEIGHBOR_DISTANCE", lattice_structure="fcc"
+            ),
+            lattice_structure="fcc",
+        ),
+        "nearest_neighbor_distance_tolerance_angstrom": DEFAULT_NEAREST_NEIGHBOR_DISTANCE_TOLERANCE_ANGSTROM,
         "min_interatomic_distance_angstrom": DEFAULT_MIN_INTERATOMIC_DISTANCE_ANGSTROM,
         "source_evidence_refs": [deepcopy(item) for item in request_refs.values()],
         "vacuum_padding_per_side_angstrom": float(vacuum),
@@ -624,6 +636,9 @@ def _normalise_request(request: Mapping[str, Any]) -> dict[str, Any]:
     lattice_constant = resolve_ase_lattice_constant_angstrom(
         scale_value, scale_meaning=str(scale["meaning"]), lattice_structure=lattice_structure
     )
+    expected_nearest_neighbor_distance = resolve_ase_nearest_neighbor_distance_angstrom(
+        lattice_constant, lattice_structure=lattice_structure
+    )
     scale_ref = _validate_evidence_ref(scale.get("evidence_ref"), "scale_parameter.evidence_ref")
 
     evidence_refs = [_validate_evidence_ref(item, f"source_evidence_refs[{index}]")
@@ -679,6 +694,8 @@ def _normalise_request(request: Mapping[str, Any]) -> dict[str, Any]:
         "scale_evidence_ref": scale_ref,
         "lattice_structure": lattice_structure,
         "lattice_constant_angstrom": lattice_constant,
+        "expected_nearest_neighbor_distance_angstrom": expected_nearest_neighbor_distance,
+        "nearest_neighbor_distance_tolerance_angstrom": DEFAULT_NEAREST_NEIGHBOR_DISTANCE_TOLERANCE_ANGSTROM,
         "min_interatomic_distance_angstrom": DEFAULT_MIN_INTERATOMIC_DISTANCE_ANGSTROM,
         "source_evidence_refs": evidence_refs,
         "vacuum_padding_per_side_angstrom": float(vacuum),
@@ -716,6 +733,8 @@ def _embedded_metadata(normalised: Mapping[str, Any]) -> dict[str, Any]:
             path: "1" for path in normalised["constructor_parameters"]
         },
         "constructor_parameter_sources": normalised["constructor_parameter_sources"],
+        "expected_nearest_neighbor_distance_angstrom": normalised["expected_nearest_neighbor_distance_angstrom"],
+        "nearest_neighbor_distance_tolerance_angstrom": normalised["nearest_neighbor_distance_tolerance_angstrom"],
         "scale_parameter": {
             "parameter_name": "ase_length_scale_angstrom",
             "builder_parameter": "lattice_constant_angstrom",
@@ -821,8 +840,21 @@ def build_selected_finite_cluster_candidate(
                 "finite-cluster read-back failed the minimum interatomic distance gate: "
                 + format_interatomic_distance_violations(steric_report)
             )
+        nearest_neighbor_validation = nearest_neighbor_scale_validation_report(
+            steric_report["observed_minimum_distance_angstrom"],
+            normalised["expected_nearest_neighbor_distance_angstrom"],
+            tolerance_angstrom=normalised["nearest_neighbor_distance_tolerance_angstrom"],
+        )
+        if nearest_neighbor_validation["status"] != "PASS":
+            raise SelectedFiniteClusterBuildError(
+                "finite-cluster read-back first-shell nearest-neighbor distance does not match "
+                "the declared scale semantics: "
+                f"observed={nearest_neighbor_validation['observed_nearest_neighbor_distance_angstrom']!r} Å, "
+                f"expected={normalised['expected_nearest_neighbor_distance_angstrom']:.6f} Å"
+            )
         metadata = _embedded_metadata(normalised)
         metadata["minimum_interatomic_distance"] = steric_report
+        metadata["nearest_neighbor_distance_validation"] = nearest_neighbor_validation
         atoms.info["pipeline_finite_cluster_build"] = json.dumps(
             metadata, ensure_ascii=False, sort_keys=True, separators=(",", ":")
         )
@@ -876,6 +908,7 @@ def build_selected_finite_cluster_candidate(
         "atom_count": sum(normalised["composition"].values()),
         "composition": normalised["composition"],
         "minimum_interatomic_distance": steric_report,
+        "nearest_neighbor_distance_validation": nearest_neighbor_validation,
         "candidate_set_id": normalised["candidate_set"]["candidate_set_id"],
         "candidate_set_sha256": normalised["candidate_set_sha256"],
         "selected_candidate_id": normalised["selected_candidate_id"],
@@ -995,6 +1028,14 @@ def validate_selected_finite_cluster_candidate_readback(
         _check(checks, "minimum_interatomic_distance", steric_report["status"] == "PASS",
                "Every finite-cluster atom pair meets the configured minimum interatomic distance.",
                steric_report)
+        nearest_neighbor_validation = nearest_neighbor_scale_validation_report(
+            steric_report["observed_minimum_distance_angstrom"],
+            normalised["expected_nearest_neighbor_distance_angstrom"],
+            tolerance_angstrom=normalised["nearest_neighbor_distance_tolerance_angstrom"],
+        )
+        _check(checks, "nearest_neighbor_distance", nearest_neighbor_validation["status"] == "PASS",
+               "Read-back first-shell nearest-neighbor distance matches the source-declared lattice scale.",
+               nearest_neighbor_validation)
         _check(checks, "finite_cartesian_coordinates",
                positions.shape == (sum(expected_composition.values()), 3) and bool(np.isfinite(positions).all()),
                "Read-back Cartesian coordinates are finite and have the expected shape.",
@@ -1006,6 +1047,7 @@ def validate_selected_finite_cluster_candidate_readback(
 
         expected_metadata = _embedded_metadata(normalised)
         expected_metadata["minimum_interatomic_distance"] = steric_report
+        expected_metadata["nearest_neighbor_distance_validation"] = nearest_neighbor_validation
         embedded_raw = atoms.info.get("pipeline_finite_cluster_build")
         try:
             embedded = json.loads(embedded_raw) if isinstance(embedded_raw, str) else None

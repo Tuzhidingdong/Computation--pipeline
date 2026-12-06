@@ -9,7 +9,12 @@ from pathlib import Path
 import shutil
 from typing import Any, Mapping
 
-from pipeline_contracts.cluster_scale import resolve_ase_lattice_constant_angstrom
+from pipeline_contracts.cluster_scale import (
+    DEFAULT_NEAREST_NEIGHBOR_DISTANCE_TOLERANCE_ANGSTROM,
+    nearest_neighbor_scale_validation_report,
+    resolve_ase_lattice_constant_angstrom,
+    resolve_ase_nearest_neighbor_distance_angstrom,
+)
 from pipeline_contracts.interatomic_distance import (
     DEFAULT_MIN_INTERATOMIC_DISTANCE_ANGSTROM,
     minimum_interatomic_distance_report,
@@ -1635,13 +1640,29 @@ def build_finite_metal_cluster(
     scale_value = values.get("scale_value_angstrom")
     scale_meaning = values.get("scale_meaning")
     lattice_structure = values.get("lattice_structure")
+    expected_nearest_neighbor_distance = None
+    scale_lattice_structure = None
+    nearest_neighbor_tolerance = values.get(
+        "nearest_neighbor_distance_tolerance_angstrom",
+        DEFAULT_NEAREST_NEIGHBOR_DISTANCE_TOLERANCE_ANGSTROM,
+    )
+    if isinstance(nearest_neighbor_tolerance, bool) or not isinstance(nearest_neighbor_tolerance, (int, float)) or not math.isfinite(float(nearest_neighbor_tolerance)) or float(nearest_neighbor_tolerance) < 0:
+        return decision_result("nearest_neighbor_distance_tolerance_angstrom must be a finite non-negative number", plugin=plugin)
+    nearest_neighbor_tolerance = float(nearest_neighbor_tolerance)
     if scale_meaning is not None:
         raw_scale = scale_value if scale_value is not None else lattice
         if raw_scale is None:
             return decision_result("scale_meaning requires scale_value_angstrom or lattice_constant_angstrom", plugin=plugin)
+        normalized_meaning = str(scale_meaning).strip().upper()
+        scale_lattice_structure = str(lattice_structure or "").strip().lower()
+        if not scale_lattice_structure and normalized_meaning.endswith("_LATTICE_CONSTANT"):
+            scale_lattice_structure = normalized_meaning.split("_", 1)[0].lower()
         try:
             resolved_lattice = resolve_ase_lattice_constant_angstrom(
-                raw_scale, scale_meaning=str(scale_meaning), lattice_structure=lattice_structure
+                raw_scale, scale_meaning=normalized_meaning, lattice_structure=lattice_structure
+            )
+            expected_nearest_neighbor_distance = resolve_ase_nearest_neighbor_distance_angstrom(
+                resolved_lattice, lattice_structure=scale_lattice_structure
             )
         except ValueError as exc:
             return decision_result(str(exc), plugin=plugin)
@@ -1652,6 +1673,8 @@ def build_finite_metal_cluster(
         lattice = resolved_lattice
     elif scale_value is not None:
         return decision_result("scale_value_angstrom requires an explicit scale_meaning", plugin=plugin)
+    elif "nearest_neighbor_distance_tolerance_angstrom" in values:
+        return decision_result("nearest_neighbor_distance_tolerance_angstrom requires an explicit scale_meaning", plugin=plugin)
     minimum_distance = values.get(
         "min_interatomic_distance_angstrom", DEFAULT_MIN_INTERATOMIC_DISTANCE_ANGSTROM
     )
@@ -1692,6 +1715,7 @@ def build_finite_metal_cluster(
     common_fields = {
         "shape", "element", "lattice_constant_angstrom", "scale_value_angstrom",
         "scale_meaning", "lattice_structure", "min_interatomic_distance_angstrom",
+        "nearest_neighbor_distance_tolerance_angstrom",
         "vacuum_padding_per_side_angstrom", "expected_composition",
     }
     allowed = common_fields | shape_fields[shape]
@@ -1827,6 +1851,22 @@ def build_finite_metal_cluster(
                 + format_interatomic_distance_violations(steric_report),
                 plugin=plugin,
             )
+        nearest_neighbor_validation = None
+        if expected_nearest_neighbor_distance is not None:
+            nearest_neighbor_validation = nearest_neighbor_scale_validation_report(
+                steric_report["observed_minimum_distance_angstrom"],
+                expected_nearest_neighbor_distance,
+                tolerance_angstrom=nearest_neighbor_tolerance,
+            )
+            if nearest_neighbor_validation["status"] != "PASS":
+                return decision_result(
+                    "ASE cluster first-shell nearest-neighbor distance does not match the declared "
+                    "scale semantics: "
+                    f"observed={nearest_neighbor_validation['observed_nearest_neighbor_distance_angstrom']!r} Å, "
+                    f"expected={expected_nearest_neighbor_distance:.6f} Å, "
+                    f"tolerance={nearest_neighbor_tolerance:.6f} Å",
+                    plugin=plugin,
+                )
 
         target.parent.mkdir(parents=True, exist_ok=True)
         write(str(temporary), atoms, format="extxyz")
@@ -1880,6 +1920,29 @@ def build_finite_metal_cluster(
                 "artifacts": [],
                 "provenance": {"ase_version": dependency_version("ase", "ase"), "builder_api": api},
             }
+        readback_nearest_neighbor_validation = None
+        if expected_nearest_neighbor_distance is not None:
+            readback_nearest_neighbor_validation = nearest_neighbor_scale_validation_report(
+                readback_steric_report["observed_minimum_distance_angstrom"],
+                expected_nearest_neighbor_distance,
+                tolerance_angstrom=nearest_neighbor_tolerance,
+            )
+            if readback_nearest_neighbor_validation["status"] != "PASS":
+                temporary.unlink(missing_ok=True)
+                return {
+                    "schema_version": PLUGIN_SCHEMA_VERSION,
+                    "plugin": plugin,
+                    "status": "FAILED",
+                    "errors": [
+                        "ASE extxyz read-back first-shell nearest-neighbor distance does not match "
+                        "the declared scale semantics: "
+                        f"observed={readback_nearest_neighbor_validation['observed_nearest_neighbor_distance_angstrom']!r} Å, "
+                        f"expected={expected_nearest_neighbor_distance:.6f} Å, "
+                        f"tolerance={nearest_neighbor_tolerance:.6f} Å"
+                    ],
+                    "artifacts": [],
+                    "provenance": {"ase_version": dependency_version("ase", "ase"), "builder_api": api},
+                }
         temporary.replace(target)
         from .core import sha256_file
         record = artifact_record(target, target.parent)
@@ -1895,6 +1958,7 @@ def build_finite_metal_cluster(
             "scientific_approval": False,
             "atom_id_semantics": "The outer T3 adapter assigns builder-local deterministic indices; these are not source atom IDs.",
             "readback_coordinate_tolerance_angstrom": 1e-8,
+            "nearest_neighbor_distance_validation": readback_nearest_neighbor_validation,
         }
         return {
             "schema_version": PLUGIN_SCHEMA_VERSION,
@@ -1912,6 +1976,7 @@ def build_finite_metal_cluster(
                 "cartesian_coordinate_tolerance_angstrom": coordinate_tolerance,
                 "max_cartesian_coordinate_delta_angstrom": max_coordinate_delta,
                 "minimum_interatomic_distance": readback_steric_report,
+                "nearest_neighbor_distance_validation": readback_nearest_neighbor_validation,
                 "atom_count_match": True,
                 "composition_match": True,
                 "pbc_match": True,
@@ -1926,6 +1991,9 @@ def build_finite_metal_cluster(
                 "composition": composition,
                 "cell_angstrom": atoms.cell.array.tolist(),
                 "pbc": atoms.pbc.tolist(),
+                "resolved_lattice_constant_angstrom": float(lattice),
+                "expected_nearest_neighbor_distance_angstrom": expected_nearest_neighbor_distance,
+                "nearest_neighbor_distance_validation": readback_nearest_neighbor_validation,
                 "scientific_boundary": (
                     "Synthetic/initial geometry only. No topology inference, alloy ordering, support placement, "
                     "calculator, relaxation, DFT validation, or scientific approval is performed."
