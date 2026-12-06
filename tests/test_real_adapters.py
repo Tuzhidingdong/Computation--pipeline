@@ -87,7 +87,7 @@ class FakeDataAnalysisAPI:
             "source_sha256": hashlib.sha256(Path(path).read_bytes()).hexdigest(),
             "data": data,
             "warnings": [],
-            "error": "synthetic unavailable reader" if self.reader_status != "parsed" else None,
+            "error": "synthetic unavailable reader" if self.reader_status == "unavailable" else None,
         }
 
     def list_dft_operations(self):
@@ -106,7 +106,7 @@ class FakeDataAnalysisAPI:
         if self.fail_derived_registration:
             raise RuntimeError("synthetic derived Artifact registration failure")
         path = Path(file_path)
-        if not path.is_file() or path.parent != self.project_root / "data" / "derived":
+        if not path.is_file() or path.parent.resolve() != (self.project_root / "data" / "derived").resolve():
             raise ValueError("derived result must already exist under project data/derived")
         digest = _sha(path)
         artifact_record = {
@@ -250,7 +250,7 @@ class DataAnalysisRealAdapterTests(unittest.TestCase):
 
             derived_file = Path(outcome.result["derived_file_path"])
             self.assertTrue(derived_file.is_file())
-            self.assertEqual(derived_file.parent, project / "data" / "derived")
+            self.assertEqual(derived_file.parent.resolve(), (project / "data" / "derived").resolve())
             persisted = json.loads(derived_file.read_text(encoding="utf-8"))
             self.assertEqual(persisted["source_artifact_ids"], ["ART-SYNTHETIC-INPUT"])
             self.assertEqual(persisted["reader_results"][0]["status"], "parsed")
@@ -422,7 +422,7 @@ class DataAnalysisRealAdapterTests(unittest.TestCase):
             self.assertIn("synthetic derived Artifact registration failure", outcome.qc["persistence_error"])
             persisted_file = Path(outcome.result["derived_file_path"])
             self.assertTrue(persisted_file.is_file())
-            self.assertEqual(persisted_file.parent, project / "data" / "derived")
+            self.assertEqual(persisted_file.parent.resolve(), (project / "data" / "derived").resolve())
             self.assertFalse(outcome.output_artifacts)
             self.assertFalse(outcome.analysis_run_record["output_artifact_ids"])
             self.assertEqual(outcome.analysis_run_record["status"], "failed")
