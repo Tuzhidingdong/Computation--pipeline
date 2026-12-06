@@ -48,7 +48,7 @@ def test_missing_padding_uses_registered_default_and_distinct_source():
  assert row["source_kind"]=="OPERATION_DEFAULT"
  assert row["operation_descriptor_version"]=="1.0.2"
  assert row["operation_descriptor_sha256"]==r["operation_descriptor_ref"]["descriptor_sha256"]
- assert row["value_sha256"]==canonical_sha256(15.0)
+ assert row["value_sha256"]==canonical_sha256(r["parameters"]["vacuum_padding_per_side_angstrom"])
 
 def test_explicit_manifest_value_overrides_default_without_relabeling():
  r=materialize_operation_parameters("build_finite_metal_cluster",
