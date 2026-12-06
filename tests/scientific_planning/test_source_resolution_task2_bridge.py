@@ -10,7 +10,7 @@ from pipeline_contracts.scientific_planning.planning_orchestrator import (
 def _evidence_ref(evidence_id: str, *, digest: str = "a" * 64) -> dict:
     return {
         "evidence_id": evidence_id,
-        "source_type": "primary_source",
+        "source_type": "literature",
         "source_uri": f"https://sources.example/{evidence_id}",
         "source_sha256": digest,
         "locator": {"kind": "page", "value": "1"},
