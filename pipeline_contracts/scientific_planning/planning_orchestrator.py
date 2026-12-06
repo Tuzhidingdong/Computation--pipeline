@@ -620,6 +620,92 @@ def _merge_source_resolutions_into_planning_input(
                 raise ValueError("multiple source resolutions provide conflicting FragmentRecord collections")
             projection["fragment_records"] = validated_records
 
+        if leaf in {"coordination_complex_recipe", "coordination_recipe"}:
+            if not isinstance(value, Mapping):
+                raise ValueError("model_recipe.coordination_complex_recipe must be an explicit object")
+            recipe_value = deepcopy(dict(value))
+            if recipe_value.get("schema_version") != "1.0.0":
+                raise ValueError("coordination_complex_recipe must use schema_version 1.0.0")
+            schema_path = Path(__file__).resolve().parents[1] / "schemas" / "coordination_complex_recipe.schema.json"
+            try:
+                import jsonschema
+                schema = json.loads(schema_path.read_text(encoding="utf-8"))
+                errors = sorted(
+                    jsonschema.Draft202012Validator(schema).iter_errors(recipe_value),
+                    key=lambda error: (list(error.absolute_path), error.message),
+                )
+            except Exception as exc:
+                raise ValueError(f"coordination_complex_recipe schema could not be validated: {type(exc).__name__}: {exc}") from exc
+            if errors:
+                first = errors[0]
+                field = ".".join(str(part) for part in first.absolute_path) or "$"
+                raise ValueError(f"coordination_complex_recipe.{field}: {first.message}")
+
+            recipe_evidence_ids: set[str] = set()
+            def collect_bound_evidence(item: Any) -> None:
+                if isinstance(item, Mapping):
+                    binding = item.get("evidence_binding")
+                    if isinstance(binding, Mapping):
+                        ids = binding.get("evidence_ref_ids")
+                        if isinstance(ids, list):
+                            recipe_evidence_ids.update(str(value) for value in ids if str(value))
+                    for child in item.values():
+                        collect_bound_evidence(child)
+                elif isinstance(item, list):
+                    for child in item:
+                        collect_bound_evidence(child)
+            collect_bound_evidence(recipe_value)
+            if not recipe_evidence_ids:
+                raise ValueError("coordination_complex_recipe must bind every scientific construction block to source EvidenceRefs")
+            target_source_ids = (
+                {str(item) for item in target_scope.get("source_evidence_ids", [])}
+                if isinstance(target_scope, Mapping) else set()
+            )
+            missing_ids = sorted(recipe_evidence_ids - set(evidence_by_id))
+            out_of_scope_ids = sorted(recipe_evidence_ids - target_source_ids) if target_scope is not None else []
+            if missing_ids or out_of_scope_ids:
+                raise ValueError(
+                    "coordination_complex_recipe EvidenceBindings must resolve to unchanged EvidenceRefs "
+                    f"owned by this frozen target; missing={missing_ids}, out_of_scope={out_of_scope_ids}"
+                )
+
+            geometry = recipe_value.get("geometry") or {}
+            if isinstance(geometry, Mapping) and geometry.get("geometry_source") == "FRAGMENT_ASSEMBLY_SEED":
+                seed = geometry.get("seed_structure")
+                if not isinstance(seed, Mapping):
+                    raise ValueError("FRAGMENT_ASSEMBLY_SEED requires an Artifact-backed seed_structure")
+                artifact_id = str(seed.get("artifact_id") or "").strip()
+                artifact_sha = str(seed.get("artifact_sha256") or "").lower()
+                if not artifact_id or not re.fullmatch(r"[0-9a-f]{64}", artifact_sha):
+                    raise ValueError("fragment seed must include its exact Data_analysis Artifact ID and SHA-256")
+                if str(seed.get("sha256") or "").lower() != artifact_sha:
+                    raise ValueError("fragment seed path SHA-256 and Data_analysis Artifact SHA-256 must match exactly")
+                artifact_ref = {
+                    "object_type": "DataAnalysisArtifact",
+                    "object_id": artifact_id,
+                    "schema_version": "1.0.0",
+                    "sha256": artifact_sha,
+                }
+                existing_artifacts = projected.get("source_artifact_refs") or []
+                if not isinstance(existing_artifacts, list):
+                    raise ValueError("PlanningInput.source_artifact_refs must be a list")
+                existing = next((
+                    item for item in existing_artifacts
+                    if isinstance(item, Mapping) and str(item.get("object_id") or "") == artifact_id
+                ), None)
+                if existing is not None and canonical_sha256(dict(existing)) != canonical_sha256(artifact_ref):
+                    raise ValueError("fragment seed Artifact conflicts with its existing source ObjectRef")
+                if existing is None:
+                    existing_artifacts.append(artifact_ref)
+                    projected["source_artifact_refs"] = existing_artifacts
+
+            if (
+                "coordination_complex_recipe" in projection
+                and canonical_sha256(projection["coordination_complex_recipe"]) != canonical_sha256(recipe_value)
+            ):
+                raise ValueError("multiple source resolutions provide conflicting coordination_complex_recipe objects")
+            projection["coordination_complex_recipe"] = recipe_value
+
         if leaf in {"fragment_assembly_recipe", "coordination_assembly_recipe"}:
             if not isinstance(value, Mapping) or not isinstance(value.get("fragments"), list) or not value.get("fragments"):
                 raise ValueError("fragment_assembly_recipe must contain an explicit non-empty fragments list")
