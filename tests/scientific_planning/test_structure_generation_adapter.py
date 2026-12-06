@@ -6,6 +6,7 @@ import tempfile
 import unittest
 import os
 import warnings
+from unittest.mock import patch
 
 import numpy as np
 from ase import Atoms
@@ -665,6 +666,92 @@ class TestStructureGenerationAdapter(unittest.TestCase):
                 f"ATOM_COUNT={candidate['atom_count']} COMPOSITION={candidate['composition']}",
                 UserWarning,
             )
+
+    def test_finite_cluster_scale_meaning_matches_generated_first_shell_distance(self):
+        from pipeline_contracts.model_plugins.structure import build_finite_metal_cluster
+
+        cases = (
+            {
+                "scale_value_angstrom": 2.56,
+                "scale_meaning": "nearest_neighbor_distance",
+                "lattice_structure": "fcc",
+                "expected_lattice_constant": 2.56 * 2.0 ** 0.5,
+                "expected_nearest_neighbor": 2.56,
+            },
+            {
+                "lattice_constant_angstrom": 3.615,
+                "scale_meaning": "fcc_lattice_constant",
+                "lattice_structure": "fcc",
+                "expected_lattice_constant": 3.615,
+                "expected_nearest_neighbor": 3.615 / 2.0 ** 0.5,
+            },
+        )
+        with tempfile.TemporaryDirectory() as temp:
+            for index, case in enumerate(cases):
+                with self.subTest(scale_meaning=case["scale_meaning"]):
+                    parameters = {
+                        "shape": "icosahedron",
+                        "element": "Cu",
+                        "vacuum_padding_per_side_angstrom": 5.0,
+                        "number_of_shells": 2,
+                        "composition": {"Cu": 13},
+                        **{key: value for key, value in case.items() if not key.startswith("expected_")},
+                    }
+                    recipe = _finite_cluster_recipe(parameters)
+                    build_request = _finite_cluster_builder_request(recipe)
+                    output = Path(temp) / f"scale-{index}.extxyz"
+                    result = build_finite_metal_cluster(build_request, output_path=output)
+                    self.assertEqual(result["status"], "STRUCTURE_BUILT_FOR_REVIEW", result)
+                    report = result["validation"]["nearest_neighbor_distance_validation"]
+                    self.assertEqual(report["status"], "PASS")
+                    self.assertAlmostEqual(
+                        report["expected_nearest_neighbor_distance_angstrom"],
+                        case["expected_nearest_neighbor"],
+                        places=7,
+                    )
+                    self.assertAlmostEqual(
+                        report["observed_nearest_neighbor_distance_angstrom"],
+                        case["expected_nearest_neighbor"],
+                        places=5,
+                    )
+                    self.assertAlmostEqual(
+                        result["provenance"]["resolved_lattice_constant_angstrom"],
+                        case["expected_lattice_constant"],
+                        places=7,
+                    )
+
+    def test_finite_cluster_builder_rejects_compressed_first_shell_even_above_steric_cutoff(self):
+        import ase.cluster
+        from pipeline_contracts.model_plugins.structure import build_finite_metal_cluster
+
+        original = ase.cluster.Icosahedron
+
+        def compressed_constructor(*args, **kwargs):
+            atoms = original(*args, **kwargs)
+            center = atoms.get_positions().mean(axis=0)
+            atoms.set_positions(center + (atoms.get_positions() - center) * 0.5)
+            return atoms
+
+        with tempfile.TemporaryDirectory() as temp:
+            output = Path(temp) / "compressed.extxyz"
+            parameters = {
+                "shape": "icosahedron",
+                "element": "Cu",
+                "composition": {"Cu": 13},
+                "scale_value_angstrom": 2.56,
+                "scale_meaning": "nearest_neighbor_distance",
+                "lattice_structure": "fcc",
+                "vacuum_padding_per_side_angstrom": 5.0,
+                "number_of_shells": 2,
+            }
+            recipe = _finite_cluster_recipe(parameters)
+            build_request = _finite_cluster_builder_request(recipe)
+            with patch.object(ase.cluster, "Icosahedron", compressed_constructor):
+                result = build_finite_metal_cluster(build_request, output_path=output)
+            self.assertNotEqual(result["status"], "STRUCTURE_BUILT_FOR_REVIEW")
+            message = " ".join(result.get("errors", []) + result.get("decision_required", []))
+            self.assertIn("nearest-neighbor distance", message.lower())
+            self.assertFalse(output.exists())
 
     def test_finite_cluster_actual_composition_mismatch_writes_no_structure_file(self):
         with tempfile.TemporaryDirectory() as temp:
