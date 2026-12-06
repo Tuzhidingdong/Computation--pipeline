@@ -167,10 +167,8 @@ jobs:
       - name: Run SQLite workflow controller tests on native Windows
         shell: pwsh
         run: |
-          python -c "import sys, atexit, pytest; code=int(pytest.main(['-q','--full-trace','tests/test_workflow.py'])); print('PYTEST_MAIN_RETURN=%s' % code, flush=True); print('ATEXIT_CALLBACK_COUNT=%s' % atexit._ncallbacks(), flush=True); sys.exit(code)"
-          $pytestExitCode = $LASTEXITCODE
-          Write-Host "SQLite pytest process exit code: $pytestExitCode"
-          if ($pytestExitCode -ne 0) { exit $pytestExitCode }
+          python tests/run_windows_sqlite_workflow_tests.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Run integration, model plugin, project, context and skill tests on native Windows
         shell: pwsh
         run: |
