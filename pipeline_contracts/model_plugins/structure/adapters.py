@@ -1599,10 +1599,7 @@ def build_finite_metal_cluster(
                 row for row in (model_recipe.get("decision_records") or [])
                 if isinstance(row, Mapping) and row.get("subject") == "model_recipe.construction_mode"
             ]
-            if len(model_owner_rows) != 1 or dict(model_owner_rows[0]) != {
-                key: model_owner_rows[0].get(key)
-                for key in model_owner_rows[0]
-            }:
+            if len(model_owner_rows) != 1:
                 raise ValueError("ModelRecipe must carry exactly one construction-mode DecisionRecord")
             model_owner = model_owner_rows[0]
             model_owner_ref = model_owner.get("approval_ref")
