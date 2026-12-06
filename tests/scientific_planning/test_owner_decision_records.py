@@ -707,7 +707,7 @@ def test_cli_local_owner_authorizer_requires_confirmation_and_feeds_manifest_pla
         include_evidence=True,
     )
     parameter_exit, parameter = submit(
-        "model_recipe.construction_steps.parameters.smiles", '"CCO'",
+        "model_recipe.construction_steps.parameters.smiles", '"CCO"',
         "SYNTHETIC_TEST_PARAMETER_CONFIRMATION",
     )
     assert model_type_exit == 0
@@ -723,16 +723,26 @@ def test_cli_local_owner_authorizer_requires_confirmation_and_feeds_manifest_pla
     try:
         records = check.lifecycle.owner_scientific_decision_records_for_run(run_id)
         assert len(records) == 2
+        from pipeline_contracts.scientific_planning.bundle import canonical_sha256
+
         for row in records:
             stored = check.lifecycle.owner_scientific_decision_record(row["decision_record_id"])
-            authorization = stored["authorization_ref"]
+            authorization = stored["record"]["authorization_ref"]
             assert authorization["explicit_confirmation"] is True
             assert authorization["confirmation_method"] == "CLI_FLAG"
             assert authorization["actor_trust"] == "LOCAL_DECLARATIVE_IDENTITY"
-            assert len(authorization["decision_payload_sha256"]) == 64
-            assert authorization["decision_payload_sha256"] == stored["decision_record"]["approval_ref"].get(
-                "decision_payload_sha256", authorization["decision_payload_sha256"]
-            )
+            expected_payload_sha256 = canonical_sha256({
+                "schema_version": "owner-decision-authorization-payload/v1",
+                "project_id": PROJECT,
+                "project_run_id": run_id,
+                "target_id": TARGET,
+                "decision_key": stored["record"]["decision_key"],
+                "decision_value": stored["record"]["decision_value"],
+                "owner_identity": "SYNTHETIC_TEST_OWNER",
+                "owner_authority": "PROJECT_OWNER",
+                "authorization_ref": authorization["request_ref"],
+            })
+            assert authorization["decision_payload_sha256"] == expected_payload_sha256
     finally:
         check.close()
 
