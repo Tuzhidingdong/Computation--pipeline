@@ -52,9 +52,9 @@ _REAL_CP2K_EXECUTOR_REGISTRY: dict[str, dict[str, Any]] = {
     },
     "cp2k.vibrational_analysis": {
         "run_type": "VIBRATIONAL_ANALYSIS",
-        # The current bounded collector supports ENERGY as the single-point
-        # role policy. The frequency-specific output remains independently
-        # required and is registered after collection.
+        # VIBRATIONAL_ANALYSIS has no geometry-optimization trajectory:
+        # reuse ENERGY's bounded single-point collection policy, while requiring
+        # and registering the dedicated frequency log as a separate output.
         "collection_type": "ENERGY",
         "structure_read_index": None,
         "required_output_roles": ("vibrational_analysis",),
