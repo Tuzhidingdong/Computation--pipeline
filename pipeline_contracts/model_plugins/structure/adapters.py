@@ -1389,9 +1389,7 @@ def build_finite_metal_cluster(
     values = dict(raw_parameters) if isinstance(raw_parameters, Mapping) else dict(envelope)
     for metadata_key in (
         "owner_construction_decision", "project_id", "project_run_id", "target_id",
-        "model_recipe", "model_recipe_sha256", "construction_parameter_sources",
-        "construction_parameters_sha256", "construction_parameter_sources_sha256",
-        "operation_descriptor_ref", "construction_step_id",
+        "selected_candidate_binding",
     ):
         if metadata_key in envelope:
             values[metadata_key] = envelope[metadata_key]
@@ -1529,10 +1527,6 @@ def build_finite_metal_cluster(
     if unknown:
         return decision_result(f"unsupported {shape} parameter(s): {unknown}", plugin=plugin)
 
-    unknown = sorted(set(values) - allowed)
-    if unknown:
-        return decision_result(f"unsupported {shape} parameter(s): {unknown}", plugin=plugin)
-
     owner_decision = values.get("owner_construction_decision")
     if not isinstance(owner_decision, Mapping):
         return decision_result("exact Owner construction DecisionRecord provenance is required", plugin=plugin)
@@ -1619,9 +1613,9 @@ def build_finite_metal_cluster(
             expected_parameters_sha = canonical_sha256(dict(raw_parameters))
             if envelope.get("construction_parameters_sha256") != expected_parameters_sha:
                 raise ValueError("construction parameter SHA-256 does not match exact Builder parameters")
-            expected_sources_sha = canonical_sha256(validated_parameter_sources)
-            if envelope.get("construction_parameter_sources_sha256") != expected_sources_sha:
-                raise ValueError("construction parameter sources SHA-256 does not match exact verified provenance rows")
+            raw_sources_sha = canonical_sha256(list(raw_source_rows) if isinstance(raw_source_rows, list) else raw_source_rows)
+            if envelope.get("construction_parameter_sources_sha256") != raw_sources_sha:
+                raise ValueError("construction parameter sources SHA-256 does not match exact source rows before validation")
         except Exception as exc:
             return decision_result(
                 f"finite-cluster parameter provenance validation failed: {type(exc).__name__}: {exc}",
@@ -1786,8 +1780,11 @@ def build_finite_metal_cluster(
             ),
             "model_recipe_sha256": envelope.get("model_recipe_sha256"),
             "construction_parameters_sha256": envelope.get("construction_parameters_sha256"),
-            "construction_parameter_sources_sha256": envelope.get("construction_parameter_sources_sha256"),
-            "construction_parameter_sources": envelope.get("construction_parameter_sources"),
+            "construction_parameter_sources_sha256": (
+                canonical_sha256(validated_parameter_sources)
+                if validated_parameter_sources is not None else None
+            ),
+            "construction_parameter_sources": validated_parameter_sources,
             "operation_descriptor_ref": envelope.get("operation_descriptor_ref"),
             "construction_step_id": envelope.get("construction_step_id"),
             "topology_status": "NOT_EVALUATED_BY_BUILDER",
