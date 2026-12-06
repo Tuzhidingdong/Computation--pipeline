@@ -155,7 +155,7 @@ jobs:
           $sqliteStderr = Join-Path $env:RUNNER_TEMP "workflow-sqlite-diagnostic.stderr.log"
           Remove-Item -Force -ErrorAction SilentlyContinue $sqliteStdout, $sqliteStderr
           $pythonPath = (Get-Command python).Source
-          $sqliteProcess = Start-Process -FilePath $pythonPath -ArgumentList @("-X", "utf8=0", "tests/run_windows_sqlite_workflow_tests.py") -Wait -PassThru -NoNewWindow -RedirectStandardOutput $sqliteStdout -RedirectStandardError $sqliteStderr
+          $sqliteProcess = Start-Process -FilePath $pythonPath -ArgumentList @("-X", "utf8=0", "tests/run_windows_sqlite_workflow_tests.py") -Wait -PassThru -WindowStyle Hidden -RedirectStandardOutput $sqliteStdout -RedirectStandardError $sqliteStderr
           if (Test-Path $sqliteStdout) { Get-Content -Raw $sqliteStdout | Write-Host }
           if (Test-Path $sqliteStderr) { Get-Content -Raw $sqliteStderr | Write-Host }
           Write-Host "WINDOWS_SQLITE_NATIVE_PYTHON_EXIT_CODE=$($sqliteProcess.ExitCode)"
