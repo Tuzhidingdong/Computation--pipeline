@@ -390,7 +390,7 @@ def _finite_cluster_preflight_error(arguments: Mapping[str, Any], recipe: Mappin
 
     shape = arguments.get("shape")
     if not isinstance(shape, str) or shape.strip().lower() not in {
-        "icosahedron", "decahedron", "octahedron", "wulff"
+        "icosahedron", "decahedron", "octahedron", "cuboctahedron", "wulff"
     }:
         return "shape must explicitly select a registered ASE finite-cluster constructor"
     shape = shape.strip().lower()
@@ -444,12 +444,14 @@ def _finite_cluster_preflight_error(arguments: Mapping[str, Any], recipe: Mappin
         for key, minimum in (("p", 1), ("q", 1), ("r", 0))
     ):
         return "decahedron requires positive integer p/q and non-negative integer r"
-    if shape == "octahedron" and not all(
+    if shape in {"octahedron", "cuboctahedron"} and not all(
         isinstance(arguments.get(key), int) and not isinstance(arguments.get(key), bool)
         and arguments[key] >= minimum
         for key, minimum in (("length", 1), ("cutoff", 0))
     ):
-        return "octahedron requires positive length and non-negative cutoff"
+        return f"{shape} requires positive length and non-negative cutoff"
+    if shape == "cuboctahedron" and arguments.get("cutoff") != arguments.get("length") - 2:
+        return "cuboctahedron requires the explicit ASE Octahedron relation cutoff=length-2"
     if shape == "wulff":
         surfaces = arguments.get("surfaces")
         energies = arguments.get("surface_energies_ev_angstrom2")
