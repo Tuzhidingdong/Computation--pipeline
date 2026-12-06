@@ -1394,10 +1394,7 @@ def plan_project_run(pipeline, run_id: str, *, profile_path: str | Path | None =
     )
 
     method_config = dict(config.get("method") or {})
-    method_config_for_task = config.get("method") or {}
-    task_type = str(
-        method_config_for_task.get("task_type") if isinstance(method_config_for_task, Mapping) else ""
-    or config.get("task_type") or "")
+    task_type = str(method_config.get("task_type") or config.get("task_type") or "")
     dft_profile_config = method_config.get("dft_profile", config.get("dft_profile", {}))
     if not isinstance(dft_profile_config, Mapping):
         raise ValueError("method.dft_profile must be an object")
