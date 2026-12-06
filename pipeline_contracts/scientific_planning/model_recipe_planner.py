@@ -2155,7 +2155,7 @@ def plan_model_recipe_from_context(
     composition_refs = composition_refs or next(
         (x["evidence_refs"] for x in composition_options if _equivalent(x["value"], composition)), []
     )
-    topology_refs = next((x["evidence_refs"] for x in topology_options if _equivalent(x["value"], topology)), [])
+    topology_refs = topology_refs or next((x["evidence_refs"] for x in topology_options if _equivalent(x["value"], topology)), [])
     if composition is not None and not isinstance(composition, Mapping):
         composition = {"declared_composition": deepcopy(composition), "normalized_element_counts": False}
     if topology is not None and not isinstance(topology, Mapping):
@@ -2261,6 +2261,11 @@ def plan_model_recipe_from_context(
                 deepcopy(evidence_by_id[str(identifier)])
                 for identifier in electronic_ids if str(identifier) in evidence_by_id
             ]
+            existing_electronic_ids = {str(item.get("evidence_id")) for item in electronic_refs if isinstance(item, Mapping)}
+            electronic_refs.extend(
+                deepcopy(item) for item in recipe_electronic_refs
+                if str(item.get("evidence_id")) not in existing_electronic_ids
+            )
             if isinstance(recipe_electronic, Mapping):
                 recipe_charge = recipe_electronic.get("total_formal_charge")
                 recipe_multiplicity = recipe_electronic.get("multiplicity")
