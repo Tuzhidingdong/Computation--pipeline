@@ -25,7 +25,7 @@ def _source_candidate_set() -> dict:
                 [0.0, 0.0, 0.0],
                 [1.0, 0.0, 0.0],
                 [4.0, cluster_y, 0.0],
-                [4.0, cluster_y + 0.5, 0.0],
+                [4.0, cluster_y + 1.0, 0.0],
             ],
             "cell_angstrom": [[20.0, 0.0, 0.0], [0.0, 20.0, 0.0], [0.0, 0.0, 20.0]],
             "periodic_boundary_conditions": [False, False, False],
@@ -50,7 +50,7 @@ def _topology() -> dict:
         "scope": None,
         "bonds": [
             {"atom1_id": "s0", "atom2_id": "s1", "distance_range_angstrom": [0.9, 1.1]},
-            {"atom1_id": "c0", "atom2_id": "c1", "distance_range_angstrom": [0.45, 0.55]},
+            {"atom1_id": "c0", "atom2_id": "c1", "distance_range_angstrom": [0.95, 1.05]},
         ],
         "new_bond_cutoffs_angstrom": {"X-Y": 0.5},
         "mobile_proton_atom_ids": [],
