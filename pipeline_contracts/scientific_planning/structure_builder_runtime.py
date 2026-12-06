@@ -327,7 +327,7 @@ def _validate_construction_parameter_sources(
                 or record.get("requires_user_approval") is not False
                 or not isinstance(approval_ref, Mapping)
                 or approval_ref.get("object_type") != "LifecycleOwnerDecisionRecord"
-                or not str(approval_ref.get("object_id") or "").strip()
+                or approval_ref.get("object_id") != record.get("decision_id")
                 or len(decision_sha) != 64
                 or any(char not in "0123456789abcdef" for char in decision_sha)
             ):
