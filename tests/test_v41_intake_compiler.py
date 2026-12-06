@@ -882,14 +882,39 @@ def test_issue166_synthetic_complete_inputs_use_registered_finite_cluster_builde
         "build_finite_metal_cluster",
         synthetic_parameters,
         {},
-        descriptor_version="1.0.1",
+        descriptor_version="1.0.2",
     )
     assert materialized["status"] == "READY", materialized
-    assert materialized["operation_descriptor_ref"]["descriptor_version"] == "1.0.1"
+    assert materialized["operation_descriptor_ref"]["descriptor_version"] == "1.0.2"
     assert materialized["parameter_sources"]["vacuum_padding_per_side_angstrom"][0]["source_kind"] == "OPERATION_DEFAULT"
 
     output = tmp_path / "SYNTHETIC_TEST_ONLY-finite-cluster.extxyz"
-    result = build_finite_metal_cluster(materialized["parameters"], output_path=output)
+    owner_sha = hashlib.sha256(b"SYNTHETIC_TEST_ONLY finite-cluster Owner construction approval").hexdigest()
+    builder_request = {
+        **materialized["parameters"],
+        "project_id": "SYNTHETIC_TEST_ONLY_PROJECT",
+        "project_run_id": "SYNTHETIC_TEST_ONLY_RUN",
+        "target_id": "SYNTHETIC_TEST_ONLY_TARGET",
+        "owner_construction_decision": {
+            "decision_id": "SYNTHETIC_TEST_ONLY_OWNER_DECISION",
+            "subject": "model_recipe.construction_mode",
+            "selected_value": "OWNER_APPROVED_BUILDER_GENERATION",
+            "project_id": "SYNTHETIC_TEST_ONLY_PROJECT",
+            "project_run_id": "SYNTHETIC_TEST_ONLY_RUN",
+            "target_id": "SYNTHETIC_TEST_ONLY_TARGET",
+            "owner_identity": "SYNTHETIC_TEST_ONLY_OWNER",
+            "owner_authority": "PROJECT_OWNER",
+            "requires_user_approval": False,
+            "decision_sha256": owner_sha,
+            "approval_ref": {
+                "object_type": "LifecycleOwnerDecisionRecord",
+                "object_id": "SYNTHETIC_TEST_ONLY_OWNER_DECISION",
+                "schema_version": "1.0.0",
+                "sha256": owner_sha,
+            },
+        },
+    }
+    result = build_finite_metal_cluster(builder_request, output_path=output)
     assert result["status"] == "STRUCTURE_BUILT_FOR_REVIEW", result
     assert result["validation"]["readback"] == "PASS"
     assert output.is_file()
