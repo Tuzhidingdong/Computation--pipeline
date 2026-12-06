@@ -1376,18 +1376,27 @@ def plan_model_recipe_from_context(
         construction_mode_decision.get("approval_ref")
         if isinstance(construction_mode_decision, Mapping) else None
     )
+    construction_approval_sha = (
+        str(construction_mode_approval_ref.get("sha256") or "").lower()
+        if isinstance(construction_mode_approval_ref, Mapping) else ""
+    )
     owner_approved_builder_generation = bool(
         model_type == "FINITE_CLUSTER"
         and isinstance(construction_mode_decision, Mapping)
         and construction_mode_decision.get("status") == "APPROVED_BY_USER"
         and construction_mode_decision.get("selected_value") == "OWNER_APPROVED_BUILDER_GENERATION"
+        and str(construction_mode_decision.get("project_id") or "") == str(project_id or "")
+        and str(construction_mode_decision.get("project_run_id") or "") == str(project_run_id or "")
         and str(construction_mode_decision.get("target_id") or "") == str(target_id or "")
+        and str(construction_mode_decision.get("decision_id") or "").strip()
+        and str(construction_mode_decision.get("owner_identity") or "").strip()
+        and construction_mode_decision.get("owner_authority") in {"PROJECT_OWNER", "AUTHORIZED_DELEGATE"}
+        and construction_mode_decision.get("requires_user_approval") is False
         and isinstance(construction_mode_approval_ref, Mapping)
         and construction_mode_approval_ref.get("object_type") == "LifecycleOwnerDecisionRecord"
-        and isinstance(construction_mode_approval_ref.get("object_id"), str)
-        and bool(construction_mode_approval_ref.get("object_id").strip())
-        and isinstance(construction_mode_approval_ref.get("sha256"), str)
-        and len(construction_mode_approval_ref.get("sha256")) == 64
+        and construction_mode_approval_ref.get("object_id") == construction_mode_decision.get("decision_id")
+        and len(construction_approval_sha) == 64
+        and all(char in "0123456789abcdef" for char in construction_approval_sha)
     )
     if model_type == "FINITE_CLUSTER" and not existing_structure_input and not owner_approved_builder_generation:
         evidence_gaps.append(evidence_gap(
@@ -1443,9 +1452,10 @@ def plan_model_recipe_from_context(
     structure_builder_scope_descriptors: list[dict[str, Any]] = []
     selected_structure_builder_descriptor: dict[str, Any] | None = None
     structure_builder_capability_ref: dict[str, str] | None = None
-    # FINITE_CLUSTER uses the same data-driven Builder registry only after
-    # the exact Owner construction-mode DecisionRecord; coordination complexes
-    # retain their fragment-first DAG and all other families keep the same path.
+    # Builder capability discovery is independent of execution authorization.
+    # FINITE_CLUSTER emits an executable construction step only after the exact
+    # Owner construction-mode DecisionRecord; coordination complexes retain
+    # their fragment-first DAG and all other families keep the same path.
     if (
         not existing_structure_input
         and model_type != "COORDINATION_COMPLEX"
