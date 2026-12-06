@@ -1,4 +1,4 @@
-name: Issue 243 native Windows Lifecycle and Cu13 typed Builder DAG
+name: Issue 243 native Windows Lifecycle and generic finite-cluster typed Builder DAG
 
 on:
   pull_request:
@@ -34,13 +34,13 @@ jobs:
         run: |
           python -m pip install --upgrade pip
           python -m pip install -r requirements-finite-cluster-modelrecipe.txt
-      - name: Run Lifecycle, typed Cu13 DAG and Registry regression tests
+      - name: Run Lifecycle, typed generic finite-cluster DAG and Registry regression tests
         run: |
           mkdir -p artifacts
           python -m pytest -q \
             tests/scientific_planning/test_issue243_windows_lifecycle_binding.py \
             tests/scientific_planning/test_modelrecipe_finite_cluster_integration.py::test_approved_cu13_selection_invokes_registered_builder_and_independent_validator \
-            tests/model_plugins/structure/test_selected_finite_cluster.py::test_registry_selects_only_the_two_ci_verified_finite_cluster_scopes \
+            tests/model_plugins/structure/test_selected_finite_cluster.py::test_registry_selects_generic_finite_cluster_builder_and_selected_candidate_dispatch \
             --junitxml=artifacts/issue243-linux-junit.xml
       - name: Compile affected runtime and test modules
         if: always()
@@ -94,10 +94,10 @@ jobs:
         run: |
           New-Item -ItemType Directory -Force -Path artifacts | Out-Null
           python -X utf8=0 -m pytest -q tests/scientific_planning/test_issue243_windows_lifecycle_binding.py --junitxml=artifacts/issue243-windows-lifecycle-junit.xml
-      - name: Execute the actual typed Cu13 STEP_OUTPUT Builder and independent Validator DAG
+      - name: Execute the actual typed Owner-approved finite-cluster STEP_OUTPUT Builder and independent Validator DAG
         shell: pwsh
         run: |
-          python -X utf8=0 -m pytest -q tests/scientific_planning/test_modelrecipe_finite_cluster_integration.py::test_approved_cu13_selection_invokes_registered_builder_and_independent_validator tests/model_plugins/structure/test_selected_finite_cluster.py::test_registry_selects_only_the_two_ci_verified_finite_cluster_scopes tests/model_plugins/structure/test_selected_finite_cluster.py::test_selected_builder_unicode_path_and_metadata_survive_utf8_round_trip --junitxml=artifacts/issue243-windows-builder-dag-junit.xml
+          python -X utf8=0 -m pytest -q tests/scientific_planning/test_modelrecipe_finite_cluster_integration.py::test_approved_cu13_selection_invokes_registered_builder_and_independent_validator tests/model_plugins/structure/test_selected_finite_cluster.py::test_registry_selects_generic_finite_cluster_builder_and_selected_candidate_dispatch tests/model_plugins/structure/test_selected_finite_cluster.py::test_selected_builder_unicode_path_and_metadata_survive_utf8_round_trip --junitxml=artifacts/issue243-windows-builder-dag-junit.xml
       - name: Compile affected runtime and tests
         if: always()
         shell: pwsh
