@@ -463,6 +463,7 @@ def _normalise_parameter_request(request: Mapping[str, Any]) -> dict[str, Any]:
     lattice_structure = str(
         scale_claim.get("lattice_structure")
         or candidate.get("lattice_structure")
+        or constructor_parameters.get("lattice_structure")
         or geometry_scale.get("lattice_structure")
         or scale_resolution.get("lattice_structure")
         or semantic_intent.get("lattice_structure")
