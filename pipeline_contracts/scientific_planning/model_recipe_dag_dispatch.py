@@ -24,6 +24,7 @@ _VALIDATOR_EXPORTS = (
     "validate_source_structure_provenance",
     "validate_fragment_atom_provenance",
     "validate_coordination_topology",
+    "validate_coordination_complex_build",
     "validate_candidate_geometry",
     "validate_candidate_topology",
     "validate_geometry_report_lineage",
@@ -772,6 +773,18 @@ def _public_validator_runner(
             request["input_records"] = dict(output_record.get("input_records") or {})
             request.setdefault("structure_path", output_record.get("path"))
             request.setdefault("expected_structure_sha256", output_record.get("sha256"))
+            request.setdefault("model_recipe", model_recipe)
+            output_provenance = output_record.get("provenance") if isinstance(output_record.get("provenance"), Mapping) else {}
+            step_id_for_validation = str(output_provenance.get("step_id") or "")
+            construction_steps = model_recipe.get("construction_steps") if isinstance(model_recipe, Mapping) else []
+            request["construction_step"] = next(
+                (dict(item) for item in construction_steps
+                 if isinstance(item, Mapping) and str(item.get("step_id") or "") == step_id_for_validation),
+                None,
+            )
+            if isinstance(handoffs, Mapping) and step_id_for_validation in handoffs:
+                handoff_for_validation = handoffs[step_id_for_validation]
+                request["topology_sidecar_path"] = handoff_for_validation.get("topology_path")
         validation = validator(request, output_dir=attempt_root)
         step_id = (output_record.get("provenance") or {}).get("step_id")
         if (
