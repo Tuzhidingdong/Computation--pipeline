@@ -79,34 +79,84 @@ def _schema_recipe(step: dict, *, model_type: str, plugin_id: str) -> dict:
 
 
 def _finite_cluster_recipe(parameters: dict, expected_composition: dict | None = None) -> dict:
-    target = {
-        "scientific_role": "synthetic isolated unary metal-cluster API fixture",
-        "model_origin": "GENERATED",
+    """Build a synthetic but fully Owner- and parameter-provenance-bound Recipe."""
+    from pipeline_contracts.model_plugins.structure.operation_policy import (
+        load_operation_descriptor,
+        operation_descriptor_ref,
+    )
+    from pipeline_contracts.scientific_planning.bundle import canonical_sha256
+
+    project_id = "SYNTHETIC_TEST-project"
+    project_run_id = "SYNTHETIC_TEST-run"
+    target_id = "SYNTHETIC_TEST-target"
+    params = dict(parameters)
+    if "vacuum_angstrom" in params:
+        legacy = params.pop("vacuum_angstrom")
+        if (
+            "vacuum_padding_per_side_angstrom" in params
+            and params["vacuum_padding_per_side_angstrom"] != legacy
+        ):
+            raise ValueError("test fixture vacuum aliases conflict")
+        params["vacuum_padding_per_side_angstrom"] = legacy
+    composition = expected_composition or params.get("composition")
+    if composition is None and isinstance(params.get("element"), str) and isinstance(params.get("target_atom_count"), int):
+        composition = {params["element"]: params["target_atom_count"]}
+    if isinstance(composition, dict):
+        params["composition"] = dict(composition)
+
+    def make_owner_record(subject: str, selected_value, suffix: str) -> dict:
+        decision_id = f"SYNTHETIC_TEST-owner-{suffix}"
+        digest = hashlib.sha256(f"{subject}|{suffix}".encode("utf-8")).hexdigest()
+        return {
+            "decision_id": decision_id,
+            "subject": subject,
+            "status": "APPROVED_BY_USER",
+            "selected_value": selected_value,
+            "project_id": project_id,
+            "project_run_id": project_run_id,
+            "target_id": target_id,
+            "owner_identity": "SYNTHETIC_TEST-owner",
+            "owner_authority": "PROJECT_OWNER",
+            "requires_user_approval": False,
+            "applicable_scope": target_id,
+            "approval_ref": {
+                "object_type": "LifecycleOwnerDecisionRecord",
+                "object_id": decision_id,
+                "schema_version": "1.0.0",
+                "sha256": digest,
+            },
+        }
+
+    mode_record = make_owner_record(
+        "model_recipe.construction_mode",
+        "OWNER_APPROVED_BUILDER_GENERATION",
+        "construction-mode",
+    )
+    decisions = [mode_record]
+    source_rows = []
+    for name, value in params.items():
+        subject = f"model_recipe.construction_steps.parameters.{name}"
+        record = make_owner_record(subject, value, f"parameter-{name}")
+        decisions.append(record)
+        source_rows.append({
+            "parameter_path": name,
+            "source_kind": "APPROVED_DECISION",
+            "decision_id": record["decision_id"],
+            "decision_subject": subject,
+            "value_sha256": canonical_sha256(value),
+        })
+
+    descriptor = load_operation_descriptor("build_finite_metal_cluster", "1.0.2")
+    descriptor_ref = operation_descriptor_ref(descriptor)
+    step = {
+        "step_id": "synthetic-metal-cluster",
+        "operation_id": "build_finite_metal_cluster",
+        "inputs": ["confirmed_high_level_requirements"],
+        "parameters": params,
+        "parameter_sources": source_rows,
+        "operation_descriptor_ref": descriptor_ref,
+        "expected_artifacts": ["candidate_structure", "builder_provenance", "readback_validation"],
     }
-    owner_record = {
-        "decision_id": "SYNTHETIC_TEST-owner-construction",
-        "subject": "model_recipe.construction_mode",
-        "status": "APPROVED_BY_USER",
-        "selected_value": "OWNER_APPROVED_BUILDER_GENERATION",
-        "project_id": "SYNTHETIC_TEST-project",
-        "project_run_id": "SYNTHETIC_TEST-run",
-        "target_id": "SYNTHETIC_TEST-target",
-        "owner_identity": "SYNTHETIC_TEST-owner",
-        "owner_authority": "PROJECT_OWNER",
-        "requires_user_approval": False,
-        "approval_ref": {
-            "object_type": "LifecycleOwnerDecisionRecord",
-            "object_id": "SYNTHETIC_TEST-owner-construction",
-            "schema_version": "1.0.0",
-            "sha256": hashlib.sha256(b"SYNTHETIC_TEST-owner-construction").hexdigest(),
-        },
-    }
-    parameters = dict(parameters)
-    if "composition" not in parameters:
-        if isinstance(expected_composition, dict):
-            parameters["composition"] = dict(expected_composition)
-        elif isinstance(parameters.get("element"), str) and isinstance(parameters.get("target_atom_count"), int):
-            parameters["composition"] = {parameters["element"]: parameters["target_atom_count"]}
     return {
         "schema_version": "1.0.0",
         "recipe_id": "synthetic-finite-cluster-recipe",
@@ -115,23 +165,20 @@ def _finite_cluster_recipe(parameters: dict, expected_composition: dict | None =
         "plugin_version": "1.0.0",
         "input_artifact_refs": [],
         "source_artifact_refs": [],
-        "target_definition": target,
-        "composition": expected_composition or parameters.get("composition"),
-        "project_id": "SYNTHETIC_TEST-project",
-        "project_run_id": "SYNTHETIC_TEST-run",
-        "target_id": "SYNTHETIC_TEST-target",
+        "target_definition": {
+            "scientific_role": "synthetic isolated finite-cluster API fixture",
+            "model_origin": "GENERATED",
+        },
+        "composition": dict(composition) if isinstance(composition, dict) else composition,
+        "project_id": project_id,
+        "project_run_id": project_run_id,
+        "target_id": target_id,
         "topology": None,
         "electronic_state": {
             "charge": None, "multiplicity": None, "spin_label": None,
             "source_evidence_refs": [],
         },
-        "construction_steps": [{
-            "step_id": "synthetic-metal-cluster",
-            "operation_id": "build_finite_metal_cluster",
-            "inputs": ["confirmed_high_level_requirements"],
-            "parameters": parameters,
-            "expected_artifacts": ["candidate_structure", "builder_provenance", "readback_validation"],
-        }],
+        "construction_steps": [step],
         "constraints": [],
         "validation_contract": {
             "execution_status": "NOT_EXECUTED",
@@ -144,7 +191,7 @@ def _finite_cluster_recipe(parameters: dict, expected_composition: dict | None =
             }],
         },
         "source_evidence_refs": [],
-        "decision_records": [owner_record],
+        "decision_records": decisions,
         "evidence_gaps": [],
         "status": "READY_FOR_REVIEW",
         "provenance": {
