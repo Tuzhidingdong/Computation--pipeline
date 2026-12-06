@@ -387,7 +387,7 @@ def _finite_cluster_operation_descriptors() -> list[dict[str, Any]]:
         ],
     }
     geometry_types = ["icosahedron", "decahedron", "octahedron", "cuboctahedron", "wulff"]
-    return [
+    descriptors = [
         {
             "schema_version": "1.0.0",
             "capability_id": "structure.finite_cluster.ase_builder",
@@ -498,6 +498,72 @@ def _finite_cluster_operation_descriptors() -> list[dict[str, Any]]:
             "reason": "The validator reopens exact output bytes and independently verifies SHA-256, composition, coordinates and non-periodic boundary conditions.",
         },
     ]
+
+    descriptors.append({
+        "schema_version": "1.0.0",
+        "capability_id": "structure.finite_cluster.selected_candidate_builder",
+        "capability_version": "1.0.0",
+        "operation_id": "build_selected_finite_cluster_candidate",
+        "operation_version": "1.0.0",
+        "operation_type": "selected_candidate_execution",
+        "provider_id": "selected_finite_cluster_candidate_builder",
+        "provider": "Generic selected-candidate ASE Builder dispatch with exact candidate, evidence and Owner selection lineage",
+        "model_families": ["FINITE_CLUSTER"],
+        "supported_elements": {"status": element_status, "elements": elements},
+        "geometry_types": geometry_types,
+        "geometry_applicability_status": element_status,
+        "platform_applicability_status": "VERIFIED",
+        "parameter_schema": {
+            "type": "object",
+            "required": ["build_request"],
+            "properties": {"build_request": {"type": "object", "minProperties": 1}},
+            "additionalProperties": False,
+        },
+        "input_contract": [{
+            "input_name": "build_request",
+            "data_type": "selected_finite_cluster_parameter_build_request",
+            "accepted_data_types": ["selected_finite_cluster_parameter_build_request"],
+            "required": True,
+        }],
+        "output_contract": [{
+            "output_name": "candidate_structure",
+            "data_type": "structure_candidate",
+            "format_id": "application/vnd.pipeline.structure-candidate+extxyz",
+            "schema_version": "1.0.0",
+            "validator_operation_id": "validate_selected_finite_cluster_candidate_readback",
+            "validator_status": "VERIFIED",
+            "provenance_requirements": [
+                "candidate_set_sha256", "selected_candidate_sha256",
+                "owner_selection_decision_record_sha256",
+                "source_evidence_refs", "output_structure_sha256",
+                "independent_validation_receipt",
+            ],
+        }],
+        "dependencies": [{"name": "ASE", "version": "runtime", "required": True, "status": element_status}],
+        "source_evidence_refs": [],
+        "source_evidence_status": "SAME_RUN_EVIDENCE_AND_OWNER_SELECTION_REQUIRED",
+        "license_status": "VERIFIED",
+        "applicability_status": "VERIFIED_FOR_SCOPE" if element_status == "VERIFIED" else "NOT_ASSESSED",
+        "platforms": ["linux", "win32", "darwin"],
+        "invariants": [
+            "EXACT_CANDIDATE_SET_AND_SELECTED_CANDIDATE_SHA256",
+            "OWNER_APPROVED_SELECTION_REQUIRED",
+            "SOURCE_EVIDENCE_LINEAGE",
+            "GENERIC_ASE_ELEMENT_AND_GEOMETRY_SCOPE",
+            "NO_SCIENTIFIC_APPROVAL",
+        ],
+        "limits": {"output_format": "extxyz"},
+        "required_limit_fields": [],
+        "known_failure_modes": [
+            "OWNER_SELECTION_MISSING", "CANDIDATE_SHA_MISMATCH",
+            "SOURCE_EVIDENCE_MISSING", "GEOMETRY_PARAMETERS_INVALID",
+            "OUTPUT_SHA_MISMATCH", "READBACK_MISMATCH",
+        ],
+        "integration_status": "VERIFIED_FOR_SCOPE" if element_status == "VERIFIED" else "NOT_ASSESSED",
+        "execution_status": "AVAILABLE" if element_status == "VERIFIED" else "UNAVAILABLE",
+        "reason": "Executes one already-selected and Owner-approved candidate. It does not rank or select candidates and does not impose a fixed element, composition, atom-count or geometry scope.",
+    })
+    return descriptors
 
 def _molecule_conformer_operation_descriptor(*, rdkit_available: bool, ase_available: bool) -> dict[str, Any]:
     """Versioned ModelPlugin capability for the existing RDKit ETKDG callable."""
