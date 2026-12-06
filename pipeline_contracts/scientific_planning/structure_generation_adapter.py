@@ -291,7 +291,7 @@ def _map_builder_arguments(
                 ):
                     return None, "legacy vacuum_angstrom conflicts with canonical vacuum_padding_per_side_angstrom"
                 values["vacuum_padding_per_side_angstrom"] = legacy_value
-            if "vacuum_padding_per_side_angstrom" in values:
+            elif "vacuum_padding_per_side_angstrom" in values:
                 return None, (
                     "canonical vacuum_padding_per_side_angstrom requires a pinned "
                     "operation_descriptor_ref to resolve its Builder keyword"
