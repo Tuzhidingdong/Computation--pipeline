@@ -50,6 +50,16 @@ class WorkflowStore:
         CREATE TABLE IF NOT EXISTS workflow_events(event_id INTEGER PRIMARY KEY AUTOINCREMENT,run_id TEXT NOT NULL,task_id TEXT,event TEXT NOT NULL,payload_json TEXT NOT NULL,created_at REAL NOT NULL);
         CREATE TABLE IF NOT EXISTS workflow_locks(run_id TEXT PRIMARY KEY,owner_token TEXT NOT NULL,owner_pid INTEGER NOT NULL,acquired_at REAL NOT NULL,FOREIGN KEY(run_id) REFERENCES workflow_runs(run_id));
         """)
+    def __enter__(self):
+        """Return this store while its SQLite connection is open."""
+        if getattr(self, "_db", None) is None:
+            raise RuntimeError("WorkflowStore is already closed")
+        return self
+
+    def __exit__(self, exc_type, exc_value, traceback):
+        """Close the SQLite/WAL handle on every exit path."""
+        self.close()
+        return False
     def close(self):
         """Release SQLite/WAL handles deterministically, including on Windows."""
         db = getattr(self, "_db", None)

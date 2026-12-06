@@ -89,6 +89,19 @@ class WorkflowTests(unittest.TestCase):
             for command in (["status",run_id,"--state-db",state_db],["resume",run_id,"--state-db",state_db,"--mock"],["report",run_id,"--state-db",state_db]):
                 with redirect_stdout(StringIO()): self.assertEqual(cli_main(command),0)
 
+    def test_workflow_store_context_manager_closes_connection_on_exception(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            database_path = Path(tmp) / "context-managed.sqlite"
+            store = WorkflowStore(database_path)
+            with self.assertRaisesRegex(RuntimeError, "synthetic context failure"):
+                with store:
+                    self.assertIsNotNone(store._db)
+                    raise RuntimeError("synthetic context failure")
+            self.assertIsNone(store._db)
+            store.close()
+            database_path.unlink()
+            self.assertFalse(database_path.exists())
+
     def test_run_lock_prevents_two_controllers_from_running_same_workflow(self):
         ctl,store,adapter,plan,rid=self.setup_run()
         lock=store.acquire_run_lock(rid)
@@ -97,18 +110,33 @@ class WorkflowTests(unittest.TestCase):
             self.assertEqual(ctl.run(rid,plan),"LOCKED")
             self.assertEqual(adapter.submissions,{})
             child_code = (
-                "import sys; from pipeline_contracts.workflow import WorkflowStore; "
-                "s=WorkflowStore(sys.argv[1]); "
-                "token=s.acquire_run_lock(sys.argv[2]); "
-                "print('LOCKED' if token is None else 'ACQUIRED'); "
-                "s.release_run_lock(sys.argv[2], token) if token else None; s.close()"
+                "import sys\n"
+                "from pipeline_contracts.workflow import WorkflowStore\n"
+                "with WorkflowStore(sys.argv[1]) as child_store:\n"
+                "    token = child_store.acquire_run_lock(sys.argv[2])\n"
+                "    print('LOCKED' if token is None else 'ACQUIRED')\n"
+                "    if token:\n"
+                "        child_store.release_run_lock(sys.argv[2], token)\n"
             )
-            child = subprocess.run(
+            child = subprocess.Popen(
                 [sys.executable, "-c", child_code, str(store.path), rid],
-                capture_output=True, text=True, timeout=15, check=False,
+                stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
             )
-            self.assertEqual(child.returncode, 0, child.stderr)
-            self.assertEqual(child.stdout.strip(), "LOCKED")
+            try:
+                child_stdout, child_stderr = child.communicate(timeout=15)
+            except BaseException:
+                # KeyboardInterrupt can arrive while the child still owns the
+                # SQLite file. Terminate and reap it before TemporaryDirectory
+                # cleanup runs on Windows.
+                if child.poll() is None:
+                    try:
+                        child.kill()
+                    except OSError:
+                        pass
+                child.communicate()
+                raise
+            self.assertEqual(child.returncode, 0, child_stderr)
+            self.assertEqual(child_stdout.strip(), "LOCKED")
         finally:
             store.release_run_lock(rid,lock)
         self.assertEqual(ctl.run(rid,plan),"COMPLETED")
