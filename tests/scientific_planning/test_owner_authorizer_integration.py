@@ -2,6 +2,10 @@ from __future__ import annotations
 
 import pytest
 
+from pipeline_contracts import cli as cli_module
+from pipeline_contracts import project_pipeline as project_pipeline_module
+from pipeline_contracts.scientific_planning.bundle import canonical_sha256
+
 from pipeline_contracts.scientific_planning.owner_authorizer import (
     build_local_owner_authorizer_integration,
 )
@@ -83,10 +87,6 @@ def test_local_owner_authorizer_rejects_changed_or_incomplete_scope(override):
 # The CLI flow below exercises the real local authorization factory and the
 # production ProjectPipeline revoke wrapper while keeping WorkflowStore setup
 # deterministic and independent of any particular scientific system.
-from pipeline_contracts import cli as cli_module
-from pipeline_contracts import project_pipeline as project_pipeline_module
-from pipeline_contracts.scientific_planning.bundle import canonical_sha256
-
 
 def test_owner_decision_cli_submit_revoke_requires_confirmation_then_resubmits(
     tmp_path, monkeypatch, capsys,
