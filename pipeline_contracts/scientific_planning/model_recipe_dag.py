@@ -373,6 +373,302 @@ def build_finite_cluster_steps(
     }
 
 
+
+def build_coordination_complex_steps(
+    *,
+    operation_descriptors: Sequence[Mapping[str, Any]],
+    coordination_recipe: Mapping[str, Any],
+    fragment_records: Sequence[Mapping[str, Any]],
+    source_evidence_refs: Sequence[Mapping[str, Any]],
+    source_artifact_refs: Sequence[Mapping[str, Any]],
+    composition: Mapping[str, int],
+    electronic_state: Mapping[str, Any],
+    platform: str,
+) -> dict[str, Any]:
+    """Create the source-pinned direct STK Builder DAG for an explicit coordination recipe.
+
+    This path is intentionally narrower than the fragment-first search workflow:
+    it executes only when the caller supplies a complete atom-mapped recipe and
+    source FragmentRecords. It does not infer a ligand, donor, coordinate, bond,
+    charge, spin state, or geometry, and it does not schedule physical-energy
+    optimization or candidate ranking.
+    """
+    from .bundle import canonical_sha256
+
+    def blocked(code: str, reason: str) -> dict[str, Any]:
+        return {
+            "status": "BLOCKED",
+            "construction_steps": [],
+            "required_capabilities": [],
+            "implementation_gaps": [{
+                "code": code,
+                "field_path": "model_recipe.construction_steps",
+                "why_decisive": reason,
+                "minimum_question": (
+                    "Supply the missing source-backed coordination recipe/FragmentRecord "
+                    "or register the exact missing provider; do not infer atomistic data."
+                ),
+                "related_evidence_refs": [dict(item) for item in source_evidence_refs if isinstance(item, Mapping)],
+            }],
+            "rejected_capabilities": [],
+            "energy_evaluation_status": "NOT_SCHEDULED_NO_VERIFIED_CALCULATOR",
+            "dag_execution_adapter_status": "INTEGRATED_EXECUTABLE_DIRECT_BUILDER",
+        }
+
+    if not isinstance(coordination_recipe, Mapping) or coordination_recipe.get("schema_version") != "1.0.0":
+        return blocked("COORDINATION_RECIPE_MISSING_OR_INVALID", "A complete coordination_complex_recipe/1.0.0 object is required.")
+    if not isinstance(fragment_records, Sequence) or isinstance(fragment_records, (str, bytes)) or not fragment_records:
+        return blocked("COORDINATION_FRAGMENT_RECORDS_MISSING", "At least one explicit source FragmentRecord is required for independent fragment/atom lineage validation.")
+    if not isinstance(composition, Mapping) or not composition:
+        return blocked("COORDINATION_COMPOSITION_MISSING", "A normalized positive element/count mapping is required.")
+    normalized_composition = {
+        str(element): count for element, count in composition.items()
+        if isinstance(element, str) and element.strip()
+        and isinstance(count, int) and not isinstance(count, bool) and count > 0
+    }
+    if len(normalized_composition) != len(composition):
+        return blocked("COORDINATION_COMPOSITION_INVALID", "Composition must contain only positive integer element counts.")
+    if not isinstance(electronic_state, Mapping):
+        return blocked("COORDINATION_ELECTRONIC_STATE_MISSING", "Explicit ModelRecipe charge and multiplicity are required.")
+    charge = electronic_state.get("charge")
+    multiplicity = electronic_state.get("multiplicity")
+    if isinstance(charge, bool) or not isinstance(charge, int) or isinstance(multiplicity, bool) or not isinstance(multiplicity, int) or multiplicity < 1:
+        return blocked("COORDINATION_ELECTRONIC_STATE_INVALID", "Explicit integer charge and positive multiplicity are required.")
+    if not isinstance(platform, str) or not platform.strip():
+        return blocked("COORDINATION_EXECUTION_PLATFORM_MISSING", "A registered execution platform is required for scope verification.")
+
+    evidence_by_id = {
+        str(item.get("evidence_id")): dict(item)
+        for item in source_evidence_refs
+        if isinstance(item, Mapping) and item.get("evidence_id")
+    }
+    if not evidence_by_id:
+        return blocked("COORDINATION_SOURCE_EVIDENCE_MISSING", "At least one same-Run, verified EvidenceRef is required.")
+
+    recipe_evidence_ids: set[str] = set()
+    def collect_recipe_bindings(value: Any) -> None:
+        if isinstance(value, Mapping):
+            binding = value.get("evidence_binding")
+            if isinstance(binding, Mapping):
+                ids = binding.get("evidence_ref_ids")
+                if isinstance(ids, list):
+                    recipe_evidence_ids.update(str(item) for item in ids if str(item))
+            for child in value.values():
+                collect_recipe_bindings(child)
+        elif isinstance(value, list):
+            for child in value:
+                collect_recipe_bindings(child)
+    collect_recipe_bindings(coordination_recipe)
+    if not recipe_evidence_ids or not recipe_evidence_ids.issubset(set(evidence_by_id)):
+        return blocked("COORDINATION_RECIPE_EVIDENCE_UNRESOLVED", "Every coordination recipe EvidenceBinding must resolve to unchanged same-Run EvidenceRefs.")
+
+    fragment_by_id: dict[str, dict[str, Any]] = {}
+    fragment_evidence_ids: set[str] = set()
+    fragment_artifacts: dict[str, dict[str, Any]] = {}
+    for index, raw in enumerate(fragment_records):
+        if not isinstance(raw, Mapping) or raw.get("schema_version") != "fragment_record/1.0.0":
+            return blocked("COORDINATION_FRAGMENT_RECORD_INVALID", f"FragmentRecord[{index}] must use fragment_record/1.0.0.")
+        fragment = dict(raw)
+        fragment_id = str(fragment.get("fragment_id") or "")
+        if not fragment_id or fragment_id in fragment_by_id:
+            return blocked("COORDINATION_FRAGMENT_RECORD_INVALID", f"FragmentRecord[{index}] has a missing or duplicate fragment_id.")
+        atom_rows = fragment.get("atoms")
+        atom_ids = fragment.get("atom_ids")
+        if not isinstance(atom_rows, list) or not atom_rows or not isinstance(atom_ids, list):
+            return blocked("COORDINATION_FRAGMENT_ATOM_MAP_INVALID", f"FragmentRecord {fragment_id!r} requires explicit atoms and atom_ids.")
+        mapped_ids = [str(atom.get("source_atom_id") or "") for atom in atom_rows if isinstance(atom, Mapping)]
+        if (
+            len(mapped_ids) != len(atom_rows)
+            or mapped_ids != [str(item) for item in atom_ids]
+            or any(not item for item in mapped_ids)
+            or len(mapped_ids) != len(set(mapped_ids))
+        ):
+            return blocked("COORDINATION_FRAGMENT_ATOM_MAP_INVALID", f"FragmentRecord {fragment_id!r} atom_ids must exactly preserve unique atom record order.")
+        evidence_ref = fragment.get("evidence_ref")
+        if not isinstance(evidence_ref, Mapping) or not evidence_ref.get("evidence_id"):
+            return blocked("COORDINATION_FRAGMENT_EVIDENCE_MISSING", f"FragmentRecord {fragment_id!r} has no source EvidenceRef.")
+        evidence_id = str(evidence_ref["evidence_id"])
+        if evidence_id not in evidence_by_id or dict(evidence_ref) != evidence_by_id[evidence_id]:
+            return blocked("COORDINATION_FRAGMENT_EVIDENCE_UNVERIFIED", f"FragmentRecord {fragment_id!r} EvidenceRef is not bound unchanged to this PlanningInput.")
+        fragment_evidence_ids.add(evidence_id)
+        source = fragment.get("source_artifact_ref", fragment.get("source"))
+        if not isinstance(source, Mapping):
+            return blocked("COORDINATION_FRAGMENT_ARTIFACT_MISSING", f"FragmentRecord {fragment_id!r} has no source Data_analysis Artifact reference.")
+        artifact_id = str(source.get("artifact_id") or source.get("object_id") or "")
+        artifact_sha = str(source.get("sha256") or source.get("artifact_sha256") or "").lower()
+        if not artifact_id or not re.fullmatch(r"[0-9a-f]{64}", artifact_sha):
+            return blocked("COORDINATION_FRAGMENT_ARTIFACT_INVALID", f"FragmentRecord {fragment_id!r} source Artifact requires exact ID and SHA-256.")
+        fragment_artifacts[artifact_id] = {
+            "object_type": "DataAnalysisArtifact",
+            "object_id": artifact_id,
+            "schema_version": "1.0.0",
+            "sha256": artifact_sha,
+        }
+        fragment_by_id[fragment_id] = fragment
+
+    placements = list(coordination_recipe.get("metals") or []) + list(coordination_recipe.get("ligands") or [])
+    if not placements or len(placements) != len(fragment_by_id):
+        return blocked("COORDINATION_FRAGMENT_COVERAGE_INVALID", "Every explicit STK metal/ligand placement must map one-to-one to a source FragmentRecord.")
+    for index, placement in enumerate(placements):
+        block = placement.get("building_block") if isinstance(placement, Mapping) else None
+        if not isinstance(block, Mapping):
+            return blocked("COORDINATION_BUILDING_BLOCK_INVALID", f"Coordination placement[{index}] has no explicit BuildingBlock.")
+        fragment_id = str(block.get("building_block_id") or "")
+        fragment = fragment_by_id.get(fragment_id)
+        if fragment is None:
+            return blocked("COORDINATION_FRAGMENT_COVERAGE_INVALID", f"BuildingBlock {fragment_id!r} has no matching source FragmentRecord.")
+        fragment_atoms = {
+            str(atom.get("source_atom_id")): str(atom.get("element") or "")
+            for atom in fragment.get("atoms") or [] if isinstance(atom, Mapping)
+        }
+        building_atoms = {
+            str(atom.get("source_atom_id")): str(atom.get("element") or "")
+            for atom in block.get("atoms") or [] if isinstance(atom, Mapping)
+        }
+        if not building_atoms or fragment_atoms != building_atoms:
+            return blocked("COORDINATION_FRAGMENT_ATOM_MISMATCH", f"BuildingBlock {fragment_id!r} atom IDs/elements differ from its source FragmentRecord.")
+
+    descriptor_matches = [
+        dict(item) for item in operation_descriptors
+        if isinstance(item, Mapping)
+        and item.get("operation_id") == "build_explicit_coordination_complex"
+        and "COORDINATION_COMPLEX" in (item.get("model_families") or [])
+        and item.get("execution_status") == "VERIFIED"
+        and item.get("integration_status") == "VERIFIED"
+        and item.get("applicability_status") == "VERIFIED"
+        and item.get("license_status") == "VERIFIED"
+    ]
+    if len(descriptor_matches) != 1:
+        return blocked("COORDINATION_BUILDER_SCOPE_UNAVAILABLE", "The trusted registry must provide exactly one verified build_explicit_coordination_complex operation.")
+    descriptor = descriptor_matches[0]
+    outputs = descriptor.get("output_contract")
+    if not isinstance(outputs, list) or len(outputs) != 1:
+        return blocked("COORDINATION_BUILDER_OUTPUT_CONTRACT_INVALID", "The pinned STK Builder must declare exactly one typed structure output.")
+    output = outputs[0]
+    if (
+        output.get("output_name") != "candidate_structure"
+        or output.get("data_type") != "structure_candidate"
+        or output.get("format_id") != "extxyz"
+        or output.get("validator_operation_id") != "validate_coordination_complex_build"
+        or output.get("validator_status") != "VERIFIED"
+    ):
+        return blocked("COORDINATION_BUILDER_OUTPUT_CONTRACT_INVALID", "The registered coordination Builder output must be a validated extxyz structure_candidate.")
+
+    artifact_refs = [dict(item) for item in source_artifact_refs if isinstance(item, Mapping)]
+    for item in fragment_artifacts.values():
+        existing = next((row for row in artifact_refs if row.get("object_id") == item["object_id"]), None)
+        if existing is not None and (
+            existing.get("object_type") != item["object_type"]
+            or str(existing.get("sha256") or "").lower() != item["sha256"]
+        ):
+            return blocked("COORDINATION_FRAGMENT_ARTIFACT_CONFLICT", f"ModelRecipe source Artifact {item['object_id']!r} conflicts with its FragmentRecord SHA.")
+        if existing is None:
+            artifact_refs.append(item)
+    seed = (coordination_recipe.get("geometry") or {}).get("seed_structure")
+    if isinstance(seed, Mapping) and seed.get("artifact_id"):
+        seed_id = str(seed.get("artifact_id"))
+        seed_sha = str(seed.get("artifact_sha256") or "").lower()
+        if not re.fullmatch(r"[0-9a-f]{64}", seed_sha):
+            return blocked("COORDINATION_SEED_ARTIFACT_INVALID", "The fragment assembly seed Artifact must carry a SHA-256.")
+        if not any(row.get("object_id") == seed_id and str(row.get("sha256") or "").lower() == seed_sha for row in artifact_refs):
+            return blocked("COORDINATION_SEED_ARTIFACT_UNREGISTERED", "The fragment assembly seed must be a ModelRecipe source Artifact ObjectRef.")
+
+    parameter_values = {
+        "coordination_recipe": deepcopy(dict(coordination_recipe)),
+        "fragment_records": [deepcopy(dict(item)) for item in fragment_records],
+    }
+    source_rows = [
+        {
+            "parameter_path": "coordination_recipe",
+            "source_kind": "MANIFEST_EVIDENCE",
+            "evidence_ids": sorted(recipe_evidence_ids),
+            "value_sha256": canonical_sha256(parameter_values["coordination_recipe"]),
+        },
+        {
+            "parameter_path": "fragment_records",
+            "source_kind": "MANIFEST_EVIDENCE",
+            "evidence_ids": sorted(fragment_evidence_ids),
+            "value_sha256": canonical_sha256(parameter_values["fragment_records"]),
+        },
+    ]
+    input_bindings = []
+    for index, ref in enumerate(artifact_refs, start=1):
+        artifact_id = str(ref.get("object_id") or "")
+        input_bindings.append({
+            "binding_id": f"build-coordination-complex-source-{index:03d}",
+            "input_name": "source_artifact_refs",
+            "source_kind": "DATA_ANALYSIS_ARTIFACT",
+            "source_ref": artifact_id,
+            "data_type": "registered_artifact_reference",
+            "expected_format_id": "application/vnd.pipeline.data-analysis-artifact-ref+json",
+            "expected_sha256": str(ref.get("sha256") or ""),
+        })
+
+    required_provenance = list(output.get("provenance_requirements") or [])
+    validator_id = str(output["validator_operation_id"])
+    step = {
+        "step_id": "build-coordination-complex",
+        "operation_id": "build_explicit_coordination_complex",
+        "depends_on": [],
+        "capability_ref": {
+            "capability_id": str(descriptor.get("capability_id") or ""),
+            "capability_version": str(descriptor.get("capability_version") or ""),
+            "operation_id": str(descriptor.get("operation_id") or ""),
+            "operation_version": str(descriptor.get("operation_version") or ""),
+            "provider_id": str(descriptor.get("provider_id") or ""),
+        },
+        "inputs": ["coordination_recipe"] + (["source_artifact_refs"] if input_bindings else []),
+        "input_bindings": input_bindings,
+        "parameters": parameter_values,
+        "parameter_sources": source_rows,
+        "expected_artifacts": ["candidate_structure"],
+        "output_bindings": [{
+            "output_name": "candidate_structure",
+            "artifact_role": "coordination_complex_structure_candidate",
+            "data_type": "structure_candidate",
+            "format_id": "extxyz",
+            "schema_version": str(output.get("schema_version") or "1.0.0"),
+            "validator_operation_id": validator_id,
+            "candidate_state": "CANDIDATE",
+            "provenance_requirements": required_provenance,
+            "output_adapter_id": "coordination_complex_structure.v1",
+        }],
+        "validators": [{
+            "validator_id": validator_id,
+            "version": "1.0.0",
+            "operation_id": validator_id,
+            "status": "VERIFIED",
+        }],
+        "limits": deepcopy(descriptor.get("limits") or {}),
+        "provenance_contract": required_provenance,
+        "execution_policy": {
+            "mode": "DELEGATE_TO_EXISTING_DAG_EXECUTOR",
+            "retry_policy": "NO_AUTOMATIC_RETRY",
+            "max_attempts": 1,
+            "random_seed_policy": "NOT_APPLICABLE",
+            "requires_human_approval_after_candidate_validation": True,
+        },
+        "execution_status": "EXECUTABLE",
+        "blocked_reasons": [],
+    }
+    return {
+        "status": "READY",
+        "construction_steps": [step],
+        "required_capabilities": [{
+            "capability_id": str(descriptor.get("capability_id") or ""),
+            "capability_version": str(descriptor.get("capability_version") or ""),
+            "operation_id": str(descriptor.get("operation_id") or ""),
+            "operation_version": str(descriptor.get("operation_version") or ""),
+            "provider_id": str(descriptor.get("provider_id") or ""),
+            "model_type": "COORDINATION_COMPLEX",
+            "route_status": "READY",
+        }],
+        "implementation_gaps": [],
+        "rejected_capabilities": [],
+        "energy_evaluation_status": "NOT_SCHEDULED_NO_VERIFIED_CALCULATOR",
+        "dag_execution_adapter_status": "INTEGRATED_EXECUTABLE_DIRECT_BUILDER",
+    }
+
 def stable_topological_order(steps: Sequence[Mapping[str, Any]]) -> list[str]:
     """Return deterministic Kahn order; ties are resolved lexicographically by step_id."""
     if not isinstance(steps, Sequence) or isinstance(steps, (str, bytes)):
