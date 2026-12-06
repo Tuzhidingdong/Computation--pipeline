@@ -31,7 +31,15 @@ def _planning_input() -> dict:
         "source_artifact_refs": [],
         "target_scope": {
             "target_id": "target-001",
-            "source_evidence_ids": [],
+            "source_evidence_ids": [
+                "evidence-composition",
+                "evidence-topology",
+                "evidence-task-family",
+                "evidence-engine",
+                "evidence-task-type",
+                "evidence-fragment",
+                "evidence-other-target",
+            ],
             "evidence_owners": {},
         },
     }
