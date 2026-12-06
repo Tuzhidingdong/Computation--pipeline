@@ -451,6 +451,14 @@ class ModelPluginRegistry:
                 declared = [dict(item) for item in supported_compositions if isinstance(item, Mapping)]
                 if requested is not None and requested not in declared:
                     reasons.append("exact composition is not in the verified supported-composition set")
+            # An element selector must describe exactly the requested
+            # composition; never let a different element inherit another
+            # element's verified scope.
+            if (
+                elements and isinstance(composition, Mapping)
+                and set(elements) != set(composition)
+            ):
+                reasons.append("element selector does not match the exact composition")
             platforms = descriptor.get("platforms") or []
             if platform and (platforms == ["NOT_ASSESSED"] or platform not in platforms):
                 reasons.append(f"platform applicability for {platform!r} is not verified")

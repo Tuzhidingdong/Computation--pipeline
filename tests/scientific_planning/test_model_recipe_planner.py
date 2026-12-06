@@ -976,26 +976,18 @@ def test_finite_cluster_element_composition_conflict_blocks_builder_route():
         structure_plugin_registry=STRUCTURE_PLUGIN_REGISTRY,
     )
 
-    assert result["status"] == "READY", result.get("evidence_gaps")
-    recipe = result["model_recipe"]
-    validate_object(recipe, "ModelRecipe")
-    assert len(recipe["construction_steps"]) == 1
-    parameters = recipe["construction_steps"][0]["parameters"]
-    # The Planner retains both values verbatim; it never silently resolves the
-    # element/composition conflict by choosing one of them.
-    assert parameters["composition"] == {"Cu": 13}
-    assert parameters["element"] == "Sn"
+    # An element selector conflicting with the exact composition is rejected
+    # before any Builder capability is selected; no recipe is promoted.
+    assert result["status"] in {"BLOCKED", "IMPLEMENTATION_GAP"}
+    assert not result.get("model_recipe")
 
-    # The exact registered ASE gate refuses the conflicting Builder route.
-    with TemporaryDirectory() as temp:
-        attempt = build_finite_metal_cluster(
-            parameters, output_path=Path(temp) / "conflict.extxyz",
-        )
-    assert attempt["status"] == "NEEDS_DECISION"
+    # The Planner also rejects the conflicting element/composition pair before
+    # any Builder capability is selected; no scientific value is guessed.
     assert any(
-        "element" in item and "composition" in item
-        for item in attempt["decision_required"]
-    ), attempt
+        (item.get("code") or "").startswith("MODEL_BUILDER")
+        or (item.get("code") or "").startswith("FINITE_CLUSTER")
+        for item in (result.get("implementation_gaps") or []) + (result.get("evidence_gaps") or [])
+    )
 
 
 def test_finite_cluster_stale_shape_approval_is_not_applied():

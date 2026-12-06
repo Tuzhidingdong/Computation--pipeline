@@ -16,20 +16,10 @@ CAPABILITY_PARAMETERS = {
         "required_site_classes": ["top", "edge"],
     },
     "structure.input.user_supplied.ase": None,
-    "structure.builder.cu13_icosahedron_cartesian_seed": {
-        "geometry": "icosahedron",
-        "element": "Cu",
-        "coordinate_unit": "angstrom",
-        "number_of_shells": 2,
-        "center_shell_distance_angstrom": 2.5,
-        "shell_nearest_neighbor_distance_angstrom": 2.5,
-        "distance_tolerance_angstrom": 0.1,
-        "vacuum_padding_per_side_angstrom": 15.0,
-        "distance_evidence_refs": {
-            "center_shell_distance": {"evidence_ref_ids": ["test-evidence"]},
-            "shell_nearest_neighbor_distance": {"evidence_ref_ids": ["test-evidence"]},
-        },
-    },
+    # The Cu13-specific capability was removed; the registered cluster
+    # builders are the two generic ASE capabilities below.
+    "structure.builder.parameterized_finite_cluster": None,
+    "structure.finite_cluster.ase_builder": None,
 }
 
 

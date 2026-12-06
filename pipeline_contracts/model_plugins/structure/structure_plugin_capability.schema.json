@@ -153,6 +153,7 @@
     "composition_scope_policy": {
       "enum": [
         "EXACT_DECLARED",
+        "ANY_VALID_COMPOSITION",
         "UNARY_RUNTIME_COMPOSITION"
       ]
     }

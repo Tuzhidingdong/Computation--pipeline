@@ -1,0 +1,200 @@
+{
+  "artifact_registration_result": "REGISTERED",
+  "artifact_registration_scope": "SYNTHETIC_REGISTRAR_CONTRACT_ONLY",
+  "builder_invocation_count": 1,
+  "execution_status": "STRUCTURE_BUILT_FOR_REVIEW",
+  "generation_receipt": {
+    "artifact_registration": "NOT_REGISTERED",
+    "builder_parameters": {
+      "optimize": false,
+      "random_seed": 75899208,
+      "smiles": "CCO"
+    },
+    "builder_provenance": {
+      "ase_version": "3.30.0",
+      "molecular_weight_amu": 46.069,
+      "random_seed": 75899208,
+      "rdkit_version": "2026.09.3"
+    },
+    "builder_request": {
+      "request_id": "8d5008012fd0fdae0488280874df54dfc07daf5c83aed9d40eae2f642dc14516",
+      "request_identity": {
+        "builder_parameters": {
+          "optimize": false,
+          "random_seed": 75899208,
+          "smiles": "CCO"
+        },
+        "capability_id": "structure.molecule.rdkit_etkdg_conformer",
+        "capability_version": "1.0.0",
+        "implementation_sha256": "966edfdea2d113be05979660ec0e46ef2dc8758db94a4c98cdfe68778b330974",
+        "molecular_graph_sha256": "5af3442c4d8ffde1cf7a728cea8658f283cc9b52ec3b7eea378beba94c3054ef",
+        "operation_id": "build_molecule_conformer_from_smiles",
+        "operation_version": "1.0.0",
+        "parameter_schema_sha256": "c8c25b4e49060b71aa4b55113e24383c5fe4b7878aa2349fb3eb8bdfd0fbf128",
+        "project_id": "synthetic-project",
+        "project_run_id": "synthetic-run-298",
+        "recipe_id": "recipe-molecule-298",
+        "recipe_sha256": "284eee430a43faf8467c5f05ad5debbc7c25f1e3f69cf36c3c243f369b2a91b5",
+        "source_evidence": [
+          {
+            "evidence_id": "ev-molecule-identity",
+            "locator": {
+              "kind": "field",
+              "value": "confirmed_smiles"
+            },
+            "source_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          }
+        ],
+        "step_id": "build-conformer-001",
+        "target_id": "synthetic-target-298"
+      }
+    },
+    "builder_request_id": "8d5008012fd0fdae0488280874df54dfc07daf5c83aed9d40eae2f642dc14516",
+    "capability": {
+      "capability_id": "structure.molecule.rdkit_etkdg_conformer",
+      "capability_version": "1.0.0",
+      "implementation_sha256": "966edfdea2d113be05979660ec0e46ef2dc8758db94a4c98cdfe68778b330974",
+      "operation_id": "build_molecule_conformer_from_smiles",
+      "operation_version": "1.0.0",
+      "parameter_schema_sha256": "c8c25b4e49060b71aa4b55113e24383c5fe4b7878aa2349fb3eb8bdfd0fbf128",
+      "plugin_id": "rdkit_conformer",
+      "plugin_version": "1.0.0",
+      "provider_id": "rdkit_etkdg_v3_ase_extxyz"
+    },
+    "created_at_utc": "2026-12-06T10:36:31.459434Z",
+    "independent_validation": {
+      "atom_count": 9,
+      "composition": {
+        "C": 2,
+        "H": 6,
+        "O": 1
+      },
+      "connectivity_reconstructed_from_coordinates": false,
+      "connectivity_source": "CONFIRMED_ISOMERIC_SMILES",
+      "coordinates_finite": true,
+      "format": "extxyz",
+      "frame_count": 1,
+      "molecular_graph_identity_sha256": "5af3442c4d8ffde1cf7a728cea8658f283cc9b52ec3b7eea378beba94c3054ef",
+      "non_periodic": true,
+      "pbc": [
+        false,
+        false,
+        false
+      ],
+      "sha256": "97127070dffd96de7183bfc77dba28ab41bd48d0f02e8d82070561114a855b91",
+      "size_bytes": 542,
+      "status": "PASS",
+      "validator_id": "molecule_conformer_execution.ase_exact_byte_readback",
+      "validator_version": "1.0.0"
+    },
+    "molecular_identity": {
+      "atom_count": 9,
+      "canonical_smiles": "CCO",
+      "canonical_smiles_sha256": "f29e20f49d416e54885ca0b9d3001d187c38cdf12f6a9bf44d4564c408206781",
+      "composition": {
+        "C": 2,
+        "H": 6,
+        "O": 1
+      },
+      "formal_charge": 0,
+      "formula": "C2H6O",
+      "molecular_graph_sha256": "5af3442c4d8ffde1cf7a728cea8658f283cc9b52ec3b7eea378beba94c3054ef"
+    },
+    "output_path": "outputs/conformer.extxyz",
+    "output_sha256": "97127070dffd96de7183bfc77dba28ab41bd48d0f02e8d82070561114a855b91",
+    "output_size_bytes": 542,
+    "project_id": "synthetic-project",
+    "project_run_id": "synthetic-run-298",
+    "recipe_id": "recipe-molecule-298",
+    "recipe_sha256": "284eee430a43faf8467c5f05ad5debbc7c25f1e3f69cf36c3c243f369b2a91b5",
+    "request_identity": {
+      "builder_parameters": {
+        "optimize": false,
+        "random_seed": 75899208,
+        "smiles": "CCO"
+      },
+      "capability_id": "structure.molecule.rdkit_etkdg_conformer",
+      "capability_version": "1.0.0",
+      "implementation_sha256": "966edfdea2d113be05979660ec0e46ef2dc8758db94a4c98cdfe68778b330974",
+      "molecular_graph_sha256": "5af3442c4d8ffde1cf7a728cea8658f283cc9b52ec3b7eea378beba94c3054ef",
+      "operation_id": "build_molecule_conformer_from_smiles",
+      "operation_version": "1.0.0",
+      "parameter_schema_sha256": "c8c25b4e49060b71aa4b55113e24383c5fe4b7878aa2349fb3eb8bdfd0fbf128",
+      "project_id": "synthetic-project",
+      "project_run_id": "synthetic-run-298",
+      "recipe_id": "recipe-molecule-298",
+      "recipe_sha256": "284eee430a43faf8467c5f05ad5debbc7c25f1e3f69cf36c3c243f369b2a91b5",
+      "source_evidence": [
+        {
+          "evidence_id": "ev-molecule-identity",
+          "locator": {
+            "kind": "field",
+            "value": "confirmed_smiles"
+          },
+          "source_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        }
+      ],
+      "step_id": "build-conformer-001",
+      "target_id": "synthetic-target-298"
+    },
+    "request_sha256": "8d5008012fd0fdae0488280874df54dfc07daf5c83aed9d40eae2f642dc14516",
+    "resolved_identity_evidence": [],
+    "schema_version": "molecule_conformer_generation_receipt/1.0.0",
+    "scientific_state": "IDEALIZED_UNRELAXED_NOT_APPROVED",
+    "seed_derivation": {
+      "algorithm": "SHA256_RUN_TARGET_RECIPE_MOLECULAR_GRAPH_V1",
+      "input_sha256": "84862145e423ae84079793bc8a180e5e595acb68445bef50c21c34bba00bccc6",
+      "random_seed": 75899208
+    },
+    "source_evidence": [
+      {
+        "evidence_id": "ev-molecule-identity",
+        "locator": {
+          "kind": "field",
+          "value": "confirmed_smiles"
+        },
+        "source_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      }
+    ],
+    "state": "STRUCTURE_BUILT_FOR_REVIEW",
+    "step_id": "build-conformer-001",
+    "target_id": "synthetic-target-298",
+    "user_answer_provenance": []
+  },
+  "independent_readback": {
+    "atom_count": 9,
+    "composition": {
+      "C": 2,
+      "H": 6,
+      "O": 1
+    },
+    "connectivity_reconstructed_from_coordinates": false,
+    "connectivity_source": "CONFIRMED_ISOMERIC_SMILES",
+    "coordinates_finite": true,
+    "format": "extxyz",
+    "frame_count": 1,
+    "molecular_graph_identity_sha256": "5af3442c4d8ffde1cf7a728cea8658f283cc9b52ec3b7eea378beba94c3054ef",
+    "non_periodic": true,
+    "pbc": [
+      false,
+      false,
+      false
+    ],
+    "sha256": "97127070dffd96de7183bfc77dba28ab41bd48d0f02e8d82070561114a855b91",
+    "size_bytes": 542,
+    "status": "PASS",
+    "validator_id": "molecule_conformer_execution.ase_exact_byte_readback",
+    "validator_version": "1.0.0"
+  },
+  "live_data_analysis_registration": "NOT_RUN_PRIVATE_API_NOT_AVAILABLE_IN_HOSTED_CI",
+  "schema_version": "issue298_synthetic_execution_transcript/1.0.0",
+  "service_builder_invocation_count": 1,
+  "structure_sha256": "97127070dffd96de7183bfc77dba28ab41bd48d0f02e8d82070561114a855b91",
+  "synthetic_object_ref": {
+    "object_id": "ART-SYNTHETIC-MOLECULE-298",
+    "object_type": "DataAnalysisArtifact",
+    "schema_version": "1.0.0",
+    "sha256": "97127070dffd96de7183bfc77dba28ab41bd48d0f02e8d82070561114a855b91"
+  },
+  "test_scope": "SYNTHETIC_ACCEPTANCE_ONLY"
+}

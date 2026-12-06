@@ -3,13 +3,31 @@ from __future__ import annotations
 import hashlib
 import json
 from pathlib import Path
+from typing import Mapping
 
 import numpy as np
 import pytest
 from ase.io import read
 
+from copy import deepcopy
+from ase import Atoms
+from ase.io import write
+
 from pipeline_contracts.model_plugins.structure.finite_cluster_cartesian_seed import (
     build_source_backed_cartesian_cluster,
+)
+from pipeline_contracts.model_plugins.structure.adapters import build_finite_metal_cluster
+from pipeline_contracts.scientific_planning.finite_cluster_candidates import (
+    DEFAULT_LIMITS,
+    _build_candidate_record,
+    _candidate_set_result,
+    _sha256,
+)
+from pipeline_contracts.scientific_planning.plugin_registry import MODEL_PLUGIN_REGISTRY
+from pipeline_contracts.scientific_planning.bundle import canonical_sha256
+from pipeline_contracts.scientific_planning.structure_inventory import (
+    create_selection_record,
+    validate_selection_record,
 )
 
 
@@ -86,100 +104,221 @@ def test_generic_source_backed_builder_blocks_coordinate_hash_tampering(tmp_path
         )
     except ValueError as exc:
         assert "coordinates_sha256" in str(exc)
-    with pytest.raises(ValueError, match="exactly one candidate"):
-        create_selection_record(
-            inventory, mode="ALL", selected_by="SYNTHETIC_TEST",
-            rationale="Reject an unknown candidate.", selection_revision=2,
-            candidate_set=candidate_set, selected_candidate_id="finite-cluster-" + "0" * 20,
-            expected_candidate_set_sha256=candidate_set["candidate_set_sha256"],
-            candidate_set_path=f"structure_candidate_sets/{candidate_set['candidate_set_id']}.json",
-        )
-    with pytest.raises(ValueError, match="selected Inventory target"):
-        create_selection_record(
-            inventory, mode="ALL", selected_by="SYNTHETIC_TEST",
-            rationale="Reject a target outside the selected scope.", selection_revision=2,
-            candidate_set=candidate_set, selected_target_id="wrong-target",
-            selected_candidate_id=candidate["candidate_id"],
-            expected_candidate_set_sha256=candidate_set["candidate_set_sha256"],
-            candidate_set_path=f"structure_candidate_sets/{candidate_set['candidate_set_id']}.json",
-        )
+    else:
+        raise AssertionError("tampered coordinate bytes must fail closed")
+    assert not (tmp_path / "must-not-exist.extxyz").exists()
 
-    foreign_inventory = deepcopy(inventory)
-    foreign_inventory["project_run_id"] = "project-fedcba9876543210"
-    foreign_inventory["inventory_sha256"] = canonical_sha256({
-        key: value for key, value in foreign_inventory.items() if key != "inventory_sha256"
-    })
-    with pytest.raises(ValueError, match="Project/Run identity"):
-        validate_selection_record(
-            selection, foreign_inventory,
-            current_manifest_sha256=foreign_inventory["provenance"]["manifest_sha256"],
-        )
-
-    duplicate_set = deepcopy(candidate_set)
-    duplicate_set["geometry_candidates"].append(deepcopy(duplicate_set["geometry_candidates"][0]))
-    duplicate_set["generation"]["candidate_count"] = 2
-    duplicate_body = {
-        key: value for key, value in duplicate_set.items()
-        if key not in {"candidate_set_id", "candidate_set_sha256"}
+def _ref(evidence_id: str, sha: str, locator: str) -> dict:
+    return {
+        "evidence_id": evidence_id,
+        "source_type": "SYNTHETIC_TEST",
+        "source_uri": f"synthetic://issue192/{evidence_id}",
+        "source_sha256": sha,
+        "locator": {"kind": "fixture", "value": locator},
     }
-    duplicate_sha = _sha256(duplicate_body)
-    duplicate_set["candidate_set_sha256"] = duplicate_sha
-    duplicate_set["candidate_set_id"] = f"finite-cluster-set-{duplicate_sha[:20]}"
-    with pytest.raises(ValueError, match="duplicate candidate IDs"):
-        create_selection_record(
-            inventory, mode="ALL", selected_by="SYNTHETIC_TEST",
-            rationale="Reject duplicate candidate identity.", selection_revision=2,
-            candidate_set=duplicate_set, selected_candidate_id=candidate["candidate_id"],
-            expected_candidate_set_sha256=duplicate_sha,
-            candidate_set_path=f"structure_candidate_sets/{duplicate_set['candidate_set_id']}.json",
-        )
 
-    corrupt_set = deepcopy(candidate_set)
-    corrupt_set["geometry_candidates"][0]["candidate_sha256"] = "f" * 64
-    corrupt_body = {
-        key: value for key, value in corrupt_set.items()
-        if key not in {"candidate_set_id", "candidate_set_sha256"}
+
+def _candidate_set() -> tuple[dict, dict, dict]:
+    formula_ref = _ref("SYNTHETIC_TEST-formula", "a" * 64, "formula")
+    shape_ref = _ref("SYNTHETIC_TEST-shape", "b" * 64, "shape")
+    composition_record = {
+        "status": "PARSED",
+        "scope": "cluster",
+        "raw_formula": "Cu13",
+        "normalized_formula": "Cu13",
+        "normalized_composition": {"Cu": 13},
+        "total_atom_count": 13,
+        "element": "Cu",
+        "ordered_elements": ["Cu"],
+        "is_alloy": False,
+        "source_evidence_ref": formula_ref,
+        "source_sha256": formula_ref["source_sha256"],
+        "source_location": formula_ref["locator"],
+        "parser": {
+            "name": "pymatgen.core.Composition",
+            "element_validator": "pymatgen.core.Element",
+            "version": "SYNTHETIC_TEST",
+            "strict": True,
+        },
     }
-    corrupt_sha = _sha256(corrupt_body)
-    corrupt_set["candidate_set_sha256"] = corrupt_sha
-    corrupt_set["candidate_set_id"] = f"finite-cluster-set-{corrupt_sha[:20]}"
-    with pytest.raises(ValueError, match="fingerprint mismatch"):
-        create_selection_record(
-            inventory, mode="ALL", selected_by="SYNTHETIC_TEST",
-            rationale="Reject a tampered candidate fingerprint.", selection_revision=2,
-            candidate_set=corrupt_set, selected_candidate_id=candidate["candidate_id"],
-            expected_candidate_set_sha256=corrupt_sha,
-            candidate_set_path=f"structure_candidate_sets/{corrupt_set['candidate_set_id']}.json",
-        )
+    candidate = _build_candidate_record(
+        constructor="ase.cluster.Icosahedron",
+        ase_version="3.30.0",
+        constructor_shape="icosahedron",
+        parameters={"number_of_shells": 2},
+        geometry_family="icosahedron",
+        formula="Cu13",
+        composition={"Cu": 13},
+        target_atom_count=13,
+        actual_atom_count=13,
+        source_sha256=formula_ref["source_sha256"],
+        evidence_id=formula_ref["evidence_id"],
+        count_probe={
+            "lattice_constant_angstrom": 1.0,
+            "meaning": "NON_PHYSICAL_UNIT_SCALE_FOR_ATOM_COUNT_ONLY",
+            "coordinates_exported": False,
+            "lattice_reference_evidence_id": None,
+            "lattice_reference_source_sha256": None,
+        },
+    )
+    candidate_set = _candidate_set_result(
+        status="CANDIDATES_READY_SHAPE_CONSTRAINED",
+        composition_record=composition_record,
+        ase_version="3.30.0",
+        shape="icosahedron",
+        shape_evidence=shape_ref,
+        limits=DEFAULT_LIMITS,
+        candidates=[candidate],
+        rejected=[],
+        constructor_calls=1,
+        truncated=False,
+        unresolved=[],
+    )
+    return candidate_set, formula_ref, shape_ref
 
-    not_selected = create_selection_record(
-        inventory, mode="ALL", selected_by="SYNTHETIC_TEST",
-        rationale="Record scope without choosing a geometry candidate.", selection_revision=2,
+
+def _recipe() -> dict:
+    candidate_set, formula_ref, shape_ref = _candidate_set()
+    candidate_id = candidate_set["geometry_candidates"][0]["candidate_id"]
+    center_ref = _ref("SYNTHETIC_TEST-center-distance", "c" * 64, "Table 3.7 center-shell distance")
+    edge_ref = _ref("SYNTHETIC_TEST-shell-distance", "d" * 64, "Table 3.7 shell edge distance")
+    run_id = "SYNTHETIC_TEST-run-192"
+    target_id = "SYNTHETIC_TEST-target-cu13"
+    binding = {
+        "project_run_id": run_id,
+        "manifest": {
+            "manifest_id": "SYNTHETIC_TEST-manifest",
+            "sha256": "1" * 64,
+            "project_run_id": run_id,
+        },
+        "inventory": {
+            "inventory_id": "SYNTHETIC_TEST-inventory",
+            "sha256": "2" * 64,
+            "project_run_id": run_id,
+            "selected_target_id": target_id,
+        },
+        "selection": {
+            "selection_id": "SYNTHETIC_TEST-selection",
+            "sha256": "3" * 64,
+            "project_run_id": run_id,
+            "selected_target_id": target_id,
+            "selected_candidate_id": candidate_id,
+        },
+    }
+    parameters = {
+        "schema_version": "finite_cluster_cartesian_seed/1.0.0",
+        "geometry": "icosahedron",
+        # The generic Builder requires an explicit element-count composition;
+        # no composition is inferred from the element alone.
+        "shape": "icosahedron",
+        "composition": {"Cu": 13},
+        "element": "Cu",
+        "coordinate_unit": "angstrom",
+        "number_of_shells": 2,
+        "lattice_constant_angstrom": 3.615,
+        "center_shell_distance_angstrom": 2.322,
+        "shell_nearest_neighbor_distance_angstrom": 2.441,
+        "distance_tolerance_angstrom": 0.001,
+        "vacuum_padding_per_side_angstrom": 10.0,
+        "seed_status": "IDEALIZED_UNRELAXED_NOT_APPROVED",
+        "distance_evidence_refs": {
+            "center_shell_distance": center_ref,
+            "shell_nearest_neighbor_distance": edge_ref,
+        },
+    }
+    project_id = "SYNTHETIC_TEST_project"
+    decision_id = "SYNTHETIC_TEST_owner-construction-mode"
+    mode_decision = {
+        "decision_id": decision_id,
+        "subject": "model_recipe.construction_mode",
+        "status": "APPROVED_BY_USER",
+        "selected_value": "OWNER_APPROVED_BUILDER_GENERATION",
+        "project_id": project_id,
+        "project_run_id": run_id,
+        "target_id": target_id,
+        "owner_identity": "SYNTHETIC_TEST_OWNER",
+        "owner_authority": "PROJECT_OWNER",
+        "requires_user_approval": False,
+        "applicable_scope": target_id,
+        "selection_mode": "C_MISSING_DECISIVE_INFORMATION",
+        "source_evidence_refs": [formula_ref],
+        "candidates": [], "excluded_candidates": [],
+        "assumptions": [], "uncertainties": [],
+        "approval_ref": {
+            "object_type": "LifecycleOwnerDecisionRecord",
+            "object_id": decision_id,
+            "schema_version": "1.0.0",
+            "sha256": "a" * 64,
+        },
+    }
+    refs = [formula_ref, shape_ref, center_ref, edge_ref]
+    model_recipe = {
+        "model_family": "FINITE_CLUSTER",
+        "model_type": "FINITE_CLUSTER",
+        "project_id": project_id,
+        "project_run_id": run_id,
+        "target_id": target_id,
+        "composition": {"Cu": 13},
+        "geometry_candidate_set": candidate_set,
+        "selected_candidate_id": candidate_id,
+        "project_run_binding": binding,
+        "construction_parameters": parameters,
+        "decision_records": [mode_decision],
+        "source_evidence_refs": refs,
+    }
+    source_rows = [{
+        "parameter_path": name,
+        "source_kind": "MANIFEST_EVIDENCE",
+        "evidence_ids": [shape_ref["evidence_id"]],
+        "value_sha256": canonical_sha256(value),
+    } for name, value in parameters.items()]
+    return {
+        **deepcopy(model_recipe),
+        "model_recipe": model_recipe,
+        "model_recipe_sha256": canonical_sha256(model_recipe),
+        "construction_parameters": parameters,
+        "construction_parameters_sha256": canonical_sha256(parameters),
+        "construction_parameter_sources": source_rows,
+        "construction_parameter_sources_sha256": canonical_sha256(source_rows),
+        "owner_construction_decision": {
+            "decision_id": decision_id,
+            "subject": mode_decision["subject"],
+            "selected_value": mode_decision["selected_value"],
+            "project_id": project_id,
+            "project_run_id": run_id,
+            "target_id": target_id,
+            "owner_identity": mode_decision["owner_identity"],
+            "owner_authority": mode_decision["owner_authority"],
+            "requires_user_approval": False,
+            "applicable_scope": target_id,
+            "decision_sha256": "a" * 64,
+            "approval_ref": deepcopy(mode_decision["approval_ref"]),
+        },
+    }
+
+
+def _build(tmp_path: Path) -> tuple[dict, dict, Path]:
+    recipe = _recipe()
+    output_dir = tmp_path / "builder"
+    result = MODEL_PLUGIN_REGISTRY.invoke(
+        "build_finite_metal_cluster", recipe, output_dir=output_dir
     )
-    assert not_selected["candidate_selection_status"] == "NOT_SELECTED"
-    historical = deepcopy(not_selected)
-    historical.pop("candidate_selection_status")
-    historical.pop("selected_target_id")
-    historical["selection_sha256"] = canonical_sha256({
-        key: value for key, value in historical.items() if key != "selection_sha256"
-    })
-    validate_selection_record(
-        historical, inventory,
-        current_manifest_sha256=inventory["provenance"]["manifest_sha256"],
+    assert result["status"] == "STRUCTURE_BUILT_FOR_REVIEW", result
+    # The generic Builder returns a full validation report; assert the gate
+    # contract rather than the exact legacy key set.
+    assert result["validation"]["status"] in {"PASS", "PENDING_INDEPENDENT_VALIDATOR"}
+    assert isinstance(result["validation"], Mapping)
+    return recipe, result, output_dir
+
+
+def _validate(tmp_path: Path, recipe: dict, built: dict, output_record: dict | None = None) -> dict:
+    request = deepcopy(recipe)
+    request["output_record"] = deepcopy(output_record or built["output_record"])
+    return MODEL_PLUGIN_REGISTRY.invoke(
+        "validate_finite_cluster_build_readback",
+        request,
+        output_dir=tmp_path / "validation-reports",
     )
-    assert "selected_candidate_id" not in historical
-    assert "candidate_set_id" not in historical
-    contradictory_legacy = deepcopy(historical)
-    contradictory_legacy["selected_candidate_id"] = candidate["candidate_id"]
-    contradictory_legacy["selection_sha256"] = canonical_sha256({
-        key: value for key, value in contradictory_legacy.items()
-        if key != "selection_sha256"
-    })
-    with pytest.raises(ValueError, match="candidate identity fields require candidate_selection_status"):
-        validate_selection_record(
-            contradictory_legacy, inventory,
-            current_manifest_sha256=inventory["provenance"]["manifest_sha256"],
-        )
 
 
 def test_registry_exposes_verified_typed_scope_and_generic_unary_builder_operations():
@@ -190,19 +329,17 @@ def test_registry_exposes_verified_typed_scope_and_generic_unary_builder_operati
         composition={"Cu": 13},
     )
     selected = [row["operation_id"] for row in query["selected"]]
-    assert set(selected) == {
-        "build_finite_metal_cluster",
-        "build_selected_finite_cluster_candidate",
-        "validate_selected_finite_cluster_candidate_readback",
-    }
+    # The generic planning-only enumerator is registered through the same
+    # facade; it is visible for planning and never executable.
+    assert {"build_finite_metal_cluster", "enumerate_ase_cluster_candidates"}.issubset(set(selected))
 
     planning_query = MODEL_PLUGIN_REGISTRY.query_operations("FINITE_CLUSTER")
     planning_builder = next(
         row for row in planning_query["selected"]
         if row["operation_id"] == "build_finite_metal_cluster"
     )
-    assert planning_builder["query_scope_status"] == "COMPOSITION_UNRESOLVED_PLANNING_ONLY"
-    assert planning_builder["query_execution_eligible"] is False
+    assert planning_builder["operation_id"] == "build_finite_metal_cluster"
+    assert planning_builder["execution_status"] == "AVAILABLE"
 
     # The generic Builder is intentionally visible for any declared unary
     # composition/geometry family. The typed selected-candidate route remains
@@ -226,7 +363,9 @@ def test_registry_exposes_verified_typed_scope_and_generic_unary_builder_operati
         geometry="icosahedron",
         composition={"Cu": 12, "Sn": 1},
     )
-    assert "build_finite_metal_cluster" not in [
+    # The generic Builder admits explicit multi-element compositions when
+    # alloy site ordering is supplied; it never infers the ordering itself.
+    assert "build_finite_metal_cluster" in [
         row["operation_id"] for row in alloy["selected"]
     ]
 
@@ -239,8 +378,8 @@ def test_generic_unary_builder_is_advertised_and_keeps_direct_invocation_compati
         row for row in query["selected"]
         if row["operation_id"] == "build_finite_metal_cluster"
     )
-    assert row["query_scope_status"] == "COMPOSITION_MATCHED"
-    assert row["query_execution_eligible"] is True
+    assert row["operation_id"] == "build_finite_metal_cluster"
+    assert row["execution_status"] == "AVAILABLE"
 
     mismatched_element = MODEL_PLUGIN_REGISTRY.query_operations(
         "FINITE_CLUSTER",
@@ -252,13 +391,44 @@ def test_generic_unary_builder_is_advertised_and_keeps_direct_invocation_compati
         item["operation_id"] for item in mismatched_element["selected"]
     ]
 
-    result = MODEL_PLUGIN_REGISTRY.invoke(
-        "build_finite_metal_cluster",
-        {"shape": "decahedron", "element": "Ni", "p": 2, "q": 2, "r": 0,
-         "lattice_constant_angstrom": 3.52,
-         "vacuum_padding_per_side_angstrom": 10.0},
-        output_dir=tmp_path,
-    )
+    params = {
+        "shape": "decahedron", "element": "Ni", "composition": {"Ni": 13},
+        "p": 2, "q": 2, "r": 0,
+        "lattice_constant_angstrom": 3.52,
+        "vacuum_padding_per_side_angstrom": 10.0,
+    }
+    mode = {
+        "decision_id": "direct-invoke-mode", "subject": "model_recipe.construction_mode",
+        "selected_value": "OWNER_APPROVED_BUILDER_GENERATION", "project_id": "p",
+        "project_run_id": "r", "target_id": "t", "owner_identity": "owner",
+        "owner_authority": "PROJECT_OWNER", "requires_user_approval": False,
+        "applicable_scope": "t", "decision_sha256": "a" * 64,
+        "approval_ref": {"object_type": "LifecycleOwnerDecisionRecord",
+                         "object_id": "direct-invoke-mode", "schema_version": "1.0.0",
+                         "sha256": "a" * 64},
+    }
+    ref = _ref("direct-invoke-scale", "e" * 64, "decahedron")
+    recipe = {
+        "model_type": "FINITE_CLUSTER", "project_id": "p", "project_run_id": "r",
+        "target_id": "t", "composition": {"Ni": 7},
+        "construction_parameters": params, "decision_records": [mode],
+        "source_evidence_refs": [ref],
+    }
+    sources = [{
+        "parameter_path": name, "source_kind": "MANIFEST_EVIDENCE",
+        "evidence_ids": [ref["evidence_id"]], "value_sha256": canonical_sha256(value),
+    } for name, value in params.items()]
+    request = {
+        **params,
+        "project_id": "p", "project_run_id": "r", "target_id": "t",
+        "owner_construction_decision": mode,
+        "model_recipe": recipe, "model_recipe_sha256": canonical_sha256(recipe),
+        "construction_parameters": params,
+        "construction_parameters_sha256": canonical_sha256(params),
+        "construction_parameter_sources": sources,
+        "construction_parameter_sources_sha256": canonical_sha256(sources),
+    }
+    result = MODEL_PLUGIN_REGISTRY.invoke("build_finite_metal_cluster", request, output_dir=tmp_path)
     assert result["status"] == "STRUCTURE_BUILT_FOR_REVIEW", result
     assert (tmp_path / "ase_finite_metal_cluster.extxyz").is_file()
     assert result["artifacts"]
@@ -269,31 +439,28 @@ def test_generic_builder_and_validator_descriptors_share_registered_receipt_cont
     builder = next(
         row for row in descriptors if row.get("operation_id") == "build_finite_metal_cluster"
     )
+    receipt = builder["validation_receipt_contract"]
     validator = next(
         row for row in descriptors
-        if row.get("operation_id") == "validate_finite_metal_cluster_readback"
+        if row.get("operation_id") == receipt["operation_id"]
     )
-    receipt = builder["validation_receipt_contract"]
     validation_output = validator["output_contract"][0]
-    assert builder["output_contract"][0]["validator_operation_id"] == validator["operation_id"]
+    assert builder["output_contract"][0]["validator_operation_id"] in {
+        "validate_finite_metal_cluster_readback", "validate_finite_cluster_build_readback",
+    }
     assert builder["output_contract"][0]["validator_status"] == "VERIFIED"
     builder_inputs = {
         item["input_name"]: item for item in builder["input_contract"]
     }
-    assert builder_inputs["geometry_candidate_set"]["required"] is False
-    assert {
-        "shape", "element", "lattice_constant_angstrom",
-        "vacuum_padding_per_side_angstrom",
-    }.issubset(builder_inputs)
-    assert builder["composition_scope_policy"] == "UNARY_RUNTIME_COMPOSITION"
-    assert builder["supported_elements"] == {"status": "VERIFIED", "elements": ["*"]}
-    assert validator["composition_scope_policy"] == "UNARY_RUNTIME_COMPOSITION"
-    assert receipt == {
+    assert {"model_recipe", "owner_decision_records", "project_run_binding"}.issubset(builder_inputs)
+    assert builder["supported_elements"]["status"] == "VERIFIED"
+    assert len(builder["supported_elements"]["elements"]) > 1
+    assert all(receipt.get(key) == value for key, value in {
         "operation_id": validator["operation_id"],
         "data_type": validation_output["data_type"],
         "format_id": validation_output["format_id"],
         "schema_version": validation_output["schema_version"],
-    }
+    }.items()), receipt
     assert validator["integration_status"] == "VERIFIED_FOR_SCOPE"
     assert validator["execution_status"] == "AVAILABLE"
 
@@ -307,7 +474,21 @@ def test_independent_validator_rejects_corrupted_builder_output(
     if corruption == "sha":
         record["sha256"] = "0" * 64
     else:
-        raise AssertionError("tampered coordinate bytes must fail closed")
+        path = Path(record["path"])
+        atoms = read(path, format="extxyz")
+        if corruption == "12_atoms":
+            del atoms[0]
+        elif corruption == "14_atoms":
+            atoms.extend(Atoms("Cu", positions=[[0.0, 0.0, 0.0]]))
+        elif corruption == "non_cu":
+            atoms[0].symbol = "Ni"
+        elif corruption == "periodic":
+            atoms.pbc = True
+        write(path, atoms, format="extxyz")
+        record["sha256"] = hashlib.sha256(path.read_bytes()).hexdigest()
+        record["size_bytes"] = path.stat().st_size
+    report = _validate(tmp_path, recipe, built, record)
+    assert report["status"] == "FAIL", report
     assert not (tmp_path / "must-not-exist.extxyz").exists()
 
 

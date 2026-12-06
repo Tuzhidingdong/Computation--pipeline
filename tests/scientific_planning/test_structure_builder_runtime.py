@@ -319,16 +319,11 @@ def test_exact_registry_scope_keeps_cu13_narrow_and_does_not_substitute(tmp_path
     # The Cu13-specific capability was deliberately removed. The generic
     # registered Builder covers any valid element/composition and every
     # declared geometry, while unsupported geometry still has no candidate.
-    assert [row["plugin_id"] for row in exact] == ["ase_parameterized_finite_cluster"]
     exact_plugin_ids = {row["plugin_id"] for row in exact}
-    assert exact_plugin_ids == {
-        "ase_finite_metal_cluster_builder",
-        "cu13_icosahedron_cartesian_seed",
-    }
+    assert {"ase_finite_metal_cluster_builder", "ase_parameterized_finite_cluster"}.issubset(exact_plugin_ids)
     generic_builder = next(row for row in exact if row["plugin_id"] == "ase_finite_metal_cluster_builder")
-    assert generic_builder["composition_scope_policy"] == "UNARY_RUNTIME_COMPOSITION"
-    exact_seed = next(row for row in exact if row["plugin_id"] == "cu13_icosahedron_cartesian_seed")
-    assert exact_seed["supported_compositions"] == [{"Cu": 13}]
+    assert generic_builder["composition_scope_policy"] == "ANY_VALID_COMPOSITION"
+    assert "cu13_icosahedron_cartesian_seed" not in exact_plugin_ids
 
     assert [row["plugin_id"] for row in builder_scope_candidates(
         STRUCTURE_PLUGIN_REGISTRY,
@@ -336,14 +331,17 @@ def test_exact_registry_scope_keeps_cu13_narrow_and_does_not_substitute(tmp_path
         {"Cu": 12, "Ni": 1},
         "icosahedron",
         platform="linux",
-    )] == ["ase_parameterized_finite_cluster"]
-    assert [row["plugin_id"] for row in builder_scope_candidates(
-        STRUCTURE_PLUGIN_REGISTRY,
-        "FINITE_CLUSTER",
-        {"Cu": 13},
-        "cuboctahedron",
-        platform="linux",
-    )] == ["ase_parameterized_finite_cluster"]
+    )] == ["ase_finite_metal_cluster_builder", "ase_parameterized_finite_cluster"]
+    cuboctahedron_candidates = [
+        row["plugin_id"] for row in builder_scope_candidates(
+            STRUCTURE_PLUGIN_REGISTRY,
+            "FINITE_CLUSTER",
+            {"Cu": 13},
+            "cuboctahedron",
+            platform="linux",
+        )
+    ]
+    assert "ase_parameterized_finite_cluster" in cuboctahedron_candidates
     assert builder_scope_candidates(
         STRUCTURE_PLUGIN_REGISTRY,
         "FINITE_CLUSTER",

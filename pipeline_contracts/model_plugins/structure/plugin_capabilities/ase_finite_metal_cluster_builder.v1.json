@@ -12,7 +12,7 @@
     "*"
   ],
   "supported_compositions": [],
-  "composition_scope_policy": "UNARY_RUNTIME_COMPOSITION",
+  "composition_scope_policy": "ANY_VALID_COMPOSITION",
   "geometry_types": [
     "icosahedron",
     "decahedron",

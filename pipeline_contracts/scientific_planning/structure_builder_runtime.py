@@ -73,17 +73,21 @@ def builder_scope_candidates(
                 valid_elements = set()
             if not set(wanted).issubset(valid_elements):
                 continue
-        elif not set(wanted).issubset(set(row.get("supported_elements") or [])):
+        elif "*" not in set(row.get("supported_elements") or []) and not set(wanted).issubset(set(row.get("supported_elements") or [])):
             continue
         composition_scope = str(row.get("composition_scope") or "ENUMERATED").upper()
+        composition_policy = str(row.get("composition_scope_policy") or "EXACT_DECLARED")
         supported = [
             _normal_composition(item)
             for item in row.get("supported_compositions", [])
             if isinstance(item, Mapping)
         ]
-        if composition_scope != "ANY_VALID_COMPOSITION" and wanted not in supported:
+        if (
+            composition_scope != "ANY_VALID_COMPOSITION"
+            and composition_policy != "ANY_VALID_COMPOSITION"
+            and wanted not in supported
+        ):
             continue
-        composition_policy = str(row.get("composition_scope_policy") or "EXACT_DECLARED")
         if composition_policy == "UNARY_RUNTIME_COMPOSITION":
             if len(wanted) != 1 or "*" not in set(row.get("supported_elements") or []):
                 continue
@@ -94,7 +98,7 @@ def builder_scope_candidates(
                 continue
             if element not in atomic_numbers or atomic_numbers[element] <= 0:
                 continue
-        else:
+        elif composition_scope != "ANY_VALID_COMPOSITION" and composition_policy != "ANY_VALID_COMPOSITION":
             if not set(wanted).issubset(set(row.get("supported_elements") or [])):
                 continue
             supported = [

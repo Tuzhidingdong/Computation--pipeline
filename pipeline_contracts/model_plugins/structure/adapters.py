@@ -522,6 +522,9 @@ def _finite_cluster_operation_descriptors() -> list[dict[str, Any]]:
             "integration_status": "VERIFIED_FOR_SCOPE" if element_status == "VERIFIED" else "NOT_REGISTERED",
             "execution_status": "AVAILABLE" if element_status == "VERIFIED" else "UNAVAILABLE",
             "reason": "Geometry and atom occupancy are supplied as explicit, audited parameters; the Builder does not infer composition, site ordering, physical validity or scientific approval.",
+        },
+        {
+            "schema_version": "1.0.0",
             "capability_id": "structure.finite_cluster.ase_generic_build_readback_validator",
             "capability_version": "1.0.0",
             "operation_id": "validate_finite_metal_cluster_readback",
@@ -1690,8 +1693,18 @@ def build_finite_metal_cluster(
         "number_of_shells", "noshells", "layers", "p", "q", "r", "length", "cutoff",
         "surfaces", "surface_energies_ev_angstrom2", "target_atom_count", "rounding",
         "alloy_site_ordering", "alloy_ordering_method", "random_seed",
+        "scale_value_angstrom", "scale_meaning", "min_interatomic_distance_angstrom",
+        # Exact source-backed cartesian-seed metadata (generic audit envelope).
+        "schema_version", "geometry", "coordinate_unit", "seed_status",
+        "center_shell_distance_angstrom", "shell_nearest_neighbor_distance_angstrom",
+        "distance_tolerance_angstrom", "distance_evidence_refs",
         "project_id", "project_run_id", "target_id", "owner_construction_decision",
         "selected_candidate_binding",
+        # Provenance envelope keys supplied by the frozen ModelRecipe dispatch.
+        "model_recipe", "model_recipe_sha256", "construction_parameters",
+        "construction_parameters_sha256", "construction_parameter_sources",
+        "construction_parameter_sources_sha256", "operation_descriptor_ref",
+        "construction_step_id",
     }
     unknown = sorted(set(values) - allowed)
     if unknown:

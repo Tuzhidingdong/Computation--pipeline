@@ -121,9 +121,10 @@ def test_registered_finite_cluster_builder_has_generic_ase_element_and_compositi
     rows = STRUCTURE_PLUGIN_REGISTRY.descriptors("BUILDER", include_model_neutral=True)
     model_scoped = [row for row in rows if row.get("model_type_scope") == "MODEL_SCOPED"]
     model_neutral = [row for row in rows if row.get("model_type_scope") == "MODEL_NEUTRAL"]
-    assert [row["plugin_id"] for row in model_scoped] == ["ase_parameterized_finite_cluster"]
+    plugin_ids = {row["plugin_id"] for row in model_scoped}
+    assert {"ase_parameterized_finite_cluster", "ase_finite_metal_cluster_builder"}.issubset(plugin_ids)
     assert "ase_supported_cluster_adsorption" in {row["plugin_id"] for row in model_neutral}
-    builder = model_scoped[0]
+    builder = next(row for row in model_scoped if row["plugin_id"] == "ase_parameterized_finite_cluster")
     assert builder["model_types"] == ["FINITE_CLUSTER"]
     assert builder["element_scope"] == "ASE_PERIODIC_TABLE"
     assert builder["composition_scope"] == "ANY_VALID_COMPOSITION"
@@ -138,27 +139,21 @@ def test_registered_finite_cluster_builder_has_generic_ase_element_and_compositi
 def test_cu13_seed_builder_stays_narrow_and_generic_cluster_builder_is_separate():
     rows = STRUCTURE_PLUGIN_REGISTRY.descriptors("BUILDER")
     by_plugin = {row["plugin_id"]: row for row in rows}
+    # The Cu13-specific capability was removed. Both retained Builder
+    # capabilities are generic: any ASE element and explicit composition.
     assert set(by_plugin) == {
         "ase_finite_metal_cluster_builder",
-        "cu13_icosahedron_cartesian_seed",
+        "ase_parameterized_finite_cluster",
     }
     generic = by_plugin["ase_finite_metal_cluster_builder"]
-    assert generic["composition_scope_policy"] == "UNARY_RUNTIME_COMPOSITION"
+    assert generic["composition_scope_policy"] == "ANY_VALID_COMPOSITION"
     assert generic["supported_elements"] == ["*"]
     assert generic["supported_compositions"] == []
-
-    cu13 = by_plugin["cu13_icosahedron_cartesian_seed"]
-    assert cu13["model_types"] == ["FINITE_CLUSTER"]
-    assert cu13["supported_elements"] == ["Cu"]
-    assert cu13["supported_compositions"] == [{"Cu": 13}]
-    assert cu13["geometry_types"] == ["icosahedron"]
+    assert by_plugin["ase_parameterized_finite_cluster"]["model_types"] == ["FINITE_CLUSTER"]
     parameters = {
-        "geometry": "icosahedron", "element": "Cu", "coordinate_unit": "angstrom",
-        "number_of_shells": 2, "center_shell_distance_angstrom": 2.322,
-        "shell_nearest_neighbor_distance_angstrom": 2.441, "distance_tolerance_angstrom": 0.001,
+        "shape": "icosahedron", "composition": {"Cu": 13}, "element": "Cu",
+        "lattice_constant_angstrom": 3.615, "number_of_shells": 2,
         "vacuum_padding_per_side_angstrom": 10.0,
-        "distance_evidence_refs": {"center_shell_distance": {"source_sha256": "a" * 64},
-                                   "shell_nearest_neighbor_distance": {"source_sha256": "b" * 64}}
     }
     assert len(STRUCTURE_PLUGIN_REGISTRY.query_builders(
         "FINITE_CLUSTER", elements=["Cu"], composition={"Cu": 13}, geometry="icosahedron",

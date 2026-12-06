@@ -300,9 +300,49 @@ def test_v41_recipe_data_drives_registry_wp1_wp2_wp3_wp4_chain(tmp_path):
     builder_parameters = dict(cluster_construction["parameters"])
     assert "geometry_candidate_set" not in builder_parameters
     assert "construction_parameters" not in builder_parameters
+
+    # The generic Builder requires an exact Owner construction decision and a
+    # frozen ModelRecipe with per-parameter provenance; supply both explicitly.
+    from pipeline_contracts.scientific_planning.bundle import canonical_sha256
+
+    params = dict(builder_parameters)
+    decision = {
+        "decision_id": "v41-owner-construction-mode", "subject": "model_recipe.construction_mode",
+        "selected_value": "OWNER_APPROVED_BUILDER_GENERATION", "project_id": "v41-project",
+        "project_run_id": "v41-run", "target_id": "v41-cluster", "owner_identity": "owner",
+        "owner_authority": "PROJECT_OWNER", "requires_user_approval": False,
+        "applicable_scope": "v41-cluster", "decision_sha256": "a" * 64,
+        "approval_ref": {"object_type": "LifecycleOwnerDecisionRecord",
+                         "object_id": "v41-owner-construction-mode", "schema_version": "1.0.0",
+                         "sha256": "a" * 64},
+    }
+    ref = {"evidence_id": "v41-cluster-scale", "source_type": "owner_intake",
+           "source_uri": "synthetic://v41/scale", "source_sha256": "b" * 64,
+           "locator": {"kind": "record", "value": "wp1.cluster"}}
+    recipe = {
+        "model_type": "FINITE_CLUSTER", "project_id": "v41-project",
+        "project_run_id": "v41-run", "target_id": "v41-cluster",
+        "composition": params.get("expected_composition"),
+        "construction_parameters": params, "decision_records": [decision],
+        "source_evidence_refs": [ref],
+    }
+    sources = [{
+        "parameter_path": name, "source_kind": "MANIFEST_EVIDENCE",
+        "evidence_ids": [ref["evidence_id"]], "value_sha256": canonical_sha256(value),
+    } for name, value in params.items()]
+    invocation = {
+        **params,
+        "project_id": "v41-project", "project_run_id": "v41-run", "target_id": "v41-cluster",
+        "owner_construction_decision": decision,
+        "model_recipe": recipe, "model_recipe_sha256": canonical_sha256(recipe),
+        "construction_parameters": params,
+        "construction_parameters_sha256": canonical_sha256(params),
+        "construction_parameter_sources": sources,
+        "construction_parameter_sources_sha256": canonical_sha256(sources),
+    }
     cluster_build = MODEL_PLUGIN_REGISTRY.invoke(
         "build_finite_metal_cluster",
-        builder_parameters,
+        invocation,
         output_dir=tmp_path / "generic-finite-cluster-builder",
     )
     assert cluster_build["status"] == "STRUCTURE_BUILT_FOR_REVIEW", cluster_build.get("errors")

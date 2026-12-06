@@ -118,12 +118,16 @@ class StructurePluginRegistry:
                     valid_elements = set()
                 if not wanted_elements.issubset(valid_elements):
                     reasons.append("elements are not valid ASE chemical symbols")
-            elif not wanted_elements.issubset(set(row["supported_elements"])):
+            elif "*" not in set(row["supported_elements"]) and not wanted_elements.issubset(set(row["supported_elements"])):
                 reasons.append("elements outside declared Builder scope")
             composition_scope = str(row.get("composition_scope") or "ENUMERATED").upper()
-            if composition_scope != "ANY_VALID_COMPOSITION" and wanted_composition not in row["supported_compositions"]:
-                reasons.append("composition outside declared supported set")
             composition_policy = str(row.get("composition_scope_policy") or "EXACT_DECLARED")
+            if (
+                composition_scope != "ANY_VALID_COMPOSITION"
+                and composition_policy != "ANY_VALID_COMPOSITION"
+                and wanted_composition not in row["supported_compositions"]
+            ):
+                reasons.append("composition outside declared supported set")
             if composition_policy == "UNARY_RUNTIME_COMPOSITION":
                 if len(wanted_composition) != 1 or "*" not in set(row["supported_elements"]):
                     reasons.append("generic finite-cluster route requires one explicit unary composition")
@@ -136,8 +140,8 @@ class StructurePluginRegistry:
                     else:
                         if element not in atomic_numbers or atomic_numbers[element] <= 0:
                             reasons.append("element is not a valid ASE chemical symbol")
-            else:
-                if not wanted_elements.issubset(set(row["supported_elements"])):
+            elif composition_scope != "ANY_VALID_COMPOSITION" and composition_policy != "ANY_VALID_COMPOSITION":
+                if "*" not in set(row["supported_elements"]) and not wanted_elements.issubset(set(row["supported_elements"])):
                     reasons.append("elements outside declared Builder scope")
                 if wanted_composition not in row["supported_compositions"]:
                     reasons.append("composition outside declared supported set")
