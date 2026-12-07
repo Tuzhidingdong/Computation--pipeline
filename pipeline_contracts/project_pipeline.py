@@ -3612,8 +3612,6 @@ class ProjectPipeline:
         for source in binding["sources"]:
             source_id = str(source["source_id"])
             artifact_id = str(source["artifact_id"])
-            if source_id in source_ids or source_id == "manifest-primary":
-                raise ValueError("secondary Evidence binding source_id conflicts with a Manifest source declaration")
             artifact = dict(source["artifact"])
             if (
                 artifact.get("artifact_id") != artifact_id
@@ -3621,6 +3619,34 @@ class ProjectPipeline:
                 or str(artifact.get("sha256") or "").lower() != str(source.get("sha256") or "").lower()
             ):
                 raise ValueError("secondary Evidence binding Artifact snapshot integrity check failed")
+            declared = next(
+                (
+                    item for item in raw_sources
+                    if isinstance(item, Mapping) and str(item.get("source_id")) == source_id
+                ),
+                None,
+            )
+            if declared is not None:
+                # A resolved-manifest Run can already declare this custody-verified
+                # Artifact. Reuse that exact declaration rather than appending a
+                # duplicate source, but only after every custody field matches.
+                declared_artifact = declared.get("artifact")
+                if (
+                    source_id == "manifest-primary"
+                    or str(declared.get("source_type") or "") != str(source.get("source_type") or "")
+                    or str(declared.get("sha256") or declared.get("source_sha256") or "").lower()
+                        != str(source.get("sha256") or "").lower()
+                    or declared.get("source_uri") != source.get("source_uri")
+                    or not isinstance(declared_artifact, Mapping)
+                    or canonical_sha256(dict(declared_artifact))
+                        != str(source.get("artifact_snapshot_sha256") or "").lower()
+                ):
+                    raise ValueError(
+                        "Manifest-declared source conflicts with its immutable secondary Evidence binding custody"
+                    )
+                continue
+            if source_id == "manifest-primary":
+                raise ValueError("secondary Evidence binding source_id conflicts with a Manifest source declaration")
             raw_sources.append({
                 "source_id": source_id,
                 "source_type": source["source_type"],
@@ -3696,15 +3722,17 @@ class ProjectPipeline:
         expected_manifest_sha256: str, data_analysis_api: Any,
         data_analysis_project_root: str | Path,
     ) -> dict:
-        """Register custody-backed DOCX/PDF Evidence rows in one Owner Intake Run.
+        """Register custody-backed DOCX/PDF Evidence rows in one Project Run.
 
-        Existing Manifest Evidence IDs remain supported. A claim_bindings request
-        instead supplies exact same-Run Inventory target/field pairs; the official
-        parser derives the claim value, true locator and bounded excerpt from the
-        reverified Artifact bytes. Generated rows are stored in an append-only,
-        hash-chained Run-local registry and replayed into an in-memory Manifest
-        overlay. Source-document bytes, the retained TOML/Manifest and the
-        Data_analysis registry are never copied or modified.
+        Both Owner Intake (TOML) and Resolved-Manifest (document) Runs are
+        supported; any other retained source type is rejected. Existing Manifest
+        Evidence IDs remain supported. A claim_bindings request instead supplies
+        exact same-Run Inventory target/field pairs; the official parser derives
+        the claim value, true locator and bounded excerpt from the reverified
+        Artifact bytes. Generated rows are stored in an append-only, hash-chained
+        Run-local registry and replayed into an in-memory Manifest overlay.
+        Source-document bytes, the retained Manifest and the Data_analysis
+        registry are never copied or modified.
         """
         from .scientific_planning.bundle import canonical_sha256
         from .scientific_planning.manifest_adapter import adapt_manifest_for_scientific_planning
@@ -3744,10 +3772,15 @@ class ProjectPipeline:
         source_type, _, primary_sha = _retained_manifest_source(
             manifest, self.lifecycle.stage(run_id, "DOCX_INGEST").get("outputs") or {},
         )
-        if source_type != "owner_intake":
-            raise ValueError("this binding entry is specifically for Owner Intake Project Runs")
-        if str(((manifest.get("intake_source") or {}).get("sha256") or "")).lower() != primary_sha.lower():
-            raise ValueError("Owner Intake TOML identity differs from the retained Project Run source bytes")
+        if source_type not in {"owner_intake", "document"}:
+            raise ValueError(
+                "secondary Evidence binding supports Owner Intake and Resolved-Manifest (document) Project Runs only"
+            )
+        if source_type == "owner_intake":
+            if str(((manifest.get("intake_source") or {}).get("sha256") or "")).lower() != primary_sha.lower():
+                raise ValueError("Owner Intake TOML identity differs from the retained Project Run source bytes")
+        elif str(((manifest.get("source_document") or {}).get("sha256") or "")).lower() != primary_sha.lower():
+            raise ValueError("Resolved-Manifest source_document identity differs from the retained Project Run source bytes")
 
         raw_manifest_sources = manifest.get("evidence_sources", [])
         if raw_manifest_sources is None:
@@ -3764,6 +3797,13 @@ class ProjectPipeline:
             if isinstance(item, Mapping) and isinstance(item.get("artifact"), Mapping)
             and item["artifact"].get("artifact_id")
         }
+        manifest_sources_by_artifact: dict[str, list[dict]] = {}
+        for item in raw_manifest_sources:
+            if not isinstance(item, Mapping) or not isinstance(item.get("artifact"), Mapping):
+                continue
+            artifact_id = str(item["artifact"].get("artifact_id") or "")
+            if artifact_id:
+                manifest_sources_by_artifact.setdefault(artifact_id, []).append(dict(item))
         history = self._secondary_evidence_binding_history(run_id, project_id)
         if history:
             # Do not extend a broken, stale or Lifecycle-unanchored chain.
@@ -3872,13 +3912,44 @@ class ProjectPipeline:
         prior_artifacts = {str(item.get("artifact_id")) for item in previous_sources if isinstance(item, Mapping)}
         request_ids = [item["source_id"] for item in requested]
         request_artifacts = [item["artifact_id"] for item in requested]
+
+        # A resolved-manifest Run can already declare a custody-verified
+        # Data_analysis Artifact as a Manifest evidence source. Reuse that exact
+        # declaration to add claim-backed EvidenceRefs; every custody field is
+        # reverified against the registry record below. A second declaration of
+        # the same Artifact is never appended to the Manifest overlay.
+        reused_declared: dict[str, dict] = {}
+        for item in previous_sources + requested:
+            if not isinstance(item, Mapping):
+                continue
+            source_id = str(item.get("source_id") or "")
+            artifact_id = str(item.get("artifact_id") or "")
+            candidates = manifest_sources_by_artifact.get(artifact_id, [])
+            if not candidates:
+                continue
+            if source_type != "document":
+                raise ValueError("duplicate secondary source_id or Data_analysis Artifact identity is not allowed")
+            if len(candidates) != 1:
+                raise ValueError("Manifest declares this Data_analysis Artifact more than once; binding is ambiguous")
+            declared = candidates[0]
+            if str(declared.get("source_id") or "") != source_id:
+                raise ValueError(
+                    "a Manifest-declared Data_analysis Artifact must be bound with its exact declared source_id"
+                )
+            reused_declared[source_id] = declared
+        reused_ids = set(reused_declared)
+        reused_artifacts = {
+            str(item.get("artifact_id") or "")
+            for item in previous_sources + requested
+            if isinstance(item, Mapping) and str(item.get("source_id") or "") in reused_ids
+        }
         if (
             len(request_ids) != len(set(request_ids))
             or len(request_artifacts) != len(set(request_artifacts))
             or prior_ids.intersection(request_ids)
             or prior_artifacts.intersection(request_artifacts)
-            or manifest_artifact_ids.intersection(prior_artifacts | set(request_artifacts))
-            or manifest_source_ids.intersection(prior_ids | set(request_ids))
+            or (manifest_artifact_ids - reused_artifacts).intersection(prior_artifacts | set(request_artifacts))
+            or (manifest_source_ids - reused_ids).intersection(prior_ids | set(request_ids))
         ):
             raise ValueError("duplicate secondary source_id or Data_analysis Artifact identity is not allowed")
         all_inputs = [
@@ -4040,6 +4111,19 @@ class ProjectPipeline:
             ):
                 raise ValueError(f"previously bound Data_analysis Artifact {artifact_id} registry record changed")
             source_uri = f"data-analysis://artifact/{artifact_id}"
+            declared_source = reused_declared.get(str(source["source_id"]))
+            if declared_source is not None:
+                declared_artifact = declared_source.get("artifact")
+                if (
+                    str(declared_source.get("source_type") or "") != "document"
+                    or str(declared_source.get("sha256") or declared_source.get("source_sha256") or "").lower() != sha
+                    or declared_source.get("source_uri") != source_uri
+                    or not isinstance(declared_artifact, Mapping)
+                    or canonical_sha256(dict(declared_artifact)) != canonical_sha256(artifact_snapshot)
+                ):
+                    raise ValueError(
+                        f"Manifest-declared source for {artifact_id} conflicts with its custody-verified Data_analysis record"
+                    )
             source_records.append({
                 "source_id": source["source_id"],
                 "source_type": "document",
@@ -4062,6 +4146,9 @@ class ProjectPipeline:
         overlay = deepcopy(dict(manifest))
         overlay_sources = list(overlay.get("evidence_sources") or [])
         for source in source_records:
+            if source["source_id"] in reused_ids:
+                # Already declared by the retained Manifest with matching custody.
+                continue
             overlay_sources.append({
                 "source_id": source["source_id"],
                 "source_type": "document",

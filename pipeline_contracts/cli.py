@@ -1201,7 +1201,7 @@ def main(argv=None):
                    help="explicitly confirm this exact Evidence Review package, target and item payload")
     p=project_sub.add_parser(
         "bind-secondary-evidence",
-        help="register custody-verified Data_analysis DOCX/PDF Evidence rows in one Owner Intake Run; accepts existing evidence_ids or exact Inventory claim_bindings; stores verified excerpts locally without copying original DOCX/PDF files",
+        help="register custody-verified Data_analysis DOCX/PDF Evidence rows in one Owner Intake or Resolved-Manifest (Document) Run; accepts existing evidence_ids or exact Inventory claim_bindings; stores verified excerpts locally without copying original DOCX/PDF files",
     )
     p.add_argument("project_run_id")
     p.add_argument("--state-db", required=True)
