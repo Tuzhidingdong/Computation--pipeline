@@ -23,32 +23,184 @@ def _sha256_text(value: str) -> str:
     return hashlib.sha256(value.encode("utf-8")).hexdigest()
 
 
-def _target_formula(target: Mapping[str, Any]) -> str | None:
-    composition = target.get("composition")
-    if not isinstance(composition, Mapping) or not composition:
+# Full IUPAC element table (atomic numbers 1-118). Only these symbols are
+# accepted by the stoichiometric parser; no project- or system-specific names
+# are embedded here.
+_IUPAC_ELEMENTS = frozenset("""
+    H He Li Be B C N O F Ne Na Mg Al Si P S Cl Ar K Ca Sc Ti V Cr Mn Fe Co Ni
+    Cu Zn Ga Ge As Se Br Kr Rb Sr Y Zr Nb Mo Tc Ru Rh Pd Ag Cd In Sn Sb Te I Xe
+    Cs Ba La Ce Pr Nd Pm Sm Eu Gd Tb Dy Ho Er Tm Yb Lu Hf Ta W Re Os Ir Pt Au
+    Hg Tl Pb Bi Po At Rn Fr Ra Ac Th Pa U Np Pu Am Cm Bk Cf Es Fm Md No Lr Rf
+    Db Sg Bh Hs Mt Ds Rg Cn Nh Fl Mc Lv Ts Og
+""".split())
+_SUBSCRIPT_TRANSLATION = str.maketrans("₀₁₂₃₄₅₆₇₈₉", "0123456789")
+_CHARGE_TRANSLATION = str.maketrans("⁺⁻", "+-")
+_FORMULA_TOKEN_RE = re.compile(
+    r"(?<![A-Za-z0-9])((?:[A-Z][a-z]?|[\[\]()]|\d|[+\-]){2,})(?![A-Za-z0-9])"
+)
+
+
+def _normalize_formula_text(value: str) -> str:
+    """Map Unicode subscripts and charge signs without changing string length."""
+    return value.translate(_SUBSCRIPT_TRANSLATION).translate(_CHARGE_TRANSLATION)
+
+
+def _strip_formula_charge(value: str) -> str:
+    """Drop a trailing charge suffix; a bare zero is a charge only after a group."""
+    match = re.search(r"(?:\d+)?[+\-]+$", value)
+    if match:
+        return value[:match.start()]
+    if value.endswith("0") and len(value) >= 2 and value[-2] in ")]":
+        return value[:-1]
+    return value
+
+
+def _parse_formula_counts(token: str) -> dict[str, int] | None:
+    """Parse one formula token into exact element counts, or fail closed.
+
+    Any element order is accepted. Nested round/square brackets multiply all
+    counts inside them. Malformed tokens, unknown symbols, non-positive counts
+    and unmatched brackets return None so ordinary prose is simply ignored.
+    """
+    text = _strip_formula_charge(_normalize_formula_text(token))
+    if not text:
         return None
-    pieces: list[str] = []
-    # Hill order is stable and sufficient for the explicit composition context
-    # used here; no formula is invented when element counts are malformed.
-    keys = list(composition)
-    if "C" in keys:
-        keys = ["C"] + (["H"] if "H" in keys else []) + sorted(
-            key for key in keys if key not in {"C", "H"}
+    length = len(text)
+    position = 0
+
+    def read_number() -> int | None:
+        nonlocal position
+        start = position
+        while position < length and "0" <= text[position] <= "9":
+            position += 1
+        return int(text[start:position]) if start != position else None
+
+    def parse_group(depth: int) -> dict[str, int] | None:
+        nonlocal position
+        counts: dict[str, int] = {}
+        while position < length:
+            char = text[position]
+            if char in ")]":
+                return counts if depth > 0 else None
+            if char in "([":
+                closing = ")" if char == "(" else "]"
+                position += 1
+                inner = parse_group(depth + 1)
+                if inner is None or position >= length or text[position] != closing:
+                    return None
+                position += 1
+                multiplier = read_number()
+                if multiplier is None:
+                    multiplier = 1
+                if multiplier <= 0:
+                    return None
+                for element, count in inner.items():
+                    counts[element] = counts.get(element, 0) + count * multiplier
+                continue
+            if not ("A" <= char <= "Z"):
+                return None
+            symbol = char
+            position += 1
+            if position < length and "a" <= text[position] <= "z":
+                symbol += text[position]
+                position += 1
+            if symbol not in _IUPAC_ELEMENTS:
+                return None
+            count = read_number()
+            if count is None:
+                count = 1
+            if count <= 0:
+                return None
+            counts[symbol] = counts.get(symbol, 0) + count
+        return counts if depth == 0 else None
+
+    counts = parse_group(0)
+    if not counts or position != length:
+        return None
+    return counts
+
+
+def _formula_like(token: str) -> bool:
+    """Require digits, grouping or multiple symbols so prose is not a formula."""
+    core = _strip_formula_charge(_normalize_formula_text(token))
+    if any(char.isdigit() for char in core) or "(" in core or "[" in core:
+        return True
+    symbols = re.findall(r"[A-Z][a-z]?", core)
+    return len(symbols) >= 2 and any(len(symbol) == 2 for symbol in symbols)
+
+
+def _formula_tokens(text: str) -> list[tuple[int, int, str, dict[str, int]]]:
+    """Locate parseable formula tokens with offsets into the original text."""
+    normalized = _normalize_formula_text(text)
+    found: list[tuple[int, int, str, dict[str, int]]] = []
+    for match in _FORMULA_TOKEN_RE.finditer(normalized):
+        token = match.group(1)
+        counts = _parse_formula_counts(token)
+        if counts is None or not _formula_like(token):
+            continue
+        found.append((match.start(), match.end(), token, counts))
+    return found
+
+
+def _composition_counts(value: Any) -> dict[str, int] | None:
+    """Normalize a composition mapping or a formula string into exact counts."""
+    if isinstance(value, Mapping) and value:
+        counts: dict[str, int] = {}
+        for element, count in value.items():
+            if (
+                not isinstance(element, str) or element not in _IUPAC_ELEMENTS
+                or isinstance(count, bool) or not isinstance(count, int) or count <= 0
+            ):
+                return None
+            counts[element] = counts.get(element, 0) + count
+        return counts or None
+    if isinstance(value, str):
+        return _parse_formula_counts(value)
+    return None
+
+
+def _canonical_formula(counts: Mapping[str, int]) -> str:
+    """Serialize exact counts into the backward-compatible Hill form."""
+    elements = set(counts)
+    if "C" in elements:
+        keys = ["C"] + (["H"] if "H" in elements else []) + sorted(
+            element for element in elements if element not in {"C", "H"}
         )
     else:
-        keys = sorted(keys)
-    for element in keys:
-        count = composition[element]
-        if (
-            not isinstance(element, str)
-            or not re.fullmatch(r"[A-Z][a-z]?", element)
-            or isinstance(count, bool)
-            or not isinstance(count, int)
-            or count <= 0
-        ):
-            return None
-        pieces.append(element + (str(count) if count != 1 else ""))
-    return "".join(pieces) or None
+        keys = sorted(elements)
+    return "".join(
+        element + (str(counts[element]) if counts[element] != 1 else "")
+        for element in keys
+    )
+
+
+def _term_formula_counts(term: str) -> dict[str, int] | None:
+    return _parse_formula_counts(term) if _formula_like(term) else None
+
+
+def _composition_supported(
+    text: str, composition: Any, matched: list[str] | None = None,
+) -> tuple[bool, str | None]:
+    """Literal Hill match or an exact, non-negated stoichiometric token match."""
+    counts = _composition_counts(composition)
+    if not counts:
+        return True, None
+    hill = _canonical_formula(counts)
+    if hill and _contains(text, hill) and not _is_negated(text, hill):
+        if matched is not None and hill not in matched:
+            matched.append(hill)
+        return True, hill
+    for _, _, token, parsed in _formula_tokens(text):
+        if parsed == counts and not _is_negated(text, token):
+            if matched is not None and token not in matched:
+                matched.append(token)
+            return True, token
+    return False, None
+
+
+def _target_formula(target: Mapping[str, Any]) -> str | None:
+    counts = _composition_counts(target.get("composition"))
+    return _canonical_formula(counts) if counts else None
 
 
 def _target_value(target: Mapping[str, Any], field_path: str) -> str | None:
@@ -122,7 +274,8 @@ def _is_negated(text: str, term: str) -> bool:
     for match in re.finditer(pattern, folded):
         prefix = folded[max(0, match.start() - 72):match.start()]
         if re.search(
-            r"\b(?:not|never|without|no|isn't|doesn't|does not|is not|lack(?:s|ed|ing)?)\b"
+            r"\b(?:not|never|without|no|isn't|doesn't|does not|is not|"
+            r"excluding|excludes|excluded|except|other than|lack(?:s|ed|ing)?)\b"
             r"[^.!?;\n]{0,48}$",
             prefix,
         ):
@@ -130,12 +283,17 @@ def _is_negated(text: str, term: str) -> bool:
     return False
 
 
-def _excerpt(text: str, terms: tuple[str, ...], limit: int = 20000) -> str:
+def _excerpt(
+    text: str, terms: tuple[str, ...], *,
+    formula_terms: Mapping[str, dict[str, int]] | None = None,
+    extra_spans: tuple[tuple[int, int], ...] = (),
+    limit: int = 20000,
+) -> str:
     """Retain deterministic windows around every required support term."""
     if len(text) <= limit:
         return text
     folded = text.casefold()
-    windows: list[tuple[int, int]] = []
+    windows: list[tuple[int, int]] = list(extra_spans)
     for term in terms:
         alternatives = {
             "icosahedron": ("icosahedron", "icosahedral"),
@@ -171,7 +329,12 @@ def _excerpt(text: str, terms: tuple[str, ...], limit: int = 20000) -> str:
         chunks.append(piece)
         remaining -= len(piece)
     excerpt = "\n[… omitted parsed block text …]\n".join(chunks)
-    if not all(_contains(excerpt, term) for term in terms):
+    for term in terms:
+        if _contains(excerpt, term):
+            continue
+        counts = (formula_terms or {}).get(term)
+        if counts and any(parsed == counts for _, _, _, parsed in _formula_tokens(excerpt)):
+            continue
         raise ValueError("could not retain every required claim term in the bounded Evidence excerpt")
     return excerpt
 
@@ -250,7 +413,8 @@ def extract_claim_evidence_rows(
         raise ValueError("secondary Evidence target must have a stable target_id")
 
     expected_value = _target_value(target, field_path)
-    formula = _target_formula(target)
+    composition = _composition_counts(target.get("composition"))
+    formula = _canonical_formula(composition) if composition else None
     binding = {
         "target_id": target_id,
         "field_path": field_path.strip(),
@@ -266,16 +430,35 @@ def extract_claim_evidence_rows(
         return {"target_binding": binding, "evidence_rows": []}
 
     value_terms = _terms(expected_value, field_path=field_path)
-    required_terms = value_terms + ((formula,) if formula else ())
     blocks, parser_id, parser_version = _parsed_blocks(artifact_path)
     evidence_rows: list[dict] = []
     seen_ids: set[str] = set()
     for block in blocks:
         text = str(block.get("text") or "")
-        if not text.strip() or not all(_contains(text, term) for term in required_terms):
+        if not text.strip():
+            continue
+        matched_tokens: list[str] = []
+        formula_terms: dict[str, dict[str, int]] = {}
+        value_supported = True
+        for term in value_terms:
+            if _contains(text, term):
+                continue
+            counts = _term_formula_counts(term)
+            if counts and _composition_supported(text, counts, matched_tokens):
+                formula_terms[term] = counts
+                continue
+            value_supported = False
+            break
+        if not value_supported:
             continue
         if any(_is_negated(text, term) for term in value_terms):
             continue
+        if any(_is_negated(text, token) for token in matched_tokens):
+            continue
+        if composition:
+            supported, _ = _composition_supported(text, composition, matched_tokens)
+            if not supported:
+                continue
         source = dict(block["source"])
         evidence_id = evidence_id_for(
             artifact_id, source, target_id=target_id, field_path=field_path.strip(),
@@ -283,7 +466,13 @@ def extract_claim_evidence_rows(
         if evidence_id in seen_ids:
             continue
         seen_ids.add(evidence_id)
-        excerpt = _excerpt(text, required_terms)
+        token_spans = tuple(
+            (start, end) for start, end, token, _ in _formula_tokens(text)
+            if token in matched_tokens
+        )
+        excerpt = _excerpt(
+            text, value_terms, formula_terms=formula_terms, extra_spans=token_spans,
+        )
         evidence_rows.append({
             "evidence_id": evidence_id,
             "source_id": source_id,
@@ -365,11 +554,23 @@ def validate_generated_evidence_row(row: Mapping[str, Any], artifact_id: str) ->
     formula = row.get("target_composition")
     if not isinstance(field_path, str) or not isinstance(value, str) or not value:
         raise ValueError("generated secondary Evidence row has no explicit claim identity")
-    required_terms = _terms(value, field_path=field_path) + ((formula,) if isinstance(formula, str) and formula else ())
-    if not all(_contains(excerpt, term) for term in required_terms):
+    value_terms = _terms(value, field_path=field_path)
+    for term in value_terms:
+        if _contains(excerpt, term):
+            continue
+        counts = _term_formula_counts(term)
+        if counts and _composition_supported(excerpt, counts)[0]:
+            continue
         raise ValueError("generated secondary Evidence excerpt no longer contains its claimed support terms")
-    if any(_is_negated(excerpt, term) for term in _terms(value, field_path=field_path)):
+    if any(_is_negated(excerpt, term) for term in value_terms):
         raise ValueError("generated secondary Evidence excerpt negates its claimed value")
+    composition = _composition_counts(formula)
+    if composition:
+        supported, token = _composition_supported(excerpt, composition)
+        if not supported or (token is not None and _is_negated(excerpt, token)):
+            raise ValueError(
+                "generated secondary Evidence excerpt no longer contains its exact target composition"
+            )
     if row.get("support_status") != "EXACT_VALUE_AND_COMPOSITION_TERMS_PRESENT":
         raise ValueError("generated secondary Evidence support status is not recognized")
     if not isinstance(row.get("parser_id"), str) or not row["parser_id"]:
