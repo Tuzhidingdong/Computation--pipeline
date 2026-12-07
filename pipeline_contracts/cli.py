@@ -402,6 +402,30 @@ def _project_cli(args) -> int:
                 rationale=args.rationale,
                 owner_authorizer=integrations.get("owner_authorizer"),
             )
+        elif args.project_action == "confirm-evidence-fact":
+            integrations = load_integration_factory(
+                args.integration_factory,
+                project_root=pipeline._run_root(args.project_run_id),
+                run_root=pipeline._run_root(args.project_run_id),
+                factory_options={
+                    "owner_identity": args.owner_identity,
+                    "owner_authority": args.owner_authority,
+                    "authorization_ref": args.authorization_ref,
+                    "confirm_owner_decision": args.confirm_owner_decision,
+                },
+                required_keys=("owner_authorizer",),
+            )
+            result = pipeline.confirm_evidence_fact(
+                args.project_run_id,
+                target_id=args.target_id,
+                item_id=args.item_id,
+                evidence_review_sha256=args.evidence_review_sha256,
+                owner_identity=args.owner_identity,
+                owner_authority=args.owner_authority,
+                authorization_ref=args.authorization_ref,
+                rationale=args.rationale,
+                owner_authorizer=integrations.get("owner_authorizer"),
+            )
         elif args.project_action == "bind-secondary-evidence":
             binding_request = json.loads(
                 Path(args.binding_json).expanduser().resolve(strict=True).read_text(encoding="utf-8")
@@ -1199,6 +1223,26 @@ def main(argv=None):
                    help="reuse the #362 owner_authorizer integration factory")
     p.add_argument("--confirm-owner-decision", action="store_true",
                    help="explicitly confirm this exact Evidence Review package, target and item payload")
+    p=project_sub.add_parser(
+        "confirm-evidence-fact",
+        help="explicitly confirm one in-scope SOURCE_BACKED_UNCONFIRMED fact with a payload-bound Owner authorization; never clears SOURCE_EVIDENCE_MISSING or SOURCE_CONFLICT",
+    )
+    p.add_argument("project_run_id")
+    p.add_argument("--state-db", required=True)
+    p.add_argument("--output-root", required=True)
+    p.add_argument("--target-id", required=True)
+    p.add_argument("--item-id", required=True,
+                   help="pending SOURCE_BACKED_UNCONFIRMED Evidence Review item ID")
+    p.add_argument("--evidence-review-sha256", required=True,
+                   help="exact SHA-256 digest from the item's required_decision contract")
+    p.add_argument("--owner-identity", required=True)
+    p.add_argument("--owner-authority", choices=["PROJECT_OWNER", "AUTHORIZED_DELEGATE"], required=True)
+    p.add_argument("--authorization-ref", required=True)
+    p.add_argument("--rationale", required=True)
+    p.add_argument("--integration-factory", required=True,
+                   help="owner_authorizer integration factory module:function")
+    p.add_argument("--confirm-owner-decision", action="store_true",
+                   help="explicitly confirm this exact target, item digest and Evidence Review package")
     p=project_sub.add_parser(
         "bind-secondary-evidence",
         help="register custody-verified Data_analysis DOCX/PDF Evidence rows in one Owner Intake or Resolved-Manifest (Document) Run; accepts existing evidence_ids or exact Inventory claim_bindings; stores verified excerpts locally without copying original DOCX/PDF files",
