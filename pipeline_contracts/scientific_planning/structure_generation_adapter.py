@@ -386,17 +386,25 @@ def _finite_cluster_preflight_error(arguments: Mapping[str, Any], recipe: Mappin
     mode = mode_rows[0]
     approval = mode.get("approval_ref")
     digest = str(approval.get("sha256") or "").lower() if isinstance(approval, Mapping) else ""
+    object_id = str(approval.get("object_id") or "").strip() if isinstance(approval, Mapping) else ""
+    recorded_object_id = mode.get("decision_record_id")
     if not (
         mode.get("status") == "APPROVED_BY_USER"
         and mode.get("selected_value") == "OWNER_APPROVED_BUILDER_GENERATION"
         and mode.get("project_id") == recipe.get("project_id")
         and mode.get("project_run_id") == recipe.get("project_run_id")
         and mode.get("target_id") == recipe.get("target_id")
+        and str(mode.get("decision_id") or "").strip()
         and str(mode.get("owner_identity") or "").strip()
         and mode.get("owner_authority") in {"PROJECT_OWNER", "AUTHORIZED_DELEGATE"}
         and isinstance(approval, Mapping)
         and approval.get("object_type") == "LifecycleOwnerDecisionRecord"
-        and approval.get("object_id") == mode.get("decision_id")
+        and isinstance(approval.get("object_id"), str)
+        and object_id
+        and (
+            recorded_object_id is None
+            or str(recorded_object_id).strip() == object_id
+        )
         and len(digest) == 64
         and all(char in "0123456789abcdef" for char in digest)
     ):
