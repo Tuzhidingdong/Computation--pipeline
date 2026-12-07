@@ -2015,11 +2015,18 @@ def build_finite_metal_cluster(
             "topology_status": "NOT_EVALUATED_BY_BUILDER",
             "relaxation_status": "NOT_PERFORMED",
             "scientific_approval": False,
-            "atom_id_semantics": "The outer adapter assigns builder-local deterministic indices; these are not source atom IDs.",
+            "atom_id_semantics": "The outer adapter assigns deterministic builder-local indices via a stable, unique atom_id array; these are not source atom IDs.",
             "readback_coordinate_tolerance_angstrom": 1e-8,
         }
         atoms.info["pipeline_finite_cluster_build"] = json.dumps(
             metadata, ensure_ascii=False, sort_keys=True, separators=(",", ":")
+        )
+        # Every generated candidate must carry a stable, unique atom_id array:
+        # downstream readback and KIND mapping consume that exact field.
+        import numpy as np
+        atoms.set_array(
+            "atom_id",
+            np.asarray([f"atom:{index + 1:06d}" for index in range(len(atoms))], dtype=str),
         )
         target.parent.mkdir(parents=True, exist_ok=True)
         # Owner/OCR provenance can contain Unicode; force UTF-8 so the exact

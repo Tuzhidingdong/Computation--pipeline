@@ -5672,18 +5672,31 @@ class ProjectPipeline:
             raise RuntimeError("Evidence Review is already ready; owner approvals are immutable for this Project Run")
         if stage.get("status") not in {"RUNNING", "BLOCKED"}:
             raise RuntimeError(f"owner approval is unavailable while EVIDENCE_REVIEW is {stage.get('status')}")
+        def _accepted_values(raw: Any) -> list[Any]:
+            values = [raw]
+            if isinstance(raw, Mapping) and "profile_value" in raw:
+                values.append(raw.get("profile_value"))
+            return values
+
         items = [
             item for item in package.get("review_items", [])
             if isinstance(item, Mapping)
             and item.get("field_path") == field_path
             and item.get("category") == "OWNER_CONFIRMATION_REQUIRED"
             and item.get("blocks_evidence_review") is True
+            and (selected_value is None or any(
+                canonical_sha256(selected_value) == canonical_sha256(v)
+                for v in _accepted_values(item.get("raw_value"))
+            ))
         ]
         if len(items) != 1:
             raise ValueError(
-                f"field_path {field_path!r} must resolve exactly one blocking OWNER_CONFIRMATION_REQUIRED item in the current package"
+                f"field_path {field_path!r} plus selected_value must resolve exactly one blocking OWNER_CONFIRMATION_REQUIRED item in the current package"
             )
-        if selected_value is None or canonical_sha256(selected_value) != canonical_sha256(items[0].get("raw_value")):
+        if selected_value is None or not any(
+            canonical_sha256(selected_value) == canonical_sha256(v)
+            for v in _accepted_values(items[0].get("raw_value"))
+        ):
             raise ValueError("selected_value must exactly match the current package's owner-confirmation value")
         available_refs = {
             str(item.get("evidence_id")) for item in package.get("evidence_refs", [])
@@ -8313,8 +8326,18 @@ class ProjectPipeline:
                         raise ValueError(f"{candidate_id}: topology JSON must contain an object")
                 else:
                     if not isinstance(topology_record, Mapping):
-                        raise ValueError(f"{candidate_id}: ModelRecipe contains no explicit topology for review")
-                    topology = dict(topology_record)
+                        family = str(recipe.get("model_type") or "").upper().replace("-", "_").replace(" ", "_")
+                        if family not in {"FINITE_CLUSTER", "FINITE_METAL_CLUSTER", "CLUSTER"}:
+                            raise ValueError(f"{candidate_id}: ModelRecipe contains no explicit topology for review")
+                        # Bare finite-cluster builders declare no chemical bonds;
+                        # record the honest empty topology rather than inventing bonds.
+                        topology = {
+                            "schema_version": "1.0.0",
+                            "bonds": [],
+                            "declaration": "NO_EXPLICIT_BONDS_FROM_REGISTERED_BUILDER",
+                        }
+                    else:
+                        topology = dict(topology_record)
                     topology_path = output_dir / candidate_id / "topology.json"
                     _write_json(topology_path, topology)
                 bonds = topology.get("bonds")
@@ -8645,18 +8668,24 @@ class ProjectPipeline:
                 # independent validators. Build the exact candidate definition
                 # from its reviewed SMILES only after the parent Artifacts and the
                 # structure Artifact have both been resolved and SHA-verified.
+                validation_family = str(recipe.get("model_type") or "").upper().replace("-", "_").replace(" ", "_")
                 if (
-                    str(recipe.get("model_type") or "").upper() == "MOLECULE"
+                    validation_family in {"MOLECULE", "FINITE_CLUSTER", "FINITE_METAL_CLUSTER", "CLUSTER"}
                     and not candidate_result.get("independent_validation_reports")
                 ):
-                    from .scientific_planning.molecule_candidate_validation import (
-                        validate_molecule_candidate,
-                    )
+                    if validation_family == "MOLECULE":
+                        from .scientific_planning.molecule_candidate_validation import (
+                            validate_molecule_candidate as validate_candidate,
+                        )
+                    else:
+                        from .scientific_planning.finite_cluster_candidate_validation import (
+                            validate_finite_cluster_candidate as validate_candidate,
+                        )
                     validation_root = (
                         execution_root / "model_validation" / ("recipe-" + recipe_sha[:16])
                         / candidate_id
                     )
-                    validation_bundle = validate_molecule_candidate(
+                    validation_bundle = validate_candidate(
                         model_recipe=recipe,
                         candidate_result=candidate_result,
                         source_artifact_refs=candidate_result.get("source_artifact_refs"),
@@ -10004,8 +10033,36 @@ class ProjectPipeline:
             or (target_recipe.get("model_recipe_sha256") if isinstance(target_recipe, Mapping) else None)
             or pipeline_result.get("model_recipe_sha256") or ""
         ).lower()
-        if (not model_recipe_path_value or not Path(model_recipe_path_value).is_file()
-                or _sha256(model_recipe_path_value).lower() != model_recipe_sha):
+        if not model_recipe_path_value or not Path(model_recipe_path_value).is_file():
+            raise ValueError("ModelRecipe bytes changed or are unavailable; approval is stale")
+        # Persisted planning objects are pretty-printed, so their raw file SHA
+        # differs from the sealed object digest. Recompute the sealed digest
+        # from the document body whenever the file declares one and require it
+        # to match the declaration; a metadata field alone is never trusted.
+        # Legacy unsealed recipe documents remain pinned by their exact file
+        # bytes, which is the identity they were approved against.
+        from .scientific_planning.bundle import canonical_sha256
+        try:
+            recipe_raw = Path(model_recipe_path_value).read_bytes()
+            recipe_document = json.loads(recipe_raw.decode("utf-8"))
+        except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
+            raise ValueError("ModelRecipe bytes changed or are unavailable; approval is stale") from exc
+        if not isinstance(recipe_document, dict):
+            raise ValueError("ModelRecipe bytes changed or are unavailable; approval is stale")
+        raw_file_sha = hashlib.sha256(recipe_raw).hexdigest()
+        metadata = recipe_document.get("planning_metadata")
+        if isinstance(metadata, Mapping):
+            recipe_object_sha = canonical_sha256({
+                key: value for key, value in recipe_document.items()
+                if key != "planning_metadata"
+            })
+            declared_object_sha = str(metadata.get("object_sha256") or "").lower()
+            if recipe_object_sha != declared_object_sha:
+                raise ValueError("ModelRecipe bytes changed or are unavailable; approval is stale")
+            accepted_shas = {raw_file_sha, recipe_object_sha}
+        else:
+            accepted_shas = {raw_file_sha}
+        if model_recipe_sha not in accepted_shas:
             raise ValueError("ModelRecipe bytes changed or are unavailable; approval is stale")
         if str(receipt_seed.get("model_recipe_sha256") or "").lower() != model_recipe_sha:
             raise ValueError("independent validation receipt is not bound to the current ModelRecipe")
@@ -10014,6 +10071,7 @@ class ProjectPipeline:
             run_id,
             expected_model_family=str(candidate.get("model_type") or pipeline_result.get("model_type") or ""),
             target_id=candidate_target_id or None,
+            model_recipe=recipe_document,
         )
         if scope.get("status") != "READY":
             raise RuntimeError(
@@ -10062,7 +10120,10 @@ class ProjectPipeline:
         canonical_planning_digest = canonical_sha256(planning_input).lower()
         if planning_sha not in {canonical_planning_digest, planning_file_digest}:
             raise ValueError("Manifest Planning Input canonical/file SHA-256 changed after candidate generation")
-        if str(planning_input.get("project_run_id") or "") != run_id:
+        planning_run_id = str(planning_input.get("project_run_id") or "")
+        if not planning_run_id and isinstance(planning_input.get("project"), dict):
+            planning_run_id = str(planning_input["project"].get("project_run_id") or "")
+        if planning_run_id != run_id:
             raise ValueError("Manifest Planning Input belongs to a different Project Run")
         if candidate_target_id and str((planning_input.get("project") or {}).get("target_id") or "") != candidate_target_id:
             raise ValueError("Manifest Planning Input target_id differs from the explicitly selected candidate target_id")

@@ -1032,16 +1032,43 @@ def adapt_manifest_for_scientific_planning(
                     "evidence_ids": [],
                 })
 
-    # These Manifest collections do not have a lossless slot in v1; retain them.
+    # These Manifest collections do not have a lossless slot in v1. Preserve
+    # sections that carry real EvidenceRefs as source context instead of dropping
+    # their evidence into an unresolved, evidence-less record.
     for key in ("dependencies", "input_outputs", "resources"):
         raw = manifest.get(key)
-        if raw not in (None, {}, []):
-            unresolved.append({
-                "source_manifest_path": key,
-                "raw_value": deepcopy(raw),
-                "reason": "Manifest section is preserved but has no direct field in manifest-planning-input/v1; downstream mapping is required.",
-                "evidence_ids": [],
-            })
+        if raw in (None, {}, []):
+            continue
+        nested_refs: list[str] = []
+        if isinstance(raw, Mapping):
+            nested_values = list(raw.values())
+        elif isinstance(raw, (list, tuple)):
+            nested_values = list(raw)
+        else:
+            nested_values = []
+        for nested in nested_values:
+            entries = nested if isinstance(nested, (list, tuple)) else [nested]
+            for entry in entries:
+                if isinstance(entry, Mapping):
+                    nested_refs.extend(_ids(entry.get("evidence_ids")))
+                    single = entry.get("evidence_id")
+                    if isinstance(single, str) and single:
+                        nested_refs.append(single)
+                elif isinstance(entry, str) and entry in evidence_by_id:
+                    nested_refs.append(entry)
+        nested_refs = sorted({ref for ref in nested_refs if ref in evidence_by_id})
+        if nested_refs:
+            source_context.append(_record(
+                key, raw, evidence_ids=nested_refs,
+                evidence_by_id=evidence_by_id, record_kind="source_section",
+            ))
+            continue
+        unresolved.append({
+            "source_manifest_path": key,
+            "raw_value": deepcopy(raw),
+            "reason": "Manifest section is preserved but has no direct field in manifest-planning-input/v1; downstream mapping is required.",
+            "evidence_ids": [],
+        })
 
     # Keep unresolved parser output and diagnostics available for explicit review.
     for key in ("unresolved_definitions", "unresolved_structured_fields", "diagnostics"):
@@ -1117,12 +1144,30 @@ def adapt_manifest_for_scientific_planning(
             })
 
     if not groups["scientific_goals"]:
-        unresolved.append({
-            "source_manifest_path": "claims",
-            "raw_value": None,
-            "reason": "No explicit goal/question Claim or Manifest field was available; goals were not inferred from headings or general prose.",
-            "evidence_ids": [],
-        })
+        # Goals are never inferred from prose, but real evidence-backed Claims
+        # must be retained losslessly as source context instead of an
+        # evidence-less unresolved "claims" record.
+        goal_context_count = 0
+        for claim in claims:
+            if not isinstance(claim, Mapping):
+                continue
+            ids = [ref for ref in _claim_evidence_ids(claim) if ref in evidence_by_id]
+            if not ids:
+                continue
+            source_context.append(_record(
+                f"claims.source_context[{goal_context_count}]",
+                {key: deepcopy(claim.get(key)) for key in ("claim_id", "field", "label", "value", "status")},
+                evidence_ids=ids, evidence_by_id=evidence_by_id,
+                claim=claim, record_kind="source_context",
+            ))
+            goal_context_count += 1
+        if not goal_context_count:
+            unresolved.append({
+                "source_manifest_path": "claims",
+                "raw_value": None,
+                "reason": "No explicit goal/question Claim or Manifest field was available; goals were not inferred from headings or general prose.",
+                "evidence_ids": [],
+            })
     if not groups["task_intents"]:
         unresolved.append({
             "source_manifest_path": "tasks",

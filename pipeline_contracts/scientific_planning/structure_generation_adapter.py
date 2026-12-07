@@ -976,14 +976,22 @@ def _builder_version(operation: str, result: Mapping[str, Any]) -> str:
 
 
 def _ensure_atom_ids(atoms: Any, candidate_id: str) -> list[str]:
+    import numpy as np
+    canonical = [f"{candidate_id}:atom:{i + 1:06d}" for i in range(len(atoms))]
     ids = atoms.arrays.get("atom_id")
     if ids is None:
-        import numpy as np
-        ids = np.asarray([f"{candidate_id}:atom:{i + 1:06d}" for i in range(len(atoms))], dtype=str)
-        atoms.new_array("atom_id", ids)
+        atoms.new_array("atom_id", np.asarray(canonical, dtype=str))
+        return canonical
     values = [x.decode("utf-8") if isinstance(x, bytes) else str(x) for x in ids]
     if len(values) != len(atoms) or any(not x for x in values) or len(set(values)) != len(values):
         raise ValueError("Builder output has missing or duplicate atom IDs.")
+    if all(re.fullmatch(r"atom:\d{6}", value) for value in values):
+        # The generic cluster Builder emits deterministic builder-local IDs.
+        # Rebind those to this candidate's canonical stable namespace; other
+        # source-backed explicit IDs are preserved exactly as supplied.
+        atoms.arrays.pop("atom_id", None)
+        atoms.new_array("atom_id", np.asarray(canonical, dtype=str))
+        return canonical
     return values
 
 
