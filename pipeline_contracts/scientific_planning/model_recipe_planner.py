@@ -1384,6 +1384,14 @@ def plan_model_recipe_from_context(
         str(construction_mode_approval_ref.get("sha256") or "").lower()
         if isinstance(construction_mode_approval_ref, Mapping) else ""
     )
+    construction_approval_object_id = (
+        str(construction_mode_approval_ref.get("object_id") or "").strip()
+        if isinstance(construction_mode_approval_ref, Mapping) else ""
+    )
+    construction_recorded_object_id = (
+        construction_mode_decision.get("decision_record_id")
+        if isinstance(construction_mode_decision, Mapping) else None
+    )
     owner_approved_builder_generation = bool(
         model_type == "FINITE_CLUSTER"
         and isinstance(construction_mode_decision, Mapping)
@@ -1398,7 +1406,12 @@ def plan_model_recipe_from_context(
         and construction_mode_decision.get("requires_user_approval") is False
         and isinstance(construction_mode_approval_ref, Mapping)
         and construction_mode_approval_ref.get("object_type") == "LifecycleOwnerDecisionRecord"
-        and construction_mode_approval_ref.get("object_id") == construction_mode_decision.get("decision_id")
+        and isinstance(construction_mode_approval_ref.get("object_id"), str)
+        and bool(construction_approval_object_id)
+        and (
+            construction_recorded_object_id is None
+            or str(construction_recorded_object_id).strip() == construction_approval_object_id
+        )
         and len(construction_approval_sha) == 64
         and all(char in "0123456789abcdef" for char in construction_approval_sha)
     )
