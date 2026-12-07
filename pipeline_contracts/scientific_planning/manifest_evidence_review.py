@@ -82,6 +82,133 @@ def _ids(value: Any, one: Any = None) -> list[str]:
     return result
 
 
+# Paths that describe project/global source custody, method, profile or
+# selection scope. They are never scoped out by a single-target selection.
+_GLOBAL_EVIDENCE_REVIEW_PATHS = (
+    "source_document", "intake_source", "evidence_sources", "project",
+    "method", "profile", "scientific_goals", "task_intents",
+    "scientific_constraints", "unresolved_or_unmapped", "model_targets",
+    "configuration", "version", "manifest",
+)
+
+
+def _explicit_target_ids(value: Any) -> set[str]:
+    """Collect explicit target identities from a record or review state."""
+    result: set[str] = set()
+    if not isinstance(value, Mapping):
+        return result
+    for key in ("target_id", "target_ids", "model_id", "system_id"):
+        raw = value.get(key)
+        if isinstance(raw, str) and raw.strip():
+            result.add(raw.strip())
+        elif isinstance(raw, (list, tuple)):
+            result.update(
+                item.strip() for item in raw
+                if isinstance(item, str) and item.strip()
+            )
+    return result
+
+
+def _target_evidence_owners(manifest: Mapping[str, Any]) -> dict[str, set[str]]:
+    """Map each EvidenceRef ID to the explicit Manifest targets that own it."""
+    owners: dict[str, set[str]] = {}
+    rows = manifest.get("model_targets")
+    if isinstance(rows, Mapping):
+        rows = [rows]
+    if not isinstance(rows, list):
+        rows = []
+    else:
+        rows = list(rows)
+    systems = manifest.get("systems")
+    if isinstance(systems, list):
+        for system in systems:
+            if not isinstance(system, Mapping):
+                continue
+            if system.get("target_id") or system.get("model_id") or system.get("system_id"):
+                rows.append(system)
+            clusters = system.get("clusters")
+            if isinstance(clusters, list):
+                rows.extend(clusters)
+    for raw in rows:
+        if not isinstance(raw, Mapping):
+            continue
+        target_ids = _explicit_target_ids(raw)
+        if not target_ids:
+            continue
+        for evidence_id in _ids(raw.get("evidence_ids"), raw.get("evidence_id")):
+            owners.setdefault(evidence_id, set()).update(target_ids)
+    return owners
+
+
+def _claim_target_owners(manifest: Mapping[str, Any]) -> dict[str, set[str]]:
+    """Map claim_id to explicit target ownership declared in the Manifest."""
+    owners: dict[str, set[str]] = {}
+    claims = manifest.get("claims")
+    if not isinstance(claims, list):
+        return owners
+    for raw in claims:
+        if not isinstance(raw, Mapping):
+            continue
+        claim_id = str(raw.get("claim_id") or "").strip()
+        if claim_id:
+            owners.setdefault(claim_id, set()).update(_explicit_target_ids(raw))
+    return owners
+
+
+def _out_of_selected_target_scope(
+    item: Mapping[str, Any],
+    *,
+    selected_target_id: str,
+    selected_target_evidence_ids: set[str],
+    evidence_owners: Mapping[str, set[str]],
+    claim_owners: Mapping[str, set[str]],
+) -> bool:
+    """Return True only when an item is provably owned by other targets.
+
+    Absence of attribution information is deliberately treated as global, so
+    source custody, method/profile and other project-wide gates can never be
+    relaxed by a single-target selection.
+    """
+    category = str(item.get("category") or "")
+    if category == "SOURCE_CONFLICT" or category.startswith("MENTION_ONLY"):
+        return False
+    path = str(item.get("field_path") or "")
+    if path.startswith(_GLOBAL_EVIDENCE_REVIEW_PATHS):
+        return False
+    current_status = item.get("target_scope_status")
+    if current_status in {"TARGET_REFERENCED", "AWAITING_SELECTION", "OUT_OF_SELECTED_TARGET_SCOPE"}:
+        return False
+
+    explicit = _explicit_target_ids(item)
+    explicit.update(_explicit_target_ids(item.get("current_state")))
+    explicit.update(_explicit_target_ids(item.get("raw_value")))
+    explicit.update(_explicit_target_ids(item.get("raw_record")))
+    claim_id = str(item.get("claim_id") or "").strip()
+    if claim_id:
+        explicit.update(claim_owners.get(claim_id, set()))
+
+    evidence_ids = {
+        str(value).strip() for value in (item.get("evidence_ref_ids") or [])
+        if isinstance(value, str) and value.strip()
+    }
+    if selected_target_id in explicit:
+        return False
+    if evidence_ids.intersection(selected_target_evidence_ids):
+        return False
+    if any(selected_target_id in evidence_owners.get(evidence_id, set()) for evidence_id in evidence_ids):
+        return False
+    if not explicit and not evidence_ids:
+        return False
+    if explicit and selected_target_id not in explicit:
+        return True
+    if evidence_ids and all(
+        evidence_owners.get(evidence_id) and selected_target_id not in evidence_owners[evidence_id]
+        for evidence_id in evidence_ids
+    ):
+        return True
+    return False
+
+
 def _manifest_locator(evidence: Mapping[str, Any]) -> dict[str, str] | None:
     """Mirror the canonical Manifest adapter's source-specific locator semantics."""
     source = evidence.get("source")
@@ -2761,6 +2888,113 @@ def build_manifest_evidence_review(
         if isinstance(proposal, Mapping) and proposal.get("issue_id"):
             proposal_index.setdefault(str(proposal["issue_id"]), _plain(proposal))
     proposals = [proposal_index[key] for key in sorted(proposal_index)]
+
+    # Single-target scope isolation and the explicit Source-backed fact
+    # confirmation contract are applied uniformly to every retained item. The
+    # full-review path (no selected target) is intentionally untouched.
+    if selected_target_id:
+        evidence_owners = _target_evidence_owners(manifest_data)
+        claim_owners = _claim_target_owners(manifest_data)
+        selected_evidence_ids = set(selected_target_evidence_ids)
+        for item in review_items:
+            if _out_of_selected_target_scope(
+                item,
+                selected_target_id=selected_target_id,
+                selected_target_evidence_ids=selected_evidence_ids,
+                evidence_owners=evidence_owners,
+                claim_owners=claim_owners,
+            ):
+                previous = item.get("target_scope_status")
+                if previous and previous != "OUT_OF_SELECTED_TARGET_SCOPE":
+                    item["prior_target_scope_status"] = previous
+                item["target_scope_status"] = "OUT_OF_SELECTED_TARGET_SCOPE"
+                item["selected_target_id"] = selected_target_id
+                item["blocks_evidence_review"] = False
+                continue
+            if (
+                item.get("category") == "SOURCE_BACKED_FACT"
+                and str((item.get("current_state") or {}).get("resolution_status") or "")
+                == "SOURCE_BACKED_UNCONFIRMED"
+                and item.get("blocks_evidence_review")
+            ):
+                fact_identity = {
+                    "item_id": item["item_id"],
+                    "category": "SOURCE_BACKED_FACT",
+                    "field_path": item.get("field_path"),
+                    "raw_value": item.get("raw_value"),
+                    "evidence_ref_ids": item.get("evidence_ref_ids"),
+                    "source_manifest_path": item.get("source_manifest_path"),
+                    "selected_target_id": selected_target_id,
+                }
+                fact_item_sha = canonical_sha256(fact_identity)
+                item["fact_review_item_sha256"] = fact_item_sha
+                item["selected_target_id"] = selected_target_id
+                item["target_scope_status"] = "TARGET_REFERENCED"
+                item["fact_confirmation_status"] = "PENDING_OWNER_CONFIRMATION"
+                item["required_decision"] = {
+                    "type": "EXPLICIT_OWNER_FACT_CONFIRMATION",
+                    "item_id": item["item_id"],
+                    "field_path": item.get("field_path"),
+                    "evidence_review_sha256": fact_item_sha,
+                    "confirmation_type": "SOURCE_BACKED_FACT_CONFIRMATION",
+                }
+                matching_confirmations = []
+                for review in review_records:
+                    payload = review.get("payload")
+                    authorization = review.get("authorization")
+                    if not isinstance(payload, Mapping) or not isinstance(authorization, Mapping):
+                        continue
+                    payload_sha = str(review.get("decision_payload_sha256") or "").lower()
+                    if (
+                        canonical_sha256(payload) != payload_sha
+                        or payload.get("decision_key") != "evidence_review.fact_confirmation"
+                        or payload.get("disposition") != "CONFIRM_FACT"
+                        or str(payload.get("evidence_review_sha256") or "").lower() != fact_item_sha
+                        or payload.get("project_id") != str(input_project_id or "")
+                        or payload.get("project_run_id") != str(project_run_id or "")
+                        or payload.get("target_id") != selected_target_id
+                        or payload.get("manifest_sha256") != expected_manifest_sha256
+                        or payload.get("source_sha256") != expected_source_sha256
+                        or authorization.get("authorized") is not True
+                        or authorization.get("explicit_confirmation") is not True
+                        or authorization.get("project_id") != payload.get("project_id")
+                        or authorization.get("project_run_id") != payload.get("project_run_id")
+                        or authorization.get("target_id") != selected_target_id
+                        or authorization.get("decision_payload_sha256") != payload_sha
+                        or authorization.get("principal") != payload.get("owner_identity")
+                        or authorization.get("authority") != payload.get("owner_authority")
+                        or authorization.get("decision_key") != payload.get("decision_key")
+                        or not str(authorization.get("authorization_id") or "").strip()
+                        or not str(authorization.get("provider") or "").strip()
+                        or not str(authorization.get("confirmation_method") or "").strip()
+                        or not str(authorization.get("actor_trust") or "").strip()
+                        or not str(authorization.get("verified_at") or "").strip()
+                    ):
+                        continue
+                    entries = payload.get("items")
+                    if not isinstance(entries, list):
+                        continue
+                    if any(
+                        isinstance(entry, Mapping)
+                        and entry.get("item_id") == item["item_id"]
+                        and entry.get("review_item_sha256") == fact_item_sha
+                        for entry in entries
+                    ):
+                        matching_confirmations.append(review)
+                if len(matching_confirmations) > 1:
+                    raise ValueError("multiple Owner fact confirmations claim the same Source-backed item")
+                if matching_confirmations:
+                    action = matching_confirmations[0]
+                    item["fact_confirmation_status"] = "OWNER_CONFIRMED_FACT"
+                    item["fact_confirmation_record_id"] = action.get("review_record_id")
+                    item["fact_confirmation_owner_identity"] = (
+                        (action.get("payload") or {}).get("owner_identity")
+                    )
+                    item["blocks_evidence_review"] = False
+                    item["blocks_downstream_execution"] = False
+                    current_state = dict(item.get("current_state") or {})
+                    current_state["resolution_status"] = "SOURCE_CONFIRMED_BY_OWNER"
+                    item["current_state"] = current_state
 
     # Evidence Review readiness is intentionally separate from implementation
     # readiness: missing Builder routes remain visible downstream blockers.

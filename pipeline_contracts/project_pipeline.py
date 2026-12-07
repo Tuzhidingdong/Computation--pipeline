@@ -4596,31 +4596,54 @@ class ProjectPipeline:
                 payload_items = payload.get("items")
                 if not isinstance(payload_items, list) or not payload_items:
                     raise ValueError("stored target Owner review has no explicitly selected review items")
+                decision_key = str(payload.get("decision_key") or "")
+                if decision_key not in {
+                    "evidence_review.mention_only_review",
+                    "evidence_review.fact_confirmation",
+                }:
+                    raise ValueError("stored target Owner review has an unregistered decision key")
                 for reviewed_item in payload_items:
                     if not isinstance(reviewed_item, Mapping):
                         raise ValueError("stored target Owner review item payload is malformed")
                     item_id = str(reviewed_item.get("item_id") or "")
                     archived_item = archived_items.get(item_id)
-                    if (
-                        not item_id or item_id in seen_reviewed_item_ids
-                        or not isinstance(archived_item, Mapping)
-                        or archived_item.get("category") != "MENTION_ONLY_REQUIRES_OWNER_REVIEW"
-                        or archived_item.get("selected_target_id") != selected_target_id
-                        or archived_item.get("target_scope_status") != "TARGET_REFERENCED"
-                        or archived_item.get("target_review_item_sha256") != reviewed_item.get("review_item_sha256")
-                    ):
+                    base_match = bool(
+                        item_id and item_id not in seen_reviewed_item_ids
+                        and isinstance(archived_item, Mapping)
+                        and archived_item.get("selected_target_id") == selected_target_id
+                    )
+                    if decision_key == "evidence_review.mention_only_review":
+                        item_match = base_match and (
+                            archived_item.get("category") == "MENTION_ONLY_REQUIRES_OWNER_REVIEW"
+                            and archived_item.get("target_scope_status") == "TARGET_REFERENCED"
+                            and archived_item.get("target_review_item_sha256") == reviewed_item.get("review_item_sha256")
+                        )
+                    else:
+                        archived_state = archived_item.get("current_state") if isinstance(archived_item, Mapping) else None
+                        item_match = base_match and (
+                            archived_item.get("category") == "SOURCE_BACKED_FACT"
+                            and isinstance(archived_state, Mapping)
+                            and archived_state.get("resolution_status") == "SOURCE_BACKED_UNCONFIRMED"
+                            and archived_item.get("fact_review_item_sha256") == reviewed_item.get("review_item_sha256")
+                            and reviewed_item.get("review_item_sha256") == str(payload.get("evidence_review_sha256") or "").lower()
+                        )
+                    if not item_match:
                         raise ValueError("stored target Owner review item no longer matches its archived package")
                     seen_reviewed_item_ids.add(item_id)
                 payload_sha = str(review.get("decision_payload_sha256") or "").lower()
                 if canonical_sha256(payload) != payload_sha:
                     raise ValueError("stored target Owner review payload SHA-256 failed verification")
+                expected_dispositions = (
+                    {"APPROVE", "REJECT"} if decision_key == "evidence_review.mention_only_review"
+                    else {"CONFIRM_FACT"}
+                )
                 expected_authorization = {
                     "project_id": project_id,
                     "project_run_id": run_id,
                     "target_id": selected_target_id,
                     "principal": payload.get("owner_identity"),
                     "authority": payload.get("owner_authority"),
-                    "decision_key": "evidence_review.mention_only_review",
+                    "decision_key": decision_key,
                     "decision_payload_sha256": payload_sha,
                 }
                 if (
@@ -4630,8 +4653,8 @@ class ProjectPipeline:
                     or not all(str(authorization.get(key) or "").strip() for key in (
                         "authorization_id", "provider", "confirmation_method", "actor_trust", "verified_at",
                     ))
-                    or payload.get("decision_key") != expected_authorization["decision_key"]
-                    or payload.get("disposition") not in {"APPROVE", "REJECT"}
+                    or payload.get("decision_key") != decision_key
+                    or payload.get("disposition") not in expected_dispositions
                 ):
                     raise PermissionError("stored target Owner review authorization receipt is not valid for this exact payload")
                 verified_target_owner_reviews.append(review)
@@ -4957,6 +4980,208 @@ class ProjectPipeline:
             "target_id": target_id,
             "review_record_id": record_id,
             "disposition": record["disposition"],
+            "decision_payload_sha256": payload_sha,
+            "evidence_review": refreshed,
+            "builder_invoked": False,
+            "artifact_registered": False,
+        }
+
+    def confirm_evidence_fact(
+        self, run_id: str, *, target_id: str, item_id: str,
+        evidence_review_sha256: str, owner_identity: str, owner_authority: str,
+        authorization_ref: str, rationale: str, owner_authorizer,
+    ) -> dict:
+        """Explicitly confirm one in-scope, source-backed but unconfirmed fact.
+
+        This channel never clears SOURCE_EVIDENCE_MISSING or SOURCE_CONFLICT and
+        never creates or repairs an EvidenceRef. It binds one exact review item,
+        its digest, the selected target and the immutable Evidence Review package.
+        """
+        from .scientific_planning.bundle import canonical_sha256
+
+        target_id = str(target_id or "").strip()
+        item_id = str(item_id or "").strip()
+        evidence_review_sha256 = str(evidence_review_sha256 or "").strip().lower()
+        if not target_id or not item_id:
+            raise ValueError("an exact target_id and item_id are required")
+        if not re.fullmatch(r"[0-9a-f]{64}", evidence_review_sha256):
+            raise ValueError("--evidence-review-sha256 must be a 64-character SHA-256 digest")
+        if not str(owner_identity or "").strip() or owner_authority not in {"PROJECT_OWNER", "AUTHORIZED_DELEGATE"}:
+            raise ValueError("owner_identity and a registered Owner authority are required")
+        if not str(authorization_ref or "").strip() or not str(rationale or "").strip():
+            raise ValueError("authorization_ref and a non-empty Owner rationale are required")
+        if not callable(owner_authorizer):
+            raise PermissionError("OWNER_AUTHORIZATION_PROVIDER_UNAVAILABLE; no Evidence Review decision was written")
+
+        current = self.build_manifest_evidence_review(run_id)
+        package = current.get("package") if isinstance(current, Mapping) else None
+        if not isinstance(package, Mapping):
+            raise ValueError("a current, persisted Evidence Review package is required before fact confirmation")
+        scope = self.validate_structure_selection(run_id)
+        selected_ids = [str(item) for item in (scope.get("selection", {}).get("selected_target_ids") or [])]
+        if selected_ids != [target_id]:
+            raise ValueError("fact confirmation requires the exact single currently selected target")
+        package_scope = package.get("target_scope") if isinstance(package.get("target_scope"), Mapping) else {}
+        if package_scope.get("selected_target_id") != target_id:
+            raise ValueError("Evidence Review package is not bound to the exact selected target")
+
+        project_id = str((package.get("project") or {}).get("project_id") or "")
+        project_run_id = str((package.get("project") or {}).get("project_run_id") or "")
+        lineage = package.get("source_lineage") if isinstance(package.get("source_lineage"), Mapping) else {}
+        manifest_sha = str(lineage.get("manifest_sha256") or "").lower()
+        source_sha = str(lineage.get("source_sha256") or "").lower()
+        package_id = str(package.get("package_id") or "")
+        package_sha = str(package.get("evidence_review_package_sha256") or "").lower()
+        if (
+            project_run_id != run_id or not project_id
+            or not re.fullmatch(r"[0-9a-f]{64}", manifest_sha)
+            or not re.fullmatch(r"[0-9a-f]{64}", source_sha)
+            or not package_id or not re.fullmatch(r"[0-9a-f]{64}", package_sha)
+        ):
+            raise ValueError("Evidence Review package has incomplete exact-run source/package identity")
+
+        items_by_id = {
+            str(item.get("item_id")): item
+            for item in (package.get("review_items") or [])
+            if isinstance(item, Mapping) and item.get("item_id")
+        }
+        item = items_by_id.get(item_id)
+        if not isinstance(item, Mapping):
+            raise ValueError(f"Evidence Review item {item_id!r} does not exist in the current package")
+        category = str(item.get("category") or "")
+        if category in {"SOURCE_EVIDENCE_MISSING", "SOURCE_CONFLICT"}:
+            raise ValueError(
+                f"Evidence Review item {item_id!r} is {category}; it cannot be cleared by fact confirmation"
+            )
+        current_state = item.get("current_state") if isinstance(item.get("current_state"), Mapping) else {}
+        required_decision = item.get("required_decision") if isinstance(item.get("required_decision"), Mapping) else {}
+        item_sha = str(item.get("fact_review_item_sha256") or "").lower()
+        if (
+            category != "SOURCE_BACKED_FACT"
+            or current_state.get("resolution_status") != "SOURCE_BACKED_UNCONFIRMED"
+            or item.get("blocks_evidence_review") is not True
+            or item.get("selected_target_id") != target_id
+            or item.get("fact_confirmation_status") != "PENDING_OWNER_CONFIRMATION"
+            or required_decision.get("type") != "EXPLICIT_OWNER_FACT_CONFIRMATION"
+            or required_decision.get("item_id") != item_id
+            or not item_sha or item_sha != evidence_review_sha256
+        ):
+            raise ValueError(
+                f"Evidence Review item {item_id!r} is not a pending, in-scope SOURCE_BACKED_UNCONFIRMED fact"
+            )
+        if not all(
+            str(evidence_id).strip() for evidence_id in (item.get("evidence_ref_ids") or [])
+        ):
+            raise ValueError(f"Evidence Review item {item_id!r} has no verifiable EvidenceRef lineage")
+
+        decision_key = "evidence_review.fact_confirmation"
+        selected_item = {
+            "item_id": item_id,
+            "review_item_sha256": evidence_review_sha256,
+            "field_path": str(item.get("field_path") or ""),
+            "resolution_status": "SOURCE_BACKED_UNCONFIRMED",
+        }
+        payload = {
+            "schema_version": "evidence-review-fact-confirmation-owner-decision/v1",
+            "project_id": project_id,
+            "project_run_id": run_id,
+            "target_id": target_id,
+            "package_id": package_id,
+            "package_sha256": package_sha,
+            "manifest_sha256": manifest_sha,
+            "source_sha256": source_sha,
+            "decision_key": decision_key,
+            "disposition": "CONFIRM_FACT",
+            "evidence_review_sha256": evidence_review_sha256,
+            "items": [selected_item],
+            "owner_identity": str(owner_identity).strip(),
+            "owner_authority": str(owner_authority).strip(),
+            "authorization_ref": str(authorization_ref).strip(),
+            "rationale": str(rationale).strip(),
+        }
+        payload_sha = canonical_sha256(payload)
+        authorization = owner_authorizer(
+            project_id=project_id, project_run_id=run_id, target_id=target_id,
+            decision_key=decision_key, decision_payload_sha256=payload_sha,
+            owner_identity=str(owner_identity).strip(),
+            owner_authority=str(owner_authority).strip(),
+            authorization_ref=str(authorization_ref).strip(),
+        )
+        expected_auth = {
+            "project_id": project_id, "project_run_id": run_id, "target_id": target_id,
+            "principal": str(owner_identity).strip(), "authority": str(owner_authority).strip(),
+            "decision_key": decision_key, "decision_payload_sha256": payload_sha,
+        }
+        if (
+            not isinstance(authorization, Mapping)
+            or authorization.get("authorized") is not True
+            or any(str(authorization.get(key) or "") != value for key, value in expected_auth.items())
+            or authorization.get("explicit_confirmation") is not True
+            or not str(authorization.get("actor_trust") or "").strip()
+            or not str(authorization.get("confirmation_method") or "").strip()
+            or not str(authorization.get("authorization_id") or "").strip()
+            or not str(authorization.get("provider") or "").strip()
+            or not str(authorization.get("verified_at") or "").strip()
+        ):
+            raise PermissionError(
+                "OWNER_AUTHORIZATION_DENIED: exact target, item digest and Evidence Review package confirmation is required"
+            )
+        verified_authorization = {
+            "authorized": True,
+            **{key: authorization[key] for key in expected_auth},
+            "authorization_id": str(authorization["authorization_id"]),
+            "provider": str(authorization["provider"]).strip(),
+            "explicit_confirmation": True,
+            "confirmation_method": str(authorization["confirmation_method"]).strip(),
+            "actor_trust": str(authorization["actor_trust"]).strip(),
+            "verified_at": str(authorization["verified_at"]),
+        }
+        record_id = "fact-confirmation-" + canonical_sha256({
+            "payload": payload, "authorization": verified_authorization,
+        })[:24]
+        record = {
+            "schema_version": "evidence-review-fact-owner-confirmation/v1",
+            "review_record_id": record_id,
+            "project_id": project_id,
+            "project_run_id": run_id,
+            "target_id": target_id,
+            "manifest_sha256": manifest_sha,
+            "source_sha256": source_sha,
+            "evidence_review_package_id": package_id,
+            "evidence_review_package_sha256": package_sha,
+            "disposition": "OWNER_CONFIRMED_FACT",
+            "items": [selected_item],
+            "payload": payload,
+            "decision_payload_sha256": payload_sha,
+            "authorization": verified_authorization,
+        }
+        stage = self.lifecycle.stage(run_id, "EVIDENCE_REVIEW")
+        outputs = dict(stage.get("outputs") or {})
+        existing = outputs.get("target_owner_reviews", [])
+        existing = list(existing) if isinstance(existing, list) else []
+        existing_ids = {
+            str(entry.get("review_record_id")) for entry in existing if isinstance(entry, Mapping)
+        }
+        existing_items = {
+            str(entry_item.get("item_id"))
+            for entry in existing if isinstance(entry, Mapping)
+            for entry_item in (entry.get("items") or []) if isinstance(entry_item, Mapping)
+        }
+        if item_id in existing_items or record_id in existing_ids:
+            raise RuntimeError("an Owner fact confirmation already exists for this Evidence Review item")
+        outputs["target_owner_reviews"] = existing + [record]
+        self.lifecycle.transition(
+            run_id, "EVIDENCE_REVIEW", "BLOCKED",
+            inputs=stage.get("inputs") or {}, outputs=outputs,
+            error="target-scoped source-backed fact confirmation recorded; Evidence Review refresh is required",
+        )
+        refreshed = self.build_manifest_evidence_review(run_id)
+        return {
+            "status": "FACT_OWNER_CONFIRMATION_RECORDED",
+            "project_run_id": run_id,
+            "target_id": target_id,
+            "item_id": item_id,
+            "review_record_id": record_id,
             "decision_payload_sha256": payload_sha,
             "evidence_review": refreshed,
             "builder_invoked": False,
