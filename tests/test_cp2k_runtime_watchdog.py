@@ -108,6 +108,18 @@ def test_scf_table_uses_convergence_column_not_energy_column():
     ).pathology_code is None
 
 
+def test_monotonic_rspace_drift_uses_full_aligned_energy_window():
+    output = "\\n".join([
+        _charge(0.01), _energy(-10.0),
+        _charge(0.1), _energy(-9.0),
+        _charge(0.2), _energy(-9.1),
+        _charge(0.6), _energy(-8.8),
+    ])
+    report = inspect_cp2k_runtime_health(output)
+    assert report.pathology_code == "RSPACE_CHARGE_LEAKAGE"
+    assert report.metrics["rspace_energy_delta_ha"] == pytest.approx(1.2)
+
+
 def test_single_charge_spike_requires_latest_adjacent_energy_rise():
     output = "\\n".join([
         _energy(-10.0), _charge(0.1),

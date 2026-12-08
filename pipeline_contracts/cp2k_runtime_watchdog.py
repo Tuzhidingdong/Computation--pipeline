@@ -220,14 +220,16 @@ def inspect_cp2k_runtime_health(
         aligned = min(len(tail), len(energies))
         energy_delta = None
         energy_indices: list[int] = []
-        if single_spike and len(energies) >= 2:
-            # A single extreme charge observation needs a rising adjacent energy
-            # step; an earlier cumulative rise must not hide a latest-step fall.
-            energy_delta = energies[-1][0] - energies[-2][0]
-            energy_indices = [energies[-2][1], energies[-1][1]]
-        elif rising and aligned >= 2:
+        if rising and aligned >= 2:
+            # For a four-round monotonic drift, evaluate the energy rise over the
+            # same aligned outer-SCF window before considering the single-spike rule.
             energy_delta = energies[-1][0] - energies[-aligned][0]
             energy_indices = [energies[-aligned][1], energies[-1][1]]
+        elif single_spike and len(energies) >= 2:
+            # An isolated extreme charge observation needs a rising adjacent
+            # energy step; an earlier cumulative rise must not hide a latest-step fall.
+            energy_delta = energies[-1][0] - energies[-2][0]
+            energy_indices = [energies[-2][1], energies[-1][1]]
         metrics["rspace_energy_delta_ha"] = energy_delta
         if (rising or single_spike) and energy_delta is not None and energy_delta > 0.5:
             return _report(
