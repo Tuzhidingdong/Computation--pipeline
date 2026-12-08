@@ -102,6 +102,11 @@ def test_scf_table_uses_convergence_column_not_energy_column():
     assert report.pathology_code is None
     assert report.metrics["recent_50_min_residual"] == pytest.approx(2.0e-4)
 
+    short_nonconverged_excerpt = _slosh_output(count=2, residual=0.02)
+    assert inspect_cp2k_runtime_health(
+        short_nonconverged_excerpt, max_slosh_scf_steps=2
+    ).pathology_code is None
+
 
 def test_scf_charge_sloshing_is_scoped_to_latest_geometry_step():
     report = inspect_cp2k_runtime_health(_slosh_output())
