@@ -146,6 +146,103 @@ def test_scf_charge_sloshing_is_scoped_to_latest_geometry_step():
     assert inspect_cp2k_runtime_health(split).pathology_code is None
 
 
+def test_ot_slow_monotonic_convergence_after_350_scf_steps_is_healthy():
+    lines = [
+        "OPTIMIZATION STEP: 1",
+        " Step     Update method      Time    Convergence         Total energy    Change",
+    ]
+    start_residual = 1.0e-2
+    end_residual = 7.0e-6
+    for index in range(350):
+        fraction = index / 349
+        residual = start_residual * (end_residual / start_residual) ** fraction
+        energy = -10.0 - index * 1.0e-4
+        lines.append(
+            f"{index + 1:6d} OT DIIS 0.15E+00 {residual:.8E} {energy:.8f} 0.0"
+        )
+    report = inspect_cp2k_runtime_health("\\n".join(lines))
+    assert report.status == "HEALTHY"
+    assert report.pathology_code is None
+    assert report.metrics["same_geometry_scf_steps"] == 350
+    assert report.metrics["current_solver"] == "OT"
+    assert report.metrics["tail_residual"] == pytest.approx(7.0e-6)
+    assert report.metrics["ot_convergence_guard"] == "HEALTHY_MONOTONIC_OT"
+    plan = plan_cp2k_remediation(report, {})
+    assert plan["decision"] == "CONTINUE_MONITORING"
+    assert plan["parameter_diff"] == {}
+
+
+def test_broyden_oscillation_with_rising_energy_remains_charge_sloshing():
+    lines = [
+        "OPTIMIZATION STEP: 1",
+        " Step     Update method      Time    Convergence         Total energy    Change",
+    ]
+    residuals = (1.2e-3, 5.0e-2, 2.0e-3, 4.0e-2)
+    for index in range(350):
+        residual = residuals[index % len(residuals)]
+        energy = -10.0 + index * 1.0e-4
+        lines.append(
+            f"{index + 1:6d} Broyden mixing 0.15E+00 {residual:.8E} {energy:.8f} 0.0"
+        )
+    report = inspect_cp2k_runtime_health("\\n".join(lines))
+    assert report.pathology_code == "SCF_CHARGE_SLOSHING"
+    assert report.status == "ABORT_AND_REMEDIATE"
+    assert report.metrics["current_solver"] == "DIAGONALIZATION"
+    plan = plan_cp2k_remediation(report, {})
+    assert plan["parameter_diff"]["solver"] == "DIAGONALIZATION"
+
+
+def test_ot_outer_scf_exhaustion_adds_outer_rounds_and_prefers_lineage_bound_wfn():
+    output = "\\n".join([
+        "OPTIMIZATION STEP: 1",
+        "1 OT DIIS 0.15E+00 2.6E-6 -10.00000000 0.0",
+        "RMS gradient = 2.6E-6",
+        "Total charge density on r-space grids: 2.4E-8",
+        "outer SCF loop FAILED to converge",
+    ])
+    report = inspect_cp2k_runtime_health(output)
+    assert report.pathology_code == "OT_OUTER_SCF_EXHAUSTED"
+    assert report.status == "ABORT_AND_REMEDIATE"
+    assert report.metrics["rms_gradient_ha_bohr"] == pytest.approx(2.6e-6)
+
+    first = plan_cp2k_remediation(report, {}, attempt_index=0)
+    assert first["decision"] == "APPLY_RUNTIME_POLICY_OVERRIDE"
+    assert first["parameter_diff"] == {"solver": "OT", "outer_scf_max_scf": 50}
+    assert first["restart_directive"]["preferred_artifact_role"] == "wfn"
+    assert first["restart_directive"]["prefer_existing_wfn"] is True
+    repaired = apply_cp2k_runtime_overrides(_deck(), first["parameter_diff"])
+    assert "&OT" in repaired and "&DIAGONALIZATION" not in repaired
+    assert "&MIXING" not in repaired and "MAX_SCF 50" in repaired
+
+    second = plan_cp2k_remediation(report, {}, attempt_index=1)
+    assert second["parameter_diff"] == {
+        "solver": "OT", "outer_scf_max_scf": 80,
+        "linesearch": "3PNT", "energy_gap": 0.05,
+    }
+    repaired_second = apply_cp2k_runtime_overrides(_deck(), second["parameter_diff"])
+    assert "&OT" in repaired_second and "&DIAGONALIZATION" not in repaired_second
+    assert "&MIXING" not in repaired_second and "MAX_SCF 80" in repaired_second
+    assert "LINESEARCH 3PNT" in repaired_second
+    assert "ENERGY_GAP 0.05" in repaired_second
+
+
+def test_large_and_multi_transition_metal_ot_systems_get_larger_outer_scf_default():
+    large = cp2k_input_policy.resolve_scf_strategy(
+        {"system_type": "molecule", "atom_count": 60}, {}
+    )
+    metal_rich = cp2k_input_policy.resolve_scf_strategy(
+        {"system_type": "molecule", "elements": {"Cu": 2}}, {}
+    )
+    small = cp2k_input_policy.resolve_scf_strategy(
+        {"system_type": "molecule", "atom_count": 12}, {}
+    )
+    assert large["outer_scf_max_scf"] == 50
+    assert metal_rich["outer_scf_max_scf"] == 50
+    assert small["outer_scf_max_scf"] == 20
+    large_deck, _ = cp2k_input_policy.ensure_ot_solver(_deck(), large)
+    assert "MAX_SCF 50" in large_deck
+
+
 @pytest.mark.parametrize("output", [
     "SCF residual became NaN",
     "Infinity detected in density matrix",
@@ -264,7 +361,8 @@ def test_automatic_remediation_cap_cannot_be_raised_above_two():
 
 
 def test_attempt_index_two_is_a_hard_fuse_for_every_action():
-    for code in ("RSPACE_CHARGE_LEAKAGE", "SOFT_WALLTIME_TIMEOUT", None):
+    for code in ("RSPACE_CHARGE_LEAKAGE", "SOFT_WALLTIME_TIMEOUT",
+                 "OT_OUTER_SCF_EXHAUSTED", None):
         plan = plan_cp2k_remediation(
             {"pathology_code": code, "evidence_lines": []}, {},
             attempt_index=2, max_auto_remediations=2,

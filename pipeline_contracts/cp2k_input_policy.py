@@ -170,6 +170,62 @@ def _has_metallic_elements(system: Mapping[str, Any], method: Mapping[str, Any])
     return any(str(symbol).strip().capitalize() in _METALLIC_ELEMENTS for symbol in symbols if symbol)
 
 
+_TRANSITION_METAL_ELEMENTS = frozenset(
+    "Sc Ti V Cr Mn Fe Co Ni Cu Y Zr Nb Mo Tc Ru Rh Pd Ag Hf Ta W Re Os Ir Pt Au".split()
+)
+
+
+def _transition_metal_atom_count(system: Mapping[str, Any], method: Mapping[str, Any]) -> int:
+    """Count generic transition-metal atoms from common element descriptors."""
+    raw = (
+        system.get("elements", system.get("symbols", system.get("atom_symbols")))
+        or method.get("elements", method.get("symbols"))
+    )
+    if isinstance(raw, Mapping):
+        if "element" in raw or "symbol" in raw:
+            symbol = raw.get("element", raw.get("symbol"))
+            count = _positive_int(raw.get("count", raw.get("atom_count")), 1) or 1
+            return count if str(symbol or "").strip().capitalize() in _TRANSITION_METAL_ELEMENTS else 0
+        total = 0
+        for symbol, raw_count in raw.items():
+            count = _positive_int(raw_count, 1) or 1
+            if str(symbol).strip().capitalize() in _TRANSITION_METAL_ELEMENTS:
+                total += count
+        return total
+    if isinstance(raw, (list, tuple)):
+        total = 0
+        for item in raw:
+            if isinstance(item, Mapping):
+                symbol = item.get("element", item.get("symbol", ""))
+                count = _positive_int(item.get("count", item.get("atom_count")), 1) or 1
+            elif isinstance(item, (list, tuple)) and item:
+                symbol = item[0]
+                count = (_positive_int(item[1], 1) or 1) if len(item) > 1 else 1
+            else:
+                symbol, count = item, 1
+            if str(symbol or "").strip().capitalize() in _TRANSITION_METAL_ELEMENTS:
+                total += count
+        return total
+    return 0
+
+
+def _default_outer_scf_max_scf(system: Mapping[str, Any], method: Mapping[str, Any]) -> int:
+    """Keep small-system defaults intact and relax the outer loop for large metal-rich systems."""
+    system_scf = system.get("scf") if isinstance(system.get("scf"), Mapping) else {}
+    method_scf = method.get("scf") if isinstance(method.get("scf"), Mapping) else {}
+    owner_value = (
+        system_scf.get("outer_scf_max_scf") or system.get("outer_scf_max_scf")
+        or method_scf.get("outer_scf_max_scf") or method.get("outer_scf_max_scf")
+    )
+    explicit = _positive_int(owner_value)
+    if explicit is not None:
+        return explicit
+    atom_count = _positive_int(system.get("atom_count", method.get("atom_count")))
+    large = atom_count is not None and atom_count >= 60
+    metal_rich = _transition_metal_atom_count(system, method) >= 2
+    return 50 if large or metal_rich else 20
+
+
 def classify_system(system: Mapping[str, Any] | None = None,
                     method: Mapping[str, Any] | None = None) -> str:
     """Map generic system descriptors to a policy class (no specific-system names)."""
@@ -314,6 +370,7 @@ def resolve_scf_strategy(system: Mapping[str, Any] | None = None,
             "minimizer": minimizer,
             "preconditioner": str(_section_policy("molecular_solver_policy").get("preconditioner") or "FULL_ALL").upper(),
             "outer_scf": bool(_section_policy("molecular_solver_policy").get("outer_scf", True)),
+            "outer_scf_max_scf": _default_outer_scf_max_scf(sys_map, met_map),
             "basis": "MOLECULAR_OR_COMPLEX_OT",
             "rationale": (
                 "Non-periodic molecules and coordination complexes use variational-equivalent "
@@ -380,12 +437,34 @@ def ensure_ot_solver(deck: str, strategy: Mapping[str, Any]) -> tuple[str, bool]
             revised = revised[:ot_block.end("body")] + (
                 f"{indent}  PRECONDITIONER {preconditioner}\n"
             ) + revised[ot_block.end("body"):]
-        if not re.search(r"(?im)^[ \t]*&OUTER_SCF\b", revised):
+        outer_scf_max_scf = _positive_int(strategy.get("outer_scf_max_scf"), 20) or 20
+        outer_block = _block(revised, "OUTER_SCF")
+        if outer_block is None:
             insert_at = ot_block.end(0)
             revised = (
                 revised[:insert_at] + "\n"
-                + f"{indent}&OUTER_SCF\n{indent}  EPS_SCF 1.0E-6\n{indent}  MAX_SCF 20\n"
+                + f"{indent}&OUTER_SCF\n{indent}  EPS_SCF 1.0E-6\n"
+                + f"{indent}  MAX_SCF {outer_scf_max_scf}\n"
                 + f"{indent}&END OUTER_SCF\n" + revised[insert_at:]
+            )
+        else:
+            outer_body = outer_block.group("body")
+            max_scf = re.search(r"(?im)^([ \t]*)MAX_SCF\s+(\d+)", outer_body)
+            if max_scf is None:
+                outer_body = (
+                    f"{outer_block.group('indent')}  MAX_SCF {outer_scf_max_scf}\n"
+                    + outer_body
+                )
+            elif int(max_scf.group(2)) < outer_scf_max_scf:
+                outer_body = re.sub(
+                    r"(?im)^([ \t]*)MAX_SCF\s+\d+",
+                    rf"\1MAX_SCF {outer_scf_max_scf}",
+                    outer_body,
+                    count=1,
+                )
+            revised = (
+                revised[:outer_block.start("body")] + outer_body
+                + revised[outer_block.end("body"):]
             )
     return revised, revised != deck
 
@@ -915,6 +994,62 @@ def molecular_envelope(coords: Any) -> dict[str, Any]:
     }
 
 
+def harmonize_series_box(
+    structures: Any, poisson_solver: str = "WAVELET", padding_angstrom: float = 16.0
+) -> int:
+    """Return one even-integer cubic box length covering every structure in a series.
+
+    Each item may be a coordinate collection or a mapping/object exposing coords
+    or coordinates. WAVELET follows the total-padding rule; MT follows the
+    doubled-span rule used by the non-periodic single-structure policy.
+    """
+    solver = str(poisson_solver or "").strip().upper()
+    if solver not in {"WAVELET", "MT"}:
+        raise CP2KInputPolicyError("poisson_solver must be WAVELET or MT")
+    padding = _number(padding_angstrom)
+    if padding is None or padding < 0:
+        raise CP2KInputPolicyError("padding_angstrom must be finite and non-negative")
+
+    if isinstance(structures, Mapping) and (
+        "coords" in structures or "coordinates" in structures
+    ):
+        series = [structures]
+    else:
+        try:
+            supplied = list(structures)
+        except TypeError as exc:
+            raise CP2KInputPolicyError("structures must be a non-empty iterable") from exc
+
+        def is_coordinate(item: Any) -> bool:
+            if isinstance(item, Mapping):
+                values = (item.get("x"), item.get("y"), item.get("z"))
+            elif isinstance(item, (list, tuple)) and len(item) == 3:
+                values = item
+            else:
+                return False
+            return all(_number(value) is not None for value in values)
+
+        series = [supplied] if supplied and is_coordinate(supplied[0]) else supplied
+
+    if not series:
+        raise CP2KInputPolicyError("at least one structure is required")
+    maximum_span = 0.0
+    for structure in series:
+        if isinstance(structure, Mapping):
+            coords = structure.get("coords", structure.get("coordinates"))
+        else:
+            coords = getattr(structure, "coords", getattr(structure, "coordinates", structure))
+        if coords is None:
+            raise CP2KInputPolicyError("each structure must expose coordinates")
+        maximum_span = max(maximum_span, float(molecular_envelope(coords)["d_max"]))
+
+    required = maximum_span + padding if solver == "WAVELET" else 2.0 * (maximum_span + padding)
+    length = int(math.ceil(required))
+    if length % 2:
+        length += 1
+    return length
+
+
 # These are generic physical margins, not molecule/system identifiers.
 _WAVELET_VACUUM_PADDING = 16.0
 _MT_HALF_SPAN_PADDING = 4.0
@@ -1160,5 +1295,6 @@ __all__ = [
     "ensure_spin_population_print", "estimate_cp2k_walltime", "ensure_global_walltime",
     "prepare_restart_binding", "bind_restart_artifacts", "apply_cp2k_runtime_overrides",
     "apply_cp2k_input_policy",
-    "molecular_envelope", "resolve_nonperiodic_box", "ensure_nonperiodic_box",
+    "molecular_envelope", "harmonize_series_box",
+    "resolve_nonperiodic_box", "ensure_nonperiodic_box",
 ]

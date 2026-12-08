@@ -27,6 +27,9 @@ _STEP_RE = re.compile(
 _FORCE_RE = re.compile(
     rf"\bMax(?:imum)?\.?\s+(?:force|gradient)\s*[:=]\s*({_FLOAT})", re.IGNORECASE
 )
+_RMS_GRADIENT_RE = re.compile(
+    rf"\bRMS\s+gradient\s*[:=]\s*({_FLOAT})", re.IGNORECASE
+)
 _SPIN_RE = re.compile(
     rf"^\s*(?:Total\s+magnetization|Integrated\s+spin\s+density|Total\s+spin\s+density)"
     rf"\s*[:=]\s*({_FLOAT})",
@@ -91,9 +94,9 @@ def _energy_rows(lines: list[str]) -> list[tuple[float, int]]:
     return canonical or fallback
 
 
-def _scf_rows(lines: list[str]) -> dict[int, list[tuple[float, int]]]:
-    """Parse CP2K iteration rows; the second numeric column after method is residual."""
-    grouped: dict[int, list[tuple[float, int]]] = {}
+def _scf_rows(lines: list[str]) -> dict[int, list[tuple[float, int, str, float | None]]]:
+    """Parse CP2K SCF rows into residual, line, solver and iteration energy."""
+    grouped: dict[int, list[tuple[float, int, str, float | None]]] = {}
     geometry_step = 0
     for index, line in enumerate(lines):
         step_match = _STEP_RE.search(line)
@@ -110,12 +113,29 @@ def _scf_rows(lines: list[str]) -> dict[int, list[tuple[float, int]]]:
         if not re.search(r"\b(?:OT|DIIS|PULAY|BROY\w*|P_MIX|ANDERSON)\b", method, re.I):
             continue
         # CP2K SCF columns after the update-method text are Time,
-        # Convergence, Total energy and Change. The second numeric field is
-        # the convergence residual; the energy column must never be used here.
+        # Convergence, Total energy and Change.
         residual = _finite_float(numbers[1].group(0))
+        energy = _finite_float(numbers[2].group(0))
+        if re.search(r"\bOT\b", method, re.I):
+            solver = "OT"
+        elif re.search(r"\b(?:BROY\w*|P_MIX|ANDERSON)\b", method, re.I):
+            solver = "DIAGONALIZATION"
+        else:
+            solver = "UNKNOWN"
         if residual is not None:
-            grouped.setdefault(geometry_step, []).append((abs(residual), index))
+            grouped.setdefault(geometry_step, []).append((abs(residual), index, solver, energy))
     return grouped
+
+
+def _monotonic_energy_descent(values: list[float]) -> bool:
+    """Return true only for a finite, non-increasing sequence with a real decrease."""
+    if len(values) < 2 or not all(math.isfinite(value) for value in values):
+        return False
+    tolerance = 1.0e-10
+    return (
+        all(right <= left + tolerance for left, right in zip(values, values[1:]))
+        and any(right < left - tolerance for left, right in zip(values, values[1:]))
+    )
 
 
 def _slope(values: list[float]) -> float:
@@ -238,25 +258,112 @@ def inspect_cp2k_runtime_health(
                 [i for _, i in tail] + energy_indices, metrics, job_id,
             )
 
+    rms_gradient_rows: list[tuple[float, int]] = []
+    max_gradient_rows: list[tuple[float, int]] = []
+    for index, line in enumerate(lines):
+        rms_match = _RMS_GRADIENT_RE.search(line)
+        if rms_match:
+            value = _finite_float(rms_match.group(1))
+            if value is not None:
+                rms_gradient_rows.append((abs(value), index))
+        force_match = _FORCE_RE.search(line)
+        if force_match:
+            value = _finite_float(force_match.group(1))
+            if value is not None:
+                max_gradient_rows.append((abs(value), index))
+    last_gradient_row = (
+        rms_gradient_rows[-1] if rms_gradient_rows else
+        max_gradient_rows[-1] if max_gradient_rows else None
+    )
+    if last_gradient_row is not None:
+        metrics["last_gradient_ha_bohr"] = last_gradient_row[0]
+        if rms_gradient_rows:
+            metrics["rms_gradient_ha_bohr"] = rms_gradient_rows[-1][0]
+
     grouped = _scf_rows(lines)
+    current_solver = "UNKNOWN"
+    latest_rows: list[tuple[float, int, str, float | None]] = []
+    tail_residual: float | None = None
+    residual_drop_orders = 0.0
+    energy_monotonic = False
     if grouped:
         latest_step = next(reversed(grouped))
-        rows = grouped[latest_step]
-        recent = rows[-50:]
-        minimum = min((value for value, _ in recent), default=None)
-        metrics["same_geometry_scf_steps"] = len(rows)
+        latest_rows = grouped[latest_step]
+        recent = latest_rows[-50:]
+        minimum = min((row[0] for row in recent), default=None)
+        initial_residual = latest_rows[0][0]
+        tail_residual = latest_rows[-1][0]
+        current_solver = next(
+            (row[2] for row in reversed(latest_rows) if row[2] != "UNKNOWN"),
+            "UNKNOWN",
+        )
+        if initial_residual > 0 and tail_residual > 0:
+            residual_drop_orders = math.log10(initial_residual / tail_residual)
+        scf_energies = [row[3] for row in latest_rows if row[3] is not None]
+        trend_energies = (
+            scf_energies[-50:] if len(scf_energies) >= 2
+            else [value for value, _ in energies[-50:]]
+        )
+        energy_monotonic = _monotonic_energy_descent(trend_energies)
+        metrics["same_geometry_scf_steps"] = len(latest_rows)
         metrics["same_geometry_step"] = latest_step
         metrics["recent_50_min_residual"] = minimum
-        if (
-            len(rows) >= max_slosh_scf_steps
-            and len(recent) == 50
-            and minimum is not None
-            and minimum > 1e-3
-        ):
+        metrics["tail_residual"] = tail_residual
+        metrics["initial_residual"] = initial_residual
+        metrics["residual_drop_orders_of_magnitude"] = residual_drop_orders
+        metrics["current_solver"] = current_solver
+        metrics["scf_energy_monotonic_descent"] = energy_monotonic
+
+    if current_solver == "UNKNOWN" and re.search(
+        r"(?im)^\s*(?:METHOD\s+)?OT\b|&OT\b", output_text
+    ):
+        current_solver = "OT"
+        metrics["current_solver"] = current_solver
+
+    outer_failure_lines = [
+        i for i, line in enumerate(lines)
+        if re.search(r"outer\s+SCF\s+loop\s+FAILED\s+to\s+converge", line, re.I)
+    ]
+    charge_tail = [value for value, _ in charge_rows[-4:]]
+    no_charge_leakage = bool(charge_tail) and max(charge_tail) <= 0.05
+    if outer_failure_lines and current_solver == "OT":
+        gradient_is_small = last_gradient_row is not None and last_gradient_row[0] < 1.0e-4
+        if gradient_is_small or (energy_monotonic and no_charge_leakage):
+            metrics["outer_scf_exhausted"] = True
+            metrics["no_charge_leakage_evidence"] = no_charge_leakage
+            evidence = outer_failure_lines[-4:]
+            if last_gradient_row is not None:
+                evidence.append(last_gradient_row[1])
+            if latest_rows:
+                evidence.append(latest_rows[-1][1])
             return _report(
-                "ABORT_AND_REMEDIATE", "SCF_CHARGE_SLOSHING",
-                "ABORT_AND_REMEDIATE", lines, [i for _, i in recent], metrics, job_id,
+                "ABORT_AND_REMEDIATE", "OT_OUTER_SCF_EXHAUSTED",
+                "ABORT_AND_REMEDIATE", lines, evidence, metrics, job_id,
             )
+
+    ot_converging_healthily = bool(
+        current_solver == "OT"
+        and tail_residual is not None
+        and (
+            tail_residual < 1.0e-4
+            or (residual_drop_orders >= 1.0 and energy_monotonic)
+        )
+    )
+    if ot_converging_healthily:
+        metrics["ot_convergence_guard"] = "HEALTHY_MONOTONIC_OT"
+
+    if (
+        latest_rows
+        and not ot_converging_healthily
+        and len(latest_rows) >= max_slosh_scf_steps
+        and len(latest_rows[-50:]) == 50
+        and min(row[0] for row in latest_rows[-50:]) > 1e-3
+    ):
+        return _report(
+            "ABORT_AND_REMEDIATE", "SCF_CHARGE_SLOSHING",
+            "ABORT_AND_REMEDIATE", lines,
+            [row[1] for row in latest_rows[-50:]], metrics, job_id,
+        )
 
     soft_timeout = [
         i for i, line in enumerate(lines)
@@ -366,6 +473,11 @@ _SLOSH_LADDER = (
      "broyden_beta": 1.5, "nbroyden": 8, "smear_temperature_k": 1000,
      "added_mos": 200},
 )
+_OT_OUTER_SCF_LADDER = (
+    {"solver": "OT", "outer_scf_max_scf": 50},
+    {"solver": "OT", "outer_scf_max_scf": 80,
+     "linesearch": "3PNT", "energy_gap": 0.05},
+)
 
 
 def _counter(value: Any, name: str) -> int:
@@ -402,6 +514,7 @@ def plan_cp2k_remediation(
     diff: dict[str, Any] = {}
     previous: dict[str, Any] = {}
     consumes = False
+    restart_directive: dict[str, Any] | None = None
 
     if attempt_index >= max_auto_remediations:
         decision, reason = "STOP_AND_ESCALATE", "MAX_AUTO_REMEDIATIONS_REACHED"
@@ -418,6 +531,19 @@ def plan_cp2k_remediation(
         else:
             decision, reason = "APPLY_RUNTIME_POLICY_OVERRIDE", "SCF_SLOSHING_ESCALATION"
             diff = dict(_SLOSH_LADDER[attempt_index])
+            consumes = True
+    elif code == "OT_OUTER_SCF_EXHAUSTED":
+        if attempt_index >= len(_OT_OUTER_SCF_LADDER):
+            decision, reason = "STOP_AND_ESCALATE", "NO_REMAINING_REMEDIATION_LEVEL"
+        else:
+            decision, reason = "APPLY_RUNTIME_POLICY_OVERRIDE", "OT_OUTER_SCF_EXHAUSTION_ESCALATION"
+            diff = dict(_OT_OUTER_SCF_LADDER[attempt_index])
+            restart_directive = {
+                "preferred_artifact_role": "wfn",
+                "prefer_existing_wfn": True,
+                "binding_validation": ["sha256", "parent_run_id"],
+                "fallback": "continue_only_when_no_valid_lineage_bound_wfn_exists",
+            }
             consumes = True
     elif code == "SOFT_WALLTIME_TIMEOUT":
         decision, reason = "RESUME_FROM_RESTART", "SOFT_WALLTIME_RESTART_RESUME"
@@ -443,6 +569,7 @@ def plan_cp2k_remediation(
         "decision": decision,
         "reason": reason,
         "consumes_retry_budget": consumes,
+        "restart_directive": restart_directive,
     })
     return {
         "decision": decision,
@@ -451,6 +578,7 @@ def plan_cp2k_remediation(
         "max_auto_remediations": max_auto_remediations,
         "consumes_retry_budget": consumes,
         "parameter_diff": diff,
+        "restart_directive": restart_directive,
         "audit_record": audit,
     }
 
