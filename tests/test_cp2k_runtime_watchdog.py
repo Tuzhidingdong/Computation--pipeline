@@ -177,6 +177,14 @@ def test_two_level_escalation_ladders(pathology, level_one, level_two):
     assert first["audit_record"]["evidence_lines"] == ["12: synthetic evidence"]
 
 
+def test_automatic_remediation_cap_cannot_be_raised_above_two():
+    with pytest.raises(ValueError, match="hard cap of 2"):
+        plan_cp2k_remediation(
+            {"pathology_code": "SOFT_WALLTIME_TIMEOUT", "evidence_lines": []},
+            {}, attempt_index=2, max_auto_remediations=3,
+        )
+
+
 def test_attempt_index_two_is_a_hard_fuse_for_every_action():
     for code in ("RSPACE_CHARGE_LEAKAGE", "SOFT_WALLTIME_TIMEOUT", None):
         plan = plan_cp2k_remediation(

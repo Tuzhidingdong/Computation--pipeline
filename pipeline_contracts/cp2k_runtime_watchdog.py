@@ -354,6 +354,8 @@ def plan_cp2k_remediation(
     """Return a deterministic remediation decision and JSON-serializable audit record."""
     attempt_index = _counter(attempt_index, "attempt_index")
     max_auto_remediations = _counter(max_auto_remediations, "max_auto_remediations")
+    if max_auto_remediations > 2:
+        raise ValueError("max_auto_remediations cannot exceed the hard cap of 2")
     if not isinstance(health_report, Mapping):
         raise TypeError("health_report must be a mapping or Cp2kRuntimeHealthReport")
     if current_policy is not None and not isinstance(current_policy, Mapping):

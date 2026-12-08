@@ -47,7 +47,8 @@ attempt index, parameter diff and decision).
 SOFT_WALLTIME_TIMEOUT returns RESUME_FROM_RESTART and consumes_retry_budget=false
 when the hard fuse permits. For every pathology, attempt_index >=
 max_auto_remediations returns STOP_AND_ESCALATE. The default cap of two is a hard
-boundary. Warnings and numerical terminal failures do not trigger generic retries.
+boundary: callers may lower it but cannot raise it above two. Warnings and numerical
+terminal failures do not trigger generic retries.
 
 ## Policy application and idempotency
 
