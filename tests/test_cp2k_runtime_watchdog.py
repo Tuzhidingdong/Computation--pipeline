@@ -108,6 +108,17 @@ def test_scf_table_uses_convergence_column_not_energy_column():
     ).pathology_code is None
 
 
+def test_single_charge_spike_requires_latest_adjacent_energy_rise():
+    output = "\\n".join([
+        _energy(-10.0), _charge(0.1),
+        _energy(-9.0), _charge(0.2),
+        _energy(-9.4), _charge(0.6),
+    ])
+    report = inspect_cp2k_runtime_health(output)
+    assert report.pathology_code is None
+    assert report.metrics["rspace_energy_delta_ha"] == pytest.approx(-0.4)
+
+
 def test_scf_charge_sloshing_is_scoped_to_latest_geometry_step():
     report = inspect_cp2k_runtime_health(_slosh_output())
     assert report.pathology_code == "SCF_CHARGE_SLOSHING"
