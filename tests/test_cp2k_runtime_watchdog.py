@@ -86,7 +86,11 @@ def test_scf_charge_sloshing_is_scoped_to_latest_geometry_step():
     assert report.metrics["recent_50_min_residual"] > 1e-3
     assert inspect_cp2k_runtime_health(_slosh_output(residual=1e-5)).pathology_code is None
 
-    split = _slosh_output(150) + "\nOPTIMIZATION STEP: 2\n" + _slosh_output(150)
+    first_geometry = _slosh_output(150)
+    second_geometry = _slosh_output(150).replace(
+        "OPTIMIZATION STEP: 1", "OPTIMIZATION STEP: 2", 1
+    )
+    split = first_geometry + "\n" + second_geometry
     assert inspect_cp2k_runtime_health(split).pathology_code is None
 
 
