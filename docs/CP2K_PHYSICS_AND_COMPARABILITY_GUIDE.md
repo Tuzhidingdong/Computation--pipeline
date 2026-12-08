@@ -184,7 +184,18 @@ The per-element mapping must declare the basis and pseudopotential for the eleme
 5. For vibrational analysis, converge the underlying geometry and electronic energy more tightly than a routine exploratory SCF. Store DX plus its unit, the finite-difference stencil if applicable, temperature, pressure, frozen-atom policy, and the exact energy-reference identity.
 6. Never let a parser PASS be interpreted as an energy-comparability PASS, SCF convergence PASS, geometry convergence PASS or scientific approval.
 
-## 7. References
+## 7. Cross-system non-periodic box alignment
+
+For a series of structures that must share an equivalent real-space grid, call
+`harmonize_series_box(structures, poisson_solver="WAVELET", padding_angstrom=16.0)`.
+It uses the largest per-structure Cartesian span and returns one even-integer cubic
+length for the complete series. The helper is geometric policy only: callers
+remain responsible for applying the returned length to each deck and recording
+the shared box in the calculation provenance. WAVELET uses span plus padding;
+MT uses twice span plus padding, matching the single-structure non-periodic
+box policy.
+
+## 8. References
 
 - CP2K OT overview and practical limitations: <https://manual.cp2k.org/trunk/methods/dft/orbital_transformation.html>
 - CP2K electrostatics and Poisson solver domains: <https://manual.cp2k.org/trunk/methods/dft/electrostatics/index.html>

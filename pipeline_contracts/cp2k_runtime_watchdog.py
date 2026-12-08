@@ -542,7 +542,7 @@ def plan_cp2k_remediation(
                 "preferred_artifact_role": "wfn",
                 "prefer_existing_wfn": True,
                 "binding_validation": ["sha256", "parent_run_id"],
-                "fallback": "continue_only_when_no_valid_lineage_bound_wfn_exists",
+                "fallback": "require_explicit_restart_strategy_when_no_valid_lineage_bound_wfn_exists",
             }
             consumes = True
     elif code == "SOFT_WALLTIME_TIMEOUT":
