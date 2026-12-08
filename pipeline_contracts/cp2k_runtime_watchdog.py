@@ -245,7 +245,7 @@ def inspect_cp2k_runtime_health(
         metrics["same_geometry_scf_steps"] = len(rows)
         metrics["same_geometry_step"] = latest_step
         metrics["recent_50_min_residual"] = minimum
-        if len(rows) >= max_slosh_scf_steps and len(recent) == 50 and minimum is not None and minimum > 1e-3:
+        if len(rows) >= max_slosh_scf_steps and minimum is not None and minimum > 1e-3:
             return _report(
                 "ABORT_AND_REMEDIATE", "SCF_CHARGE_SLOSHING",
                 "ABORT_AND_REMEDIATE", lines, [i for _, i in recent], metrics, job_id,

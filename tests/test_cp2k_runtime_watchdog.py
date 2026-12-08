@@ -93,12 +93,13 @@ def test_single_rspace_charge_spike_uses_latest_two_energy_records():
 
 def test_scf_table_uses_convergence_column_not_energy_column():
     output = "\n".join([
+        "OPTIMIZATION STEP: 1",
         "Step     Update method      Time    Convergence         Total energy    Change",
         "1        Broyden mixing      0.15    2.0E-2              -10.0           0.0",
         "2        Broyden mixing      0.15    2.0E-4              -10.1          -0.1",
     ])
     report = inspect_cp2k_runtime_health(output, max_slosh_scf_steps=2)
-    assert report.pathology_code == "SCF_CHARGE_SLOSHING"
+    assert report.pathology_code is None
     assert report.metrics["recent_50_min_residual"] == pytest.approx(2.0e-4)
 
 
