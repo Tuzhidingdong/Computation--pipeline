@@ -109,7 +109,8 @@ def test_non_finite_and_cholesky_markers_are_terminal(output):
 def test_adjacent_energy_jump_above_50_ha_is_numerical_explosion():
     report = inspect_cp2k_runtime_health("\n".join([_energy(-20.0), _energy(31.0)]))
     assert report.pathology_code == "SCF_NUMERICAL_EXPLOSION"
-    assert report.status == "ABORT_AND_REMEDIATE"
+    assert report.status == "FAILED_TERMINAL"
+    assert report.recommended_action == "STOP_AND_ESCALATE"
     assert report.metrics["energy_jump_ha"] == 51.0
 
 
