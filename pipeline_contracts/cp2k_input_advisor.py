@@ -11,6 +11,7 @@ import math
 import re
 from copy import deepcopy
 from typing import Any, Callable, Mapping, Sequence
+from .cp2k_input_policy import resolve_scf_strategy
 from .cp2k_coordinate_guard import (
     center_cp2k_coordinates,
     center_geometry_coordinates,
@@ -609,7 +610,16 @@ def audit_cp2k_draft(
     # before either branch reads it; an absent gap stays None and never guesses.
     band_gap = _number(geometry_map.get("band_gap_ev", geometry_map.get("band_gap")))
     explicit_large_gap = band_gap is not None and band_gap > 0.5
-    molecular_ot_eligible = (
+    # Generic system-class policy: molecules and coordination complexes (including
+    # open-shell / broken-symmetry declarations) prefer OT with integer occupations.
+    # Genuine metals, narrow-gap systems and explicit owner locks keep the
+    # DIAGONALIZATION + SMEAR route. No specific system name is consulted.
+    scf_strategy = resolve_scf_strategy(geometry_map, {}, group_policy=group_policy)
+    policy_ot = (
+        scf_strategy.get("status") == "RESOLVED"
+        and str(scf_strategy.get("solver") or "").upper() == "OT"
+    )
+    molecular_ot_eligible = policy_ot or (
         _is_isolated(geometry_map, text)
         and _closed_shell_nonmetal(geometry_map, symbols)
         and ((atom_count is None or atom_count <= 20) or explicit_large_gap)

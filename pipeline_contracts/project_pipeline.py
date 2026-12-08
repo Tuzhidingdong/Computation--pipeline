@@ -10783,6 +10783,8 @@ class ProjectPipeline:
         group_policy: Mapping[str, Any] | None = None,
         resources: Mapping[str, Any] | None = None,
         spin_branch_id: str | None = None,
+        restart_bindings: Mapping[str, Any] | None = None,
+        expected_parent_run_id: str | None = None,
     ) -> dict:
         """Create and register local CP2K input decks from a frozen plan and approved structure.
 
@@ -11323,6 +11325,10 @@ class ProjectPipeline:
             resources=resource_context,
             group_policy=comparison_context.get("advisor_group_policy"),
             comparison_group_id=comparison_context.get("group_id"),
+            method=method,
+            task_type=builder_run_type,
+            restart_bindings=restart_bindings,
+            expected_parent_run_id=expected_parent_run_id,
         )
         advisor_receipt = advisor_result["cp2k_advisor_receipt"]
         if advisor_result.get("owner_decision_required"):

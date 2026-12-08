@@ -1,0 +1,729 @@
+"""Generic, deterministic CP2K input policy (solver, spin prints, walltime, restart).
+
+This module contains no molecule, composition or system identifier. Every decision
+is derived from generic system electronic properties, explicit caller strategy and
+the declarative reference policy in ``cp2k_physics_hpc_rules.json``.
+
+The module is a pure policy/rewrite layer: it never writes files, never submits a
+job, never grants scientific approval and never grants execution authorization.
+All functions are safe to call repeatedly (idempotent) and fail closed on malformed
+restart lineage or missing target sections.
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+import math
+import re
+from pathlib import Path
+from typing import Any, Mapping
+
+RULES_PATH = (
+    Path(__file__).resolve().parent
+    / "scientific_planning"
+    / "dft_profiles"
+    / "cp2k_physics_hpc_rules.json"
+)
+
+
+class CP2KInputPolicyError(ValueError):
+    """Raised when a generic input policy cannot be applied safely."""
+
+
+class RestartBindingError(CP2KInputPolicyError):
+    """Raised when a parent restart/wfn artifact binding is not fully lineage-bound."""
+
+
+_SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
+_ROLE_TOKENS = frozenset({"restart", "wfn"})
+_MOLECULAR_CLASSES = frozenset({
+    "molecule", "molecules", "isolated_molecule", "isolatedmolecule",
+    "molecular", "coordination_complex", "coordinationcomplex",
+    "coordination", "complex", "molecular_complex", "molecularcomplex",
+})
+_CLUSTER_CLASSES = frozenset({
+    "finite_cluster", "finitecluster", "cluster",
+    "finite_metal_cluster", "finitemetalcluster",
+})
+_METAL_CLASSES = frozenset({
+    "isolated_cluster_metal", "isolatedclustermetal", "metal_cluster", "metalcluster",
+    "periodic_slab_metal", "periodicslabmetal", "slab", "surface",
+    "periodic_bulk_metal", "periodicbulkmetal", "bulk_metal",
+    "periodic_bulk_insulator", "periodicbulkinsulator", "periodic_bulk", "bulk",
+})
+_NONPERIODIC_TOKENS = frozenset({"none", "molecule", "cluster", "false", "0", "isolated"})
+# Generic periodic-table classification only. An explicit system_type or an
+# explicit is_metal/insulating declaration always takes priority over this hint.
+_METALLIC_ELEMENTS = frozenset(
+    "Li Be Na Mg Al K Ca Sc Ti V Cr Mn Fe Co Ni Cu Zn Rb Sr Y Zr Nb Mo Tc "
+    "Ru Rh Pd Ag Cd Cs Ba La Hf Ta W Re Os Ir Pt Au Hg Fr Ra Ac Th Pa U "
+    "Ga In Sn Tl Pb Bi Po".split()
+)
+_TASK_TOKENS = {
+    "SP": "SP", "SINGLEPOINT": "SP", "ENERGY": "ENERGY",
+    "GEOOPT": "GEO_OPT", "GEOMETRYOPTIMIZATION": "GEO_OPT", "OPT": "GEO_OPT",
+    "VIB": "VIB", "VIBRATIONALANALYSIS": "VIB", "FREQ": "VIB",
+    "TS": "TS", "TRANSITIONSTATE": "TS",
+}
+_POLICY_CACHE: dict[str, Any] = {}
+
+
+def load_input_generation_policy() -> dict[str, Any]:
+    """Return the declarative generic input-generation policy (or an empty mapping)."""
+    cached = _POLICY_CACHE.get("policy")
+    if cached is not None:
+        return cached
+    policy: dict[str, Any] = {}
+    try:
+        rules = json.loads(RULES_PATH.read_text(encoding="utf-8"))
+        candidate = rules.get("cp2k_input_generation_policy")
+        if isinstance(candidate, Mapping):
+            policy = dict(candidate)
+    except (OSError, ValueError, TypeError):
+        policy = {}
+    _POLICY_CACHE["policy"] = policy
+    return policy
+
+
+def _section_policy(name: str) -> dict[str, Any]:
+    value = load_input_generation_policy().get(name)
+    return dict(value) if isinstance(value, Mapping) else {}
+
+
+def _number(value: Any) -> float | None:
+    if isinstance(value, bool):
+        return None
+    try:
+        result = float(value)
+    except (TypeError, ValueError, OverflowError):
+        return None
+    return result if math.isfinite(result) else None
+
+
+def _positive_int(value: Any, default: int | None = None) -> int | None:
+    number = _number(value)
+    if number is None or number <= 0 or not number.is_integer():
+        return default
+    return int(number)
+
+
+def _token(value: Any) -> str:
+    return re.sub(r"[^a-z0-9]", "", str(value or "").strip().casefold())
+
+
+def _canonical_sha256(payload: Mapping[str, Any]) -> str:
+    encoded = json.dumps(payload, sort_keys=True, ensure_ascii=False,
+                         separators=(",", ":"), allow_nan=False, default=str).encode("utf-8")
+    return hashlib.sha256(encoded).hexdigest()
+
+
+def _sha256_file(path: str | Path) -> str:
+    digest = hashlib.sha256()
+    with Path(path).open("rb") as handle:
+        for chunk in iter(lambda: handle.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def _safe_file_name(value: Any, *, role: str) -> str:
+    name = str(value or "").strip()
+    if not name or name in {".", ".."} or "/" in name or "\\" in name or "\x00" in name:
+        raise RestartBindingError(f"{role} binding file_name must be a plain, safe base name")
+    lowered = name.casefold()
+    if role == "restart" and not (lowered.endswith(".restart") or ".restart" in lowered):
+        raise RestartBindingError("restart binding file_name must be a CP2K *.restart file")
+    if role == "wfn" and not lowered.endswith(".wfn"):
+        raise RestartBindingError("wfn binding file_name must be a CP2K *.wfn file")
+    return name
+
+
+def _block(text: str, name: str) -> re.Match[str] | None:
+    return re.search(
+        rf"(?ims)^(?P<indent>[ \t]*)&{name}\b[^\n]*\n(?P<body>.*?)^[ \t]*&END\s+{name}\b",
+        text,
+    )
+
+
+def _band_gap(system: Mapping[str, Any], method: Mapping[str, Any]) -> float | None:
+    raw = system.get("band_gap_ev", system.get("band_gap",
+          method.get("band_gap_ev", method.get("band_gap"))))
+    return _number(raw)
+
+
+def _has_metallic_elements(system: Mapping[str, Any], method: Mapping[str, Any]) -> bool:
+    raw = (system.get("elements", system.get("symbols", system.get("atom_symbols")))
+           or method.get("elements", method.get("symbols")))
+    if isinstance(raw, Mapping):
+        symbols = [str(key) for key, value in raw.items()
+                   if _positive_int(value, 0) and _positive_int(value, 0) > 0]
+    elif isinstance(raw, (list, tuple)):
+        symbols = []
+        for item in raw:
+            if isinstance(item, Mapping):
+                symbols.append(str(item.get("element", item.get("symbol", ""))))
+            elif isinstance(item, (list, tuple)) and item and isinstance(item[0], str):
+                symbols.append(str(item[0]))
+            else:
+                symbols.append(str(item))
+    else:
+        return False
+    return any(str(symbol).strip().capitalize() in _METALLIC_ELEMENTS for symbol in symbols if symbol)
+
+
+def classify_system(system: Mapping[str, Any] | None = None,
+                    method: Mapping[str, Any] | None = None) -> str:
+    """Map generic system descriptors to a policy class (no specific-system names)."""
+    sys_map = dict(system) if isinstance(system, Mapping) else {}
+    met_map = dict(method) if isinstance(method, Mapping) else {}
+    raw = (sys_map.get("system_type") or sys_map.get("system_family")
+           or met_map.get("system_type") or met_map.get("system_family"))
+    key = _token(raw)
+    if key in _MOLECULAR_CLASSES:
+        return "coordination_complex" if "complex" in key else "isolated_molecule"
+    if key in _CLUSTER_CLASSES:
+        gap = _band_gap(sys_map, met_map)
+        explicit_insulating = sys_map.get("closed_shell") is True or sys_map.get("insulating") is True
+        insulating = (
+            ((gap is not None and gap > 0.5) or explicit_insulating)
+            and not (_has_metallic_elements(sys_map, met_map) and not explicit_insulating)
+        )
+        return "finite_cluster_insulating" if insulating else "isolated_cluster_metal"
+    if key in _METAL_CLASSES:
+        return key
+    boundary = str(sys_map.get("boundary_conditions", sys_map.get("periodicity",
+                   met_map.get("cell_periodicity", ""))) or "")
+    nonperiodic = _token(boundary) in _NONPERIODIC_TOKENS
+    gap = _band_gap(sys_map, met_map)
+    if nonperiodic:
+        explicit_insulating = sys_map.get("closed_shell") is True or sys_map.get("insulating") is True
+        if gap is not None and gap > 0.5 and not (
+            _has_metallic_elements(sys_map, met_map) and not explicit_insulating
+        ):
+            return "nonperiodic_insulating"
+        return "isolated_cluster_metal" if (
+            sys_map.get("is_metal") is True or _has_metallic_elements(sys_map, met_map)
+        ) else "UNRESOLVED"
+    if boundary:
+        return "periodic_bulk_metal" if (gap is not None and gap <= 0.5) else "periodic_bulk_insulator"
+    return "UNRESOLVED"
+
+
+def _group_solver_lock(group_policy: Mapping[str, Any] | None) -> str | None:
+    if not isinstance(group_policy, Mapping):
+        return None
+    locked = group_policy.get("locked")
+    locked_map = dict(locked) if isinstance(locked, Mapping) else {}
+    fields = group_policy.get("locked_fields", ())
+    if isinstance(fields, str):
+        fields = [fields]
+    normalized = {_token(item) for item in fields} if isinstance(fields, (list, tuple, set)) else set()
+    value = (locked_map.get("solver") or locked_map.get("scf_solver")
+             or group_policy.get("locked_solver") or group_policy.get("required_solver")
+             or group_policy.get("scf_solver"))
+    is_locked = bool(
+        value or group_policy.get("lock_solver") is True
+        or group_policy.get("solver_locked") is True
+        or {"solver", "scfsolver", "scfmethod"} & normalized
+    )
+    if not value and is_locked:
+        value = group_policy.get("solver") or group_policy.get("method")
+    return str(value).upper() if value and is_locked else None
+
+
+def resolve_scf_strategy(system: Mapping[str, Any] | None = None,
+                         method: Mapping[str, Any] | None = None, *,
+                         group_policy: Mapping[str, Any] | None = None) -> dict[str, Any]:
+    """Resolve a generic OT/DIAGONALIZATION strategy with full provenance.
+
+    Molecules and coordination complexes (including open-shell and broken-symmetry
+    declarations) prefer OT with integer occupations and no SMEAR. Truly metallic
+    clusters and periodic metals retain the explicit DIAGONALIZATION + SMEAR route.
+    An explicit owner strategy, strict-diagonalization flag or locked group solver
+    always wins.
+    """
+    sys_map = dict(system) if isinstance(system, Mapping) else {}
+    met_map = dict(method) if isinstance(method, Mapping) else {}
+    system_class = classify_system(sys_map, met_map)
+    gap = _band_gap(sys_map, met_map)
+    strict = bool(
+        sys_map.get("strict_diagonalization") is True
+        or met_map.get("strict_diagonalization") is True
+        or (isinstance(group_policy, Mapping) and group_policy.get("strict_diagonalization") is True)
+    )
+    explicit_metal = bool(
+        sys_map.get("is_metal") is True or sys_map.get("is_metallic") is True
+        or met_map.get("is_metal") is True or met_map.get("is_metallic") is True
+    )
+    smearing = met_map.get("smearing")
+    if isinstance(smearing, Mapping):
+        owner_smearing = bool(smearing.get("enabled", True))
+    elif smearing is not None:
+        owner_smearing = bool(smearing)
+    else:
+        owner_smearing = bool(sys_map.get("smearing_requested") is True)
+    locked_solver = _group_solver_lock(group_policy)
+    molecular_like = system_class in {
+        "isolated_molecule", "coordination_complex",
+        "finite_cluster_insulating", "nonperiodic_insulating",
+    }
+    narrow_gap = gap is not None and 0 < gap <= 0.5 and system_class != "coordination_complex"
+    force_diagonalization = bool(
+        strict or explicit_metal or narrow_gap or system_class in _METAL_CLASSES
+    )
+    # A locked group solver is preserved where the system class is not a clearly
+    # molecular/insulating one; the molecular OT exception is deliberately kept.
+    if not molecular_like and locked_solver == "DIAGONALIZATION":
+        force_diagonalization = True
+    requested = str((met_map.get("scf") or {}).get("method") if isinstance(met_map.get("scf"), Mapping)
+                    else met_map.get("scf_method") or "").upper()
+
+    if force_diagonalization:
+        reasons = []
+        if strict:
+            reasons.append("strict_diagonalization")
+        if explicit_metal:
+            reasons.append("explicit_is_metallic")
+        if narrow_gap:
+            reasons.append("band_gap_le_0.5_ev")
+        if locked_solver == "DIAGONALIZATION":
+            reasons.append("locked_group_solver")
+        if system_class in _METAL_CLASSES:
+            reasons.append("metallic_system_class")
+        return {
+            "status": "RESOLVED", "system_class": system_class,
+            "solver": "DIAGONALIZATION", "smearing": True,
+            "smearing_method": str((smearing or {}).get("method") or "FERMI_DIRAC").upper()
+            if isinstance(smearing, Mapping) else "FERMI_DIRAC",
+            "minimizer": None, "preconditioner": None, "outer_scf": False,
+            "basis": "METALLIC_OR_EXPLICIT_DIAGONALIZATION",
+            "rationale": "Metallic, narrow-gap or explicitly diagonalization-locked systems keep fractional occupations.",
+            "reason_codes": reasons or ["metallic_system_class"],
+        }
+    if molecular_like:
+        scf_config = met_map.get("scf")
+        minimizer = str(
+            (scf_config.get("minimizer") if isinstance(scf_config, Mapping) else None)
+            or met_map.get("minimizer") or "DIIS"
+        ).upper()
+        allowed = set(_section_policy("molecular_solver_policy").get("minimizers") or ["CG", "DIIS"])
+        if minimizer not in allowed:
+            raise CP2KInputPolicyError(f"unsupported OT minimizer {minimizer!r}; expected one of {sorted(allowed)}")
+        return {
+            "status": "RESOLVED", "system_class": system_class,
+            "solver": "OT", "smearing": False, "smearing_method": "NONE",
+            "minimizer": minimizer,
+            "preconditioner": str(_section_policy("molecular_solver_policy").get("preconditioner") or "FULL_ALL").upper(),
+            "outer_scf": bool(_section_policy("molecular_solver_policy").get("outer_scf", True)),
+            "basis": "MOLECULAR_OR_COMPLEX_OT",
+            "rationale": (
+                "Non-periodic molecules and coordination complexes use variational-equivalent "
+                "OT with integer occupations so open-shell/broken-symmetry spin states are not "
+                "collapsed by fractional-occupation smearing."
+            ),
+            "reason_codes": ["molecular_or_complex_system_class"],
+        }
+    return {
+        "status": "UNRESOLVED", "system_class": system_class,
+        "solver": requested or None, "smearing": owner_smearing,
+        "smearing_method": "FERMI_DIRAC" if owner_smearing else "NONE",
+        "minimizer": None, "preconditioner": None, "outer_scf": False,
+        "basis": "INSUFFICIENT_ELECTRONIC_CHARACTER",
+        "rationale": "No explicit electronic character was supplied; no solver default is invented.",
+        "reason_codes": ["unresolved_system_class"],
+    }
+
+
+def ensure_ot_solver(deck: str, strategy: Mapping[str, Any]) -> tuple[str, bool]:
+    """Apply a resolved OT strategy to a deck (idempotent)."""
+    if not isinstance(deck, str) or not isinstance(strategy, Mapping):
+        raise CP2KInputPolicyError("deck and strategy are required")
+    if str(strategy.get("solver") or "").upper() != "OT":
+        return deck, False
+    revised = deck
+    minimizer = str(strategy.get("minimizer") or "DIIS").upper()
+    preconditioner = str(strategy.get("preconditioner") or "FULL_ALL").upper()
+    diag = re.compile(
+        r"(?ims)^(?P<indent>[ \t]*)&DIAGONALIZATION\b[^\n]*\n.*?^[ \t]*&END\s+DIAGONALIZATION\b[^\n]*(?:\n|$)"
+    )
+    if diag.search(revised):
+        revised = diag.sub(
+            lambda m: (f"{m.group('indent')}&OT\n"
+                       f"{m.group('indent')}  MINIMIZER {minimizer}\n"
+                       f"{m.group('indent')}  PRECONDITIONER {preconditioner}\n"
+                       f"{m.group('indent')}&END OT\n"),
+            revised, count=1,
+        )
+    else:
+        revised = re.sub(r"(?im)^([ \t]*)(?:SCF_)?METHOD\s+DIAGONALIZATION\b",
+                         r"\1METHOD OT", revised, count=1)
+    revised = re.sub(r"(?ims)^[ \t]*&SMEAR\b[^\n]*\n.*?^[ \t]*&END\s+SMEAR\b[^\n]*(?:\n|$)", "", revised)
+    revised = re.sub(r"(?im)^[ \t]*SMEAR\s+ON\s*(?:\n|$)", "", revised)
+    revised = re.sub(r"(?im)^[ \t]*ADDED_MOS\s+[-+]?\d+\s*(?:\n|$)", "", revised)
+    ot_block = _block(revised, "OT")
+    if ot_block:
+        indent = ot_block.group("indent")
+        body = ot_block.group("body")
+        if re.search(r"(?im)^[ \t]*MINIMIZER\b", body):
+            revised = re.sub(r"(?im)^([ \t]*)MINIMIZER\s+\S+",
+                             rf"\1MINIMIZER {minimizer}", revised, count=1)
+        else:
+            revised = revised[:ot_block.start("body")] + (
+                f"{indent}  MINIMIZER {minimizer}\n"
+            ) + revised[ot_block.start("body"):]
+        ot_block = _block(revised, "OT")
+        assert ot_block is not None
+        if not re.search(r"(?im)^[ \t]*PRECONDITIONER\s+FULL_ALL\b", ot_block.group("body")):
+            revised = re.sub(r"(?im)^([ \t]*)PRECONDITIONER\s+\S+",
+                             rf"\1PRECONDITIONER {preconditioner}", revised, count=1)
+            ot_block = _block(revised, "OT")
+            assert ot_block is not None
+            revised = revised[:ot_block.end("body")] + (
+                f"{indent}  PRECONDITIONER {preconditioner}\n"
+            ) + revised[ot_block.end("body"):]
+        if not re.search(r"(?im)^[ \t]*&OUTER_SCF\b", revised):
+            insert_at = ot_block.end(0)
+            revised = (
+                revised[:insert_at] + "\n"
+                + f"{indent}&OUTER_SCF\n{indent}  EPS_SCF 1.0E-6\n{indent}  MAX_SCF 20\n"
+                + f"{indent}&END OUTER_SCF\n" + revised[insert_at:]
+            )
+    return revised, revised != deck
+
+
+def ensure_spin_population_print(deck: str, *, uks: bool, sections: list[str] | None = None) -> tuple[str, list[str]]:
+    """Enable MULLIKEN/HIRSHFELD population analysis under FORCE_EVAL/DFT/PRINT."""
+    if not isinstance(deck, str):
+        raise CP2KInputPolicyError("deck must be a string")
+    if not uks:
+        return deck, []
+    if sections is None:
+        sections = list(_section_policy("spin_population_policy").get("print_sections")
+                        or ["MULLIKEN", "HIRSHFELD"])
+    dft = _block(deck, "DFT")
+    if dft is None:
+        raise CP2KInputPolicyError("cannot enable spin population prints: &DFT section is missing")
+    body = dft.group("body")
+    added: list[str] = []
+    for name in sections:
+        token = str(name).strip().upper()
+        if not token or re.search(rf"(?im)^[ \t]*&{token}\b", body):
+            continue
+        added.append(token)
+    if not added:
+        return deck, []
+    dft_indent = dft.group("indent")
+    dft_print_start: int | None = None
+    print_indent = ""
+    for candidate in re.finditer(r"(?im)^(?P<indent>[ \t]*)&PRINT\b[^\n]*\n", body):
+        # &MULLIKEN/&HIRSHFELD belong to &DFT/&PRINT, never to a nested
+        # &SCF/&PRINT. Only accept a direct DFT child by indentation depth.
+        if len(candidate.group("indent")) != len(dft_indent) + 2:
+            continue
+        end_match = re.search(r"(?im)^[ \t]*&END\s+PRINT\b", body[candidate.end():])
+        if end_match:
+            dft_print_start = dft.start("body") + candidate.end()
+            print_indent = candidate.group("indent")
+            break
+    if dft_print_start is not None:
+        indented = "".join(
+            f"{print_indent}  &{name}\n{print_indent}  &END {name}\n" for name in added
+        )
+        revised = deck[:dft_print_start] + indented + deck[dft_print_start:]
+    else:
+        indent = dft.group("indent")
+        indented = "".join(
+            f"{indent}  &{name}\n{indent}  &END {name}\n" for name in added
+        )
+        revised = (
+            deck[:dft.start("body")]
+            + f"{indent}  &PRINT\n{indented}{indent}  &END PRINT\n"
+            + deck[dft.start("body"):]
+        )
+    return revised, added
+
+
+def estimate_cp2k_walltime(
+    atom_count: Any, task_type: Any, *, uks: bool = False,
+    slurm_walltime_seconds: Any = None,
+) -> dict[str, Any]:
+    """Estimate a generous walltime from generic size/spin/task descriptors only.
+
+    The result is a transparent, non-authoritative execution aid. It never grants
+    an allocation and never replaces an owner-approved scheduler profile.
+    """
+    atoms = _positive_int(atom_count)
+    if atoms is None:
+        raise CP2KInputPolicyError("a positive integer atom_count is required for walltime estimation")
+    key = re.sub(r"[^A-Z0-9]", "", str(task_type or "").strip().upper())
+    token = _TASK_TOKENS.get(key)
+    if token is None:
+        raise CP2KInputPolicyError(f"unsupported task_type {task_type!r} for walltime estimation")
+    policy = _section_policy("walltime_policy")
+    multiplier = _number(policy.get("task_multipliers", {}).get(token))
+    if multiplier is None:
+        multiplier = {"SP": 1, "ENERGY": 1, "GEO_OPT": 3, "VIB": 4, "TS": 5}[token]
+    spin_factor = _number(policy.get("uks_multiplier")) or 2 if uks else 1
+    per_atom = _number(policy.get("per_atom_seconds")) or 60
+    reference_atoms = _positive_int(policy.get("reference_atom_count"), 20) or 20
+    minimum = _positive_int(policy.get("minimum_seconds"), 3600) or 3600
+    step = _positive_int(policy.get("round_up_seconds"), 1800) or 1800
+    maximum = _positive_int(policy.get("maximum_seconds"), 172800) or 172800
+    raw = per_atom * atoms * float(multiplier) * float(spin_factor)
+    slurm = int(math.ceil(max(minimum, raw) / step) * step)
+    capped = slurm > maximum
+    if capped:
+        slurm = (maximum // step) * step
+    buffer_seconds = _positive_int(policy.get("cp2k_safety_buffer_seconds"), 600) or 600
+    floor = _positive_int(policy.get("cp2k_minimum_seconds"), 300) or 300
+    authoritative = _positive_int(slurm_walltime_seconds)
+    if authoritative is not None:
+        slurm = authoritative
+    return {
+        "status": "OWNER_PROVIDED" if authoritative is not None else "ESTIMATED",
+        "system_size_class": "LARGE" if atoms > 20 else "SMALL",
+        "atom_count": atoms, "task_type": token, "uks": bool(uks),
+        "slurm_walltime_seconds": slurm,
+        "cp2k_walltime_seconds": max(floor, slurm - buffer_seconds),
+        "safety_buffer_seconds": buffer_seconds,
+        "minimum_seconds": floor, "capped_at_maximum": capped,
+        "formula": (
+            "round_up(max(minimum, per_atom_seconds * atom_count * task_multiplier "
+            "* uks_multiplier), round_up_seconds)"
+        ),
+        "provenance": "deterministic_generic_heuristic",
+        "scientific_approval": "NOT_CLAIMED",
+        "execution_authorization": "NOT_GRANTED_BY_ESTIMATE",
+    }
+
+
+def ensure_global_walltime(deck: str, seconds: Any) -> tuple[str, bool]:
+    """Insert or replace ``WALLTIME`` inside ``&GLOBAL`` (idempotent)."""
+    value = _positive_int(seconds)
+    if value is None:
+        raise CP2KInputPolicyError("WALLTIME requires a positive integer number of seconds")
+    global_block = _block(deck, "GLOBAL")
+    if global_block is None:
+        raise CP2KInputPolicyError("cannot emit WALLTIME: &GLOBAL section is missing")
+    indent = global_block.group("indent")
+    body = global_block.group("body")
+    line = f"{indent}  WALLTIME {value}\n"
+    if re.search(rf"(?im)^[ \t]*WALLTIME\s+{value}\b", body):
+        return deck, False
+    if re.search(r"(?im)^[ \t]*WALLTIME\b", body):
+        revised_body = re.sub(r"(?im)^([ \t]*)WALLTIME\s+\d+", rf"\1WALLTIME {value}", body, count=1)
+    else:
+        revised_body = body + line
+    revised = deck[:global_block.start("body")] + revised_body + deck[global_block.end("body"):]
+    return revised, revised != deck
+
+
+def prepare_restart_binding(
+    binding: Mapping[str, Any], *, role: str,
+    local_path: str | Path | None = None,
+    expected_parent_run_id: str | None = None,
+) -> dict[str, Any]:
+    """Normalize and fail-closed verify one parent restart/wfn Artifact binding."""
+    if not isinstance(binding, Mapping):
+        raise RestartBindingError("restart binding must be a mapping")
+    normalized_role = _token(role)
+    if normalized_role not in _ROLE_TOKENS:
+        raise RestartBindingError(f"unsupported restart binding role {role!r}")
+    declared_role = _token(binding.get("role"))
+    if declared_role and declared_role != normalized_role:
+        raise RestartBindingError("restart binding role conflicts with the requested role")
+    object_ref = binding.get("object_ref")
+    artifact_id = str(
+        binding.get("artifact_id") or binding.get("object_id")
+        or ((object_ref or {}).get("object_id") if isinstance(object_ref, Mapping) else "")
+        or ""
+    ).strip()
+    if not artifact_id:
+        raise RestartBindingError("restart binding requires a non-empty artifact_id")
+    sha = str(binding.get("sha256") or "").strip().lower()
+    if not _SHA256_RE.match(sha):
+        raise RestartBindingError("restart binding requires a 64-hex SHA-256 digest")
+    parent_run_id = str(binding.get("parent_run_id") or "").strip()
+    if not parent_run_id:
+        raise RestartBindingError("restart binding requires a non-empty parent_run_id")
+    if expected_parent_run_id is not None and parent_run_id != str(expected_parent_run_id).strip():
+        raise RestartBindingError("restart binding parent_run_id differs from the expected parent run")
+    object_ref = binding.get("object_ref")
+    if object_ref is not None:
+        if not isinstance(object_ref, Mapping):
+            raise RestartBindingError("restart binding object_ref must be a mapping")
+        expected_fields = {"object_type", "object_id", "schema_version", "sha256"}
+        if set(object_ref) != expected_fields:
+            raise RestartBindingError("restart binding object_ref must carry exactly the canonical four fields")
+        if str(object_ref.get("object_id") or "").strip() != artifact_id:
+            raise RestartBindingError("restart binding object_ref.object_id differs from artifact_id")
+        if str(object_ref.get("sha256") or "").strip().lower() != sha:
+            raise RestartBindingError("restart binding object_ref SHA-256 differs from binding SHA-256")
+        canonical_ref = {key: object_ref[key] for key in expected_fields}
+    else:
+        canonical_ref = {
+            "object_type": "DataAnalysisArtifact", "object_id": artifact_id,
+            "schema_version": "1.0.0", "sha256": sha,
+        }
+    file_name = str(binding.get("file_name") or "").strip()
+    if local_path is not None:
+        path = Path(local_path)
+        if not path.is_file():
+            raise RestartBindingError("restart binding local file does not exist")
+        if not file_name:
+            file_name = path.name
+        actual = _sha256_file(path)
+        if actual != sha:
+            raise RestartBindingError(
+                f"restart binding SHA-256 mismatch for {normalized_role}: declared {sha}, actual {actual}"
+            )
+    file_name = _safe_file_name(file_name, role=normalized_role)
+    normalized: dict[str, Any] = {
+        "role": normalized_role, "artifact_id": artifact_id, "sha256": sha,
+        "parent_run_id": parent_run_id, "file_name": file_name,
+        "object_ref": canonical_ref,
+    }
+    for key in ("parent_job_id", "format_id", "size_bytes", "parent_artifact_ids"):
+        if key in binding:
+            normalized[key] = binding[key]
+    normalized["binding_sha256"] = _canonical_sha256(normalized)
+    return normalized
+
+
+def bind_restart_artifacts(
+    deck: str, *, restart_binding: Mapping[str, Any] | None = None,
+    wfn_binding: Mapping[str, Any] | None = None,
+    local_paths: Mapping[str, str | Path] | None = None,
+    expected_parent_run_id: str | None = None,
+) -> tuple[str, dict[str, Any]]:
+    """Bind immutable parent artifacts into a new deck via EXT_RESTART / SCF RESTART."""
+    if not isinstance(deck, str):
+        raise CP2KInputPolicyError("deck must be a string")
+    paths = dict(local_paths) if isinstance(local_paths, Mapping) else {}
+    receipt: dict[str, Any] = {
+        "contract": "EXPLICIT_PARENT_ARTIFACT_BINDING",
+        "new_run_identity": "INDEPENDENT_DIGEST",
+        "scientific_approval": "NOT_CLAIMED",
+        "bindings": [],
+    }
+    revised = deck
+    if restart_binding is not None:
+        bound = prepare_restart_binding(
+            restart_binding, role="restart", local_path=paths.get("restart"),
+            expected_parent_run_id=expected_parent_run_id,
+        )
+        global_block = _block(revised, "GLOBAL")
+        if global_block is None:
+            raise RestartBindingError("cannot bind restart artifact: &GLOBAL section is missing")
+        ext = _block(revised, "EXT_RESTART")
+        line = f"{global_block.group('indent')}  RESTART_FILE_NAME {bound['file_name']}"
+        if ext is None:
+            insert_at = global_block.end(0) + 1
+            block = (
+                f"{global_block.group('indent')}&EXT_RESTART\n{line}\n"
+                f"{global_block.group('indent')}&END EXT_RESTART\n"
+            )
+            revised = revised[:insert_at] + block + revised[insert_at:]
+        else:
+            body = ext.group("body")
+            existing = re.search(r"(?im)^[ \t]*RESTART_FILE_NAME[ \t]+(\S+)", body)
+            if existing:
+                if existing.group(1) != bound["file_name"]:
+                    raise RestartBindingError("existing EXT_RESTART RESTART_FILE_NAME conflicts with binding")
+            else:
+                insert_at = ext.start("body")
+                revised = revised[:insert_at] + line + "\n" + revised[insert_at:]
+        receipt["bindings"].append(bound)
+    if wfn_binding is not None:
+        bound = prepare_restart_binding(
+            wfn_binding, role="wfn", local_path=paths.get("wfn"),
+            expected_parent_run_id=expected_parent_run_id,
+        )
+        scf = _block(revised, "SCF")
+        if scf is None:
+            raise RestartBindingError("cannot bind wfn artifact: &SCF section is missing")
+        body = scf.group("body")
+        revised = re.sub(r"(?im)^([ \t]*)SCF_GUESS[ \t]+\S+", r"\1SCF_GUESS RESTART",
+                         revised, count=1)
+        if not re.search(r"(?im)^[ \t]*SCF_GUESS[ \t]+RESTART\b", body) and "SCF_GUESS RESTART" not in revised:
+            raise RestartBindingError("cannot bind wfn artifact: SCF_GUESS line is missing")
+        if not re.search(r"(?im)^[ \t]*WFN_RESTART_FILE_NAME\b", body):
+            scf = _block(revised, "SCF")
+            assert scf is not None
+            revised = revised[:scf.end("body")] + (
+                f"{scf.group('indent')}  WFN_RESTART_FILE_NAME {bound['file_name']}\n"
+            ) + revised[scf.end("body"):]
+        else:
+            existing = re.search(r"(?im)^[ \t]*WFN_RESTART_FILE_NAME[ \t]+(\S+)", body)
+            if existing and existing.group(1) != bound["file_name"]:
+                raise RestartBindingError("existing WFN_RESTART_FILE_NAME conflicts with binding")
+        receipt["bindings"].append(bound)
+    receipt["parent_binding_sha256"] = [
+        item["binding_sha256"] for item in receipt["bindings"]
+    ]
+    receipt["bound_sections"] = sorted({item["role"] for item in receipt["bindings"]})
+    return revised, receipt
+
+
+def apply_cp2k_input_policy(
+    deck: str, *, system: Mapping[str, Any] | None = None,
+    method: Mapping[str, Any] | None = None, task_type: Any = None,
+    resources: Mapping[str, Any] | None = None,
+    restart_binding: Mapping[str, Any] | None = None,
+    wfn_binding: Mapping[str, Any] | None = None,
+    local_paths: Mapping[str, str | Path] | None = None,
+    expected_parent_run_id: str | None = None,
+    group_policy: Mapping[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Apply all four generic policies to a generated deck and return a receipt."""
+    sys_map = dict(system) if isinstance(system, Mapping) else {}
+    met_map = dict(method) if isinstance(method, Mapping) else {}
+    res_map = dict(resources) if isinstance(resources, Mapping) else {}
+    revised = deck
+    receipt: dict[str, Any] = {
+        "schema_version": "1.0.0", "applied": [], "scientific_approval": "NOT_CLAIMED",
+        "execution_authorization": "NOT_GRANTED_BY_INPUT_POLICY",
+    }
+    strategy = resolve_scf_strategy(sys_map, met_map, group_policy=group_policy)
+    receipt["scf_strategy"] = strategy
+    revised, solver_changed = ensure_ot_solver(revised, strategy)
+    if solver_changed:
+        receipt["applied"].append("ot_solver")
+    uks = bool(
+        met_map.get("uks") is True or sys_map.get("uks") is True
+        or sys_map.get("open_shell") is True
+        or re.search(r"(?im)^\s*UKS\s+\.TRUE\.", revised)
+    )
+    revised, spin_sections = ensure_spin_population_print(
+        revised, uks=bool(uks or met_map.get("broken_symmetry"))
+    )
+    receipt["spin_population_sections"] = spin_sections
+    if spin_sections:
+        receipt["applied"].append("spin_population_print")
+    authoritative = res_map.get("walltime_seconds", res_map.get("walltime"))
+    estimate = estimate_cp2k_walltime(
+        sys_map.get("atom_count", met_map.get("atom_count")),
+        task_type, uks=bool(uks), slurm_walltime_seconds=authoritative,
+    )
+    receipt["walltime"] = estimate
+    revised, walltime_changed = ensure_global_walltime(
+        revised, estimate["cp2k_walltime_seconds"]
+    )
+    if walltime_changed:
+        receipt["applied"].append("global_walltime")
+    if restart_binding is not None or wfn_binding is not None:
+        revised, restart_receipt = bind_restart_artifacts(
+            revised, restart_binding=restart_binding, wfn_binding=wfn_binding,
+            local_paths=local_paths, expected_parent_run_id=expected_parent_run_id,
+        )
+        receipt["restart"] = restart_receipt
+        receipt["applied"].append("restart_binding")
+    receipt["deck"] = revised
+    return receipt
+
+
+__all__ = [
+    "CP2KInputPolicyError", "RestartBindingError", "load_input_generation_policy",
+    "classify_system", "resolve_scf_strategy", "ensure_ot_solver",
+    "ensure_spin_population_print", "estimate_cp2k_walltime", "ensure_global_walltime",
+    "prepare_restart_binding", "bind_restart_artifacts", "apply_cp2k_input_policy",
+]

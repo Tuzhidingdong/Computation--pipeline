@@ -1,0 +1,55 @@
+# Generic CP2K OT / spin-print / walltime / restart policy
+
+Status: `REFERENCE_POLICY` / non-authoritative execution aid. Nothing in this
+module grants scientific approval or execution authorization.
+
+## Scope
+
+`pipeline_contracts/cp2k_input_policy.py` is a pure, deterministic policy and
+text-rewrite layer. It contains **no molecule, composition or system identifier**.
+All decisions come from generic system electronic properties, explicit caller
+strategy, and the declarative `cp2k_input_generation_policy` block in
+`pipeline_contracts/scientific_planning/dft_profiles/cp2k_physics_hpc_rules.json`.
+
+## 1. Solver and spin population
+
+- Non-periodic molecules, insulating finite clusters and `COORDINATION_COMPLEX`
+  systems prefer `&OT` with `MINIMIZER CG|DIIS`, `PRECONDITIONER FULL_ALL` and
+  `&OUTER_SCF`, with `&SMEAR` / `ADDED_MOS` removed. This includes open-shell and
+  broken-symmetry (`&BS`) declarations: integer occupations prevent spin-collapse.
+- Truly metallic clusters and periodic metals keep the explicit
+  `DIAGONALIZATION` + `SMEAR` route. An explicit owner `is_metal`, narrow band gap,
+  `strict_diagonalization`, or unlocked-metal group policy also selects that route.
+- Every `UKS=True` deck receives `&MULLIKEN` and `&HIRSHFELD` under
+  `&FORCE_EVAL/&DFT/&PRINT` (never under a nested `&SCF/&PRINT`). Re-application is
+  idempotent.
+
+## 2. Walltime and soft timeout
+
+- `estimate_cp2k_walltime()` uses only atom count, `UKS`, and the normalized task
+  type (`SP`/`ENERGY`, `GEO_OPT`, `VIB`, `TS`), with a transparent formula and
+  round-up. A 70+ atom open-shell optimization receives hours, not 30 minutes.
+- An owner-provided `walltime_seconds` is authoritative; the estimate is not an
+  allocation promise.
+- `&GLOBAL` receives `WALLTIME max(300, slurm_seconds - 600)`, leaving a ten-minute
+  safety buffer for CP2K to write `*-1.restart` and `*-RESTART.wfn` before the
+  scheduler kill. Insertion is idempotent and replaces an existing value.
+
+## 3. Immutable resume-from-restart binding
+
+- A parent binding carries `artifact_id`, `sha256`, `parent_run_id`, `role` and
+  `file_name`, plus an optional canonical four-field `object_ref`.
+- `restart` binds `&EXT_RESTART / RESTART_FILE_NAME`; `wfn` rewrites the builder's
+  hardcoded `SCF_GUESS ATOMIC` to `SCF_GUESS RESTART` and emits
+  `WFN_RESTART_FILE_NAME`. Both sections are idempotent.
+- Fail closed on missing/mismatched SHA-256, missing or unexpected
+  `parent_run_id`, noncanonical `object_ref`, unsafe path-like file names, or a
+  missing target section. The new Run keeps its own independent immutable digest;
+  parent digests are recorded as verified lineage only.
+
+## CLI
+
+`project prepare-inputs ... --resume-from-restart <binding.json> [--parent-run-id <id>]`
+validates and binds the parent artifacts into the generated decks. The JSON file
+may contain `restart_artifact` and/or `wfn_artifact`; every binding is checked
+before any deck is registered.

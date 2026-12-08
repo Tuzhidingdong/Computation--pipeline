@@ -669,6 +669,53 @@
       ]
     }
   },
+  "cp2k_input_generation_policy": {
+    "status": "REFERENCE_POLICY",
+    "description": "Generic, system-class-driven CP2K input generation policy. No molecule, composition or system identifier is encoded. Advisory until an owner-approved calculation plan selects the corresponding fields.",
+    "molecular_solver_policy": {
+      "system_classes": ["isolated_molecule", "finite_cluster", "coordination_complex", "nonperiodic_insulating"],
+      "solver": "OT",
+      "minimizers": ["CG", "DIIS"],
+      "preconditioner": "FULL_ALL",
+      "outer_scf": true,
+      "smearing_enabled": false,
+      "except_when": ["explicit_is_metallic", "band_gap_le_0.5_ev", "strict_diagonalization", "locked_group_solver_DIAGONALIZATION", "explicit_owner_smearing"]
+    },
+    "metallic_solver_policy": {
+      "system_classes": ["isolated_cluster_metal", "periodic_slab_metal", "periodic_bulk_metal"],
+      "solver": "DIAGONALIZATION",
+      "smearing_enabled": true,
+      "smearing_method": "FERMI_DIRAC"
+    },
+    "spin_population_policy": {
+      "applies_when": "UKS is true, including broken-symmetry spin declarations",
+      "print_sections": ["MULLIKEN", "HIRSHFELD"],
+      "location": "FORCE_EVAL/DFT/PRINT"
+    },
+    "walltime_policy": {
+      "status": "NON_AUTHORITATIVE_EXECUTION_AID",
+      "per_atom_seconds": 60,
+      "reference_atom_count": 20,
+      "task_multipliers": {"SP": 1, "ENERGY": 1, "GEO_OPT": 3, "VIB": 4, "TS": 5},
+      "uks_multiplier": 2,
+      "minimum_seconds": 3600,
+      "round_up_seconds": 1800,
+      "maximum_seconds": 172800,
+      "cp2k_safety_buffer_seconds": 600,
+      "cp2k_minimum_seconds": 300,
+      "location": "GLOBAL"
+    },
+    "restart_policy": {
+      "status": "EXPLICIT_DIGEST_BOUND_CONTRACT",
+      "required_binding_fields": ["artifact_id", "sha256", "parent_run_id", "role", "file_name"],
+      "roles": {
+        "restart": ["EXT_RESTART", "RESTART_FILE_NAME"],
+        "wfn": ["SCF_GUESS RESTART", "WFN_RESTART_FILE_NAME"]
+      },
+      "fail_closed_on": ["missing_sha256", "sha256_mismatch", "missing_parent_run_id", "unsafe_file_name", "missing_target_section"],
+      "new_run_identity": "INDEPENDENT_DIGEST"
+    }
+  },
   "status_codes": [
     "PASS",
     "SCIENTIFIC_TRADEOFF_CONFLICT",

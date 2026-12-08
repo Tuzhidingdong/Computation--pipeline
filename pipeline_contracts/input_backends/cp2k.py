@@ -19,6 +19,7 @@ from ..calculation_input import (
     CalculationInputError,
 )
 from ..cp2k_input_advisor import refine_cp2k_draft_once
+from ..cp2k_input_policy import apply_cp2k_input_policy
 from ..cp2k_coordinate_guard import validate_cp2k_coordinate_bounds
 
 
@@ -462,15 +463,40 @@ def refine_cp2k_generated_input(
     resources: Mapping[str, Any] | None = None,
     group_policy: Mapping[str, Any] | None = None,
     comparison_group_id: str | None = None,
+    method: Mapping[str, Any] | None = None,
+    task_type: Any = None,
+    restart_bindings: Mapping[str, Any] | None = None,
+    local_paths: Mapping[str, str | Path] | None = None,
+    expected_parent_run_id: str | None = None,
 ) -> dict[str, Any]:
-    """Apply the one-pass CP2K advisor and return a receipt or Owner decision.
+    """Apply generic input policy, then the one-pass CP2K advisor.
 
     This function never writes files and never raises for an advisor decision.
     On NEEDS_OWNER_DECISION the original draft is returned unchanged so callers
     can persist the structured decision without registering or preparing bytes.
+    Restart lineage errors are fail-closed contract errors and are allowed to
+    propagate before any draft can be registered.
     """
+    policy_receipt: dict[str, Any] | None = None
+    policy_draft = draft
+    if method is not None or task_type is not None or restart_bindings:
+        bindings = dict(restart_bindings) if isinstance(restart_bindings, Mapping) else {}
+        policy_receipt = apply_cp2k_input_policy(
+            draft,
+            system=geometry,
+            method=method,
+            task_type=task_type,
+            resources=resources,
+            restart_binding=bindings.get("restart_artifact"),
+            wfn_binding=bindings.get("wfn_artifact"),
+            local_paths=local_paths,
+            expected_parent_run_id=expected_parent_run_id,
+            group_policy=group_policy,
+        )
+        policy_draft = str(policy_receipt.get("deck", draft))
+        policy_receipt = {key: value for key, value in policy_receipt.items() if key != "deck"}
     result = refine_cp2k_draft_once(
-        draft, geometry, resources, group_policy=group_policy,
+        policy_draft, geometry, resources, group_policy=group_policy,
     )
     status = str(result.get("status") or "NEEDS_OWNER_DECISION")
     audit_before = result.get("audit_before")
@@ -500,6 +526,7 @@ def refine_cp2k_generated_input(
         ),
         "locked_fields": locked_fields,
         "owner_options": list(result.get("owner_options") or []),
+        "cp2k_input_policy_receipt": policy_receipt,
     }
     accepted = status in {"PASS", "PASS_AFTER_REWRITE"}
     return {
@@ -1659,6 +1686,11 @@ class CP2KCalculationInputBackend:
             resources=context.get("resources") or context.get("resource_context") or {},
             group_policy=policy if isinstance(policy, Mapping) else None,
             comparison_group_id=context.get("comparison_group_id"),
+            method=method,
+            task_type=run_type,
+            restart_bindings=context.get("restart_bindings"),
+            local_paths=context.get("restart_local_paths"),
+            expected_parent_run_id=context.get("expected_parent_run_id"),
         )
         return CP2KGeneratedDraft(
             advised["draft"],
