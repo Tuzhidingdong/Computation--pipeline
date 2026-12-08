@@ -858,19 +858,20 @@ def apply_cp2k_optimization_parameters(
         requested["MAX_FORCE"] = format(
             float(effective_parameters["max_force_hartree_per_bohr"]), ".8g"
         )
-    if not requested:
-        return input_text
-
     start = re.search(r"(?im)^\s*&GEO_OPT(?:\s|$)[^\r\n]*", input_text)
     if start is None:
-        raise ValueError(
-            "CP2K input has no &GEO_OPT section for selected optimization overrides"
-        )
+        if requested:
+            raise ValueError(
+                "CP2K input has no &GEO_OPT section for selected optimization overrides"
+            )
+        return input_text
     end = re.search(
         r"(?im)^\s*&END\s+GEO_OPT\b[^\r\n]*", input_text[start.end():]
     )
     if end is None:
-        raise ValueError("CP2K &GEO_OPT section is not closed")
+        if requested:
+            raise ValueError("CP2K &GEO_OPT section is not closed")
+        return input_text
     end_finish = start.end() + end.end()
     block = input_text[start.start():end_finish]
     for key, value in requested.items():
@@ -886,7 +887,45 @@ def apply_cp2k_optimization_parameters(
             if close is None:
                 raise ValueError("CP2K &GEO_OPT closing marker disappeared")
             block = block[:close.start()] + replacement + "\n" + block[close.start():]
-    return input_text[:start.start()] + block + input_text[end_finish:]
+    patched = input_text[:start.start()] + block + input_text[end_finish:]
+
+    # A GEO_OPT run must emit the converged coordinates as a retrievable
+    # artifact, even when no explicit convergence override was requested.
+    # Reuse an existing &PRINT section instead of creating a duplicate one.
+    if not re.search(r"(?im)^\s*&TRAJECTORY\b", patched):
+        motion = re.search(r"(?im)^\s*&MOTION(?:\s|$)[^\r\n]*", patched)
+        if motion is None:
+            raise ValueError("CP2K input has no &MOTION section for the trajectory print")
+        motion_close = re.search(
+            r"(?im)^\s*&END\s+MOTION\b[^\r\n]*", patched[motion.end():]
+        )
+        if motion_close is None:
+            raise ValueError("CP2K &MOTION section is not closed")
+        motion_end = motion.end() + motion_close.start()
+        motion_body = patched[motion.end():motion_end]
+        trajectory_block = (
+            "    &TRAJECTORY\n"
+            "      FORMAT XYZ\n"
+            "      FILENAME optimized_structure.xyz\n"
+            "      &EACH\n"
+            "        GEO_OPT 1\n"
+            "      &END EACH\n"
+            "    &END TRAJECTORY\n"
+        )
+        existing_print = re.search(r"(?im)^\s*&PRINT(?:\s|$)[^\r\n]*", motion_body)
+        if existing_print is not None:
+            print_close = re.search(
+                r"(?im)^\s*&END\s+PRINT\b[^\r\n]*", motion_body[existing_print.end():]
+            )
+            if print_close is None:
+                raise ValueError("CP2K &PRINT section is not closed")
+            insert_at = motion.end() + existing_print.end() + print_close.start()
+            insertion = trajectory_block
+        else:
+            insert_at = motion_end
+            insertion = "  &PRINT\n" + trajectory_block + "  &END PRINT\n"
+        patched = patched[:insert_at] + insertion + patched[insert_at:]
+    return patched
 
 
 __all__ = [

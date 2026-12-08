@@ -307,9 +307,15 @@ def evaluate_target_runtime_readiness(
         if item not in effective_parameters or effective_parameters[item] is None
     ]
     inventory_missing = ((inventory_target.get("parameter_completeness") or {}).get("missing") or [])
+    # Inventory completeness uses human-readable labels for some family-shape
+    # requirements; resolve them against the equivalent ModelRecipe parameter.
+    _missing_label_aliases = {
+        "shape-specific geometry": "shape",
+        "supported finite-cluster shape": "shape",
+    }
     unresolved = [
         str(item) for item in inventory_missing
-        if str(item).rsplit(".", 1)[-1] not in effective_parameters
+        if _missing_label_aliases.get(str(item), str(item).rsplit(".", 1)[-1]) not in effective_parameters
         and str(item) not in {"composition / atom_count", "consistent atom_count/composition"}
     ]
     composition = inventory_target.get("composition")

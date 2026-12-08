@@ -2911,12 +2911,27 @@ def build_manifest_evidence_review(
                 item["selected_target_id"] = selected_target_id
                 item["blocks_evidence_review"] = False
                 continue
+            item_state = item.get("current_state") if isinstance(item.get("current_state"), Mapping) else {}
+            fact_resolution = str(item_state.get("resolution_status") or "")
+            # Project-global source facts can be evidence-backed and blocking without
+            # carrying an explicit resolution_status (for example reconciled DOCX
+            # method facts). They are confirmable through the same Owner fact channel
+            # as target-referenced unconfirmed facts, never by weakening the gate.
+            global_reconciled_fact = (
+                fact_resolution == ""
+                and str(item_state.get("owner_approval_status") or "") == "PENDING"
+                and str(item_state.get("reconciliation_status") or "") in {"consistent", ""}
+                and bool(item.get("evidence_ref_ids"))
+            )
             if (
                 item.get("category") == "SOURCE_BACKED_FACT"
-                and str((item.get("current_state") or {}).get("resolution_status") or "")
-                == "SOURCE_BACKED_UNCONFIRMED"
+                and (fact_resolution == "SOURCE_BACKED_UNCONFIRMED" or global_reconciled_fact)
                 and item.get("blocks_evidence_review")
             ):
+                if global_reconciled_fact:
+                    normalized_state = dict(item_state)
+                    normalized_state["resolution_status"] = "SOURCE_BACKED_UNCONFIRMED"
+                    item["current_state"] = normalized_state
                 fact_identity = {
                     "item_id": item["item_id"],
                     "category": "SOURCE_BACKED_FACT",

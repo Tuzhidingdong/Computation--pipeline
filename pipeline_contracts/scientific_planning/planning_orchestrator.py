@@ -1127,6 +1127,13 @@ def plan_project_run(pipeline, run_id: str, *, profile_path: str | Path | None =
         outputs = generate_stage.get("outputs") or {}
         bundle_path = outputs.get("planning_bundle_path")
         context_path = outputs.get("planner_context_path")
+        # Some target-scoped executor paths persist the bundle but omit the
+        # context path from stage outputs. Recover the immutable sibling file
+        # in place; never create a second Planning Core version.
+        if not context_path and bundle_path:
+            sibling_context = Path(str(bundle_path)).expanduser().parent / "planner_context.json"
+            if sibling_context.is_file() and not sibling_context.is_symlink():
+                context_path = str(sibling_context)
         if not bundle_path or not context_path or not Path(bundle_path).is_file() or not Path(context_path).is_file():
             raise RuntimeError("existing Planning Core state is incomplete; refusing to create a second version")
         existing_bundle = json.loads(Path(bundle_path).read_text(encoding="utf-8"))
@@ -3620,6 +3627,18 @@ def prepare_manifest_model_planning(
         planner_kwargs["target_id"] = selected_target_id
     if "semantic_transport" in planner_parameters or accepts_extra_kwargs:
         planner_kwargs["semantic_transport"] = semantic_transport
+    # Register the existing structure-builder plugin registry only for Execute-mode
+    # planning paths that did not supply explicit capability routes. An explicit
+    # route catalogue already carries the Builder capability; injecting a second
+    # catalogue there changes route selection and can suppress the ModelRecipe.
+    if ("structure_plugin_registry" in planner_parameters or accepts_extra_kwargs) and not capability_routes:
+        try:
+            from pipeline_contracts.model_plugins.structure import STRUCTURE_PLUGIN_REGISTRY
+        except (ImportError, AttributeError) as exc:
+            raise RuntimeError(
+                "structure Builder plugin registry is unavailable; refusing to plan without Builder capability"
+            ) from exc
+        planner_kwargs["structure_plugin_registry"] = STRUCTURE_PLUGIN_REGISTRY
     if user_answer_context is not None:
         if "user_answer_context" not in planner_parameters and not accepts_extra_kwargs:
             return {
