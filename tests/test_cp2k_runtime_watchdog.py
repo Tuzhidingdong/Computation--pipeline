@@ -53,7 +53,8 @@ def _deck() -> str:
         "      &HIRSHFELD", "      &END HIRSHFELD", "    &END PRINT",
         "  &END DFT", "  &SCF", "    SCF_GUESS ATOMIC", "    MAX_SCF 100",
         "    &DIAGONALIZATION", "      ALGORITHM STANDARD",
-        "    &END DIAGONALIZATION", "    &SMEAR ON",
+        "    &END DIAGONALIZATION", "    &MIXING", "      METHOD ANDERSON_MIXING",
+        "      ALPHA 0.2", "    &END MIXING", "    &SMEAR ON",
         "      METHOD FERMI_DIRAC", "      ELECTRONIC_TEMPERATURE [K] 300",
         "    &END SMEAR", "  &END SCF", "&END FORCE_EVAL", "",
     ])
@@ -204,6 +205,7 @@ def test_runtime_overrides_replace_sections_and_are_idempotent():
     assert once.count("&OT") == 1
     assert once.count("&OUTER_SCF") == 1
     assert "&DIAGONALIZATION" not in once
+    assert "&MIXING" not in once
     assert "PRECONDITIONER FULL_SINGLE_INVERSE" in once
     assert "ENERGY_GAP 0.05" in once
     assert "LINESEARCH 3PNT" in once

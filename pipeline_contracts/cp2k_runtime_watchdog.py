@@ -192,8 +192,8 @@ def inspect_cp2k_runtime_health(
         if abs(jump) > 50.0:
             metrics["energy_jump_ha"] = jump
             return _report(
-                "ABORT_AND_REMEDIATE", "SCF_NUMERICAL_EXPLOSION",
-                "ABORT_AND_REMEDIATE", lines, [previous[1], current[1]], metrics, job_id,
+                "FAILED_TERMINAL", "SCF_NUMERICAL_EXPLOSION",
+                "STOP_AND_ESCALATE", lines, [previous[1], current[1]], metrics, job_id,
             )
 
     charge_rows: list[tuple[float, int]] = []
@@ -273,8 +273,13 @@ def inspect_cp2k_runtime_health(
                 signed_spin.append((value, index))
     if signed_spin:
         observed, index = signed_spin[-1]
+        converged = any(
+            "SCF run converged" in line or "outer SCF loop converged" in line
+            for line in lines
+        )
         metrics["observed_spin_density"] = observed
         metrics["uks_detected"] = uks or has_bs
+        metrics["scf_converged"] = converged
         if expected_multiplicity is not None:
             metrics["expected_spin_density"] = float(expected_multiplicity - 1)
         collapsed = bool(
@@ -282,7 +287,7 @@ def inspect_cp2k_runtime_health(
         )
         if uks and expected_multiplicity is not None and expected_multiplicity > 1:
             collapsed = collapsed or abs(abs(observed) - (expected_multiplicity - 1)) > 0.5
-        if collapsed:
+        if collapsed and converged:
             return _report(
                 "WARNING", "SPIN_COLLAPSE_WARNING", "WARNING",
                 lines, [index], metrics, job_id,

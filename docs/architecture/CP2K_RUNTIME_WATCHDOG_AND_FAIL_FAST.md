@@ -12,7 +12,7 @@ It does not poll Slurm, write an input deck, call scancel, register Artifacts or
 
 CLI:
 
-    python -m pipeline_contracts.cli inspect-cp2k-health --output-file <CP2K_OUTPUT_FILE> [--expected-multiplicity M] [--has-bs] [--attempt-index N] [--max-remediations 2] [--json]
+    python -m pipeline_contracts.cli inspect-cp2k-health --output-file <CP2K_OUTPUT_FILE> [--expected-multiplicity M] [--has-bs] [--job-id JOB_ID] [--attempt-index N] [--max-remediations 2] [--json]
 
 The output is read-only. JSON output contains health_report and remediation_plan.
 Evidence is preserved as one-based output line references.
@@ -23,9 +23,9 @@ Evidence is preserved as one-based output line references.
 |---|---|---|
 | RSPACE_CHARGE_LEAKAGE | Absolute r-space charge above 0.05 with four consecutive increasing observations, or one observation above 0.5; the aligned energy rise must also exceed 0.5 Ha | ABORT_AND_REMEDIATE |
 | SCF_CHARGE_SLOSHING | At least max_slosh_scf_steps SCF iterations in the latest geometry step, with the minimum residual in the last 50 iterations still above 1e-3 | ABORT_AND_REMEDIATE |
-| SCF_NUMERICAL_EXPLOSION | NaN, Infinity, Cholesky decomposition failure, or adjacent reported energy jump above 50 Ha | FAILED_TERMINAL for hard numerical markers; otherwise ABORT_AND_REMEDIATE |
+| SCF_NUMERICAL_EXPLOSION | NaN, Infinity, Cholesky decomposition failure, or adjacent reported energy jump above 50 Ha | FAILED_TERMINAL / STOP_AND_ESCALATE |
 | GEO_OPT_STALL | At least 15 maximum-force / gradient samples remain at or above 0.05 Ha/Bohr with a non-negative linear trend | WARNING |
-| SPIN_COLLAPSE_WARNING | UKS with declared multiplicity above one has spin-density deviation above 0.5 from multiplicity minus one; a declared BS run with near-zero net spin density is also flagged | WARNING |
+| SPIN_COLLAPSE_WARNING | After SCF convergence, UKS with declared multiplicity above one has spin-density deviation above 0.5 from multiplicity minus one; a declared BS run with near-zero net spin density is also flagged | WARNING |
 | SOFT_WALLTIME_TIMEOUT | CP2K reports exceeded requested execution time / graceful walltime termination | SOFT_TIMEOUT_RESUME |
 
 A normal output is HEALTHY; a normally terminated output containing PROGRAM ENDED

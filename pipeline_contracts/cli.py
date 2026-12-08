@@ -1014,6 +1014,7 @@ def main(argv=None):
     health.add_argument("--output-file", required=True)
     health.add_argument("--expected-multiplicity", type=int)
     health.add_argument("--has-bs", action="store_true")
+    health.add_argument("--job-id", help="original scheduler job ID for the audit receipt")
     health.add_argument("--attempt-index", type=int, default=0)
     health.add_argument("--max-remediations", type=int, default=2)
     health.add_argument("--json", action="store_true", help="emit structured JSON")
@@ -1565,6 +1566,7 @@ def main(argv=None):
         output_text = Path(args.output_file).expanduser().read_text(encoding="utf-8", errors="replace")
         report = inspect_cp2k_runtime_health(
             output_text, expected_multiplicity=args.expected_multiplicity, has_bs=args.has_bs,
+            job_id=args.job_id,
         )
         plan = plan_cp2k_remediation(
             report, {}, attempt_index=args.attempt_index,
