@@ -79,6 +79,18 @@ def test_rspace_charge_leakage_requires_energy_rise_and_is_json_serializable():
     assert inspect_cp2k_runtime_health(decreasing_energy).pathology_code is None
 
 
+def test_single_rspace_charge_spike_uses_latest_two_energy_records():
+    output = "\n".join([
+        _energy(-10.0),
+        _charge(0.6),
+        _energy(-9.0),
+    ])
+    report = inspect_cp2k_runtime_health(output)
+    assert report.pathology_code == "RSPACE_CHARGE_LEAKAGE"
+    assert report.status == "ABORT_AND_REMEDIATE"
+    assert report.metrics["rspace_energy_delta_ha"] == 1.0
+
+
 def test_scf_charge_sloshing_is_scoped_to_latest_geometry_step():
     report = inspect_cp2k_runtime_health(_slosh_output())
     assert report.pathology_code == "SCF_CHARGE_SLOSHING"
