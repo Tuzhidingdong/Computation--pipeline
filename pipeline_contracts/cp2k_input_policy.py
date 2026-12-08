@@ -1003,7 +1003,7 @@ def harmonize_series_box(
     or coordinates. WAVELET follows the total-padding rule; MT follows the
     doubled-span rule used by the non-periodic single-structure policy.
     """
-    solver = str(poisson_solver or "").strip().upper()
+    solver = str(poisson_solver or "WAVELET").strip().upper()
     if solver not in {"WAVELET", "MT"}:
         raise CP2KInputPolicyError("poisson_solver must be WAVELET or MT")
     padding = _number(padding_angstrom)

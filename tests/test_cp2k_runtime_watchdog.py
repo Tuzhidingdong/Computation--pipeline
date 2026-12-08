@@ -160,7 +160,7 @@ def test_ot_slow_monotonic_convergence_after_350_scf_steps_is_healthy():
         lines.append(
             f"{index + 1:6d} OT DIIS 0.15E+00 {residual:.8E} {energy:.8f} 0.0"
         )
-    report = inspect_cp2k_runtime_health("\\n".join(lines))
+    report = inspect_cp2k_runtime_health("\n".join(lines))
     assert report.status == "HEALTHY"
     assert report.pathology_code is None
     assert report.metrics["same_geometry_scf_steps"] == 350
@@ -184,7 +184,7 @@ def test_broyden_oscillation_with_rising_energy_remains_charge_sloshing():
         lines.append(
             f"{index + 1:6d} Broyden mixing 0.15E+00 {residual:.8E} {energy:.8f} 0.0"
         )
-    report = inspect_cp2k_runtime_health("\\n".join(lines))
+    report = inspect_cp2k_runtime_health("\n".join(lines))
     assert report.pathology_code == "SCF_CHARGE_SLOSHING"
     assert report.status == "ABORT_AND_REMEDIATE"
     assert report.metrics["current_solver"] == "DIAGONALIZATION"
@@ -193,7 +193,7 @@ def test_broyden_oscillation_with_rising_energy_remains_charge_sloshing():
 
 
 def test_ot_outer_scf_exhaustion_adds_outer_rounds_and_prefers_lineage_bound_wfn():
-    output = "\\n".join([
+    output = "\n".join([
         "OPTIMIZATION STEP: 1",
         "1 OT DIIS 0.15E+00 2.6E-6 -10.00000000 0.0",
         "RMS gradient = 2.6E-6",
