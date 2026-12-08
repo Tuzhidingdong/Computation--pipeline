@@ -297,10 +297,10 @@ The advisor never changes the frozen CalculationPlan, does not waive MODEL_VALID
 Every monitoring / execution Agent polling a running CP2K job must inspect the latest
 available CP2K output with the read-only health command on each polling cycle:
 
-    python -m pipeline_contracts.cli inspect-cp2k-health --output-file <CP2K_OUTPUT_FILE> --attempt-index <ZERO_BASED_REMEDIATION_INDEX> --max-remediations 2 --json
+    python -m pipeline_contracts.cli inspect-cp2k-health --output-file <CP2K_OUTPUT_FILE> --job-id <ORIGINAL_SCHEDULER_JOB_ID> --attempt-index <ZERO_BASED_REMEDIATION_INDEX> --max-remediations 2 --json
 
 Pass --expected-multiplicity <M> when the frozen calculation record declares it,
-and pass --has-bs when the exact approved input contains a broken-symmetry section.
+and pass --has-bs when the exact approved input contains a broken-symmetry section. Always pass the scheduler's original job ID with --job-id; CP2K stdout does not reliably contain that identifier, and the audit record must stay linked to the original job.
 The command reads output text only and emits health evidence, metrics, a deterministic
 remediation plan and an audit record. It does not query Slurm, cancel jobs, edit decks,
 register Artifacts or submit anything.
