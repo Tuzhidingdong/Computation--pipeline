@@ -664,8 +664,6 @@ def bind_restart_artifacts(
     return revised, receipt
 
 
-
-
 _RUNTIME_OVERRIDE_KEYS = frozenset({
     "solver", "preconditioner", "energy_gap", "linesearch",
     "outer_scf_max_scf", "broyden_alpha", "broyden_beta", "nbroyden",
@@ -887,6 +885,191 @@ def apply_cp2k_runtime_overrides(deck: str, overrides: Mapping[str, Any]) -> str
     return deck[:scf.start("body")] + revised_body + deck[scf.end("body"):]
 
 
+def molecular_envelope(coords: Any) -> dict[str, Any]:
+    """Return the generic three-dimensional envelope of a coordinate cloud."""
+    points: list[tuple[float, float, float]] = []
+    for raw in coords or ():
+        if isinstance(raw, Mapping):
+            values = (raw.get("x"), raw.get("y"), raw.get("z"))
+        else:
+            values = tuple(raw)  # type: ignore[arg-type]
+        if len(values) != 3:
+            raise CP2KInputPolicyError("each coordinate must have x/y/z components")
+        parsed: list[float] = []
+        for value in values:
+            number = _number(value)
+            if number is None:
+                raise CP2KInputPolicyError("coordinates must be finite numbers")
+            parsed.append(number)
+        points.append((parsed[0], parsed[1], parsed[2]))
+    if not points:
+        raise CP2KInputPolicyError("at least one coordinate is required for an adaptive box")
+    minima = [min(point[axis] for point in points) for axis in range(3)]
+    maxima = [max(point[axis] for point in points) for axis in range(3)]
+    spans = [maxima[axis] - minima[axis] for axis in range(3)]
+    return {
+        "x_min": minima[0], "x_max": maxima[0], "x_span": spans[0],
+        "y_min": minima[1], "y_max": maxima[1], "y_span": spans[1],
+        "z_min": minima[2], "z_max": maxima[2], "z_span": spans[2],
+        "d_max": max(spans), "atom_count": len(points),
+    }
+
+
+# These are generic physical margins, not molecule/system identifiers.
+_WAVELET_VACUUM_PADDING = 16.0
+_MT_HALF_SPAN_PADDING = 4.0
+
+
+def resolve_nonperiodic_box(coords: Any, *, poisson_solver: Any = None,
+                            current_length: Any = None,
+                            wavelet_padding: float = _WAVELET_VACUUM_PADDING,
+                            mt_padding: float = _MT_HALF_SPAN_PADDING) -> dict[str, Any]:
+    """Resolve a cubic, non-periodic CP2K box and Poisson solver physically.
+
+    ``WAVELET`` is the default for ``PERIODIC NONE`` and uses
+    ``L = ceil(D_max + 16 A)`` with centred coordinates. An explicit ``MT``
+    request is honoured but enlarged to ``L >= 2 * (D_max + 4 A)``. Both rules
+    are idempotent: an already-sufficient caller box is never shrunk.
+    """
+    envelope = molecular_envelope(coords)
+    solver = str(poisson_solver or "WAVELET").strip().upper()
+    if solver not in {"WAVELET", "MT"}:
+        raise CP2KInputPolicyError(
+            f"unsupported poisson_solver {poisson_solver!r}; expected WAVELET or MT"
+        )
+    span = float(envelope["d_max"])
+    wavelet_margin = _number(wavelet_padding)
+    if wavelet_margin is None or wavelet_margin < 0:
+        raise CP2KInputPolicyError("wavelet_padding must be non-negative and finite")
+    mt_margin = _number(mt_padding)
+    if mt_margin is None or mt_margin < 0:
+        raise CP2KInputPolicyError("mt_padding must be non-negative and finite")
+    wavelet_minimum = math.ceil(span + wavelet_margin)
+    mt_minimum = math.ceil(2.0 * (span + mt_margin))
+    required = mt_minimum if solver == "MT" else wavelet_minimum
+    existing = _positive_int(current_length)
+    length = max(required, existing or 0)
+    return {
+        "schema_version": "1.0.0", "periodic": "NONE",
+        "poisson_solver": solver, "molecular_envelope": envelope,
+        "d_max": span, "cell_length_angstrom": length,
+        "cell_lengths": [float(length), float(length), float(length)],
+        "wavelet_minimum_length": wavelet_minimum,
+        "mt_minimum_length": mt_minimum,
+        "expanded_from_caller": bool(existing is not None and existing < required),
+        "preserved_larger_caller_box": bool(existing is not None and existing > required),
+        "center_coordinates": True,
+        "basis": "NONPERIODIC_ADAPTIVE_CUBIC_BOX",
+        "rationale": (
+            "Non-periodic cubes are centred and sized from the true molecular "
+            "envelope; MT needs at least twice the molecular span plus padding."
+        ),
+        "scientific_approval": "NOT_CLAIMED",
+    }
+
+
+def ensure_nonperiodic_box(deck: str, coords: Any, *,
+                           poisson_solver: Any = None,
+                           current_length: Any = None,
+                           wavelet_padding: float = _WAVELET_VACUUM_PADDING,
+                           mt_padding: float = _MT_HALF_SPAN_PADDING) -> tuple[str, dict[str, Any]]:
+    """Apply the resolved adaptive box to a CP2K deck (idempotent)."""
+    if not isinstance(deck, str):
+        raise CP2KInputPolicyError("deck must be a string")
+    if current_length is None:
+        # Never shrink an already-sufficient caller box, even when the solver
+        # changes between repeated (idempotent) applications.
+        cell = _block(deck, "CELL")
+        if cell is not None:
+            existing = re.search(r"(?im)^[ \t]*ABC\s+(\S+)\s+(\S+)\s+(\S+)", cell.group("body"))
+            if existing:
+                lengths = [_number(item) for item in existing.groups()]
+                if all(item is not None and item > 0 for item in lengths):
+                    current_length = max(lengths)  # type: ignore[arg-type]
+    resolved = resolve_nonperiodic_box(
+        coords, poisson_solver=poisson_solver, current_length=current_length,
+        wavelet_padding=wavelet_padding, mt_padding=mt_padding,
+    )
+    length = float(resolved["cell_length_angstrom"])
+    revised = deck
+    abc_line = f"ABC {length:g} {length:g} {length:g}"
+    cell = _block(revised, "CELL")
+    if cell is None:
+        subsys = _block(revised, "SUBSYS")
+        if subsys is None:
+            force_eval = _block(revised, "FORCE_EVAL")
+            if force_eval is None:
+                raise CP2KInputPolicyError("cannot insert adaptive box: no FORCE_EVAL section")
+            insert_at = force_eval.start("body")
+            revised = revised[:insert_at] + "  &SUBSYS\n  &END SUBSYS\n" + revised[insert_at:]
+            subsys = _block(revised, "SUBSYS")
+            assert subsys is not None
+        indent = subsys.group("indent") + "  "
+        block = (
+            f"{indent}&CELL\n{indent}  {abc_line}\n{indent}  PERIODIC NONE\n"
+            f"{indent}  &CENTER_COORDINATES\n{indent}  &END CENTER_COORDINATES\n"
+            f"{indent}&END CELL\n"
+        )
+        revised = revised[:subsys.start("body")] + block + revised[subsys.start("body"):]
+        cell = _block(revised, "CELL")
+        assert cell is not None
+    cell_body = cell.group("body")
+    cell_indent = cell.group("indent")
+    if re.search(r"(?im)^[ \t]*ABC\b", cell_body):
+        cell_body = re.sub(r"(?im)^([ \t]*)ABC[^\n]*", rf"\1{abc_line}", cell_body, count=1)
+    else:
+        cell_body = f"{cell_indent}  {abc_line}\n" + cell_body
+    if re.search(r"(?im)^[ \t]*PERIODIC\b", cell_body):
+        cell_body = re.sub(r"(?im)^([ \t]*)PERIODIC\s+\S+", r"\1PERIODIC NONE", cell_body, count=1)
+    else:
+        cell_body = f"{cell_indent}  PERIODIC NONE\n" + cell_body
+    if not re.search(r"(?im)^[ \t]*&CENTER_COORDINATES\b", cell_body):
+        cell_body = (
+            f"{cell_indent}  &CENTER_COORDINATES\n"
+            f"{cell_indent}  &END CENTER_COORDINATES\n" + cell_body
+        )
+    revised = revised[:cell.start("body")] + cell_body + revised[cell.end("body"):]
+
+    poisson = _block(revised, "POISSON")
+    solver_line = f"POISSON_SOLVER {resolved['poisson_solver']}"
+    if poisson is None:
+        dft = _block(revised, "DFT")
+        if dft is None:
+            raise CP2KInputPolicyError("cannot insert adaptive Poisson solver: no DFT section")
+        indent = dft.group("indent") + "  "
+        block = (
+            f"{indent}&POISSON\n{indent}  {solver_line}\n"
+            f"{indent}  PERIODIC NONE\n{indent}&END POISSON\n"
+        )
+        revised = revised[:dft.start("body")] + block + revised[dft.start("body"):]
+        poisson = _block(revised, "POISSON")
+        assert poisson is not None
+    poisson_body = poisson.group("body")
+    poisson_indent = poisson.group("indent")
+    if re.search(r"(?im)^[ \t]*POISSON_SOLVER\b", poisson_body):
+        poisson_body = re.sub(
+            r"(?im)^([ \t]*)POISSON_SOLVER\s+\S+",
+            lambda match: f"{match.group(1)}{solver_line}", poisson_body, count=1,
+        )
+    else:
+        poisson_body = f"{poisson_indent}  {solver_line}\n" + poisson_body
+    if re.search(r"(?im)^[ \t]*PERIODIC\b", poisson_body):
+        poisson_body = re.sub(r"(?im)^([ \t]*)PERIODIC\s+\S+", r"\1PERIODIC NONE", poisson_body, count=1)
+    else:
+        poisson_body = f"{poisson_indent}  PERIODIC NONE\n" + poisson_body
+    # CP2K decks in this repository also use the PSOLVER alias; keep it in sync
+    # so a stale MT alias cannot contradict the resolved adaptive solver.
+    poisson_body = re.sub(
+        r"(?im)^([ \t]*)PSOLVER\s+\S+",
+        lambda match: f"{match.group(1)}PSOLVER {resolved['poisson_solver']}",
+        poisson_body,
+    )
+    revised = revised[:poisson.start("body")] + poisson_body + revised[poisson.end("body"):]
+    receipt = dict(resolved)
+    receipt["changed"] = revised != deck
+    receipt["deck"] = revised
+    return revised, receipt
+
 
 def apply_cp2k_input_policy(
     deck: str, *, system: Mapping[str, Any] | None = None,
@@ -898,8 +1081,17 @@ def apply_cp2k_input_policy(
     expected_parent_run_id: str | None = None,
     group_policy: Mapping[str, Any] | None = None,
     runtime_overrides: Mapping[str, Any] | None = None,
+    coordinates: Any = None, poisson_solver: Any = None,
 ) -> dict[str, Any]:
-    """Apply generic generation, runtime override and restart policies with a receipt."""
+    """Apply generic generation, runtime remediation, restart and box policies.
+
+    The write order is deterministic and sections are disjoint: SCF strategy
+    (OT/spin/walltime) first, then runtime SCF remediation overrides, then
+    restart/wfn bindings, then the adaptive non-periodic cell and Poisson
+    solver. The optional ``coordinates``/``poisson_solver`` arguments only add
+    the box step; omitting them preserves the pre-existing behaviour exactly.
+    The two remediation sources never overwrite each other's keywords.
+    """
     sys_map = dict(system) if isinstance(system, Mapping) else {}
     met_map = dict(method) if isinstance(method, Mapping) else {}
     res_map = dict(resources) if isinstance(resources, Mapping) else {}
@@ -946,6 +1138,18 @@ def apply_cp2k_input_policy(
         )
         receipt["restart"] = restart_receipt
         receipt["applied"].append("restart_binding")
+    if coordinates is not None:
+        revised, box_receipt = ensure_nonperiodic_box(
+            revised, coordinates, poisson_solver=poisson_solver,
+            current_length=(res_map.get("cell_length")
+                            or res_map.get("box_length")
+                            or met_map.get("cell_length")),
+        )
+        receipt["nonperiodic_box"] = {
+            key: value for key, value in box_receipt.items() if key != "deck"
+        }
+        if box_receipt["changed"]:
+            receipt["applied"].append("nonperiodic_adaptive_box")
     receipt["deck"] = revised
     return receipt
 
@@ -956,4 +1160,5 @@ __all__ = [
     "ensure_spin_population_print", "estimate_cp2k_walltime", "ensure_global_walltime",
     "prepare_restart_binding", "bind_restart_artifacts", "apply_cp2k_runtime_overrides",
     "apply_cp2k_input_policy",
+    "molecular_envelope", "resolve_nonperiodic_box", "ensure_nonperiodic_box",
 ]
