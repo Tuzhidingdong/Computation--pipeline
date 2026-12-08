@@ -544,6 +544,22 @@ def _project_cli(args) -> int:
                 )
                 if not isinstance(overrides, dict):
                     raise ValueError("--input-generation-overrides-file must contain a JSON object")
+            restart_bindings = None
+            if args.resume_from_restart:
+                restart_payload = json.loads(
+                    Path(args.resume_from_restart).read_text(encoding="utf-8")
+                )
+                if not isinstance(restart_payload, dict):
+                    raise ValueError("--resume-from-restart must contain a JSON object")
+                restart_bindings = {
+                    key: restart_payload[key]
+                    for key in ("restart_artifact", "wfn_artifact")
+                    if key in restart_payload
+                }
+                if not restart_bindings:
+                    raise ValueError(
+                        "--resume-from-restart must declare restart_artifact and/or wfn_artifact"
+                    )
             result = pipeline.prepare_cp2k_inputs(
                 args.project_run_id,
                 data_analysis_api=integrations["data_analysis_api"],
@@ -553,6 +569,8 @@ def _project_cli(args) -> int:
                 ),
                 input_generation_tier=args.input_generation_tier,
                 input_generation_overrides=overrides,
+                restart_bindings=restart_bindings,
+                expected_parent_run_id=args.parent_run_id,
             )
         elif args.project_action == "check-dedup":
             from .integrations.data_analysis import build_data_analysis_integration
@@ -1328,6 +1346,11 @@ def main(argv=None):
                    help="explicit user-selected CP2K input-generation tier; obtain options first")
     p.add_argument("--input-generation-overrides-file",
                    help="optional UTF-8 JSON object containing allow-listed parameter overrides")
+    p.add_argument("--resume-from-restart",
+                   help="UTF-8 JSON object with restart_artifact and/or wfn_artifact parent bindings, "
+                        "each carrying artifact_id, sha256, parent_run_id, role and file_name")
+    p.add_argument("--parent-run-id",
+                   help="expected parent_run_id every resume binding must match")
     for name in ("preflight-prepared-inputs", "execute-prepared-inputs"):
         p=project_sub.add_parser(
             name,
