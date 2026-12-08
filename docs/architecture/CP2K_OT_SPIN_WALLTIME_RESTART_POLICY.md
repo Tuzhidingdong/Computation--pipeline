@@ -53,3 +53,11 @@ strategy, and the declarative `cp2k_input_generation_policy` block in
 validates and binds the parent artifacts into the generated decks. The JSON file
 may contain `restart_artifact` and/or `wfn_artifact`; every binding is checked
 before any deck is registered.
+
+
+## Runtime watchdog
+
+Runtime pathology detection and bounded fail-fast recovery are specified in
+CP2K_RUNTIME_WATCHDOG_AND_FAIL_FAST.md. The watchdog is read-only; scheduler
+cancellation and any resubmission remain on configured native HPC and the existing
+--authorize-submit paths.

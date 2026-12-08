@@ -664,6 +664,230 @@ def bind_restart_artifacts(
     return revised, receipt
 
 
+
+
+_RUNTIME_OVERRIDE_KEYS = frozenset({
+    "solver", "preconditioner", "energy_gap", "linesearch",
+    "outer_scf_max_scf", "broyden_alpha", "broyden_beta", "nbroyden",
+    "smear_temperature_k", "added_mos", "max_scf",
+})
+
+
+def _runtime_number(value: Any, name: str) -> float:
+    number = _number(value)
+    if number is None or number <= 0:
+        raise CP2KInputPolicyError(f"{name} must be a finite positive number")
+    return number
+
+
+def _runtime_integer(value: Any, name: str) -> int:
+    number = _runtime_number(value, name)
+    if not number.is_integer():
+        raise CP2KInputPolicyError(f"{name} must be a positive integer")
+    return int(number)
+
+
+def _set_scf_keywords(body: str, section_indent: str, values: Mapping[str, str],
+                      *, minimum_keys: frozenset[str] = frozenset()) -> str:
+    """Replace direct SCF keywords, de-duplicate them and append missing keys."""
+    if not values:
+        return body
+    indent = section_indent + "  "
+    output: list[str] = []
+    seen: set[str] = set()
+    for line in body.splitlines(keepends=True):
+        match = re.match(r"^([ \t]*)([A-Za-z_][A-Za-z0-9_]*)\b(.*?)(\r?\n)?$", line)
+        if match and match.group(1) == indent and match.group(2).upper() in values:
+            key = match.group(2).upper()
+            if key in seen:
+                continue
+            value = values[key]
+            if key in minimum_keys:
+                existing = re.search(r"[-+]?\d+", match.group(3))
+                if existing:
+                    try:
+                        value = str(max(int(existing.group(0)), int(value)))
+                    except ValueError:
+                        raise CP2KInputPolicyError(f"cannot safely compare existing {key}")
+            output.append(f"{indent}{key} {value}{match.group(4) or chr(10)}")
+            seen.add(key)
+        else:
+            output.append(line)
+    for key, value in values.items():
+        if key not in seen:
+            if output and not output[-1].endswith(("\n", "\r")):
+                output[-1] += "\n"
+            output.append(f"{indent}{key} {value}\n")
+    return "".join(output)
+
+
+def _scf_child_matches(body: str, name: str) -> list[re.Match[str]]:
+    return list(re.finditer(
+        rf"(?ims)^(?P<indent>[ \t]*)&{re.escape(name)}\b[^\n]*\n"
+        rf"(?P<body>.*?)^[ \t]*&END\s+{re.escape(name)}\b[^\n]*(?:\n|$)",
+        body,
+    ))
+
+
+def _upsert_scf_child(body: str, parent_indent: str, name: str,
+                      values: Mapping[str, str], *, open_suffix: str = "") -> str:
+    matches = _scf_child_matches(body, name)
+    if len(matches) > 1:
+        raise CP2KInputPolicyError(f"ambiguous duplicate &{name} sections in &SCF")
+    if matches:
+        match = matches[0]
+        section_indent = match.group("indent")
+        header = body[match.start():match.start("body")]
+        if open_suffix and not re.search(rf"\b{re.escape(open_suffix)}\b", header, re.I):
+            header = re.sub(rf"(&{re.escape(name)}\b)", rf"\1 {open_suffix}", header, count=1, flags=re.I)
+        section_body = _set_scf_keywords(match.group("body"), section_indent, values)
+        return body[:match.start()] + header + section_body + body[match.end("body"):]
+    section_indent = parent_indent + "  "
+    keyword_indent = section_indent + "  "
+    header = f"{section_indent}&{name}{(' ' + open_suffix) if open_suffix else ''}\n"
+    entries = "".join(f"{keyword_indent}{key} {value}\n" for key, value in values.items())
+    return body + ("" if not body or body.endswith(("\n", "\r")) else "\n") + (
+        header + entries + f"{section_indent}&END {name}\n"
+    )
+
+
+def _remove_scf_child(body: str, name: str) -> str:
+    matches = _scf_child_matches(body, name)
+    if len(matches) > 1:
+        raise CP2KInputPolicyError(f"ambiguous duplicate &{name} sections in &SCF")
+    if not matches:
+        return body
+    match = matches[0]
+    return body[:match.start()] + body[match.end():]
+
+
+def _runtime_solver(body: str, indent: str, solver: str) -> str:
+    if solver == "OT":
+        body = _remove_scf_child(body, "DIAGONALIZATION")
+        return _upsert_scf_child(body, indent, "OT", {
+            "PRECONDITIONER": "FULL_ALL",
+        })
+    body = _remove_scf_child(body, "OT")
+    return _upsert_scf_child(body, indent, "DIAGONALIZATION", {
+        "ALGORITHM": "STANDARD",
+    })
+
+
+def apply_cp2k_runtime_overrides(deck: str, overrides: Mapping[str, Any]) -> str:
+    """Apply allow-listed SCF recovery overrides idempotently; never authorizes execution."""
+    if not isinstance(deck, str):
+        raise CP2KInputPolicyError("deck must be a string")
+    if not isinstance(overrides, Mapping):
+        raise CP2KInputPolicyError("runtime overrides must be a mapping")
+    supplied = dict(overrides)
+    unknown = set(supplied) - _RUNTIME_OVERRIDE_KEYS
+    if unknown:
+        raise CP2KInputPolicyError(f"unsupported runtime override fields: {sorted(unknown)}")
+    if not supplied:
+        return deck
+
+    solver_value = supplied.get("solver")
+    solver = str(solver_value).strip().upper() if solver_value is not None else None
+    if solver not in {None, "OT", "DIAGONALIZATION"}:
+        raise CP2KInputPolicyError("solver must be OT or DIAGONALIZATION")
+    ot_keys = {"preconditioner", "energy_gap", "linesearch"} & set(supplied)
+    diag_keys = {"smear_temperature_k", "added_mos"} & set(supplied)
+    if ot_keys and diag_keys:
+        raise CP2KInputPolicyError("OT and DIAGONALIZATION parameters cannot be combined")
+    if ot_keys and solver == "DIAGONALIZATION":
+        raise CP2KInputPolicyError("OT parameters conflict with DIAGONALIZATION")
+    if diag_keys and solver == "OT":
+        raise CP2KInputPolicyError("smearing/ADDED_MOS conflict with OT")
+
+    values: dict[str, str] = {}
+    if "preconditioner" in supplied:
+        token = str(supplied["preconditioner"]).strip().upper()
+        if not re.fullmatch(r"[A-Z0-9_]+", token):
+            raise CP2KInputPolicyError("preconditioner must be a CP2K keyword token")
+        values["preconditioner"] = token
+    if "energy_gap" in supplied:
+        values["energy_gap"] = format(_runtime_number(supplied["energy_gap"], "energy_gap"), ".12g")
+    if "linesearch" in supplied:
+        token = str(supplied["linesearch"]).strip().upper()
+        if token not in {"2PNT", "3PNT", "GOLD"}:
+            raise CP2KInputPolicyError("unsupported OT LINESEARCH token")
+        values["linesearch"] = token
+    if "outer_scf_max_scf" in supplied:
+        values["outer_scf_max_scf"] = str(_runtime_integer(supplied["outer_scf_max_scf"], "outer_scf_max_scf"))
+    if any(key in supplied for key in ("broyden_alpha", "broyden_beta", "nbroyden")):
+        if not {"broyden_alpha", "broyden_beta", "nbroyden"}.issubset(supplied):
+            raise CP2KInputPolicyError("BROYDEN_MIXING requires alpha, beta and nbroyden together")
+        alpha = _runtime_number(supplied["broyden_alpha"], "broyden_alpha")
+        beta = _runtime_number(supplied["broyden_beta"], "broyden_beta")
+        if alpha > 1:
+            raise CP2KInputPolicyError("broyden_alpha must be <= 1")
+        values.update({
+            "broyden_alpha": format(alpha, ".12g"),
+            "broyden_beta": format(beta, ".12g"),
+            "nbroyden": str(_runtime_integer(supplied["nbroyden"], "nbroyden")),
+        })
+    if "smear_temperature_k" in supplied:
+        values["smear_temperature_k"] = format(
+            _runtime_number(supplied["smear_temperature_k"], "smear_temperature_k"), ".12g"
+        )
+    if "added_mos" in supplied:
+        values["added_mos"] = str(_runtime_integer(supplied["added_mos"], "added_mos"))
+    if "max_scf" in supplied:
+        values["max_scf"] = str(_runtime_integer(supplied["max_scf"], "max_scf"))
+
+    if solver is None:
+        solver = "OT" if ot_keys else "DIAGONALIZATION" if diag_keys else None
+
+    def edit(body: str, indent: str) -> str:
+        revised = body
+        if solver:
+            revised = _runtime_solver(revised, indent, solver)
+        if solver == "OT" or ot_keys:
+            ot_values = {
+                key.upper(): values[key]
+                for key in ("preconditioner", "energy_gap", "linesearch")
+                if key in values
+            }
+            if ot_values:
+                revised = _upsert_scf_child(revised, indent, "OT", ot_values)
+        if solver == "OT":
+            revised = _remove_scf_child(revised, "SMEAR")
+            revised = _remove_scf_child(revised, "MIXING")
+            revised = re.sub(r"(?im)^([ \t]*)(?:SMEAR\s+ON|ADDED_MOS\s+\d+)\s*(?:\n|$)", "", revised)
+        if solver == "DIAGONALIZATION" or diag_keys:
+            if "smear_temperature_k" in values:
+                revised = _upsert_scf_child(revised, indent, "SMEAR", {
+                    "METHOD": "FERMI_DIRAC",
+                    "ELECTRONIC_TEMPERATURE": f"[K] {values['smear_temperature_k']}",
+                }, open_suffix="ON")
+            if "added_mos" in values:
+                revised = _set_scf_keywords(
+                    revised, indent, {"ADDED_MOS": values["added_mos"]},
+                    minimum_keys=frozenset({"ADDED_MOS"}),
+                )
+        if "broyden_alpha" in values:
+            revised = _upsert_scf_child(revised, indent, "MIXING", {
+                "METHOD": "BROYDEN_MIXING",
+                "ALPHA": values["broyden_alpha"],
+                "BETA": values["broyden_beta"],
+                "NBROYDEN": values["nbroyden"],
+            })
+        if "max_scf" in values:
+            revised = _set_scf_keywords(revised, indent, {"MAX_SCF": values["max_scf"]})
+        if "outer_scf_max_scf" in values:
+            revised = _upsert_scf_child(revised, indent, "OUTER_SCF", {
+                "MAX_SCF": values["outer_scf_max_scf"],
+            })
+        return revised
+
+    scf = _block(deck, "SCF")
+    if scf is None:
+        raise CP2KInputPolicyError("runtime overrides require an existing &SCF section")
+    revised_body = edit(scf.group("body"), scf.group("indent"))
+    return deck[:scf.start("body")] + revised_body + deck[scf.end("body"):]
+
+
+
 def apply_cp2k_input_policy(
     deck: str, *, system: Mapping[str, Any] | None = None,
     method: Mapping[str, Any] | None = None, task_type: Any = None,
@@ -673,8 +897,9 @@ def apply_cp2k_input_policy(
     local_paths: Mapping[str, str | Path] | None = None,
     expected_parent_run_id: str | None = None,
     group_policy: Mapping[str, Any] | None = None,
+    runtime_overrides: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """Apply all four generic policies to a generated deck and return a receipt."""
+    """Apply generic generation, runtime override and restart policies with a receipt."""
     sys_map = dict(system) if isinstance(system, Mapping) else {}
     met_map = dict(method) if isinstance(method, Mapping) else {}
     res_map = dict(resources) if isinstance(resources, Mapping) else {}
@@ -710,6 +935,10 @@ def apply_cp2k_input_policy(
     )
     if walltime_changed:
         receipt["applied"].append("global_walltime")
+    if runtime_overrides:
+        revised = apply_cp2k_runtime_overrides(revised, runtime_overrides)
+        receipt["runtime_overrides"] = dict(runtime_overrides)
+        receipt["applied"].append("runtime_overrides")
     if restart_binding is not None or wfn_binding is not None:
         revised, restart_receipt = bind_restart_artifacts(
             revised, restart_binding=restart_binding, wfn_binding=wfn_binding,
@@ -725,5 +954,6 @@ __all__ = [
     "CP2KInputPolicyError", "RestartBindingError", "load_input_generation_policy",
     "classify_system", "resolve_scf_strategy", "ensure_ot_solver",
     "ensure_spin_population_print", "estimate_cp2k_walltime", "ensure_global_walltime",
-    "prepare_restart_binding", "bind_restart_artifacts", "apply_cp2k_input_policy",
+    "prepare_restart_binding", "bind_restart_artifacts", "apply_cp2k_runtime_overrides",
+    "apply_cp2k_input_policy",
 ]
