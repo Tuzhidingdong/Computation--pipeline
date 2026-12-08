@@ -1007,6 +1007,17 @@ def main(argv=None):
     parser=argparse.ArgumentParser(prog="computation-pipeline")
     sub=parser.add_subparsers(dest="command",required=True)
 
+    health = sub.add_parser(
+        "inspect-cp2k-health",
+        help="read-only CP2K output health inspection and bounded remediation planning",
+    )
+    health.add_argument("--output-file", required=True)
+    health.add_argument("--expected-multiplicity", type=int)
+    health.add_argument("--has-bs", action="store_true")
+    health.add_argument("--attempt-index", type=int, default=0)
+    health.add_argument("--max-remediations", type=int, default=2)
+    health.add_argument("--json", action="store_true", help="emit structured JSON")
+
     user_supplied = sub.add_parser(
         "user-supplied",
         help="import, technically validate, explicitly authorize and execute original user-authored CP2K decks",
@@ -1547,6 +1558,28 @@ def main(argv=None):
         if name=="resume": p.add_argument("--mock",action="store_true"); p.add_argument("--runtime-config")
         if name=="report": p.add_argument("--output")
     args=parser.parse_args(argv)
+
+    if args.command == "inspect-cp2k-health":
+        from .cp2k_runtime_watchdog import inspect_cp2k_runtime_health, plan_cp2k_remediation
+
+        output_text = Path(args.output_file).expanduser().read_text(encoding="utf-8", errors="replace")
+        report = inspect_cp2k_runtime_health(
+            output_text, expected_multiplicity=args.expected_multiplicity, has_bs=args.has_bs,
+        )
+        plan = plan_cp2k_remediation(
+            report, {}, attempt_index=args.attempt_index,
+            max_auto_remediations=args.max_remediations,
+        )
+        payload = {"health_report": report, "remediation_plan": plan}
+        if args.json:
+            _emit_json(payload)
+        else:
+            print(f"{report.status}: pathology={report.pathology_code or 'NONE'}; action={plan['decision']}")
+        if report.status in {"ABORT_AND_REMEDIATE", "FAILED_TERMINAL"}:
+            return 1
+        if plan["decision"] == "STOP_AND_ESCALATE":
+            return 2
+        return 0
 
     if args.command == "user-supplied":
         return _user_supplied_cli(args)

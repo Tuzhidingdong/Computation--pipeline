@@ -290,3 +290,48 @@ Before an input-generation tier is presented, audit each tier draft with refine_
 
 The advisor never changes the frozen CalculationPlan, does not waive MODEL_VALIDATE, does not bind a new SHA to old approval, and does not grant --authorize-submit. Preserve the existing exact-package/input SHA-256, Artifact parent lineage, evidence/approval/Freeze, backend authorization and execution gates. A changed energy-sensitive field still requires scientific revalidation and a newly reviewed/frozen Plan.
 
+
+
+## CP2K runtime health watchdog and bounded recovery (mandatory while polling)
+
+Every monitoring / execution Agent polling a running CP2K job must inspect the latest
+available CP2K output with the read-only health command on each polling cycle:
+
+    python -m pipeline_contracts.cli inspect-cp2k-health --output-file <CP2K_OUTPUT_FILE> --attempt-index <ZERO_BASED_REMEDIATION_INDEX> --max-remediations 2 --json
+
+Pass --expected-multiplicity <M> when the frozen calculation record declares it,
+and pass --has-bs when the exact approved input contains a broken-symmetry section.
+The command reads output text only and emits health evidence, metrics, a deterministic
+remediation plan and an audit record. It does not query Slurm, cancel jobs, edit decks,
+register Artifacts or submit anything.
+
+- HEALTHY / COMPLETED: keep polling or close the completed monitoring loop as
+  appropriate. Do not infer calculation health from Slurm RUNNING / COMPLETED alone.
+- ABORT_AND_REMEDIATE: cancel the original scheduler job through the configured
+  native HPC cancellation operation (Slurm scancel where applicable). Apply only the
+  returned allow-listed parameter_diff through apply_cp2k_runtime_overrides or the
+  official input-preparation route. Then repeat technical validation, immutable
+  Artifact registration and all applicable scientific approval / Owner authorization
+  checks. Actual submission must use the existing --authorize-submit main path.
+  Never hand-edit an .inp, call sbatch directly, or reuse approval bound to another
+  input digest.
+- SOFT_TIMEOUT_RESUME: this is a graceful CP2K walltime stop, not a pathology retry.
+  Verify restart / WFN Artifact bytes, SHA-256 and parent_run_id; bind them using the
+  #374 project prepare-inputs --resume-from-restart <binding.json> --parent-run-id <id>
+  path. Continue only through normal prepared-input validation and
+  project execute-prepared-inputs --authorize-submit. Never invent a restart name or
+  infer missing SHA / parent lineage. This decision sets consumes_retry_budget=false.
+- WARNING / STOP_AND_ESCALATE / FAILED_TERMINAL: preserve evidence and escalate;
+  do not automatically resubmit.
+
+The remediation hard fuse is max_auto_remediations=2 (zero-based indices 0 and 1
+only). Once attempt_index >= 2, the planner must return STOP_AND_ESCALATE regardless
+of pathology. No Agent may reset the counter to continue an automatic retry loop.
+Soft-timeout resumes do not increment the remediation index, but still obey the
+hard-fuse decision.
+
+The watcher does not weaken existing scientific approval, exact-input SHA-256,
+Artifact custody, model validation, backend authorization or --authorize-submit
+gates. If a runtime override changes an energy-sensitive field and current approval
+does not bind the exact new input digest, stop and obtain the required review /
+authorization through the existing lifecycle before resubmission.
