@@ -143,6 +143,22 @@ def test_adjacent_energy_jump_above_50_ha_is_numerical_explosion():
     assert report.metrics["energy_jump_ha"] == 51.0
 
 
+def test_geo_opt_stall_counts_distinct_geometry_steps_when_step_markers_exist():
+    repeated_same_step = ["OPTIMIZATION STEP: 1"] + [
+        f"Max. gradient = {0.08 + index * 0.0001:.6f} (a.u.)"
+        for index in range(20)
+    ]
+    assert inspect_cp2k_runtime_health("\\n".join(repeated_same_step)).pathology_code is None
+
+    distinct_steps = []
+    for index in range(15):
+        distinct_steps.extend([
+            f"OPTIMIZATION STEP: {index + 1}",
+            f"Max. gradient = {0.08 + index * 0.0001:.6f} (a.u.)",
+        ])
+    assert inspect_cp2k_runtime_health("\\n".join(distinct_steps)).pathology_code == "GEO_OPT_STALL"
+
+
 def test_geo_opt_stall_and_spin_collapse_are_warning_only():
     force_output = "\n".join(
         f"Max. gradient = {0.08 + index * 0.0001:.6f} (a.u.)" for index in range(15)

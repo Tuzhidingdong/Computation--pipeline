@@ -268,12 +268,31 @@ def inspect_cp2k_runtime_health(
         )
 
     force_rows: list[tuple[float, int]] = []
+    force_rows_by_geometry_step: dict[int, tuple[float, int]] = {}
+    unscoped_force_rows: list[tuple[float, int]] = []
+    current_geometry_step: int | None = None
+    has_geometry_step_markers = False
     for index, line in enumerate(lines):
+        step_match = _STEP_RE.search(line)
+        if step_match:
+            current_geometry_step = int(step_match.group(1))
+            has_geometry_step_markers = True
         match = _FORCE_RE.search(line)
         if match:
             value = _finite_float(match.group(1))
             if value is not None:
-                force_rows.append((abs(value), index))
+                row = (abs(value), index)
+                if current_geometry_step is None:
+                    unscoped_force_rows.append(row)
+                else:
+                    # Keep one latest force sample per distinct geometry step.
+                    force_rows_by_geometry_step[current_geometry_step] = row
+    if has_geometry_step_markers:
+        force_rows = list(force_rows_by_geometry_step.values())
+    else:
+        # Some output excerpts omit optimizer step banners; retain their ordered
+        # force samples as the only available step-level evidence.
+        force_rows = unscoped_force_rows
     if force_rows:
         last = [value for value, _ in force_rows[-15:]]
         metrics["geo_opt_force_sample_count"] = len(force_rows)
