@@ -304,7 +304,7 @@ def inspect_cp2k_runtime_health(
         collapsed = bool(
             (uks or has_bs) and has_bs and abs(observed) < 0.5
         )
-        if uks and expected_multiplicity is not None and expected_multiplicity > 1:
+        if (uks or has_bs) and expected_multiplicity is not None and expected_multiplicity > 1:
             collapsed = collapsed or abs(abs(observed) - (expected_multiplicity - 1)) > 0.5
         if collapsed and converged:
             return _report(

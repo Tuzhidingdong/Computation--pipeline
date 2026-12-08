@@ -152,6 +152,16 @@ def test_geo_opt_stall_and_spin_collapse_are_warning_only():
     assert spin.status == "WARNING"
 
 
+def test_broken_symmetry_spin_check_uses_declared_multiplicity_without_uks_echo():
+    output = "SCF run converged in 10 steps\nTotal magnetization : 1.0"
+    report = inspect_cp2k_runtime_health(
+        output, expected_multiplicity=3, has_bs=True
+    )
+    assert report.pathology_code == "SPIN_COLLAPSE_WARNING"
+    assert report.metrics["expected_spin_density"] == 2.0
+    assert report.metrics["uks_detected"] is True
+
+
 def test_soft_walltime_timeout_resumes_without_consuming_retry_budget():
     output = "\n".join([
         "*** GEO run terminated - exceeded requested execution time: 1200.000 seconds.",
