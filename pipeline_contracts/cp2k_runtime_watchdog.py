@@ -243,6 +243,17 @@ def inspect_cp2k_runtime_health(
                 "ABORT_AND_REMEDIATE", lines, [i for _, i in recent], metrics, job_id,
             )
 
+    soft_timeout = [
+        i for i, line in enumerate(lines)
+        if "exceeded requested execution time" in line.casefold()
+        or re.search(r"run\s+terminated.*(?:walltime|requested\s+execution\s+time)", line, re.I)
+    ]
+    if soft_timeout:
+        return _report(
+            "SOFT_TIMEOUT_RESUME", "SOFT_WALLTIME_TIMEOUT", "RESUME_FROM_RESTART",
+            lines, soft_timeout[-4:], metrics, job_id,
+        )
+
     force_rows: list[tuple[float, int]] = []
     for index, line in enumerate(lines):
         match = _FORCE_RE.search(line)
@@ -292,17 +303,6 @@ def inspect_cp2k_runtime_health(
                 "WARNING", "SPIN_COLLAPSE_WARNING", "WARNING",
                 lines, [index], metrics, job_id,
             )
-
-    soft_timeout = [
-        i for i, line in enumerate(lines)
-        if "exceeded requested execution time" in line.casefold()
-        or re.search(r"run\s+terminated.*(?:walltime|requested\s+execution\s+time)", line, re.I)
-    ]
-    if soft_timeout:
-        return _report(
-            "SOFT_TIMEOUT_RESUME", "SOFT_WALLTIME_TIMEOUT", "RESUME_FROM_RESTART",
-            lines, soft_timeout[-4:], metrics, job_id,
-        )
 
     if re.search(r"(?im)^\s*PROGRAM ENDED AT\b", output_text):
         terminal = [i for i, line in enumerate(lines) if "PROGRAM ENDED AT" in line.upper()]

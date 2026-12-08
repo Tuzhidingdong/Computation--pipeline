@@ -315,7 +315,7 @@ register Artifacts or submit anything.
   checks. Actual submission must use the existing --authorize-submit main path.
   Never hand-edit an .inp, call sbatch directly, or reuse approval bound to another
   input digest.
-- SOFT_TIMEOUT_RESUME: this is a graceful CP2K walltime stop, not a pathology retry.
+- SOFT_TIMEOUT_RESUME: this graceful CP2K walltime stop takes precedence over warning-only stall / spin findings; it is not a pathology retry.
   Verify restart / WFN Artifact bytes, SHA-256 and parent_run_id; bind them using the
   #374 project prepare-inputs --resume-from-restart <binding.json> --parent-run-id <id>
   path. Continue only through normal prepared-input validation and

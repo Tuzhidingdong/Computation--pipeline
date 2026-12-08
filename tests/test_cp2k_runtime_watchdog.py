@@ -117,7 +117,7 @@ def test_geo_opt_stall_and_spin_collapse_are_warning_only():
     assert force.pathology_code == "GEO_OPT_STALL"
     assert force.status == "WARNING"
 
-    spin_output = "UKS .TRUE.\nTotal magnetization : 0.02"
+    spin_output = "UKS .TRUE.\nSCF run converged in 12 steps\nTotal magnetization : 0.02"
     spin = inspect_cp2k_runtime_health(spin_output, expected_multiplicity=3, has_bs=True)
     assert spin.pathology_code == "SPIN_COLLAPSE_WARNING"
     assert spin.status == "WARNING"
@@ -191,6 +191,17 @@ def test_warning_and_terminal_numerical_failure_do_not_auto_retry():
     )
     assert warning["decision"] == "WARNING_ONLY"
     assert terminal["decision"] == "STOP_AND_ESCALATE"
+
+
+def test_apply_cp2k_input_policy_accepts_runtime_overrides_without_changing_authorization():
+    receipt = cp2k_input_policy.apply_cp2k_input_policy(
+        _deck(), system={"atom_count": 3}, task_type="SP",
+        runtime_overrides={"solver": "OT", "preconditioner": "FULL_SINGLE_INVERSE",
+                           "energy_gap": 0.05, "linesearch": "3PNT"},
+    )
+    assert "runtime_overrides" in receipt
+    assert receipt["execution_authorization"] == "NOT_GRANTED_BY_INPUT_POLICY"
+    assert "PRECONDITIONER FULL_SINGLE_INVERSE" in receipt["deck"]
 
 
 def test_runtime_overrides_replace_sections_and_are_idempotent():

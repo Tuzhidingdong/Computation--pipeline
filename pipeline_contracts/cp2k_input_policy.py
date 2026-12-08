@@ -852,6 +852,7 @@ def apply_cp2k_runtime_overrides(deck: str, overrides: Mapping[str, Any]) -> str
                 revised = _upsert_scf_child(revised, indent, "OT", ot_values)
         if solver == "OT":
             revised = _remove_scf_child(revised, "SMEAR")
+            revised = _remove_scf_child(revised, "MIXING")
             revised = re.sub(r"(?im)^([ \t]*)(?:SMEAR\s+ON|ADDED_MOS\s+\d+)\s*(?:\n|$)", "", revised)
         if solver == "DIAGONALIZATION" or diag_keys:
             if "smear_temperature_k" in values:

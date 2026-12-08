@@ -26,7 +26,7 @@ Evidence is preserved as one-based output line references.
 | SCF_NUMERICAL_EXPLOSION | NaN, Infinity, Cholesky decomposition failure, or adjacent reported energy jump above 50 Ha | FAILED_TERMINAL / STOP_AND_ESCALATE |
 | GEO_OPT_STALL | At least 15 maximum-force / gradient samples remain at or above 0.05 Ha/Bohr with a non-negative linear trend | WARNING |
 | SPIN_COLLAPSE_WARNING | After SCF convergence, UKS with declared multiplicity above one has spin-density deviation above 0.5 from multiplicity minus one; a declared BS run with near-zero net spin density is also flagged | WARNING |
-| SOFT_WALLTIME_TIMEOUT | CP2K reports exceeded requested execution time / graceful walltime termination | SOFT_TIMEOUT_RESUME |
+| SOFT_WALLTIME_TIMEOUT | CP2K reports exceeded requested execution time / graceful walltime termination | SOFT_TIMEOUT_RESUME (checked before warning-only stall/spin flags) |
 
 A normal output is HEALTHY; a normally terminated output containing PROGRAM ENDED
 AT is COMPLETED. Ambiguous or absent measurements are not fabricated and do not
