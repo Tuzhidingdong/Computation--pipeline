@@ -107,7 +107,7 @@ def _scf_rows(lines: list[str]) -> dict[int, list[tuple[float, int]]]:
         if len(numbers) < 4:
             continue
         method = remainder[:numbers[0].start()]
-        if not re.search(r"\b(?:OT|DIIS|PULAY|BROY|P_MIX|ANDERSON)\b", method, re.I):
+        if not re.search(r"\b(?:OT|DIIS|PULAY|BROY\w*|P_MIX|ANDERSON)\b", method, re.I):
             continue
         # CP2K SCF columns after the update-method text are Time,
         # Convergence, Total energy and Change. The second numeric field is
