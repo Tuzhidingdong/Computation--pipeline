@@ -109,7 +109,7 @@ def test_scf_table_uses_convergence_column_not_energy_column():
 
 
 def test_monotonic_rspace_drift_uses_full_aligned_energy_window():
-    output = "\\n".join([
+    output = "\n".join([
         _charge(0.01), _energy(-10.0),
         _charge(0.1), _energy(-9.0),
         _charge(0.2), _energy(-9.1),
@@ -121,7 +121,7 @@ def test_monotonic_rspace_drift_uses_full_aligned_energy_window():
 
 
 def test_single_charge_spike_requires_latest_adjacent_energy_rise():
-    output = "\\n".join([
+    output = "\n".join([
         _energy(-10.0), _charge(0.1),
         _energy(-9.0), _charge(0.2),
         _energy(-9.4), _charge(0.6),
@@ -171,7 +171,7 @@ def test_geo_opt_stall_counts_distinct_geometry_steps_when_step_markers_exist():
         f"Max. gradient = {0.08 + index * 0.0001:.6f} (a.u.)"
         for index in range(20)
     ]
-    assert inspect_cp2k_runtime_health("\\n".join(repeated_same_step)).pathology_code is None
+    assert inspect_cp2k_runtime_health("\n".join(repeated_same_step)).pathology_code is None
 
     distinct_steps = []
     for index in range(15):
@@ -179,7 +179,7 @@ def test_geo_opt_stall_counts_distinct_geometry_steps_when_step_markers_exist():
             f"OPTIMIZATION STEP: {index + 1}",
             f"Max. gradient = {0.08 + index * 0.0001:.6f} (a.u.)",
         ])
-    assert inspect_cp2k_runtime_health("\\n".join(distinct_steps)).pathology_code == "GEO_OPT_STALL"
+    assert inspect_cp2k_runtime_health("\n".join(distinct_steps)).pathology_code == "GEO_OPT_STALL"
 
 
 def test_geo_opt_stall_and_spin_collapse_are_warning_only():
