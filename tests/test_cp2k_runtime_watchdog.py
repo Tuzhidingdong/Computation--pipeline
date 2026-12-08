@@ -39,7 +39,7 @@ def _slosh_output(count: int = 300, residual: float = 0.01) -> str:
         " Step     Update method      Time    Convergence         Total energy    Change",
     ]
     lines.extend(
-        f"{index:6d} OT DIIS 0.15E+00 1.0 {residual:.8f} -10.00000000 0.0"
+        f"{index:6d} OT DIIS 0.15E+00 {residual:.8f} -10.00000000 0.0"
         for index in range(1, count + 1)
     )
     return "\n".join(lines)
@@ -89,6 +89,17 @@ def test_single_rspace_charge_spike_uses_latest_two_energy_records():
     assert report.pathology_code == "RSPACE_CHARGE_LEAKAGE"
     assert report.status == "ABORT_AND_REMEDIATE"
     assert report.metrics["rspace_energy_delta_ha"] == 1.0
+
+
+def test_scf_table_uses_convergence_column_not_energy_column():
+    output = "\n".join([
+        "Step     Update method      Time    Convergence         Total energy    Change",
+        "1        Broyden mixing      0.15    2.0E-2              -10.0           0.0",
+        "2        Broyden mixing      0.15    2.0E-4              -10.1          -0.1",
+    ])
+    report = inspect_cp2k_runtime_health(output, max_slosh_scf_steps=2)
+    assert report.pathology_code == "SCF_CHARGE_SLOSHING"
+    assert report.metrics["recent_50_min_residual"] == pytest.approx(2.0e-4)
 
 
 def test_scf_charge_sloshing_is_scoped_to_latest_geometry_step():

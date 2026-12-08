@@ -109,7 +109,10 @@ def _scf_rows(lines: list[str]) -> dict[int, list[tuple[float, int]]]:
         method = remainder[:numbers[0].start()]
         if not re.search(r"\b(?:OT|DIIS|PULAY|BROY|P_MIX|ANDERSON)\b", method, re.I):
             continue
-        residual = _finite_float(numbers[2].group(0))
+        # CP2K SCF columns after the update-method text are Time,
+        # Convergence, Total energy and Change. The second numeric field is
+        # the convergence residual; the energy column must never be used here.
+        residual = _finite_float(numbers[1].group(0))
         if residual is not None:
             grouped.setdefault(geometry_step, []).append((abs(residual), index))
     return grouped
