@@ -693,9 +693,28 @@ def bind_restart_artifacts(
         global_block = _block(revised, "GLOBAL")
         if global_block is None:
             raise RestartBindingError("cannot bind restart artifact: &GLOBAL section is missing")
-        ext = _block(revised, "EXT_RESTART")
+        ext_matches = list(re.finditer(
+            r"(?ims)^(?P<indent>[ \t]*)&EXT_RESTART\b[^\n]*\n"
+            r"(?P<body>.*?)^[ \t]*&END\s+EXT_RESTART\b[^\n]*(?:\n|$)",
+            revised,
+        ))
+        if len(ext_matches) > 1:
+            raise RestartBindingError("ambiguous duplicate &EXT_RESTART sections")
+        ext = ext_matches[0] if ext_matches else None
         line = f"{global_block.group('indent')}  RESTART_FILE_NAME {bound['file_name']}"
+        if ext is not None:
+            existing_names = re.findall(
+                r"(?im)^[ \t]*RESTART_FILE_NAME[ \t]+(\S+)", ext.group("body"),
+            )
+            if any(name != bound["file_name"] for name in existing_names):
+                raise RestartBindingError("existing EXT_RESTART RESTART_FILE_NAME conflicts with binding")
+            if ext.group("indent") != global_block.group("indent"):
+                # Move a legacy nested section to the top level.
+                revised = revised[:ext.start()] + revised[ext.end():]
+                ext = None
         if ext is None:
+            global_block = _block(revised, "GLOBAL")
+            assert global_block is not None
             insert_at = global_block.end(0) + 1
             block = (
                 f"{global_block.group('indent')}&EXT_RESTART\n{line}\n"
@@ -703,14 +722,15 @@ def bind_restart_artifacts(
             )
             revised = revised[:insert_at] + block + revised[insert_at:]
         else:
-            body = ext.group("body")
-            existing = re.search(r"(?im)^[ \t]*RESTART_FILE_NAME[ \t]+(\S+)", body)
-            if existing:
-                if existing.group(1) != bound["file_name"]:
-                    raise RestartBindingError("existing EXT_RESTART RESTART_FILE_NAME conflicts with binding")
-            else:
-                insert_at = ext.start("body")
-                revised = revised[:insert_at] + line + "\n" + revised[insert_at:]
+            ext_body = re.sub(
+                r"(?im)^[ \t]*RESTART_FILE_NAME\b[^\r\n]*(?:\r?\n|$)", "",
+                ext.group("body"),
+            )
+            ext_body = _set_scf_keywords(
+                ext_body, ext.group("indent"),
+                {"RESTART_FILE_NAME": bound["file_name"]},
+            )
+            revised = revised[:ext.start("body")] + ext_body + revised[ext.end("body"):]
         receipt["bindings"].append(bound)
     if wfn_binding is not None:
         bound = prepare_restart_binding(

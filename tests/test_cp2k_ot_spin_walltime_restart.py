@@ -280,6 +280,24 @@ def test_restart_and_wfn_artifacts_are_bound_into_generated_input(tmp_path: Path
     assert again == deck
 
 
+def test_nested_ext_restart_is_moved_to_top_level(tmp_path: Path):
+    restart, restart_path = _binding(tmp_path, role="restart", name="parent-1.restart")
+    nested = _deck().replace(
+        "&FORCE_EVAL\n",
+        "&FORCE_EVAL\n  &EXT_RESTART\n    RESTART_FILE_NAME parent-1.restart\n  &END EXT_RESTART\n",
+        1,
+    )
+    revised, _ = bind_restart_artifacts(
+        nested, restart_binding=restart, local_paths={"restart": restart_path},
+    )
+    global_block = policy._block(revised, "GLOBAL")
+    ext_restart = policy._block(revised, "EXT_RESTART")
+    assert global_block is not None and ext_restart is not None
+    assert ext_restart.group("indent") == global_block.group("indent")
+    assert revised.count("&EXT_RESTART") == 1
+    assert "RESTART_FILE_NAME parent-1.restart" in ext_restart.group("body")
+
+
 def test_legacy_wfn_keyword_inside_scf_is_moved_to_dft(tmp_path: Path):
     wfn, wfn_path = _binding(tmp_path, role="wfn", name="parent-RESTART.wfn")
     legacy = _deck().replace(
