@@ -312,7 +312,7 @@ def test_runtime_eps_scf_and_ot_linesearch_overrides_are_applied_idempotently():
 
 
 def test_geo_opt_eps_scf_rejects_overly_coarse_convergence_threshold():
-    with pytest.raises(CP2KInputPolicyError, match=r"GEO_OPT eps_scf must be <= 5\\.0e-5"):
+    with pytest.raises(CP2KInputPolicyError, match=r"GEO_OPT eps_scf must be <= 5\.0e-5"):
         policy.apply_cp2k_runtime_overrides(_deck(), {"eps_scf": 1.0e-4})
 
 
