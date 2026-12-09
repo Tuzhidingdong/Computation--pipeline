@@ -260,6 +260,15 @@ def test_restart_and_wfn_artifacts_are_bound_into_generated_input(tmp_path: Path
     assert dft is not None and scf is not None
     assert "WFN_RESTART_FILE_NAME parent-RESTART.wfn" in dft.group("body")
     assert "WFN_RESTART_FILE_NAME" not in scf.group("body")
+    assert "SCF_GUESS RESTART" in scf.group("body")
+    global_block = policy._block(deck, "GLOBAL")
+    ext_restart = policy._block(deck, "EXT_RESTART")
+    assert global_block is not None and ext_restart is not None
+    assert ext_restart.group("indent") == global_block.group("indent")
+    assert "RESTART_FILE_NAME parent-1.restart" in ext_restart.group("body")
+    assert {item["role"]: item["file_name"] for item in receipt["bindings"]} == {
+        "restart": "parent-1.restart", "wfn": "parent-RESTART.wfn",
+    }
     assert deck.count("WFN_RESTART_FILE_NAME parent-RESTART.wfn") == 1
     assert receipt["new_run_identity"] == "INDEPENDENT_DIGEST"
     assert len(receipt["parent_binding_sha256"]) == 2
