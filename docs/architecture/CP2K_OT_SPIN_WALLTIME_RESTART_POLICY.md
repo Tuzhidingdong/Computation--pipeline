@@ -39,9 +39,10 @@ strategy, and the declarative `cp2k_input_generation_policy` block in
 
 - A parent binding carries `artifact_id`, `sha256`, `parent_run_id`, `role` and
   `file_name`, plus an optional canonical four-field `object_ref`.
-- `restart` binds `&EXT_RESTART / RESTART_FILE_NAME`; `wfn` rewrites the builder's
-  hardcoded `SCF_GUESS ATOMIC` to `SCF_GUESS RESTART` and emits
-  `WFN_RESTART_FILE_NAME`. Both sections are idempotent.
+- `restart` binds the top-level `&EXT_RESTART / RESTART_FILE_NAME`; `wfn`
+  rewrites or inserts `SCF_GUESS RESTART` inside `&SCF` and writes
+  `WFN_RESTART_FILE_NAME` directly inside `&DFT` (never inside `&SCF`).
+  Legacy misplaced WFN directives are removed and the binding is idempotent.
 - Fail closed on missing/mismatched SHA-256, missing or unexpected
   `parent_run_id`, noncanonical `object_ref`, unsafe path-like file names, or a
   missing target section. The new Run keeps its own independent immutable digest;
@@ -61,3 +62,14 @@ Runtime pathology detection and bounded fail-fast recovery are specified in
 CP2K_RUNTIME_WATCHDOG_AND_FAIL_FAST.md. The watchdog is read-only; scheduler
 cancellation and any resubmission remain on configured native HPC and the existing
 --authorize-submit paths.
+
+## 4. Bounded SCF/OT runtime overrides
+
+The runtime/plan override allow-list accepts `eps_scf`, `outer_scf_eps_scf` and
+`ot_linesearch` in addition to the existing recovery fields. They update the direct
+`&SCF/EPS_SCF`, nested `&SCF/&OUTER_SCF/EPS_SCF` and `&SCF/&OT/LINESEARCH`
+keywords idempotently. OT line-search values are limited to `2PNT`, `3PNT` and
+`GOLD`. For an input deck declaring `RUN_TYPE GEO_OPT`, `eps_scf` values coarser
+than `5.0E-5` are rejected; geometry optimization must retain a force-safe SCF
+threshold. This input policy does not prescribe a final single-point threshold or
+authorize execution.

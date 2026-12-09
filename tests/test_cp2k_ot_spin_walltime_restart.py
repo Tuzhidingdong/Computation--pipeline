@@ -255,6 +255,21 @@ def test_restart_and_wfn_artifacts_are_bound_into_generated_input(tmp_path: Path
     assert "SCF_GUESS RESTART" in deck
     assert "SCF_GUESS ATOMIC" not in deck
     assert "WFN_RESTART_FILE_NAME parent-RESTART.wfn" in deck
+    dft = policy._block(deck, "DFT")
+    scf = policy._block(deck, "SCF")
+    assert dft is not None and scf is not None
+    assert "WFN_RESTART_FILE_NAME parent-RESTART.wfn" in dft.group("body")
+    assert "WFN_RESTART_FILE_NAME" not in scf.group("body")
+    assert "SCF_GUESS RESTART" in scf.group("body")
+    global_block = policy._block(deck, "GLOBAL")
+    ext_restart = policy._block(deck, "EXT_RESTART")
+    assert global_block is not None and ext_restart is not None
+    assert ext_restart.group("indent") == global_block.group("indent")
+    assert "RESTART_FILE_NAME parent-1.restart" in ext_restart.group("body")
+    assert {item["role"]: item["file_name"] for item in receipt["bindings"]} == {
+        "restart": "parent-1.restart", "wfn": "parent-RESTART.wfn",
+    }
+    assert deck.count("WFN_RESTART_FILE_NAME parent-RESTART.wfn") == 1
     assert receipt["new_run_identity"] == "INDEPENDENT_DIGEST"
     assert len(receipt["parent_binding_sha256"]) == 2
     assert receipt["bound_sections"] == ["restart", "wfn"]
@@ -263,6 +278,69 @@ def test_restart_and_wfn_artifacts_are_bound_into_generated_input(tmp_path: Path
         local_paths={"restart": restart_path, "wfn": wfn_path},
     )
     assert again == deck
+
+
+def test_nested_ext_restart_is_moved_to_top_level(tmp_path: Path):
+    restart, restart_path = _binding(tmp_path, role="restart", name="parent-1.restart")
+    nested = _deck().replace(
+        "&FORCE_EVAL\n",
+        "&FORCE_EVAL\n  &EXT_RESTART\n    RESTART_FILE_NAME parent-1.restart\n  &END EXT_RESTART\n",
+        1,
+    )
+    revised, _ = bind_restart_artifacts(
+        nested, restart_binding=restart, local_paths={"restart": restart_path},
+    )
+    global_block = policy._block(revised, "GLOBAL")
+    ext_restart = policy._block(revised, "EXT_RESTART")
+    assert global_block is not None and ext_restart is not None
+    assert ext_restart.group("indent") == global_block.group("indent")
+    assert revised.count("&EXT_RESTART") == 1
+    assert "RESTART_FILE_NAME parent-1.restart" in ext_restart.group("body")
+
+
+def test_legacy_wfn_keyword_inside_scf_is_moved_to_dft(tmp_path: Path):
+    wfn, wfn_path = _binding(tmp_path, role="wfn", name="parent-RESTART.wfn")
+    legacy = _deck().replace(
+        "    &END SCF",
+        "      WFN_RESTART_FILE_NAME misplaced.wfn\n    &END SCF",
+    )
+
+    revised, _ = bind_restart_artifacts(
+        legacy, wfn_binding=wfn, local_paths={"wfn": wfn_path},
+    )
+    dft = policy._block(revised, "DFT")
+    scf = policy._block(revised, "SCF")
+    assert dft is not None and scf is not None
+    assert "WFN_RESTART_FILE_NAME parent-RESTART.wfn" in dft.group("body")
+    assert "WFN_RESTART_FILE_NAME" not in scf.group("body")
+    assert "misplaced.wfn" not in revised
+    assert revised.count("WFN_RESTART_FILE_NAME") == 1
+
+
+def test_runtime_eps_scf_and_ot_linesearch_overrides_are_applied_idempotently():
+    overrides = {
+        "eps_scf": 5.0e-6,
+        "outer_scf_eps_scf": 1.0e-6,
+        "ot_linesearch": "2PNT",
+    }
+    once = policy.apply_cp2k_runtime_overrides(_deck(), overrides)
+    twice = policy.apply_cp2k_runtime_overrides(once, overrides)
+    assert twice == once
+
+    scf = policy._block(once, "SCF")
+    outer_scf = policy._block(once, "OUTER_SCF")
+    ot = policy._block(once, "OT")
+    assert scf is not None and outer_scf is not None and ot is not None
+    assert "EPS_SCF 5e-06" in scf.group("body")
+    assert "EPS_SCF 1e-06" in outer_scf.group("body")
+    assert "LINESEARCH 2PNT" in ot.group("body")
+    assert once.count("&OT") == 1
+    assert once.count("&OUTER_SCF") == 1
+
+
+def test_geo_opt_eps_scf_rejects_overly_coarse_convergence_threshold():
+    with pytest.raises(CP2KInputPolicyError, match=r"GEO_OPT eps_scf must be <= 5\.0e-5"):
+        policy.apply_cp2k_runtime_overrides(_deck(), {"eps_scf": 1.0e-4})
 
 
 def test_tampered_sha_and_missing_parent_lineage_fail_closed(tmp_path: Path):

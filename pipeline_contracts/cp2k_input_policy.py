@@ -693,9 +693,28 @@ def bind_restart_artifacts(
         global_block = _block(revised, "GLOBAL")
         if global_block is None:
             raise RestartBindingError("cannot bind restart artifact: &GLOBAL section is missing")
-        ext = _block(revised, "EXT_RESTART")
+        ext_matches = list(re.finditer(
+            r"(?ims)^(?P<indent>[ \t]*)&EXT_RESTART\b[^\n]*\n"
+            r"(?P<body>.*?)^[ \t]*&END\s+EXT_RESTART\b[^\n]*(?:\n|$)",
+            revised,
+        ))
+        if len(ext_matches) > 1:
+            raise RestartBindingError("ambiguous duplicate &EXT_RESTART sections")
+        ext = ext_matches[0] if ext_matches else None
         line = f"{global_block.group('indent')}  RESTART_FILE_NAME {bound['file_name']}"
+        if ext is not None:
+            existing_names = re.findall(
+                r"(?im)^[ \t]*RESTART_FILE_NAME[ \t]+(\S+)", ext.group("body"),
+            )
+            if any(name != bound["file_name"] for name in existing_names):
+                raise RestartBindingError("existing EXT_RESTART RESTART_FILE_NAME conflicts with binding")
+            if ext.group("indent") != global_block.group("indent"):
+                # Move a legacy nested section to the top level.
+                revised = revised[:ext.start()] + revised[ext.end():]
+                ext = None
         if ext is None:
+            global_block = _block(revised, "GLOBAL")
+            assert global_block is not None
             insert_at = global_block.end(0) + 1
             block = (
                 f"{global_block.group('indent')}&EXT_RESTART\n{line}\n"
@@ -703,14 +722,15 @@ def bind_restart_artifacts(
             )
             revised = revised[:insert_at] + block + revised[insert_at:]
         else:
-            body = ext.group("body")
-            existing = re.search(r"(?im)^[ \t]*RESTART_FILE_NAME[ \t]+(\S+)", body)
-            if existing:
-                if existing.group(1) != bound["file_name"]:
-                    raise RestartBindingError("existing EXT_RESTART RESTART_FILE_NAME conflicts with binding")
-            else:
-                insert_at = ext.start("body")
-                revised = revised[:insert_at] + line + "\n" + revised[insert_at:]
+            ext_body = re.sub(
+                r"(?im)^[ \t]*RESTART_FILE_NAME\b[^\r\n]*(?:\r?\n|$)", "",
+                ext.group("body"),
+            )
+            ext_body = _set_scf_keywords(
+                ext_body, ext.group("indent"),
+                {"RESTART_FILE_NAME": bound["file_name"]},
+            )
+            revised = revised[:ext.start("body")] + ext_body + revised[ext.end("body"):]
         receipt["bindings"].append(bound)
     if wfn_binding is not None:
         bound = prepare_restart_binding(
@@ -720,21 +740,38 @@ def bind_restart_artifacts(
         scf = _block(revised, "SCF")
         if scf is None:
             raise RestartBindingError("cannot bind wfn artifact: &SCF section is missing")
-        body = scf.group("body")
-        revised = re.sub(r"(?im)^([ \t]*)SCF_GUESS[ \t]+\S+", r"\1SCF_GUESS RESTART",
-                         revised, count=1)
-        if not re.search(r"(?im)^[ \t]*SCF_GUESS[ \t]+RESTART\b", body) and "SCF_GUESS RESTART" not in revised:
-            raise RestartBindingError("cannot bind wfn artifact: SCF_GUESS line is missing")
-        if not re.search(r"(?im)^[ \t]*WFN_RESTART_FILE_NAME\b", body):
-            scf = _block(revised, "SCF")
-            assert scf is not None
-            revised = revised[:scf.end("body")] + (
-                f"{scf.group('indent')}  WFN_RESTART_FILE_NAME {bound['file_name']}\n"
-            ) + revised[scf.end("body"):]
-        else:
-            existing = re.search(r"(?im)^[ \t]*WFN_RESTART_FILE_NAME[ \t]+(\S+)", body)
-            if existing and existing.group(1) != bound["file_name"]:
-                raise RestartBindingError("existing WFN_RESTART_FILE_NAME conflicts with binding")
+        dft = _block(revised, "DFT")
+        if dft is None:
+            raise RestartBindingError("cannot bind wfn artifact: &DFT section is missing")
+
+        # WFN_RESTART_FILE_NAME is a direct &DFT keyword, never an &SCF keyword.
+        # Remove legacy misplaced copies before rebuilding the DFT-level binding.
+        scf_body = re.sub(
+            r"(?im)^[ \t]*WFN_RESTART_FILE_NAME\b[^\r\n]*(?:\r?\n|$)", "",
+            scf.group("body"),
+        )
+        scf_body = _set_scf_keywords(
+            scf_body, scf.group("indent"), {"SCF_GUESS": "RESTART"},
+        )
+        revised = revised[:scf.start("body")] + scf_body + revised[scf.end("body"):]
+
+        dft = _block(revised, "DFT")
+        assert dft is not None
+        dft_body = dft.group("body")
+        existing = list(re.finditer(
+            r"(?im)^[ \t]*WFN_RESTART_FILE_NAME[ \t]+(\S+)", dft_body,
+        ))
+        if any(match.group(1) != bound["file_name"] for match in existing):
+            raise RestartBindingError("existing WFN_RESTART_FILE_NAME conflicts with binding")
+        dft_body = re.sub(
+            r"(?im)^[ \t]*WFN_RESTART_FILE_NAME\b[^\r\n]*(?:\r?\n|$)", "",
+            dft_body,
+        )
+        dft_body = _set_scf_keywords(
+            dft_body, dft.group("indent"),
+            {"WFN_RESTART_FILE_NAME": bound["file_name"]},
+        )
+        revised = revised[:dft.start("body")] + dft_body + revised[dft.end("body"):]
         receipt["bindings"].append(bound)
     receipt["parent_binding_sha256"] = [
         item["binding_sha256"] for item in receipt["bindings"]
@@ -744,7 +781,8 @@ def bind_restart_artifacts(
 
 
 _RUNTIME_OVERRIDE_KEYS = frozenset({
-    "solver", "preconditioner", "energy_gap", "linesearch",
+    "solver", "preconditioner", "energy_gap", "linesearch", "ot_linesearch",
+    "eps_scf", "outer_scf_eps_scf",
     "outer_scf_max_scf", "broyden_alpha", "broyden_beta", "nbroyden",
     "smear_temperature_k", "added_mos", "max_scf",
 })
@@ -762,6 +800,15 @@ def _runtime_integer(value: Any, name: str) -> int:
     if not number.is_integer():
         raise CP2KInputPolicyError(f"{name} must be a positive integer")
     return int(number)
+
+
+def _is_geo_opt_deck(deck: str) -> bool:
+    """Return whether the deck explicitly declares a geometry optimization."""
+    global_block = _block(deck, "GLOBAL")
+    if global_block is None:
+        return False
+    run_type = re.search(r"(?im)^[ \t]*RUN_TYPE[ \t]+(\S+)", global_block.group("body"))
+    return bool(run_type and _TASK_TOKENS.get(_token(run_type.group(1)).upper()) == "GEO_OPT")
 
 
 def _set_scf_keywords(body: str, section_indent: str, values: Mapping[str, str],
@@ -867,7 +914,12 @@ def apply_cp2k_runtime_overrides(deck: str, overrides: Mapping[str, Any]) -> str
     solver = str(solver_value).strip().upper() if solver_value is not None else None
     if solver not in {None, "OT", "DIAGONALIZATION"}:
         raise CP2KInputPolicyError("solver must be OT or DIAGONALIZATION")
-    ot_keys = {"preconditioner", "energy_gap", "linesearch"} & set(supplied)
+    if "linesearch" in supplied and "ot_linesearch" in supplied:
+        legacy_line = str(supplied["linesearch"]).strip().upper()
+        explicit_line = str(supplied["ot_linesearch"]).strip().upper()
+        if legacy_line != explicit_line:
+            raise CP2KInputPolicyError("linesearch and ot_linesearch overrides conflict")
+    ot_keys = {"preconditioner", "energy_gap", "linesearch", "ot_linesearch"} & set(supplied)
     diag_keys = {"smear_temperature_k", "added_mos"} & set(supplied)
     if ot_keys and diag_keys:
         raise CP2KInputPolicyError("OT and DIAGONALIZATION parameters cannot be combined")
@@ -884,11 +936,23 @@ def apply_cp2k_runtime_overrides(deck: str, overrides: Mapping[str, Any]) -> str
         values["preconditioner"] = token
     if "energy_gap" in supplied:
         values["energy_gap"] = format(_runtime_number(supplied["energy_gap"], "energy_gap"), ".12g")
-    if "linesearch" in supplied:
-        token = str(supplied["linesearch"]).strip().upper()
+    line_search_value = supplied.get("ot_linesearch", supplied.get("linesearch"))
+    if line_search_value is not None:
+        token = str(line_search_value).strip().upper()
         if token not in {"2PNT", "3PNT", "GOLD"}:
             raise CP2KInputPolicyError("unsupported OT LINESEARCH token")
         values["linesearch"] = token
+    if "eps_scf" in supplied:
+        epsilon = _runtime_number(supplied["eps_scf"], "eps_scf")
+        if _is_geo_opt_deck(deck) and epsilon > 5.0e-5:
+            raise CP2KInputPolicyError(
+                "GEO_OPT eps_scf must be <= 5.0e-5 to protect geometry-optimization force convergence"
+            )
+        values["eps_scf"] = format(epsilon, ".12g")
+    if "outer_scf_eps_scf" in supplied:
+        values["outer_scf_eps_scf"] = format(
+            _runtime_number(supplied["outer_scf_eps_scf"], "outer_scf_eps_scf"), ".12g"
+        )
     if "outer_scf_max_scf" in supplied:
         values["outer_scf_max_scf"] = str(_runtime_integer(supplied["outer_scf_max_scf"], "outer_scf_max_scf"))
     if any(key in supplied for key in ("broyden_alpha", "broyden_beta", "nbroyden")):
@@ -951,6 +1015,12 @@ def apply_cp2k_runtime_overrides(deck: str, overrides: Mapping[str, Any]) -> str
             })
         if "max_scf" in values:
             revised = _set_scf_keywords(revised, indent, {"MAX_SCF": values["max_scf"]})
+        if "eps_scf" in values:
+            revised = _set_scf_keywords(revised, indent, {"EPS_SCF": values["eps_scf"]})
+        if "outer_scf_eps_scf" in values:
+            revised = _upsert_scf_child(revised, indent, "OUTER_SCF", {
+                "EPS_SCF": values["outer_scf_eps_scf"],
+            })
         if "outer_scf_max_scf" in values:
             revised = _upsert_scf_child(revised, indent, "OUTER_SCF", {
                 "MAX_SCF": values["outer_scf_max_scf"],
