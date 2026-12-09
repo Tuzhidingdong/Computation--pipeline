@@ -25,6 +25,7 @@ from pipeline_contracts.coordination_motifs import (
 )
 from pipeline_contracts.cp2k_input_policy import (
     ensure_nonperiodic_box,
+    harmonize_series_box,
     molecular_envelope,
     resolve_nonperiodic_box,
 )
@@ -316,3 +317,33 @@ def test_advisory_preview_export_is_optional(tmp_path):
     exported = card.export_preview(target)
     if exported:
         assert target.is_file()
+
+
+
+def test_harmonize_series_box_uses_the_largest_span_and_an_even_cube():
+    structures = [
+        {"coords": [(-2.0, 0.0, 0.0), (2.0, 0.0, 0.0)]},
+        {"coordinates": [(0.0, 0.0, 0.0), (8.1, 1.0, 0.0)]},
+        {"coords": [(0.0, 0.0, 0.0), (3.0, 4.0, 0.0)]},
+    ]
+    length = harmonize_series_box(structures)
+    assert length == 26
+    assert isinstance(length, int) and length % 2 == 0
+    assert harmonize_series_box(structures, poisson_solver="MT", padding_angstrom=4.0) == 26
+    assert harmonize_series_box(
+        [[(0.0, 0.0, 0.0), (4.0, 0.0, 0.0)],
+         [(0.0, 0.0, 0.0), (6.0, 0.0, 0.0)]],
+        padding_angstrom=16.0,
+    ) == 22
+
+
+def test_harmonize_series_box_rejects_missing_or_invalid_structures():
+    with pytest.raises(ValueError):
+        harmonize_series_box([])
+    with pytest.raises(ValueError):
+        harmonize_series_box([{"symbols": ["O", "O"]}])
+    with pytest.raises(ValueError):
+        harmonize_series_box(
+            [{"coords": [(0.0, 0.0, 0.0), (1.0, 0.0, 0.0)]}],
+            poisson_solver="unsupported",
+        )
