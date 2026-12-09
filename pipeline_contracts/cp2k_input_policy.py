@@ -808,7 +808,7 @@ def _is_geo_opt_deck(deck: str) -> bool:
     if global_block is None:
         return False
     run_type = re.search(r"(?im)^[ \t]*RUN_TYPE[ \t]+(\S+)", global_block.group("body"))
-    return bool(run_type and _TASK_TOKENS.get(_token(run_type.group(1))) == "GEO_OPT")
+    return bool(run_type and _TASK_TOKENS.get(_token(run_type.group(1)).upper()) == "GEO_OPT")
 
 
 def _set_scf_keywords(body: str, section_indent: str, values: Mapping[str, str],
