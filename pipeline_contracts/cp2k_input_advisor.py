@@ -347,6 +347,7 @@ def audit_cp2k_draft(
     geometry: Mapping[str, Any] | None,
     resources: Mapping[str, Any] | None,
     group_policy: Mapping[str, Any] | None = None,
+    task_type: Any = None,
 ) -> dict[str, Any]:
     """Audit a CP2K draft and return deterministic diagnostics plus rewrite advice.
 
@@ -357,6 +358,7 @@ def audit_cp2k_draft(
     """
     geometry_map = geometry if isinstance(geometry, Mapping) else {}
     resource_map = resources if isinstance(resources, Mapping) else {}
+    preserve_absolute_coordinates = str(task_type or "").strip().upper() == "ENERGY"
     text = _draft_text(draft)
     diagnostics: list[dict[str, Any]] = []
     advice: list[dict[str, Any]] = []
@@ -561,7 +563,7 @@ def audit_cp2k_draft(
     if coordinate_margin is None:
         coordinate_margin = 2.0 if psolver in {"MT", "WAVELET"} and periodic_none else 0.0
 
-    if periodic_none and not has_topology_center_coordinates(text):
+    if periodic_none and not preserve_absolute_coordinates and not has_topology_center_coordinates(text):
         diagnostics.append({
             "code": "NONPERIODIC_TOPOLOGY_CENTERING_MISSING",
             "severity": "warning",
@@ -579,19 +581,27 @@ def audit_cp2k_draft(
         bounds = coordinate_bounds(coordinates, cell, max(0.0, coordinate_margin))
         metrics["coordinate_bounds"] = bounds
         if not bounds["inside"]:
-            diagnostics.append({
-                "code": "NONPERIODIC_COORDINATES_OUTSIDE_CELL",
-                "severity": "high",
-                "message": "One or more Cartesian atom coordinates lie outside &CELL after applying the vacuum margin; center and re-audit before execution.",
-                "metrics": bounds,
-            })
-            advice.append({
-                "field": "geometry.center_coordinates",
-                "original_value": False,
-                "target_value": True,
-                "reason": "Translate the Cartesian coordinate centroid to the center of the current finite cell, then verify every atom remains inside the vacuum-margin bounds.",
-                "diagnostic_code": "NONPERIODIC_COORDINATES_OUTSIDE_CELL",
-            })
+            if preserve_absolute_coordinates:
+                diagnostics.append({
+                    "code": "ENERGY_COORDINATES_OUTSIDE_CELL",
+                    "severity": "high",
+                    "message": "ENERGY coordinates are outside the declared cell/vacuum margin; absolute coordinates were retained. Enlarge or review the cell without translating the source geometry.",
+                    "metrics": bounds,
+                })
+            else:
+                diagnostics.append({
+                    "code": "NONPERIODIC_COORDINATES_OUTSIDE_CELL",
+                    "severity": "high",
+                    "message": "One or more Cartesian atom coordinates lie outside &CELL after applying the vacuum margin; center and re-audit before execution.",
+                    "metrics": bounds,
+                })
+                advice.append({
+                    "field": "geometry.center_coordinates",
+                    "original_value": False,
+                    "target_value": True,
+                    "reason": "Translate the Cartesian coordinate centroid to the center of the current finite cell, then verify every atom remains inside the vacuum-margin bounds.",
+                    "diagnostic_code": "NONPERIODIC_COORDINATES_OUTSIDE_CELL",
+                })
 
     solver_locked, required_solver, smear_locked, smear_value = _solver_locked(group_policy)
     diagonalization = bool(re.search(r"(?im)^\s*&DIAGONALIZATION\b", text)) or bool(
@@ -788,9 +798,13 @@ def audit_cp2k_draft(
         item.get("code") in {"LOW_MEMORY_PER_MPI_RANK", "FFT_ARRAY_NEAR_RANK_MEMORY_LIMIT"}
         for item in diagnostics
     )
-    passed = not needs_revision and not unresolved_hardware
+    unresolved_energy_geometry = any(
+        item.get("code") == "ENERGY_COORDINATES_OUTSIDE_CELL"
+        for item in diagnostics
+    )
+    passed = not needs_revision and not unresolved_hardware and not unresolved_energy_geometry
     return {
-        "status": "REVISION_REQUIRED" if needs_revision else "NEEDS_OWNER_DECISION" if unresolved_hardware else "PASS",
+        "status": "REVISION_REQUIRED" if needs_revision else "NEEDS_OWNER_DECISION" if unresolved_hardware or unresolved_energy_geometry else "PASS",
         "passed": passed,
         "diagnostics": diagnostics,
         "revision_advice": advice,
@@ -1010,7 +1024,9 @@ def _set_scf_integer_keyword(text: str, key: str, value: int) -> str:
     )
     return text[:scf.start()] + updated_scf + text[scf.end():]
 
-def _update_geometry_cell(geometry: Any, target: Sequence[float]) -> Any:
+def _update_geometry_cell(
+    geometry: Any, target: Sequence[float], *, center_coordinates: bool = True
+) -> Any:
     if not isinstance(geometry, Mapping):
         return deepcopy(geometry)
     updated = deepcopy(dict(geometry))
@@ -1025,7 +1041,7 @@ def _update_geometry_cell(geometry: Any, target: Sequence[float]) -> Any:
         updated["cell"] = next_cell
     elif isinstance(cell, (list, tuple)):
         updated["cell"] = list(target)
-    return center_geometry_coordinates(updated, target)
+    return center_geometry_coordinates(updated, target) if center_coordinates else updated
 
 
 def _default_rewriter(
@@ -1034,7 +1050,9 @@ def _default_rewriter(
     resources: Mapping[str, Any] | None,
     revision_advice: Sequence[Mapping[str, Any]],
     group_policy: Mapping[str, Any] | None = None,
+    task_type: Any = None,
 ) -> dict[str, Any]:
+    preserve_absolute_coordinates = str(task_type or "").strip().upper() == "ENERGY"
     revised_text = _draft_text(draft)
     revised_geometry = deepcopy(dict(geometry)) if isinstance(geometry, Mapping) else geometry
     revised_resources = deepcopy(dict(resources)) if isinstance(resources, Mapping) else {}
@@ -1043,15 +1061,19 @@ def _default_rewriter(
         target = item.get("target_value")
         if field == "cell.abc_angstrom" and isinstance(target, (list, tuple)) and len(target) == 3:
             revised_text = _rewrite_cell(revised_text, [float(value) for value in target])
-            revised_text = center_cp2k_coordinates(revised_text, [float(value) for value in target])
-            revised_geometry = _update_geometry_cell(revised_geometry, target)
+            if not preserve_absolute_coordinates:
+                revised_text = center_cp2k_coordinates(revised_text, [float(value) for value in target])
+            revised_geometry = _update_geometry_cell(
+                revised_geometry, target, center_coordinates=not preserve_absolute_coordinates,
+            )
         elif field == "geometry.center_coordinates" and target is True:
             current_cell = _cell_lengths(revised_geometry or {}, revised_text)
-            if current_cell is not None:
+            if current_cell is not None and not preserve_absolute_coordinates:
                 revised_text = center_cp2k_coordinates(revised_text, current_cell)
                 revised_geometry = center_geometry_coordinates(revised_geometry, current_cell)
         elif field == "subsys.topology.center_coordinates" and target is True:
-            revised_text = ensure_center_coordinates(revised_text)
+            if not preserve_absolute_coordinates:
+                revised_text = ensure_center_coordinates(revised_text)
         elif field.startswith("resources."):
             key = field.split(".", 1)[1]
             revised_resources[key] = int(target)
@@ -1087,6 +1109,7 @@ def _invoke_rewriter(
     resources: Mapping[str, Any] | None,
     advice: Sequence[Mapping[str, Any]],
     group_policy: Mapping[str, Any] | None,
+    task_type: Any = None,
 ) -> Any:
     """Call a custom rewriter exactly once, adapting common argument names."""
     canonical = {
@@ -1096,6 +1119,7 @@ def _invoke_rewriter(
         "revision_advice": advice,
         "advice": advice,
         "group_policy": group_policy,
+        "task_type": task_type,
     }
     try:
         signature = inspect.signature(rewriter)
@@ -1103,7 +1127,10 @@ def _invoke_rewriter(
         return rewriter(draft, geometry, resources, advice, group_policy)
     parameters = list(signature.parameters.values())
     if any(parameter.kind == inspect.Parameter.VAR_KEYWORD for parameter in parameters):
-        return rewriter(draft=draft, geometry=geometry, resources=resources, revision_advice=advice, group_policy=group_policy)
+        return rewriter(
+            draft=draft, geometry=geometry, resources=resources,
+            revision_advice=advice, group_policy=group_policy, task_type=task_type,
+        )
     kwargs = {
         parameter.name: canonical[parameter.name]
         for parameter in parameters
@@ -1153,6 +1180,15 @@ def _owner_options(audit: Mapping[str, Any]) -> list[dict[str, Any]]:
                     "For a small system, reduce MPI ranks to improve memory per rank and reduce communication overhead.",
                 ],
             })
+        elif code == "ENERGY_COORDINATES_OUTSIDE_CELL":
+            options.append({
+                "decision": "single_point_cell_review",
+                "issue": diagnostic.get("message"),
+                "options": [
+                    "Increase the declared simulation cell while preserving every input Cartesian coordinate.",
+                    "Review the absolute coordinates and cell geometry before preparing the ENERGY input again.",
+                ],
+            })
         elif code in {"GROUP_POLICY_SOLVER_PRESERVED", "SMALL_MOLECULE_SOLVER_CHOICE"}:
             options.append({
                 "decision": "scientific_comparability",
@@ -1177,6 +1213,7 @@ def refine_cp2k_draft_once(
     resources: Mapping[str, Any] | None,
     group_policy: Mapping[str, Any] | None = None,
     rewriter: Callable[..., Any] | None = None,
+    task_type: Any = None,
 ) -> dict[str, Any]:
     """Audit, request at most one deterministic rewrite, and re-audit once.
 
@@ -1187,7 +1224,9 @@ def refine_cp2k_draft_once(
     """
     safe_resources = deepcopy(dict(resources)) if isinstance(resources, Mapping) else {}
     try:
-        before = audit_cp2k_draft(draft, geometry, safe_resources, group_policy)
+        before = audit_cp2k_draft(
+            draft, geometry, safe_resources, group_policy, task_type=task_type,
+        )
     except Exception as exc:  # Defensive boundary: an advisor must not kill generation.
         return {
             "status": "NEEDS_OWNER_DECISION",
@@ -1233,7 +1272,10 @@ def refine_cp2k_draft_once(
 
     selected_rewriter = rewriter or _default_rewriter
     try:
-        rewritten = _invoke_rewriter(selected_rewriter, draft, geometry, safe_resources, advice, group_policy)
+        rewritten = _invoke_rewriter(
+            selected_rewriter, draft, geometry, safe_resources, advice, group_policy,
+            task_type=task_type,
+        )
         revised_draft, revised_geometry, revised_resources = _normalise_rewriter_result(
             rewritten, draft, geometry, safe_resources
         )
@@ -1252,7 +1294,10 @@ def refine_cp2k_draft_once(
         }
 
     try:
-        after = audit_cp2k_draft(revised_draft, revised_geometry, revised_resources, group_policy)
+        after = audit_cp2k_draft(
+            revised_draft, revised_geometry, revised_resources, group_policy,
+            task_type=task_type,
+        )
     except Exception as exc:
         after = {
             "status": "AUDIT_UNAVAILABLE",

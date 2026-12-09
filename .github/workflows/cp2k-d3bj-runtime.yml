@@ -1,0 +1,45 @@
+name: CP2K D3(BJ) runtime regression
+
+on:
+  pull_request:
+    paths:
+      - "pipeline_contracts/input_backends/cp2k.py"
+      - "pipeline_contracts/cp2k_input_advisor.py"
+      - "tests/test_cp2k_d3bj_energy_regression.py"
+      - "tests/test_cp2k_d3bj_runtime.py"
+      - ".github/workflows/cp2k-d3bj-runtime.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  cp2k-d3bj:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: Tuzhidingdong/chem-scitoolkit
+          ref: 2f5a65d62529ba1477a185dd6d13c9a233fbdf06
+          path: chem-scitoolkit
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install CP2K and its data files
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y cp2k cp2k-data
+          data_dir="$(dpkg -L cp2k-data | grep -E '/BASIS_MOLOPT$' | head -n 1 | xargs dirname)"
+          test -f "$data_dir/dftd3.dat"
+          echo "CP2K_DATA_DIR=$data_dir" >> "$GITHUB_ENV"
+          command -v cp2k
+      - name: Install pinned CP2K linter dependencies
+        run: |
+          python -m pip install pytest
+          python -m pip install -e ./chem-scitoolkit
+      - name: Run CP2K D3(BJ) syntax, linter, and runtime regression
+        env:
+          CP2K_EXECUTABLE: cp2k
+          CHEM_SCI_TOOLKIT_SOURCE_ROOT: $GITHUB_WORKSPACE/chem-scitoolkit
+        run: python -m pytest -q tests/test_cp2k_d3bj_runtime.py
