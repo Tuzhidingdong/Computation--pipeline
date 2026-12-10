@@ -586,8 +586,8 @@ def test_energy_out_of_cell_coordinates_require_owner_review_without_translation
         "alpha": 90.0, "beta": 90.0, "gamma": 90.0,
     }
     deck = _deck().replace(
-        "  &SUBSYS\\n",
-        "  &SUBSYS\\n    &COORD\\n      H 1.0 1.0 1.0\\n      H 7.0 7.0 7.0\\n    &END COORD\\n",
+        "  &SUBSYS\n",
+        "  &SUBSYS\n    &COORD\n      H 1.0 1.0 1.0\n      H 7.0 7.0 7.0\n    &END COORD\n",
     )
     result = refine_cp2k_draft_once(
         deck, geometry, _resources(), task_type="ENERGY",

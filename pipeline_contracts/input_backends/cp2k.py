@@ -191,7 +191,7 @@ def _inject_cp2k_d3bj(text: str, configuration: Mapping[str, Any]) -> str:
         "&END PAIR_POTENTIAL",
         "&END VDW_POTENTIAL",
     )
-    if revised.count("&VDW_POTENTIAL") != 1 or any(item not in revised for item in required):
+    if len(re.findall(r"(?im)^[ \t]*&VDW_POTENTIAL\b", revised)) != 1 or any(item not in revised for item in required):
         raise CalculationInputError(
             "D3(BJ) &VDW_POTENTIAL block did not survive deterministic input translation",
             code="CP2K_BUILDER_RESULT_INVALID",

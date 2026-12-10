@@ -75,8 +75,10 @@ class _Builder:
             "  &DFT",
             "    BASIS_SET_FILE_NAME BASIS_MOLOPT",
             "    POTENTIAL_FILE_NAME GTH_POTENTIALS",
-            "    &PBE",
-            "    &END PBE",
+            "    &XC",
+            "      &PBE",
+            "      &END PBE",
+            "    &END XC",
             "    &SCF",
             "      EPS_SCF 1.0E-6",
             "      &DIAGONALIZATION",
@@ -144,7 +146,7 @@ def test_d3bj_is_translated_to_a_complete_idempotent_vdw_block(monkeypatch):
     assert builder.arguments["dispersion_model"] == "D3(BJ)"
     assert builder.arguments["dispersion_reference_functional"] == "PBE"
     assert builder.arguments["dispersion_parameter_file"] == "dftd3.dat"
-    assert draft.count("&VDW_POTENTIAL") == 1
+    assert len(re.findall(r"(?m)^\s*&VDW_POTENTIAL\b", draft)) == 1
     assert "&VDW_POTENTIAL\n" in draft
     assert "POTENTIAL_TYPE PAIR_POTENTIAL" in draft
     assert "TYPE DFTD3(BJ)" in draft
