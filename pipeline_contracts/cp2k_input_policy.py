@@ -1349,8 +1349,16 @@ def _remove_center_coordinates_from_cell(deck: str) -> tuple[str, bool]:
         body,
     )
     if revised_body == body:
-        return deck, False
-    return deck[:cell.start("body")] + revised_body + deck[cell.end("body"):], True
+        revised = deck
+        changed = False
+    else:
+        revised = deck[:cell.start("body")] + revised_body + deck[cell.end("body"):]
+        changed = True
+    if re.search(r"(?im)^[ \\t]*&CENTER_COORDINATES\\b", revised):
+        raise CP2KInputPolicyError(
+            "ENERGY single-point decks must not contain any CENTER_COORDINATES section"
+        )
+    return revised, changed
 
 
 def _declares_energy_run(deck: str, task_type: Any = None) -> bool:
