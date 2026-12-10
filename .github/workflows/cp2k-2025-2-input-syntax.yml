@@ -1,0 +1,91 @@
+name: CP2K 2025.2 real input syntax
+
+on:
+  pull_request:
+    paths:
+      - "pipeline_contracts/cp2k_input_policy.py"
+      - "pipeline_contracts/cp2k_electronic_workflows.py"
+      - "pipeline_contracts/cp2k_vibrational_workflows.py"
+      - "pipeline_contracts/user_supplied.py"
+      - "pipeline_contracts/real_workflow.py"
+      - "pipeline_contracts/schemas/electronic_properties_handoff.v1.0.0.schema.json"
+      - "tests/generate_cp2k_2025_2_validation_decks.py"
+      - "tests/test_cp2k_electronic_properties.py"
+      - "tests/test_cp2k_vibrational_workflows.py"
+      - "tests/test_user_supplied.py"
+      - "tests/test_user_supplied_cli.py"
+      - ".github/workflows/cp2k-2025-2-input-syntax.yml"
+  push:
+    branches:
+      - main
+    paths:
+      - "pipeline_contracts/cp2k_input_policy.py"
+      - "pipeline_contracts/cp2k_electronic_workflows.py"
+      - "pipeline_contracts/cp2k_vibrational_workflows.py"
+      - "pipeline_contracts/user_supplied.py"
+      - "pipeline_contracts/real_workflow.py"
+      - "pipeline_contracts/schemas/electronic_properties_handoff.v1.0.0.schema.json"
+      - "tests/generate_cp2k_2025_2_validation_decks.py"
+      - "tests/test_cp2k_electronic_properties.py"
+      - "tests/test_cp2k_vibrational_workflows.py"
+      - "tests/test_user_supplied.py"
+      - "tests/test_user_supplied_cli.py"
+      - ".github/workflows/cp2k-2025-2-input-syntax.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  cp2k-2025-2-input-syntax:
+    name: cp2klint + CP2K 2025.2 --check
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    env:
+      CP2K_IMAGE: cp2k/cp2k:2025.2_mpich_x86_64_psmp
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install CP2K input linter and generator dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install "cp2k-input-tools==0.9.3" numpy pytest
+      - name: Pull official CP2K 2025.2 Linux image
+        run: docker pull "$CP2K_IMAGE"
+      - name: Verify target CP2K executable version
+        run: |
+          docker run --rm "$CP2K_IMAGE" cp2k.psmp --version | tee "$RUNNER_TEMP/cp2k-version.txt"
+          grep -F "2025.2" "$RUNNER_TEMP/cp2k-version.txt"
+      - name: Generate full electronic, AB/A/B, and full/partial Hessian decks
+        run: |
+          python tests/generate_cp2k_2025_2_validation_decks.py --output-dir "$RUNNER_TEMP/cp2k-2025.2-decks"
+      - name: Run cp2klint and CP2K 2025.2 --check for every generated deck
+        shell: bash
+        run: |
+          set -euo pipefail
+          deck_dir="$RUNNER_TEMP/cp2k-2025.2-decks"
+          mapfile -t decks < <(find "$deck_dir" -maxdepth 1 -type f -name '*.inp' -print | sort)
+          test "${#decks[@]}" -eq 6
+          for deck in "${decks[@]}"; do
+            name="$(basename "$deck")"
+            echo "::group::cp2klint: $name"
+            cp2klint "$deck"
+            echo "cp2klint rc=0: $name"
+            echo "::endgroup::"
+            echo "::group::CP2K 2025.2 --check: $name"
+            docker run --rm \
+              --volume "$deck_dir:/work" \
+              --workdir /work \
+              "$CP2K_IMAGE" cp2k.psmp --check -i "/work/$name"
+            echo "cp2k 2025.2 --check rc=0: $name"
+            echo "::endgroup::"
+          done
+      - name: Run electronic, vibrational, and user-supplied routing regressions
+        run: |
+          python -m pytest -q \
+            tests/test_cp2k_electronic_properties.py \
+            tests/test_cp2k_vibrational_workflows.py \
+            tests/test_user_supplied.py \
+            tests/test_user_supplied_cli.py
