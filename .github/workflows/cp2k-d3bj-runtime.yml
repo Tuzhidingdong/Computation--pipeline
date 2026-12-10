@@ -41,7 +41,7 @@ jobs:
           echo "CP2K_EXECUTABLE=$cp2k_bin" >> "$GITHUB_ENV"
       - name: Install pinned CP2K linter dependencies
         run: |
-          python -m pip install pytest
+          python -m pip install pytest ase
           python -m pip install -e './chem-scitoolkit[dft]'
           echo "CHEM_SCI_TOOLKIT_SOURCE_ROOT=$GITHUB_WORKSPACE/chem-scitoolkit" >> "$GITHUB_ENV"
       - name: Run CP2K D3(BJ) and prepare-inputs end-to-end regressions
