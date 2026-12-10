@@ -1,0 +1,15 @@
+ CP2K version 2025.2
+ CP2K is an atomistic simulation and molecular dynamics software package.
+ SCF run converged in 11 steps
+ outer SCF loop converged in 11 iterations or 11.6 seconds; Convergence = 7.9E-07
+ ENERGY| Total FORCE_EVAL ( QS ) energy [a.u.]: -123.4567890123
+ Dispersion energy: -0.0043210000
+ Ideal and single determinant S**2 : 2.000000 2.009277
+ Informations at step = 19
+ Max. gradient = 1.234000E-04
+ RMS gradient = 5.678000E-05
+ Max. step size = 1.234000E-03
+ RMS step size = 5.678000E-04
+ GEOMETRY OPTIMIZATION COMPLETED
+ **** **** ******  **  PROGRAM ENDED AT                 2026-12-10 14:22:31.123
+ The number of warnings for this run is : 0
