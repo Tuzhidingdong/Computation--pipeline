@@ -195,7 +195,21 @@ class UserSuppliedCliEndToEndTests(unittest.TestCase):
                 "X SYNTHETIC-POTENTIAL\n", encoding="utf-8",
             )
             deck = source / "decks" / "case-alpha.inp"
-            deck.write_text(CP2K_DECK, encoding="utf-8")
+            vibration_deck = CP2K_DECK.replace(
+                "RUN_TYPE ENERGY", "RUN_TYPE VIBRATIONAL_ANALYSIS", 1
+            ).replace(
+                "&END GLOBAL\n",
+                "&END GLOBAL\n"
+                "&VIBRATIONAL_ANALYSIS\n"
+                "  &PRINT\n"
+                "    &PROGRAM_RUN_INFO ON\n"
+                "      FILENAME =case-alpha.vibLog\n"
+                "    &END PROGRAM_RUN_INFO\n"
+                "  &END PRINT\n"
+                "&END VIBRATIONAL_ANALYSIS\n",
+                1,
+            )
+            deck.write_text(vibration_deck, encoding="utf-8")
 
             workspace = root / "data-analysis"
             workspace.mkdir()
@@ -274,6 +288,10 @@ class UserSuppliedCliEndToEndTests(unittest.TestCase):
                     ])
                     self.assertEqual(validate_code, 0)
                     self.assertEqual(validated["status"], "READY_FOR_USER_CONFIRMATION")
+                    self.assertEqual(
+                        validated["cases"][0]["workflow_operation"],
+                        "cp2k.vibrational_analysis",
+                    )
 
                     confirm_code, confirmed = self._invoke([
                         "user-supplied", "confirm",
@@ -307,6 +325,15 @@ class UserSuppliedCliEndToEndTests(unittest.TestCase):
                     self.assertEqual(ran["source_kind"], "USER_SUPPLIED")
                     self.assertEqual(ran["status"], "COMPLETED")
                     self.assertEqual(ran["independent_tasks"], 1)
+                    from pipeline_contracts.workflow import WorkflowStore
+                    workflow_store = WorkflowStore(state_db)
+                    persisted_tasks = workflow_store.tasks(ran["workflow_run_id"])
+                    self.assertEqual(
+                        persisted_tasks[0]["operation"], "cp2k.vibrational_analysis"
+                    )
+                    persisted_task = json.loads(persisted_tasks[0]["task_json"])
+                    self.assertIn("case-alpha.vibLog", persisted_task["expected_outputs"])
+                    workflow_store.close()
 
                     resume_code, resumed = self._invoke([
                         "user-supplied", "resume", ran["workflow_run_id"],
