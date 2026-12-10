@@ -1,0 +1,52 @@
+name: CP2K vibrational workflows
+
+on:
+  pull_request:
+    paths:
+      - "pipeline_contracts/cp2k_vibrational_workflows.py"
+      - "pipeline_contracts/__init__.py"
+      - "tests/test_cp2k_vibrational_workflows.py"
+      - "docs/architecture/CP2K_VIBRATIONAL_WORKFLOWS.md"
+      - ".github/workflows/cp2k-vibrational-workflows.yml"
+  push:
+    branches:
+      - "feat/cp2k-partial-hessian-vibrational-thermochemistry"
+    paths:
+      - "pipeline_contracts/cp2k_vibrational_workflows.py"
+      - "pipeline_contracts/__init__.py"
+      - "tests/test_cp2k_vibrational_workflows.py"
+      - "docs/architecture/CP2K_VIBRATIONAL_WORKFLOWS.md"
+      - ".github/workflows/cp2k-vibrational-workflows.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  vibrational-contract:
+    name: vibrational contract (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os:
+          - ubuntu-latest
+          - windows-latest
+        python-version:
+          - "3.11"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+      - name: Install focused package and test dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install pytest numpy rdkit openpyxl python-docx jsonschema pyyaml
+      - name: Run vibrational workflow contract tests
+        run: python -m pytest -q tests/test_cp2k_vibrational_workflows.py
+      - name: Compile pipeline contracts
+        run: python -m compileall -q pipeline_contracts
+      - name: Check undefined names
+        run: |
+          python -m pip install ruff
+          python -m ruff check pipeline_contracts/cp2k_vibrational_workflows.py pipeline_contracts/__init__.py tests/test_cp2k_vibrational_workflows.py --select F821
