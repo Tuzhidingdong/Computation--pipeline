@@ -27,10 +27,10 @@ that consume Artifact IDs.
 
 | Data_analysis operation | Handoff fields and registration mapping |
 |---|---|
-| `dft.cube.cdd` | Register `cdd_fragments.complex_ab`, `fragment_a`, and `fragment_b` as Gaussian Cube Artifacts. Pass the resulting three IDs as `artifact_ids` in that exact order. Preserve each fragment's atom indices, charge, multiplicity and source SHA lineage. |
+| `dft.cube.cdd` | Register `cdd_fragments.complex_ab`, `fragment_a`, and `fragment_b` as Gaussian Cube Artifacts. Their registration provenance must explicitly declare `field_quantity=electron_density` and a supported `field_unit`. Pass the resulting three IDs as `artifact_ids` in that exact order. Preserve each fragment's atom indices, charge, multiplicity and source SHA lineage. |
 | `dft.pdos.d_band_center` | Register each `artifacts.pdos[]` path as `cp2k_pdos`; pass one or more IDs as `artifact_ids`. Preserve `scope`, `group_label`, `atom_indices_1based` and `spin` in Artifact provenance. Data_analysis independently requires verified ground-state task-family and Fermi-reference evidence; those parser/evidence fields are not supplied by this handoff schema. |
 | `dft.charge.bader` | Register `artifacts.cubes.e_density` as a Gaussian Cube and pass its ID plus top-level `expected_valence_electrons`. The handoff fixes `field_quantity=electron_density` and `bader_eligible=true`. Artifact registration must additionally provide an explicit density `field_unit`, which is required by Data_analysis but is intentionally not added to the frozen v1.0.0 schema. |
-| `dft.fukui.analysis` | Register the Cube path in each `fukui_states` entry and pass the N/N-1/N+1 state mapping with the corresponding Artifact ID, charge and multiplicity. Data_analysis requires the neutral state plus at least one charged state and enforces registered electron-density Cube/grid checks. |
+| `dft.fukui.analysis` | Register the Cube path in each `fukui_states` entry as a Gaussian Cube with explicit `field_quantity=electron_density` and `field_unit` provenance. Pass the N/N-1/N+1 state mapping with the corresponding Artifact ID, charge and multiplicity. Data_analysis requires the neutral state plus at least one charged state and enforces registered electron-density Cube/grid checks. |
 | `dft.multiwfn.bond_order` | Pass `artifacts.molden` as the `molden` mapping after registering/verifying the source. Its `path`, `sha256`, `pseudopotential_family=GTH` and `effective_core_charges` are the GTH/MO audit inputs. Pass the expected valence-electron count and molecular charge for the occupied-MO check. |
 
 The tests in `tests/test_electronic_handoff_integration.py` exercise this
@@ -41,9 +41,9 @@ invoke CP2K, Multiwfn, a live Data_analysis checkout, or any scientific system.
 
 - CDD, PDOS, Bader and Fukui file inputs must be registered by Data_analysis;
   the handoff's file paths are not themselves Artifact IDs.
-- Bader density-unit provenance and PDOS task-family/Fermi evidence are
-  additional upstream registration/parser requirements, not silently inferred
-  from the handoff.
+- CDD/Fukui Cube density semantics and units, Bader density-unit provenance,
+  and PDOS task-family/Fermi evidence are additional upstream registration/parser
+  requirements, not silently inferred from the handoff.
 - Molden SHA and the GTH element-to-q map remain explicit and are passed to the
   Data_analysis preflight.
 - No project, molecule, job, cluster, account or local absolute path is embedded
