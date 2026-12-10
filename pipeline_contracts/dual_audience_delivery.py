@@ -34,11 +34,6 @@ _WINDOWS_PATH = re.compile(r"\b[A-Za-z]:[\\/][^\s<>\"']*")
 _POSIX_PATH = re.compile(
     r"(?<![:/A-Za-z0-9])/(?:[A-Za-z0-9_.@+~-]+/)+[A-Za-z0-9_.@+~-]+"
 )
-)
-_WINDOWS_PATH = re.compile(r"\\b[A-Za-z]:[\\\\/][^\\s<>\"']*")
-_POSIX_PATH = re.compile(
-    r"(?<![:/A-Za-z0-9])/(?:[A-Za-z0-9_.@+~-]+/)+[A-Za-z0-9_.@+~-]+"
-)
 
 
 class DualAudienceDeliveryError(ValueError):
