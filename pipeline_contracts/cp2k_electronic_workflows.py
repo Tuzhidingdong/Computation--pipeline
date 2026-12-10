@@ -139,13 +139,12 @@ def _freeze_energy_deck(deck: str) -> tuple[str, dict[str, Any]]:
     if (_direct_value(cell_blocks[0].group("body"), cell_blocks[0].group("indent"), "PERIODIC") or "").upper() != "NONE":
         raise CP2KElectronicWorkflowError("frozen electronic workflows require CELL/PERIODIC NONE")
 
-    force_eval = _one_section(deck, "FORCE_EVAL")
-    vdw_blocks = [
-        match for match in _section_matches(deck, "VDW_POTENTIAL")
-        if len(match.group("indent")) == len(force_eval.group("indent")) + 2
-    ]
+    xc_blocks = _child_sections(dft.group("body"), dft.group("indent"), "XC")
+    if len(xc_blocks) != 1:
+        raise CP2KElectronicWorkflowError("baseline ENERGY deck requires exactly one &DFT/&XC section")
+    vdw_blocks = _child_sections(xc_blocks[0].group("body"), xc_blocks[0].group("indent"), "VDW_POTENTIAL")
     if len(vdw_blocks) != 1:
-        raise CP2KElectronicWorkflowError("baseline ENERGY deck requires exactly one FORCE_EVAL/VDW_POTENTIAL")
+        raise CP2KElectronicWorkflowError("baseline ENERGY deck requires exactly one &DFT/&XC/&VDW_POTENTIAL")
     pair_blocks = _child_sections(vdw_blocks[0].group("body"), vdw_blocks[0].group("indent"), "PAIR_POTENTIAL")
     if len(pair_blocks) != 1:
         raise CP2KElectronicWorkflowError("baseline ENERGY deck requires exactly one D3(BJ) pair-potential section")
