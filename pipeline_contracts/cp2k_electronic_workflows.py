@@ -123,7 +123,8 @@ def _freeze_energy_deck(deck: str) -> tuple[str, dict[str, Any]]:
         _direct_value(poisson_body, poisson_indent, "POISSON_SOLVER")
         or _direct_value(poisson_body, poisson_indent, "PSOLVER")
     )
-    if (solver or "").split()[0].upper() != "WAVELET":
+    solver_token = (solver or "").split()
+    if not solver_token or solver_token[0].upper() != "WAVELET":
         raise CP2KElectronicWorkflowError("frozen electronic workflows require the baseline WAVELET solver")
 
     if not re.search(r"(?i)\bTYPE\s+DFTD3\s*\(\s*BJ\s*\)", deck):
@@ -200,6 +201,10 @@ def _parse_valence_model(deck: str) -> dict[str, Any]:
         element_raw = _direct_value(body, block.group("indent"), "ELEMENT") or kind_label
         element = _normalize_element(element_raw)
         potential = _direct_value(body, block.group("indent"), "POTENTIAL")
+        if not (potential or "").strip().upper().startswith("GTH-"):
+            raise CP2KElectronicWorkflowError(
+                f"KIND {kind_label!r} must declare a GTH pseudopotential"
+            )
         q_match = re.search(r"(?:^|[-_])q(\d+)(?:$|[-_])", potential or "", re.I)
         if not q_match:
             raise CP2KElectronicWorkflowError(
@@ -371,11 +376,14 @@ def _subset_coordinates(deck: str, indices: Sequence[int]) -> str:
 
 def _normalize_structure(structure: Any) -> list[tuple[str, tuple[float, float, float]]]:
     if isinstance(structure, (str, Path)):
-        path = Path(structure)
-        if path.is_file():
-            raw_text = path.read_text(encoding="utf-8")
-        else:
-            raw_text = str(structure)
+        raw_text = str(structure)
+        if "\n" not in raw_text and "\r" not in raw_text:
+            path = Path(raw_text)
+            try:
+                if path.is_file():
+                    raw_text = path.read_text(encoding="utf-8")
+            except OSError:
+                pass
         lines = [line.strip() for line in raw_text.splitlines() if line.strip()]
         if lines and lines[0].isdigit():
             if len(lines) < int(lines[0]) + 2:
@@ -922,9 +930,6 @@ def prepare_cdd_fragment_inputs(
         pdos=_pdos_manifest_entries(label, atoms, properties),
         mo_cubes=_mo_manifest_entries(label, properties),
         cdd_fragments=cdd_records,
-        fukui_states=_manifest_fukui_defaults(
-            label, info["charge"], info["multiplicity"]
-        ),
     )
     return {
         "inputs": decks,
