@@ -415,8 +415,28 @@ def _subset_coordinates(deck: str, indices: Sequence[int]) -> str:
     coord, lines = _parse_coord_lines(deck)
     if not indices or max(indices) >= len(lines):
         raise CP2KElectronicWorkflowError("fragment atom index is outside the coordinate range")
-    selected = "".join(lines[index][1] for index in indices)
-    return _replace_section_body(deck, coord, selected)
+    selected_indices = set(indices)
+    output: list[str] = []
+    atom_index = 0
+    for line in coord.group("body").splitlines(keepends=True):
+        stripped = line.split("!", 1)[0].strip()
+        if not stripped:
+            output.append(line)
+            continue
+        fields = stripped.split()
+        is_coordinate = (
+            len(fields) >= 4
+            and all(_FLOAT_RE.fullmatch(value) for value in fields[1:4])
+        )
+        if not is_coordinate:
+            output.append(line)
+            continue
+        if atom_index in selected_indices:
+            output.append(line)
+        atom_index += 1
+    if atom_index != len(lines):
+        raise CP2KElectronicWorkflowError("coordinate block changed while selecting fragment atoms")
+    return _replace_section_body(deck, coord, "".join(output))
 
 
 def _normalize_structure(structure: Any) -> list[tuple[str, tuple[float, float, float]]]:
