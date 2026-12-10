@@ -103,3 +103,21 @@ __all__ += [
     "validate_input_generation_overrides",
     "resolve_input_generation_selection",
 ]
+
+from .cp2k_electronic_workflows import (
+    ELECTRONIC_PROPERTIES_HANDOFF_SCHEMA_VERSION,
+    CP2KElectronicWorkflowError,
+    build_electronic_properties_handoff_manifest,
+    validate_electronic_properties_handoff_manifest,
+    prepare_cdd_fragment_inputs,
+    prepare_fukui_single_points,
+)
+
+__all__ += [
+    "ELECTRONIC_PROPERTIES_HANDOFF_SCHEMA_VERSION",
+    "CP2KElectronicWorkflowError",
+    "build_electronic_properties_handoff_manifest",
+    "validate_electronic_properties_handoff_manifest",
+    "prepare_cdd_fragment_inputs",
+    "prepare_fukui_single_points",
+]
