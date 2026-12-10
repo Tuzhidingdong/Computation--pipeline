@@ -1628,6 +1628,7 @@ def main(argv=None):
             raise ValueError("--job-id must be supplied once or exactly once per --input-file")
         reports = []
         explicit_metadyn_paths = [Path(value).expanduser().resolve(strict=True) for value in args.metadyn_log]
+        used_explicit_metadyn_paths: set[Path] = set()
         for index, path_value in enumerate(args.input_file):
             log_path = Path(path_value).expanduser().resolve(strict=True)
             log_text = log_path.read_text(encoding="utf-8", errors="replace")
@@ -1698,6 +1699,8 @@ def main(argv=None):
                 companion_paths = companion_candidates
             metadyn_texts = []
             for companion in companion_paths:
+                if companion in explicit_metadyn_paths:
+                    used_explicit_metadyn_paths.add(companion)
                 marker = "HILLS" if "HILLS" in companion.name.upper() else "COLVAR"
                 metadyn_texts.append(f"# __SOURCE_NAME__={marker}\n" + companion.read_text(encoding="utf-8", errors="replace"))
             report = parse_calculation_report(
@@ -1711,6 +1714,14 @@ def main(argv=None):
             for companion in companion_paths:
                 report.envelope.input_artifacts.append({"path": str(companion), "sha256": sha256_file(companion), "role": "metadynamics_companion"})
             reports.append(report)
+        if len(args.input_file) > 1:
+            unbound_explicit = sorted(set(explicit_metadyn_paths) - used_explicit_metadyn_paths)
+            if unbound_explicit:
+                paths = ", ".join(str(item) for item in unbound_explicit)
+                raise ValueError(
+                    "Batch --metadyn-log files must be in the matching job log directory "
+                    "and named with the log stem plus -COLVAR/-HILLS; unbound path(s): " + paths
+                )
         result = write_report_artifacts(reports, args.output_dir)
         result["reports"] = [
             {"job_id": report.envelope.job_id, "status": report.status, "converged": report.converged,
