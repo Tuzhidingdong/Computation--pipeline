@@ -1581,7 +1581,7 @@ def apply_cp2k_electronic_properties_policy(
     *,
     pdos: bool = False,
     pdos_nlumo: int | None = None,
-    ldos_groups: Any = None,
+    ldos_groups: Sequence[Mapping[str, Any]] | None = None,
     e_density_cube: bool = False,
     e_density_spin: bool = False,
     v_hartree_cube: bool = False,
