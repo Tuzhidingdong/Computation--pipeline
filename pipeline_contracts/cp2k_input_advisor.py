@@ -654,8 +654,8 @@ def audit_cp2k_draft(
         )
         ot_configured = bool(
             ot_body
-            and re.search(r"(?im)^[ \t]*MINIMIZER\s+DIIS\b", ot_body.group("body"))
-            and re.search(r"(?im)^[ \t]*PRECONDITIONER\s+FULL_ALL\b", ot_body.group("body"))
+            and re.search(r"(?im)^[ \t]*MINIMIZER\s+\S+\b", ot_body.group("body"))
+            and re.search(r"(?im)^[ \t]*PRECONDITIONER\s+\S+\b", ot_body.group("body"))
             and re.search(r"(?im)^[ \t]*&OUTER_SCF\b", text)
         )
         if (
@@ -860,18 +860,18 @@ def _rewrite_cell(text: str, target: Sequence[float]) -> str:
 
 
 def _ensure_ot_configuration(text: str) -> str:
-    """Normalize the nested OT block and OUTER_SCF as distinct CP2K sections."""
-    scf = re.search(
-        r"(?ims)^(?P<indent>[ \t]*)&SCF\b(?P<header>[^\n]*)\n(?P<body>.*?)^(?P<endindent>[ \t]*)&END\s+SCF\b(?P<endtail>[^\n]*)(?:\n|$)",
-        text,
+    """Ensure OT and OUTER_SCF are sibling SCF sections without rewriting explicit values."""
+    scf_pattern = re.compile(
+        r"(?ims)^(?P<indent>[ \t]*)&SCF\b(?P<header>[^\n]*)\n"
+        r"(?P<body>.*?)^(?P<endindent>[ \t]*)&END\s+SCF\b(?P<endtail>[^\n]*)(?:\n|$)"
     )
+    scf = scf_pattern.search(text)
     if not scf:
         return text
 
     body = scf.group("body")
-    # A previous rewrite may have left adjacent section terminators on one line.
-    # Split them before parsing, so the OUTER_SCF keyword is never captured as
-    # trailing text belonging to the &END OT line.
+    # Repair only a same-line boundary. Never splice sections using offsets
+    # computed before a keyword replacement has changed the body length.
     body = re.sub(
         r"(?im)(&END\s+OT)\s+(&OUTER_SCF\b)",
         r"\1\n      \2",
@@ -879,22 +879,33 @@ def _ensure_ot_configuration(text: str) -> str:
     )
 
     ot_pattern = re.compile(
-        r"(?ims)^(?P<indent>[ \t]*)&OT\b[^\n]*\n.*?^[ \t]*&END\s+OT\b[^\n]*(?:\n|$)"
+        r"(?ims)^(?P<indent>[ \t]*)&OT\b(?P<header>[^\n]*)\n"
+        r"(?P<body>.*?)^(?P<endindent>[ \t]*)&END\s+OT\b(?P<endtail>[^\n]*)(?:\n|$)"
     )
-    existing_ot = ot_pattern.search(body)
-    indent = existing_ot.group("indent") if existing_ot else scf.group("indent") + "  "
-    canonical_ot = (
-        indent + "&OT\n"
-        + indent + "  MINIMIZER DIIS\n"
-        + indent + "  PRECONDITIONER FULL_ALL\n"
-        + indent + "&END OT\n"
-    )
-    if existing_ot:
-        body = body[:existing_ot.start()] + canonical_ot + body[existing_ot.end():]
+    ot = ot_pattern.search(body)
+    if ot:
+        indent = ot.group("indent")
+        ot_body = ot.group("body")
+        for key, default in (("MINIMIZER", "DIIS"), ("PRECONDITIONER", "FULL_ALL")):
+            if not re.search(rf"(?im)^[ \t]*{key}\s+\S+", ot_body):
+                ot_body += f"{indent}  {key} {default}\n"
+        updated_ot = (
+            indent + "&OT" + ot.group("header") + "\n"
+            + ot_body
+            + ot.group("endindent") + "&END OT" + ot.group("endtail") + "\n"
+        )
+        body = body[:ot.start()] + updated_ot + body[ot.end():]
     else:
-        body += canonical_ot
+        indent = scf.group("indent") + "  "
+        body += (
+            indent + "&OT\n"
+            + indent + "  MINIMIZER DIIS\n"
+            + indent + "  PRECONDITIONER FULL_ALL\n"
+            + indent + "&END OT\n"
+        )
 
     if not re.search(r"(?im)^[ \t]*&OUTER_SCF\b", body):
+        indent = scf.group("indent") + "  "
         body += (
             indent + "&OUTER_SCF\n"
             + indent + "  EPS_SCF 1.0E-6\n"
@@ -910,6 +921,7 @@ def _ensure_ot_configuration(text: str) -> str:
         + scf.group("endindent") + "&END SCF" + scf.group("endtail") + "\n"
     )
     return text[:scf.start()] + updated_scf + text[scf.end():]
+
 
 def _remove_smearing(text: str) -> str:
     text = re.sub(

@@ -11317,6 +11317,11 @@ class ProjectPipeline:
         if run_type is None:
             raise ValueError(f"local CP2K input preparation does not support operation {operation!r}")
         builder_run_type = "ENERGY" if operation == "cp2k.vibrational_analysis" else run_type
+        from .input_backends.cp2k import (
+            _cp2k_dispersion_configuration,
+            _inject_cp2k_d3bj,
+        )
+        dispersion_configuration = _cp2k_dispersion_configuration(method)
         builder = builder_class(
             project_name=f"{run_id}-{calculation['id']}",
             run_type=builder_run_type,
@@ -11349,12 +11354,26 @@ class ProjectPipeline:
             "smearing": dict(method["smearing"]) if isinstance(method.get("smearing"), Mapping) else None,
             "added_mos": method.get("added_mos"),
             "mixing": dict(method["mixing"]) if isinstance(method.get("mixing"), Mapping) else None,
-            "dispersion_model": method.get("dispersion_model"),
-            "dispersion_reference_functional": method.get("dispersion_reference_functional"),
-            "dispersion_parameter_file": method.get("dispersion_parameter_file"),
+            "dispersion_model": (
+                dispersion_configuration["model"] if dispersion_configuration
+                else method.get("dispersion_model")
+            ),
+            "dispersion_reference_functional": (
+                dispersion_configuration["reference_functional"] if dispersion_configuration
+                else method.get("dispersion_reference_functional")
+            ),
+            "dispersion_parameter_file": (
+                dispersion_configuration["parameter_file"] if dispersion_configuration
+                else method.get("dispersion_parameter_file")
+            ),
             "print_sections": list(method["print_sections"]) if isinstance(method.get("print_sections"), list) else None,
         }
         input_text = builder.build_finite_system(**builder_parameters)
+        # The project prepare-inputs path must use the same complete, idempotent
+        # D3(BJ) translation as CP2KCalculationInputBackend; Builder arguments
+        # alone are not a reliable source of the required CP2K pair-potential deck.
+        if dispersion_configuration is not None:
+            input_text = _inject_cp2k_d3bj(input_text, dispersion_configuration)
         if operation == "cp2k.geo_opt":
             input_text = apply_cp2k_optimization_parameters(input_text, effective_parameters)
         elif operation == "cp2k.vibrational_analysis":

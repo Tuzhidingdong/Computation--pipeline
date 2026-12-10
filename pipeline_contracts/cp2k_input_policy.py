@@ -375,26 +375,57 @@ def resolve_scf_strategy(system: Mapping[str, Any] | None = None,
             "reason_codes": reasons or ["metallic_system_class"],
         }
     if molecular_like:
-        scf_config = met_map.get("scf")
+        scf_config = met_map.get("scf") if isinstance(met_map.get("scf"), Mapping) else {}
+        ot_config = met_map.get("ot") if isinstance(met_map.get("ot"), Mapping) else {}
+        outer_config = ot_config.get("outer_scf")
+        outer_config = outer_config if isinstance(outer_config, Mapping) else {}
         minimizer = str(
-            (scf_config.get("minimizer") if isinstance(scf_config, Mapping) else None)
-            or met_map.get("minimizer") or "DIIS"
+            ot_config.get("minimizer")
+            or scf_config.get("minimizer")
+            or met_map.get("minimizer")
+            or "DIIS"
         ).upper()
         allowed = set(_section_policy("molecular_solver_policy").get("minimizers") or ["CG", "DIIS"])
         if minimizer not in allowed:
             raise CP2KInputPolicyError(f"unsupported OT minimizer {minimizer!r}; expected one of {sorted(allowed)}")
+        preconditioner = str(
+            ot_config.get("preconditioner")
+            or _section_policy("molecular_solver_policy").get("preconditioner")
+            or "FULL_ALL"
+        ).upper()
+        if not re.fullmatch(r"[A-Z0-9_]+", preconditioner):
+            raise CP2KInputPolicyError("method.ot.preconditioner must be a CP2K keyword token")
+        energy_gap = ot_config.get("energy_gap")
+        if energy_gap is not None:
+            energy_gap = _number(energy_gap)
+            if energy_gap is None or energy_gap <= 0:
+                raise CP2KInputPolicyError("method.ot.energy_gap must be a positive finite number")
+        line_search = ot_config.get("linesearch", ot_config.get("line_search"))
+        if line_search is not None:
+            line_search = str(line_search).strip().upper()
+            if line_search not in {"2PNT", "3PNT", "GOLD"}:
+                raise CP2KInputPolicyError("method.ot.linesearch must be 2PNT, 3PNT or GOLD")
+        outer_declared = ot_config.get("outer_scf", True)
+        outer_enabled = bool(outer_declared)
+        outer_max_scf = (
+            ot_config.get("outer_scf_max_scf")
+            or outer_config.get("max_scf")
+            or (outer_declared if isinstance(outer_declared, (int, float)) and not isinstance(outer_declared, bool) else None)
+            or _default_outer_scf_max_scf(sys_map, met_map)
+        )
+        outer_max_scf = _positive_int(outer_max_scf, 20) or 20
         return {
             "status": "RESOLVED", "system_class": system_class,
             "solver": "OT", "smearing": False, "smearing_method": "NONE",
-            "minimizer": minimizer,
-            "preconditioner": str(_section_policy("molecular_solver_policy").get("preconditioner") or "FULL_ALL").upper(),
-            "outer_scf": bool(_section_policy("molecular_solver_policy").get("outer_scf", True)),
-            "outer_scf_max_scf": _default_outer_scf_max_scf(sys_map, met_map),
+            "minimizer": minimizer, "preconditioner": preconditioner,
+            "energy_gap": energy_gap, "linesearch": line_search,
+            "outer_scf": outer_enabled,
+            "outer_scf_max_scf": outer_max_scf,
             "basis": "MOLECULAR_OR_COMPLEX_OT",
             "rationale": (
                 "Non-periodic molecules and coordination complexes use variational-equivalent "
                 "OT with integer occupations so open-shell/broken-symmetry spin states are not "
-                "collapsed by fractional-occupation smearing."
+                "collapsed by fractional-occupation smearing. Explicit method.ot values are preserved."
             ),
             "reason_codes": ["molecular_or_complex_system_class"],
         }
@@ -410,82 +441,57 @@ def resolve_scf_strategy(system: Mapping[str, Any] | None = None,
 
 
 def ensure_ot_solver(deck: str, strategy: Mapping[str, Any]) -> tuple[str, bool]:
-    """Apply a resolved OT strategy to a deck (idempotent)."""
+    """Apply a resolved OT strategy using fresh section offsets for every edit."""
     if not isinstance(deck, str) or not isinstance(strategy, Mapping):
         raise CP2KInputPolicyError("deck and strategy are required")
     if str(strategy.get("solver") or "").upper() != "OT":
         return deck, False
-    revised = deck
-    minimizer = str(strategy.get("minimizer") or "DIIS").upper()
-    preconditioner = str(strategy.get("preconditioner") or "FULL_ALL").upper()
-    diag = re.compile(
-        r"(?ims)^(?P<indent>[ \t]*)&DIAGONALIZATION\b[^\n]*\n.*?^[ \t]*&END\s+DIAGONALIZATION\b[^\n]*(?:\n|$)"
-    )
-    if diag.search(revised):
-        revised = diag.sub(
-            lambda m: (f"{m.group('indent')}&OT\n"
-                       f"{m.group('indent')}  MINIMIZER {minimizer}\n"
-                       f"{m.group('indent')}  PRECONDITIONER {preconditioner}\n"
-                       f"{m.group('indent')}&END OT\n"),
-            revised, count=1,
-        )
+    scf = _block(deck, "SCF")
+    if scf is None:
+        raise CP2KInputPolicyError("OT strategy requires an existing &SCF section")
+
+    values = {
+        "MINIMIZER": str(strategy.get("minimizer") or "DIIS").strip().upper(),
+        "PRECONDITIONER": str(strategy.get("preconditioner") or "FULL_ALL").strip().upper(),
+    }
+    if values["MINIMIZER"] not in set(_section_policy("molecular_solver_policy").get("minimizers") or ["CG", "DIIS"]):
+        raise CP2KInputPolicyError("unsupported OT MINIMIZER")
+    if not re.fullmatch(r"[A-Z0-9_]+", values["PRECONDITIONER"]):
+        raise CP2KInputPolicyError("unsupported OT PRECONDITIONER")
+    energy_gap = strategy.get("energy_gap")
+    if energy_gap is not None:
+        parsed_gap = _number(energy_gap)
+        if parsed_gap is None or parsed_gap <= 0:
+            raise CP2KInputPolicyError("OT ENERGY_GAP must be a positive finite number")
+        values["ENERGY_GAP"] = format(parsed_gap, ".12g")
+    line_search = strategy.get("linesearch")
+    if line_search is not None:
+        token = str(line_search).strip().upper()
+        if token not in {"2PNT", "3PNT", "GOLD"}:
+            raise CP2KInputPolicyError("unsupported OT LINESEARCH")
+        values["LINESEARCH"] = token
+
+    body = scf.group("body")
+    indent = scf.group("indent")
+    body = _remove_scf_child(body, "DIAGONALIZATION")
+    body = _upsert_scf_child(body, indent, "OT", values)
+    body = _remove_scf_child(body, "SMEAR")
+    body = _remove_scf_child(body, "MIXING")
+    body = re.sub(r"(?im)^([ \t]*)(?:SMEAR\s+ON|ADDED_MOS\s+\d+)\s*(?:\n|$)", "", body)
+
+    if strategy.get("outer_scf", True):
+        outer_values = {
+            "EPS_SCF": "1.0E-6",
+            "MAX_SCF": str(_positive_int(strategy.get("outer_scf_max_scf"), 20) or 20),
+        }
+        body = _upsert_scf_child(body, indent, "OUTER_SCF", outer_values)
     else:
-        revised = re.sub(r"(?im)^([ \t]*)(?:SCF_)?METHOD\s+DIAGONALIZATION\b",
-                         r"\1METHOD OT", revised, count=1)
-    revised = re.sub(r"(?ims)^[ \t]*&SMEAR\b[^\n]*\n.*?^[ \t]*&END\s+SMEAR\b[^\n]*(?:\n|$)", "", revised)
-    revised = re.sub(r"(?im)^[ \t]*SMEAR\s+ON\s*(?:\n|$)", "", revised)
-    revised = re.sub(r"(?im)^[ \t]*ADDED_MOS\s+[-+]?\d+\s*(?:\n|$)", "", revised)
-    ot_block = _block(revised, "OT")
-    if ot_block:
-        indent = ot_block.group("indent")
-        body = ot_block.group("body")
-        if re.search(r"(?im)^[ \t]*MINIMIZER\b", body):
-            revised = re.sub(r"(?im)^([ \t]*)MINIMIZER\s+\S+",
-                             rf"\1MINIMIZER {minimizer}", revised, count=1)
-        else:
-            revised = revised[:ot_block.start("body")] + (
-                f"{indent}  MINIMIZER {minimizer}\n"
-            ) + revised[ot_block.start("body"):]
-        ot_block = _block(revised, "OT")
-        assert ot_block is not None
-        if not re.search(r"(?im)^[ \t]*PRECONDITIONER\s+FULL_ALL\b", ot_block.group("body")):
-            revised = re.sub(r"(?im)^([ \t]*)PRECONDITIONER\s+\S+",
-                             rf"\1PRECONDITIONER {preconditioner}", revised, count=1)
-            ot_block = _block(revised, "OT")
-            assert ot_block is not None
-            revised = revised[:ot_block.end("body")] + (
-                f"{indent}  PRECONDITIONER {preconditioner}\n"
-            ) + revised[ot_block.end("body"):]
-        outer_scf_max_scf = _positive_int(strategy.get("outer_scf_max_scf"), 20) or 20
-        outer_block = _block(revised, "OUTER_SCF")
-        if outer_block is None:
-            insert_at = ot_block.end(0)
-            revised = (
-                revised[:insert_at] + "\n"
-                + f"{indent}&OUTER_SCF\n{indent}  EPS_SCF 1.0E-6\n"
-                + f"{indent}  MAX_SCF {outer_scf_max_scf}\n"
-                + f"{indent}&END OUTER_SCF\n" + revised[insert_at:]
-            )
-        else:
-            outer_body = outer_block.group("body")
-            max_scf = re.search(r"(?im)^([ \t]*)MAX_SCF\s+(\d+)", outer_body)
-            if max_scf is None:
-                outer_body = (
-                    f"{outer_block.group('indent')}  MAX_SCF {outer_scf_max_scf}\n"
-                    + outer_body
-                )
-            elif int(max_scf.group(2)) < outer_scf_max_scf:
-                outer_body = re.sub(
-                    r"(?im)^([ \t]*)MAX_SCF\s+\d+",
-                    rf"\1MAX_SCF {outer_scf_max_scf}",
-                    outer_body,
-                    count=1,
-                )
-            revised = (
-                revised[:outer_block.start("body")] + outer_body
-                + revised[outer_block.end("body"):]
-            )
-    return revised, revised != deck
+        body = _remove_scf_child(body, "OUTER_SCF")
+
+    updated = (
+        deck[:scf.start("body")] + body + deck[scf.end("body"):]
+    )
+    return updated, updated != deck
 
 
 def ensure_spin_population_print(deck: str, *, uks: bool, sections: list[str] | None = None) -> tuple[str, list[str]]:
