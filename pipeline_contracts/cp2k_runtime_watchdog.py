@@ -16,7 +16,8 @@ _CHARGE_RE = re.compile(
     rf"Total charge density on r-space grids\s*[:=]?\s*({_FLOAT})", re.IGNORECASE
 )
 _ENERGY_RE = re.compile(
-    rf"ENERGY\|\s*Total FORCE_EVAL.*?energy(?:\s*\([^)]*\)|\s*\[[^]]+\])?\s*[:=]\s*({_FLOAT})",
+    rf"^\s*ENERGY\|\s*Total\s+FORCE_EVAL\b[^\r\n]*?\benergy\b"
+    rf"(?:\s*(?:\([^()\r\n]*\)|\[[^\]\r\n]*\]))?\s*[:=]\s*({_FLOAT})",
     re.IGNORECASE,
 )
 _TOTAL_ENERGY_RE = re.compile(rf"^\s*Total energy\s*:\s*({_FLOAT})", re.IGNORECASE)
@@ -25,10 +26,10 @@ _STEP_RE = re.compile(
     re.IGNORECASE,
 )
 _FORCE_RE = re.compile(
-    rf"\bMax(?:imum)?\.?\s+(?:force|gradient)\s*[:=]\s*({_FLOAT})", re.IGNORECASE
+    rf"^\s*(?:OPT\|\s*)?Max(?:imum)?\.?\s+(?:force|gradient)\s*(?:[:=]\s*)?({_FLOAT})", re.IGNORECASE
 )
 _RMS_GRADIENT_RE = re.compile(
-    rf"\bRMS\s+gradient\s*[:=]\s*({_FLOAT})", re.IGNORECASE
+    rf"^\s*(?:OPT\|\s*)?RMS\s+gradient\s*(?:[:=]\s*)?({_FLOAT})", re.IGNORECASE
 )
 _SPIN_RE = re.compile(
     rf"^\s*(?:Total\s+magnetization|Integrated\s+spin\s+density|Total\s+spin\s+density)"
@@ -445,7 +446,7 @@ def inspect_cp2k_runtime_health(
                 lines, [index], metrics, job_id,
             )
 
-    if re.search(r"(?im)^\s*PROGRAM ENDED AT\b", output_text):
+    if any("PROGRAM ENDED AT" in line.upper() for line in lines):
         terminal = [i for i, line in enumerate(lines) if "PROGRAM ENDED AT" in line.upper()]
         return _report("COMPLETED", None, "NO_ACTION", lines, terminal[-1:], metrics, job_id)
 
