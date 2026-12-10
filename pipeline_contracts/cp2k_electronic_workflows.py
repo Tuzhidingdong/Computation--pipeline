@@ -451,6 +451,122 @@ def _subset_coordinates(deck: str, indices: Sequence[int]) -> str:
     return _replace_section_body(deck, coord, "".join(output))
 
 
+def _strip_fragment_unsafe_print_sections(deck: str) -> str:
+    """Remove AB-scoped orbital/property print blocks from a fragment deck."""
+    dft = _one_section(deck, "DFT")
+    dft_body = dft.group("body")
+    print_blocks = _child_sections(dft_body, dft.group("indent"), "PRINT")
+    if len(print_blocks) > 1:
+        raise CP2KElectronicWorkflowError(
+            "fragment deck has ambiguous duplicate direct &DFT/&PRINT sections"
+        )
+    if not print_blocks:
+        return deck
+
+    print_match = print_blocks[0]
+    print_body = print_match.group("body")
+    unsafe_names = ("PDOS", "LDOS", "MO_MOLDEN", "V_HARTREE_CUBE", "MO_CUBES")
+    spans = [
+        (match.start(), match.end())
+        for name in unsafe_names
+        for match in _section_matches(print_body, name)
+    ]
+    merged_spans: list[list[int]] = []
+    for start, end in sorted(spans):
+        if merged_spans and start <= merged_spans[-1][1]:
+            merged_spans[-1][1] = max(merged_spans[-1][1], end)
+        else:
+            merged_spans.append([start, end])
+
+    cleaned_body = print_body
+    for start, end in reversed(merged_spans):
+        cleaned_body = cleaned_body[:start] + cleaned_body[end:]
+    if re.search(
+        r"(?im)^[ \t]*&(PDOS|LDOS|MO_MOLDEN|V_HARTREE_CUBE|MO_CUBES)\b",
+        cleaned_body,
+    ):
+        raise CP2KElectronicWorkflowError(
+            "unable to safely remove AB-scoped print sections from fragment deck"
+        )
+
+    cleaned_dft_body = _replace_section_body(dft_body, print_match, cleaned_body)
+    return _replace_section_body(deck, dft, cleaned_dft_body)
+
+
+def _map_fragment_ldos_groups(
+    groups: Any, selected_indices: Sequence[int], ab_atom_count: int
+) -> list[dict[str, Any]]:
+    """Map AB 1-based LDOS indices into the selected fragment's 1-based order."""
+    if groups is None:
+        return []
+    if not isinstance(groups, Sequence) or isinstance(groups, (str, bytes)):
+        raise CP2KElectronicWorkflowError("ldos_groups must be a sequence of mappings")
+
+    global_to_local = {
+        global_index + 1: local_index + 1
+        for local_index, global_index in enumerate(selected_indices)
+    }
+    mapped_groups: list[dict[str, Any]] = []
+    for group_number, group in enumerate(groups, start=1):
+        if not isinstance(group, Mapping):
+            raise CP2KElectronicWorkflowError("each ldos_groups item must be a mapping")
+        raw_indices = group.get("atom_indices_1based", group.get("indices"))
+        if not isinstance(raw_indices, Sequence) or isinstance(raw_indices, (str, bytes)):
+            raise CP2KElectronicWorkflowError(
+                "LDOS atom_indices_1based must be a sequence"
+            )
+        parent_indices = [
+            _strict_int(value, "LDOS atom index", minimum=1) for value in raw_indices
+        ]
+        if not parent_indices or len(parent_indices) != len(set(parent_indices)):
+            raise CP2KElectronicWorkflowError(
+                "each LDOS group requires unique positive 1-based atom indices"
+            )
+        for atom_index in parent_indices:
+            if atom_index > ab_atom_count:
+                raise CP2KElectronicWorkflowError(
+                    f"LDOS atom index {atom_index} is outside AB atom range 1..{ab_atom_count}"
+                )
+        local_indices = [
+            global_to_local[index] for index in parent_indices if index in global_to_local
+        ]
+        if local_indices:
+            label = str(
+                group.get("group_label", group.get("label", f"group-{group_number}"))
+            ).strip()
+            if not label or any(character in label for character in "\r\n"):
+                raise CP2KElectronicWorkflowError(
+                    "LDOS group_label must be a non-empty single-line string"
+                )
+            mapped_groups.append({
+                "group_label": label,
+                "atom_indices_1based": local_indices,
+            })
+    return mapped_groups
+
+
+def _validate_fragment_ldos_indices(deck: str, fragment_atom_count: int) -> None:
+    """Fail closed if any generated fragment LDOS LIST is empty or out of range."""
+    for block in _section_matches(deck, "LDOS"):
+        list_values = re.findall(
+            r"(?im)^[ \t]*LIST\s+([^!\r\n]+)", block.group("body")
+        )
+        if len(list_values) != 1:
+            raise CP2KElectronicWorkflowError(
+                "each fragment LDOS section must contain exactly one LIST"
+            )
+        tokens = list_values[0].split()
+        if not tokens:
+            raise CP2KElectronicWorkflowError("fragment LDOS LIST cannot be empty")
+        for token in tokens:
+            atom_index = _strict_int(token, "fragment LDOS atom index", minimum=1)
+            if atom_index > fragment_atom_count:
+                raise CP2KElectronicWorkflowError(
+                    f"fragment LDOS LIST index {atom_index} exceeds fragment atom count "
+                    f"{fragment_atom_count}"
+                )
+
+
 def _normalize_structure(structure: Any) -> list[tuple[str, tuple[float, float, float]]]:
     if isinstance(structure, (str, Path)):
         raw_text = str(structure)
@@ -1024,9 +1140,30 @@ def prepare_cdd_fragment_inputs(
         clone = source if selected is None else _subset_coordinates(source, selected)
         clone = _set_dft_state(clone, charge, multiplicity)
         clone = _set_project(clone, f"{label}-{role.replace('_', '-')}")
-        policy_options = {key: value for key, value in properties.items() if key != "mo_indices"}
+        if selected is None:
+            role_properties = properties
+        else:
+            # Parent PRINT sections may contain atom indices and orbital requests
+            # that are invalid for the smaller fragment. Keep only the density
+            # cube and explicitly requested LDOS groups remapped to local indices.
+            clone = _strip_fragment_unsafe_print_sections(clone)
+            mapped_ldos = _map_fragment_ldos_groups(
+                properties.get("ldos_groups"), selected, len(atoms)
+            )
+            role_properties = {
+                "e_density_cube": True,
+                "cube_stride": properties.get("cube_stride", (1, 1, 1)),
+            }
+            if mapped_ldos:
+                role_properties["pdos"] = True
+                role_properties["ldos_groups"] = mapped_ldos
+        policy_options = {
+            key: value for key, value in role_properties.items() if key != "mo_indices"
+        }
         property_receipt = apply_cp2k_electronic_properties_policy(clone, **policy_options)
         clone = property_receipt["deck"]
+        if selected is not None:
+            _validate_fragment_ldos_indices(clone, len(selected))
         clone, restart_receipt = _bind_optional_wfn(
             clone, role, wfn_bindings, local_wfn_paths, expected_parent_run_id
         )
