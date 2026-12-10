@@ -17,7 +17,7 @@ from .reporting import (
 
 _FLOAT = r"[-+]?(?:\d+(?:\.\d*)?|\.\d+)(?:[EeDd][-+]?\d+)?"
 _FLOAT_RE = re.compile(_FLOAT)
-_TERMINAL_RE = re.compile(r"(?im)^\s*PROGRAM ENDED AT\b")
+_TERMINAL_RE = re.compile(r"(?im)^\s*(?:\*+\s*)*PROGRAM ENDED AT\b")
 _SCF_DONE_RE = re.compile(r"(?i)(?:SCF run converged|outer SCF loop converged)")
 _SCF_FAILED_RE = re.compile(r"(?i)(?:SCF run NOT converged|SCF run failed|outer SCF loop FAILED to converge)")
 _RUN_TYPE_RE = re.compile(r"(?im)^\s*RUN_TYPE\s+([A-Z_]+)")
@@ -28,15 +28,18 @@ _ENERGY_RE = re.compile(
 )
 _TOTAL_ENERGY_RE = re.compile(rf"^\s*Total energy\s*:\s*({_FLOAT})", re.I)
 _DISPERSION_RE = re.compile(rf"(?:dispersion(?: correction)? energy|vdw energy|d3 energy)\s*(?:\[[^]]+\])?\s*[:=]\s*({_FLOAT})", re.I)
-_SCF_RESIDUAL_RE = re.compile(rf"(?:SCF.*?(?:residual|RMS error)|RMS.*?residual)\s*[:=]\s*({_FLOAT})", re.I)
+_SCF_RESIDUAL_RE = re.compile(rf"\bSCF\b.*?\b(?:residual|RMS error)\b\s*[:=]\s*({_FLOAT})", re.I)
+_OUTER_SCF_RESIDUAL_RE = re.compile(rf"\bouter\s+SCF\b.*?\b(?:Convergence|rms\s+gradient)\s*[:=]\s*({_FLOAT})", re.I)
 _FORCE_RE = re.compile(rf"(?:Max(?:imum)?\.?\s+(?:force|gradient)|MAXIMUM FORCE)\s*[:=]\s*({_FLOAT})", re.I)
 _DISPLACEMENT_RE = re.compile(rf"(?:Max(?:imum)?\.?\s+(?:displacement|step)(?:\s+size)?)\s*[:=]\s*({_FLOAT})", re.I)
-_MAX_STEP_RE = re.compile(rf"Max\.\s*step\s+size\s*=\s*({_FLOAT})", re.I)
-_RMS_STEP_RE = re.compile(rf"RMS\s+step\s+size\s*=\s*({_FLOAT})", re.I)
-_RMS_GRADIENT_RE = re.compile(rf"RMS\s+gradient\s*=\s*({_FLOAT})", re.I)
+_MAX_GRADIENT_RE = re.compile(rf"^\s*Max\.\s*gradient\s*=\s*({_FLOAT})", re.I)
+_MAX_STEP_RE = re.compile(rf"^\s*Max\.\s*step\s+size\s*=\s*({_FLOAT})", re.I)
+_RMS_STEP_RE = re.compile(rf"^\s*RMS\s+step\s+size\s*=\s*({_FLOAT})", re.I)
+_RMS_GRADIENT_RE = re.compile(rf"^\s*RMS\s+gradient\s*=\s*({_FLOAT})", re.I)
+_OPT_DISPLACEMENT_RE = re.compile(rf"^\s*Max(?:imum)?\.?\s+displacement\s*[:=]\s*({_FLOAT})", re.I)
 _SPIN_RE = re.compile(rf"^\s*(?:Integrated absolute spin density|Integrated spin density|Total magnetization|Total spin density|Spin density)\s*[:=]\s*({_FLOAT})", re.I)
 _S2_RE = re.compile(rf"(?:<\s*S\s*\^?\s*2\s*>|S\s*\^?\s*2|⟨S²⟩)\s*[:=]\s*({_FLOAT})", re.I)
-_S2_IDEAL_ACTUAL_RE = re.compile(rf"Ideal\s+and\s+Self\s+consistent\s+S\s*\*\*\s*2\s*:\s*({_FLOAT})\s+({_FLOAT})", re.I)
+_S2_IDEAL_ACTUAL_RE = re.compile(rf"Ideal\s+and\s+(?:Self\s+consistent|single\s+determinant)\s+S\s*\*\*\s*2\s*:\s*({_FLOAT})\s+({_FLOAT})", re.I)
 _WARNING_SUMMARY_RE = re.compile(r"(?im)^\s*The number of warnings for this run is\s*:\s*(\d+)\s*$")
 _WARNING_BLOCK_RE = re.compile(r"(?i)(?:\*{3}\s*WARNING|DBCSR[^\n]*WARNING|WARNING[^\n]*DBCSR)")
 _TEMPERATURE_RE = re.compile(rf"(?:temperature|temp(?:erature)?)\s*(?:\[K\])?\s*[:=]\s*({_FLOAT})", re.I)
@@ -68,6 +71,40 @@ def _last_match(lines: Sequence[str], pattern: re.Pattern[str], unit: str | None
                 found = MetricValue.measured(value, unit, source_line=index + 1)
     return found or MetricValue.not_printed("No matching measurement line in the CP2K output.")
 
+
+
+
+def _last_scf_residual(lines: Sequence[str]) -> MetricValue:
+    """Return an electron-SCF residual, never a wall-time or geometry gradient."""
+    candidates: list[tuple[int, float]] = []
+    for index, line in enumerate(lines):
+        outer = _OUTER_SCF_RESIDUAL_RE.search(line)
+        explicit = _SCF_RESIDUAL_RE.search(line)
+        if outer or explicit:
+            match = outer or explicit
+            value = _number(match.group(1))
+            if value is not None:
+                candidates.append((index + 1, abs(value)))
+            continue
+        # CP2K iteration rows contain: iteration, method, time, convergence,
+        # total energy, change. The second numeric field is the SCF residual.
+        row = re.match(r"^\s*\d+\s+(.+)$", line)
+        if not row:
+            continue
+        remainder = row.group(1)
+        numbers = list(_FLOAT_RE.finditer(remainder))
+        if len(numbers) < 4:
+            continue
+        method = remainder[:numbers[0].start()]
+        if not re.search(r"\b(?:OT|DIIS|PULAY|BROY\w*|P_MIX|ANDERSON)\b", method, re.I):
+            continue
+        value = _number(numbers[1].group(0))
+        if value is not None:
+            candidates.append((index + 1, abs(value)))
+    if candidates:
+        line_number, value = candidates[-1]
+        return MetricValue.measured(value, source_line=line_number)
+    return MetricValue.not_printed("No explicit SCF convergence residual was found in iteration or outer-SCF output.")
 
 def _last_match_with_unit(lines: Sequence[str], pattern: re.Pattern[str], default_unit: str) -> MetricValue:
     found = None
@@ -164,31 +201,34 @@ def _block_value(text: str, name: str, cast: Any = str) -> MetricValue:
 
 
 def _task_types(log: str, deck: str) -> list[str]:
-    tasks = []
-    for text in (deck, log):
-        for match in _RUN_TYPE_RE.finditer(text):
-            value = match.group(1).upper()
-            if value not in tasks:
-                tasks.append(value)
+    deck_run_types = [match.group(1).upper() for match in _RUN_TYPE_RE.finditer(deck)]
+    log_run_types = [match.group(1).upper() for match in _RUN_TYPE_RE.finditer(log)]
+    # The submitted input deck is authoritative; use echoed log RUN_TYPE only
+    # when no deck RUN_TYPE was provided.
+    tasks = list(dict.fromkeys(deck_run_types or log_run_types))
+    combined = deck + "\n" + log
+    explicit_md_execution = bool(re.search(r"(?im)^\s*MD\|", log))
+    md_block_in_deck = bool(re.search(r"(?im)^\s*&MD(?:\s|$)", deck))
+    md_declared = "MD" in tasks or (not deck_run_types and (md_block_in_deck or explicit_md_execution))
     families = {
-        "BAND": bool(re.search(r"(?i)\b(?:BAND|NEB)\b", deck + "\n" + log)),
-        "DIMER": bool(re.search(r"(?i)\bDIMER\b", deck + "\n" + log)),
-        "IRC": bool(re.search(r"(?i)\bIRC\b", deck + "\n" + log)),
-        "VIBRATIONAL_ANALYSIS": bool(re.search(r"(?i)VIBRATIONAL_ANALYSIS|VIBRATIONAL ANALYSIS|PARTIAL HESSIAN|PHONOPY", deck + "\n" + log)),
-        "MD": bool(re.search(r"(?i)\bRUN_TYPE\s+MD\b|&MD\b|MOLECULAR DYNAMICS", deck + "\n" + log)),
-        "METADYN": bool(re.search(r"(?i)\bMETADYN\b|METADYNAMICS|&FREE_ENERGY", deck + "\n" + log)),
+        "BAND": bool(re.search(r"(?i)\b(?:BAND|NEB)\b", combined)),
+        "DIMER": bool(re.search(r"(?i)\bDIMER\b", combined)),
+        "IRC": bool(re.search(r"(?i)\bIRC\b", combined)),
+        "VIBRATIONAL_ANALYSIS": bool(re.search(r"(?i)VIBRATIONAL_ANALYSIS|VIBRATIONAL ANALYSIS|PARTIAL HESSIAN|PHONOPY", combined)),
+        # Never infer a task from the CP2K startup banner/cited prose.
+        "MD": md_declared,
+        "METADYN": bool(re.search(r"(?i)\bMETADYN\b|METADYNAMICS|&FREE_ENERGY", combined)),
     }
     for name, detected in families.items():
         if detected and name not in tasks:
             tasks.append(name)
     for name in ("TDDFPT", "LINEAR_RESPONSE", "NMR", "EPR", "XAS", "RT_PROPAGATION", "EHRENFEST_DYN",
                  "FARMING", "SWARM", "MC", "TMC", "PINT", "CELL_OPT", "GEO_OPT", "UMBRELLA", "SLOW_GROWTH", "TI"):
-        if re.search(rf"(?i)\b{name}\b", deck + "\n" + log) and name not in tasks:
+        if re.search(rf"(?i)\b{name}\b", combined) and name not in tasks:
             tasks.append(name)
     if "ENERGY_FORCE" in tasks and "ENERGY" in tasks:
         tasks.remove("ENERGY")
     return tasks
-
 
 def _family_sections(tasks: Sequence[str]) -> list[Any]:
     sections: list[Any] = []
@@ -282,21 +322,30 @@ def _fill_sections(report: CalculationReport, tasks: Sequence[str], deck: str, l
                 step = _STEP_RE.search(line)
                 if step:
                     current_step = int(step.group(1))
-                force = _FORCE_RE.search(line)
-                if force:
-                    val = _number(force.group(1))
+                max_gradient = _MAX_GRADIENT_RE.search(line)
+                if max_gradient:
+                    val = _number(max_gradient.group(1))
                     if val is not None:
-                        section.force_convergence_matrix.append({"step": current_step, "max_force": MetricValue.measured(abs(val), "hartree/bohr", source_step=current_step, source_line=idx + 1)})
-                displacement = _DISPLACEMENT_RE.search(line) or _MAX_STEP_RE.search(line)
-                if displacement:
-                    val = _number(displacement.group(1))
+                        section.force_convergence_matrix.append({
+                            "step": current_step,
+                            "max_force": MetricValue.measured(abs(val), "hartree/bohr", source_step=current_step, source_line=idx + 1),
+                        })
+                max_displacement = _OPT_DISPLACEMENT_RE.search(line) or _MAX_STEP_RE.search(line)
+                if max_displacement:
+                    val = _number(max_displacement.group(1))
                     if val is not None:
-                        section.displacement_convergence_matrix.append({"step": current_step, "max_displacement": MetricValue.measured(abs(val), "bohr", source_step=current_step, source_line=idx + 1)})
+                        section.displacement_convergence_matrix.append({
+                            "step": current_step,
+                            "max_displacement": MetricValue.measured(abs(val), "bohr", source_step=current_step, source_line=idx + 1),
+                        })
                 rms_step = _RMS_STEP_RE.search(line)
                 if rms_step:
                     val = _number(rms_step.group(1))
                     if val is not None:
-                        section.displacement_convergence_matrix.append({"step": current_step, "rms_displacement": MetricValue.measured(abs(val), "bohr", source_step=current_step, source_line=idx + 1)})
+                        section.displacement_convergence_matrix.append({
+                            "step": current_step,
+                            "rms_displacement": MetricValue.measured(abs(val), "bohr", source_step=current_step, source_line=idx + 1),
+                        })
                 rms_gradient = _RMS_GRADIENT_RE.search(line)
                 if rms_gradient:
                     val = _number(rms_gradient.group(1))
@@ -498,7 +547,7 @@ def parse_cp2k_report(
     report.physics_core.dispersion_declared = bool(re.search(r"(?i)(?:&VDW_POTENTIAL\b|DFTD[23]|DISPERSION_CORRECTION|DISPERSION\s+TRUE)", input_text))
     eps = _block_value(input_text, "EPS_SCF", float)
     report.physics_core.eps_scf = eps
-    residual = _last_match(lines, _SCF_RESIDUAL_RE)
+    residual = _last_scf_residual(lines)
     if residual.state.value != "MEASURED" and health_metrics.get("tail_residual") is not None:
         residual = MetricValue.measured(float(health_metrics["tail_residual"]), source_line=None, note="Reused the existing CP2K runtime watchdog's last SCF residual.")
     report.physics_core.last_scf_residual = residual
@@ -531,7 +580,7 @@ def parse_cp2k_report(
         report.physics_core.geometry_health["last_max_displacement"] = displacement
     for marker, code, severity, message, priority in (
         (r"(?i)SCF run NOT converged|SCF run failed", "SCF_NOT_CONVERGED", "HIGH", "The output explicitly reports an unconverged SCF cycle.", 12),
-        (r"(?i)Cholesky decompose failed|NaN|Infinity", "NUMERICAL_FAILURE", "CRITICAL", "The output contains a numerical failure marker.", 5),
+        (r"(?i)Cholesky decompose failed|\b(?:NaN|Infinity)\b", "NUMERICAL_FAILURE", "CRITICAL", "The output contains a numerical failure marker.", 5),
     ):
         match = re.search(marker, output_text)
         if match:

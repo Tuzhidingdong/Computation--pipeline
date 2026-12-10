@@ -228,7 +228,7 @@ FARMING
         second = parse_cp2k_report(terminal_log(), "RUN_TYPE GEO_OPT", envelope=ReportEnvelope(job_id="job-001"))
         table = render_batch_markdown([first, second])
         self.assertLess(table.index("job-001"), table.index("job-002"))
-        self.assertIn("Calculation family", table)
+        self.assertIn("| JobID | Job | Family | Status | Step | Energy (Ha) | Dispersion (Ha) | Max grad | RMS grad | Alerts | Gate |", table)
         with tempfile.TemporaryDirectory() as temp:
             result = write_report_artifacts([first, second], temp)
             self.assertTrue(Path(result["report_json"]).is_file())
@@ -327,6 +327,67 @@ FARMING
         self.assertAlmostEqual(section.rms_force.value, 0.000123)
         self.assertEqual(section.rms_force_convergence_matrix[0]["step"], 4)
         self.assertIn("rms_force", render_markdown(report))
+
+    def test_cp2k_2025_2_geo_opt_log_regression_fixture(self):
+        fixture_path = Path(__file__).parent / "fixtures" / "cp2k_2025_2_geo_opt.out"
+        log = fixture_path.read_text(encoding="utf-8")
+        deck = """RUN_TYPE GEO_OPT
+&GLOBAL
+  PROJECT cp2k_2025_2_geo_opt
+&END GLOBAL
+&DFT
+  EPS_SCF 1.0E-6
+&END DFT
+&MOTION
+  &GEO_OPT
+    MAX_FORCE 4.5E-4
+  &END GEO_OPT
+&END MOTION
+"""
+        report = parse_cp2k_report(log, deck)
+        self.assertEqual(report.status, "COMPLETED_CONVERGED")
+        self.assertTrue(report.completion_marker_seen)
+        self.assertTrue(report.converged)
+        self.assertEqual(report.family_names, ["OPTIMIZATION"])
+        self.assertFalse(any(isinstance(item, MolecularDynamicsSection) for item in report.sections))
+        self.assertFalse(any(alert.code == "NUMERICAL_FAILURE" for alert in report.alerts))
+        self.assertAlmostEqual(report.physics_core.measured_s2.value, 2.009277)
+        self.assertAlmostEqual(report.physics_core.last_scf_residual.value, 7.9e-7)
+        self.assertNotAlmostEqual(report.physics_core.last_scf_residual.value, 11.6)
+        self.assertEqual(report.physics_core.engine_warning_count.value, 0)
+        optimization = next(item for item in report.sections if isinstance(item, OptimizationSection))
+        self.assertAlmostEqual(optimization.force_convergence_matrix[-1]["max_force"].value, 1.234e-4)
+        self.assertAlmostEqual(optimization.rms_force.value, 5.678e-5)
+        self.assertAlmostEqual(optimization.displacement_convergence_matrix[-2]["max_displacement"].value, 1.234e-3)
+        self.assertAlmostEqual(optimization.displacement_convergence_matrix[-1]["rms_displacement"].value, 5.678e-4)
+        markdown = render_markdown(report)
+        self.assertIn("Completed optimization steps: 1", markdown)
+        self.assertIn("Final max gradient", markdown)
+        self.assertIn("Final RMS gradient", markdown)
+        self.assertIn("Final max step size", markdown)
+        self.assertIn("Final RMS step size", markdown)
+        self.assertIn("Convergence target met: YES", markdown)
+        self.assertNotIn("force_convergence_matrix", markdown)
+        self.assertNotIn("rms_force_convergence_matrix", markdown)
+        self.assertNotIn("displacement_convergence_matrix", markdown)
+        with tempfile.TemporaryDirectory() as temp:
+            artifacts = write_report_artifacts([report], temp)
+            payload = json.loads(Path(artifacts["report_json"]).read_text(encoding="utf-8"))
+            section_payload = next(item for item in payload["sections"] if item["family"] == "OPTIMIZATION")
+            self.assertEqual(len(section_payload["force_convergence_matrix"]), 1)
+            self.assertEqual(len(section_payload["rms_force_convergence_matrix"]), 1)
+            self.assertEqual(len(section_payload["displacement_convergence_matrix"]), 2)
+            self.assertNotIn("force_convergence_matrix", Path(artifacts["report_markdown"]).read_text(encoding="utf-8"))
+        batch = render_batch_markdown([report])
+        self.assertIn("| JobID | Job | Family | Status | Step | Energy (Ha) | Dispersion (Ha) | Max grad | RMS grad | Alerts | Gate |", batch)
+        self.assertIn("| 19 |", batch)
+
+    def test_numerical_failure_markers_use_complete_word_boundaries(self):
+        safe = parse_cp2k_report(terminal_log("Ideal and single determinant S**2 : 2.000000 2.009277"), "RUN_TYPE ENERGY")
+        self.assertNotIn("NUMERICAL_FAILURE", {alert.code for alert in safe.alerts})
+        for marker in ("NaN", "Infinity"):
+            failed = parse_cp2k_report(terminal_log(f"Numerical value: {marker}"), "RUN_TYPE ENERGY")
+            self.assertIn("NUMERICAL_FAILURE", {alert.code for alert in failed.alerts})
 
     def test_real_cp2k_vibrational_frequency_and_unit_bearing_thermochemistry(self):
         log = terminal_log(

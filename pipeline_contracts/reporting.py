@@ -445,18 +445,47 @@ def _metric_text(value: MetricValue) -> str:
     return value.state.value + (f" — {value.note}" if value.note else "")
 
 
+def _optimization_steps(section: OptimizationSection) -> list[int]:
+    observed = {
+        int(row["step"])
+        for matrix in (section.force_convergence_matrix, section.rms_force_convergence_matrix, section.displacement_convergence_matrix)
+        for row in matrix
+        if isinstance(row.get("step"), int) and row["step"] > 0
+    }
+    return sorted(observed)
+
+
+def _last_optimization_metric(rows: list[dict[str, Any]], key: str, fallback: MetricValue | None = None) -> MetricValue:
+    for row in reversed(rows):
+        value = row.get(key)
+        if isinstance(value, MetricValue):
+            return value
+    return fallback or MetricValue.not_printed("No matching optimization summary value was parsed.")
+
+
 def _section_metric_rows(section: FamilySection) -> list[tuple[str, str]]:
     rows: list[tuple[str, str]] = []
+    optimization = isinstance(section, OptimizationSection)
+    matrix_fields = {"force_convergence_matrix", "rms_force_convergence_matrix", "displacement_convergence_matrix"}
     for item in fields(section):
         value = getattr(section, item.name)
-        if item.name in {"family", "task_types"}:
+        if item.name in {"family", "task_types"} or (optimization and item.name in matrix_fields | {"rms_force", "converged"}):
             continue
         if isinstance(value, MetricValue):
             rows.append((item.name, _metric_text(value)))
         elif value not in (None, [], {}):
             rows.append((item.name, json.dumps(_serialize(value), ensure_ascii=False) if isinstance(value, (list, dict)) else str(value)))
+    if optimization:
+        steps = _optimization_steps(section)
+        rows.extend([
+            ("Completed optimization steps", str(len(steps)) if steps else "NOT_PRINTED"),
+            ("Final max gradient", _metric_text(_last_optimization_metric(section.force_convergence_matrix, "max_force"))),
+            ("Final RMS gradient", _metric_text(_last_optimization_metric(section.rms_force_convergence_matrix, "rms_force", section.rms_force))),
+            ("Final max step size", _metric_text(_last_optimization_metric(section.displacement_convergence_matrix, "max_displacement"))),
+            ("Final RMS step size", _metric_text(_last_optimization_metric(section.displacement_convergence_matrix, "rms_displacement"))),
+            ("Convergence target met", "YES" if section.converged else "NO"),
+        ])
     return rows
-
 
 def _render_report_body(report: CalculationReport, detail: str) -> list[str]:
     core = report.physics_core
@@ -547,21 +576,31 @@ def render_batch_markdown(reports: Sequence[CalculationReport]) -> str:
     ))
     lines = [
         "# Calculation batch inspection", "",
-        "| Job | Engine | Calculation family | Status | Converged | Energy | Alerts | Gate |",
-        "|---|---|---|---|---:|---:|---:|---|",
+        "| JobID | Job | Family | Status | Step | Energy (Ha) | Dispersion (Ha) | Max grad | RMS grad | Alerts | Gate |",
+        "|---|---|---|---|---:|---:|---:|---:|---:|---|---|",
     ]
     for report in ordered:
-        job = report.envelope.job_name or report.envelope.job_id or "unnamed"
-        energy = _metric_text(report.physics_core.total_energy).replace("|", "\\|")
+        job_id = report.envelope.job_id or "NOT_PRINTED"
+        job = report.envelope.job_name or (Path(report.source_log_path).name if report.source_log_path else "unnamed")
         families = ", ".join(report.family_names) or "UNCLASSIFIED"
-        lines.append(
-            f"| {job} | {report.source_engine} | {families} | {report.status} | "
-            f"{str(report.converged).lower()} | {energy} | {len(report.alerts)} | "
-            f"{report.envelope.gating_status} |"
-        )
+        optimization = next((item for item in report.sections if isinstance(item, OptimizationSection)), None)
+        if optimization is None:
+            step, max_gradient, rms_gradient = "—", MetricValue.not_printed(), MetricValue.not_printed()
+        else:
+            observed_steps = _optimization_steps(optimization)
+            step = str(observed_steps[-1]) if observed_steps else "—"
+            max_gradient = _last_optimization_metric(optimization.force_convergence_matrix, "max_force")
+            rms_gradient = _last_optimization_metric(optimization.rms_force_convergence_matrix, "rms_force", optimization.rms_force)
+        alerts = ", ".join(alert.code for alert in report.alerts) if report.alerts else "0"
+        cells = [
+            job_id, job, families, report.status, step,
+            _metric_text(report.physics_core.total_energy), _metric_text(report.physics_core.dispersion_energy),
+            _metric_text(max_gradient), _metric_text(rms_gradient), alerts, report.envelope.gating_status,
+        ]
+        escaped = [str(value).replace("|", r"\|").replace("\n", " ") for value in cells]
+        lines.append("| " + " | ".join(escaped) + " |")
     lines.extend(["", f"Total jobs: {len(ordered)}"])
     return "\n".join(lines) + "\n"
-
 
 def sha256_file(path: str | Path) -> str:
     digest = hashlib.sha256()
