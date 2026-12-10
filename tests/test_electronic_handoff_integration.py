@@ -90,20 +90,75 @@ def _synthetic_handoff() -> dict:
     return manifest
 
 
-def _registered_artifact_ids(manifest: dict) -> dict[str, str]:
+def _synthetic_artifact_registry(manifest: dict) -> dict[str, dict]:
     artifacts = manifest["artifacts"]
-    paths = [
-        artifacts["cubes"]["e_density"]["path"],
-        *(item["path"] for item in artifacts["pdos"]),
-        *(artifacts["cdd_fragments"][role]["e_density_cube"]
-          for role in ("complex_ab", "fragment_a", "fragment_b")),
-        *(item["e_density_cube"] for item in artifacts["fukui_states"].values()),
-        artifacts["molden"]["path"],
-    ]
+    sources = []
+
+    density = artifacts["cubes"]["e_density"]
+    sources.append((
+        density["path"],
+        "gaussian_cube",
+        density["sha256"],
+        {
+            "field_quantity": density["field_quantity"],
+            "field_unit": "e/angstrom^3",
+            "bader_eligible": density["bader_eligible"],
+        },
+    ))
+    for item in artifacts["pdos"]:
+        sources.append((
+            item["path"],
+            "cp2k_pdos",
+            item["sha256"],
+            {
+                "scope": item["scope"],
+                "group_label": item["group_label"],
+                "atom_indices_1based": item["atom_indices_1based"],
+                "spin": item["spin"],
+            },
+        ))
+    for role in ("complex_ab", "fragment_a", "fragment_b"):
+        item = artifacts["cdd_fragments"][role]
+        sources.append((
+            item["e_density_cube"],
+            "gaussian_cube",
+            item["sha256"],
+            {
+                "field_quantity": "electron_density",
+                "field_unit": "e/angstrom^3",
+            },
+        ))
+    for item in artifacts["fukui_states"].values():
+        sources.append((
+            item["e_density_cube"],
+            "gaussian_cube",
+            _SYNTHETIC_SHA256,
+            {
+                "field_quantity": "electron_density",
+                "field_unit": "e/angstrom^3",
+            },
+        ))
+    molden = artifacts["molden"]
+    sources.append((
+        molden["path"],
+        "molden",
+        molden["sha256"],
+        {
+            "pseudopotential_family": molden["pseudopotential_family"],
+            "effective_core_charges": molden["effective_core_charges"],
+        },
+    ))
+
+    paths = [item[0] for item in sources]
     assert len(paths) == len(set(paths))
     return {
-        path: f"ART-{index:016X}"
-        for index, path in enumerate(paths, start=1)
+        path: {
+            "artifact_id": f"ART-{index:016X}",
+            "format_id": format_id,
+            "sha256": sha256,
+            "provenance": provenance,
+        }
+        for index, (path, format_id, sha256, provenance) in enumerate(sources, start=1)
     }
 
 
@@ -113,7 +168,10 @@ def test_handoff_projects_all_five_data_analysis_operation_contracts():
     assert manifest["schema_version"] == "electronic_properties_handoff.v1.0.0"
 
     artifacts = manifest["artifacts"]
-    registered = _registered_artifact_ids(manifest)
+    registered_records = _synthetic_artifact_registry(manifest)
+    registered = {
+        path: record["artifact_id"] for path, record in registered_records.items()
+    }
 
     # CDD consumes three registered Cube Artifact IDs in AB, fragment-A, fragment-B order.
     cdd_roles = ("complex_ab", "fragment_a", "fragment_b")
@@ -127,49 +185,49 @@ def test_handoff_projects_all_five_data_analysis_operation_contracts():
     assert _DATA_ANALYSIS_OPERATIONS["cdd"] == "dft.cube.cdd"
     assert len(cdd_parameters["artifact_ids"]) == 3
     assert len(set(cdd_parameters["artifact_ids"])) == 3
-    assert [
-        artifacts["cdd_fragments"][role]["sha256"] for role in cdd_roles
-    ] == [_SYNTHETIC_SHA256] * 3
+    for role in cdd_roles:
+        source = artifacts["cdd_fragments"][role]
+        record = registered_records[source["e_density_cube"]]
+        assert record["format_id"] == "gaussian_cube"
+        assert record["sha256"] == source["sha256"] == _SYNTHETIC_SHA256
+        assert record["provenance"]["field_quantity"] == "electron_density"
+        assert record["provenance"]["field_unit"] == "e/angstrom^3"
 
-    # d-band center consumes registered CP2K PDOS IDs; row metadata is retained
-    # in Artifact registration provenance, while task-family/Fermi evidence is
-    # independently verified by Data_analysis.
+    # d-band center consumes registered CP2K PDOS IDs. The artifact must retain
+    # scope/group/atom/spin metadata; Data_analysis independently verifies the
+    # ground-state task family and Fermi reference.
     pdos_rows = artifacts["pdos"]
     pdos_parameters = {
         "project_root": _SYNTHETIC_PROJECT_ROOT,
         "artifact_ids": [registered[item["path"]] for item in pdos_rows],
         "group_label": pdos_rows[0]["group_label"],
     }
-    pdos_registration_provenance = {
-        "scope": pdos_rows[0]["scope"],
-        "atom_indices_1based": pdos_rows[0]["atom_indices_1based"],
-        "spin": pdos_rows[0]["spin"],
-    }
+    pdos_record = registered_records[pdos_rows[0]["path"]]
+    pdos_registration_provenance = pdos_record["provenance"]
     assert _DATA_ANALYSIS_OPERATIONS["d_band_center"] == "dft.pdos.d_band_center"
+    assert pdos_record["format_id"] == "cp2k_pdos"
+    assert pdos_record["sha256"] == pdos_rows[0]["sha256"]
     assert pdos_parameters["artifact_ids"]
     assert pdos_parameters["group_label"] == "synthetic-kind"
     assert pdos_registration_provenance == {
         "scope": "kind",
+        "group_label": "synthetic-kind",
         "atom_indices_1based": [1, 2],
         "spin": "unpolarized",
     }
-    assert all(item["sha256"] == _SYNTHETIC_SHA256 for item in pdos_rows)
 
-    # Bader consumes the E_DENSITY Artifact plus the expected valence electron count.
-    # The density unit is intentionally supplied by Artifact registration: it is
-    # required upstream but is not a field in the frozen v1.0.0 handoff schema.
+    # Bader consumes the E_DENSITY Artifact and the expected valence-electron
+    # count. Its explicit density unit is Artifact-registration provenance,
+    # not a field in the frozen v1.0.0 handoff schema.
     density = artifacts["cubes"]["e_density"]
     bader_parameters = {
         "project_root": _SYNTHETIC_PROJECT_ROOT,
         "artifact_id": registered[density["path"]],
         "expected_valence_electrons": manifest["expected_valence_electrons"],
     }
-    bader_registration_provenance = {
-        "field_quantity": density["field_quantity"],
-        "bader_eligible": density["bader_eligible"],
-        "field_unit": "e/angstrom^3",
-    }
+    bader_registration_provenance = registered_records[density["path"]]["provenance"]
     assert _DATA_ANALYSIS_OPERATIONS["bader"] == "dft.charge.bader"
+    assert registered_records[density["path"]]["format_id"] == "gaussian_cube"
     assert density["bader_eligible"] is True
     assert density["field_quantity"] == "electron_density"
     assert bader_parameters["expected_valence_electrons"] == 2
@@ -179,7 +237,7 @@ def test_handoff_projects_all_five_data_analysis_operation_contracts():
         "field_unit": "e/angstrom^3",
     }
 
-    # Fukui state records retain their N/N-1/N+1 charge/spin data and gain the
+    # Fukui state records retain N/N-1/N+1 charge and spin data and gain the
     # registered Cube Artifact ID required by the downstream executor.
     fukui_states = artifacts["fukui_states"]
     fukui_parameters = {
@@ -201,6 +259,12 @@ def test_handoff_projects_all_five_data_analysis_operation_contracts():
         assert mapped["artifact_id"] == registered[entry["e_density_cube"]]
         assert mapped["charge"] == entry["charge"]
         assert mapped["multiplicity"] == entry["multiplicity"]
+        source_record = registered_records[entry["e_density_cube"]]
+        assert source_record["format_id"] == "gaussian_cube"
+        assert source_record["provenance"] == {
+            "field_quantity": "electron_density",
+            "field_unit": "e/angstrom^3",
+        }
 
     # The GTH Molden payload is passed as a structured mapping with path, SHA,
     # family and element-to-effective-core-charge data.
@@ -214,6 +278,13 @@ def test_handoff_projects_all_five_data_analysis_operation_contracts():
     assert _DATA_ANALYSIS_OPERATIONS["bond_order"] == "dft.multiwfn.bond_order"
     assert set(molden_parameters["molden"]) == {
         "path", "sha256", "pseudopotential_family", "effective_core_charges"
+    }
+    molden_record = registered_records[molden["path"]]
+    assert molden_record["format_id"] == "molden"
+    assert molden_record["sha256"] == molden["sha256"]
+    assert molden_record["provenance"] == {
+        "pseudopotential_family": "GTH",
+        "effective_core_charges": {"H": 1},
     }
     assert molden["sha256"] == _SYNTHETIC_SHA256
     assert molden["pseudopotential_family"] == "GTH"
