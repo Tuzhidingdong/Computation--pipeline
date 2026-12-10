@@ -182,3 +182,15 @@ jobflow was evaluated for dynamic Flow expansion. It was not adopted because per
     python -m compileall -q pipeline_contracts tests examples
 
 Latest GitHub Actions evidence: 74 tests, 72 passed, 2 optional live upstream tests skipped; compileall passed. CI does not connect to either HPC system or run production calculations. See STATUS.md.
+
+
+## Universal Calculation Reporting Framework
+
+All calculation Agents must use the shared, engine-neutral reporting contract and deterministic renderer. The framework defines a four-state metric envelope, a common physics core, eight composable calculation-family sections, four trigger-specific report views, and a registered parser interface. CP2K is the initial adapter; other engines can be added without changing the report envelope.
+
+- Contract and operator protocol: [Universal Calculation Reporting Framework](docs/UNIVERSAL_CALCULATION_REPORTING.md)
+- Schema and parser implementation: `pipeline_contracts/reporting.py`, `pipeline_contracts/reporting_registry.py`, `pipeline_contracts/cp2k_reporting.py`
+- Render one job or a repeated-input batch: `python -m pipeline_contracts.cli render-report --input-file <OUTPUT> --input-deck <INPUT> --trigger-mode TERMINAL_SUMMARY --output-dir <REPORT_DIR>`
+- Export the versioned schema: `python -m pipeline_contracts.cli export-report-schema --output schemas/universal_calculation_report.schema.json`
+
+The report of record is always report.json plus report.md with SHA-256 receipts. Missing measurements remain explicitly NOT_PRINTED / NOT_APPLICABLE / PENDING_INCOMPLETE; Agents must not replace them with zero or freehand a competing report.

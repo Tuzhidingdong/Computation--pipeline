@@ -1558,7 +1558,167 @@ def main(argv=None):
         p=sub.add_parser(name); p.add_argument("run_id"); p.add_argument("--state-db",required=True)
         if name=="resume": p.add_argument("--mock",action="store_true"); p.add_argument("--runtime-config")
         if name=="report": p.add_argument("--output")
+    reporting = sub.add_parser(
+        "render-report",
+        help="parse engine logs and render universal report.json/report.md artifacts",
+    )
+    reporting.add_argument("--input-file", action="append", required=True, help="calculation output/log; repeat for a batch")
+    reporting.add_argument("--input-deck", action="append", help="optional input deck; repeat in the same order as --input-file")
+    reporting.add_argument("--metadyn-log", action="append", default=[], help="optional companion *-COLVAR.metadynLog or *-HILLS.metadynLog; repeat as needed")
+    reporting.add_argument("--engine", default="CP2K", help="registered calculation engine (default: CP2K)")
+    reporting.add_argument("--trigger-mode", default="TERMINAL_SUMMARY",
+                           choices=["MONITORING_SNAPSHOT", "MANUAL_INSPECTION", "TERMINAL_SUMMARY", "INCIDENT_GATE_REPORT"])
+    reporting.add_argument("--output-dir", required=True)
+    reporting.add_argument("--job-id", action="append", help="scheduler JobID; repeat in the same order as --input-file")
+    reporting.add_argument("--job-name")
+    reporting.add_argument("--scheduler-json", help="UTF-8 JSON object with scheduler metadata")
+    reporting.add_argument("--metadata-json", help="UTF-8 JSON object for envelope fields")
+    reporting.add_argument("--pipeline-commit-sha")
+    reporting.add_argument("--parent-continuation-sha256")
+    reporting.add_argument("--correction-attempt", type=int, default=0)
+    reporting.add_argument("--correction-budget", type=int, default=0)
+
+    schema_export = sub.add_parser(
+        "export-report-schema",
+        help="export the Universal Calculation Reporting Framework JSON Schema",
+    )
+    schema_export.add_argument(
+        "--output", default="schemas/universal_calculation_report.schema.json",
+        help="destination JSON Schema file",
+    )
+
     args=parser.parse_args(argv)
+
+    if args.command == "export-report-schema":
+        from .reporting import export_json_schema
+        schema_path = export_json_schema(args.output)
+        _emit_json({"json_schema": str(schema_path.resolve()), "bytes": schema_path.stat().st_size})
+        return 0
+
+    if args.command == "render-report":
+        import os
+        from .reporting import ReportEnvelope, TriggerMode, sha256_file, write_report_artifacts
+        from .reporting_registry import parse_calculation_report
+
+        metadata = {}
+        if args.metadata_json:
+            metadata = json.loads(Path(args.metadata_json).expanduser().read_text(encoding="utf-8"))
+            if not isinstance(metadata, dict):
+                raise ValueError("--metadata-json must contain a JSON object")
+        scheduler = {}
+        if args.scheduler_json:
+            scheduler = json.loads(Path(args.scheduler_json).expanduser().read_text(encoding="utf-8"))
+            if not isinstance(scheduler, dict):
+                raise ValueError("--scheduler-json must contain a JSON object")
+        scheduler.update(metadata.get("scheduler", {}) if isinstance(metadata.get("scheduler", {}), dict) else {})
+        def _per_job(values, index, count, label):
+            if not values:
+                return None
+            if len(values) == 1:
+                return values[0]
+            if len(values) != count:
+                raise ValueError(f"--{label} must be supplied once or exactly {count} times for this batch")
+            return values[index]
+
+        deck_values = args.input_deck or []
+        job_values = args.job_id or []
+        if len(deck_values) not in (0, 1, len(args.input_file)):
+            raise ValueError("--input-deck must be supplied once or exactly once per --input-file")
+        if len(job_values) not in (0, 1, len(args.input_file)):
+            raise ValueError("--job-id must be supplied once or exactly once per --input-file")
+        reports = []
+        explicit_metadyn_paths = [Path(value).expanduser().resolve(strict=True) for value in args.metadyn_log]
+        for index, path_value in enumerate(args.input_file):
+            log_path = Path(path_value).expanduser().resolve(strict=True)
+            log_text = log_path.read_text(encoding="utf-8", errors="replace")
+            deck_value = _per_job(deck_values, index, len(args.input_file), "input-deck")
+            job_id_value = _per_job(job_values, index, len(args.input_file), "job-id")
+            deck_path = Path(deck_value).expanduser().resolve(strict=True) if deck_value else None
+            input_text = deck_path.read_text(encoding="utf-8", errors="replace") if deck_path else ""
+            input_digest = sha256_file(deck_path) if deck_path else None
+            job_scheduler = dict(scheduler)
+            per_job_scheduler = metadata.get("jobs", [])
+            if isinstance(per_job_scheduler, list) and index < len(per_job_scheduler) and isinstance(per_job_scheduler[index], dict):
+                job_scheduler.update(per_job_scheduler[index].get("scheduler", {}))
+            parent_digest = args.parent_continuation_sha256 or metadata.get("parent_continuation_sha256")
+            if parent_digest is not None and (
+                not isinstance(parent_digest, str) or len(parent_digest) != 64
+                or any(ch not in "0123456789abcdefABCDEF" for ch in parent_digest)
+            ):
+                raise ValueError("parent continuation SHA-256 must contain exactly 64 hexadecimal characters")
+            commit_sha = (
+                args.pipeline_commit_sha or metadata.get("pipeline_commit_sha")
+                or os.environ.get("PIPELINE_COMMIT_SHA") or os.environ.get("GITHUB_SHA")
+            )
+            if commit_sha is None:
+                import subprocess
+                git_root = Path(__file__).resolve().parents[1]
+                try:
+                    probe = subprocess.run(
+                        ["git", "rev-parse", "HEAD"], cwd=git_root,
+                        capture_output=True, text=True, check=False,
+                    )
+                except OSError:
+                    probe = None
+                candidate = probe.stdout.strip() if probe is not None else ""
+                if probe is not None and probe.returncode == 0 and len(candidate) in {40, 64} and all(
+                    char in "0123456789abcdefABCDEF" for char in candidate
+                ):
+                    commit_sha = candidate
+            job_metadata = {}
+            jobs_metadata = metadata.get("jobs")
+            if isinstance(jobs_metadata, list) and index < len(jobs_metadata) and isinstance(jobs_metadata[index], dict):
+                job_metadata = jobs_metadata[index]
+            job_id = job_id_value or job_metadata.get("job_id") or metadata.get("job_id")
+            envelope = ReportEnvelope(
+                trigger_mode=TriggerMode(args.trigger_mode),
+                job_id=job_id,
+                job_name=job_metadata.get("job_name") or args.job_name or log_path.stem,
+                scheduler=job_scheduler,
+                pipeline_commit_sha=commit_sha,
+                input_sha256=input_digest,
+                parent_continuation_sha256=parent_digest,
+                correction_attempt=args.correction_attempt,
+                correction_budget=args.correction_budget,
+            )
+            companion_candidates = list(explicit_metadyn_paths)
+            companion_candidates.extend(
+                item for pattern in ("*-COLVAR.metadynLog", "*-HILLS.metadynLog")
+                for item in sorted(log_path.parent.glob(pattern))
+                if item not in companion_candidates
+            )
+            if len(args.input_file) > 1:
+                # Never attach another batch member's COLVAR/HILLS data to this job.
+                companion_paths = [
+                    item for item in companion_candidates
+                    if item.parent == log_path.parent
+                    and item.name.startswith(log_path.stem + "-")
+                ]
+            else:
+                companion_paths = companion_candidates
+            metadyn_texts = []
+            for companion in companion_paths:
+                marker = "HILLS" if "HILLS" in companion.name.upper() else "COLVAR"
+                metadyn_texts.append(f"# __SOURCE_NAME__={marker}\n" + companion.read_text(encoding="utf-8", errors="replace"))
+            report = parse_calculation_report(
+                args.engine, log_text, input_text, envelope=envelope,
+                source_log_path=str(log_path), source_input_path=str(deck_path) if deck_path else None,
+                metadyn_log_texts=metadyn_texts,
+            )
+            report.envelope.input_artifacts.append({"path": str(log_path), "sha256": sha256_file(log_path), "role": "calculation_output"})
+            if deck_path:
+                report.envelope.input_artifacts.append({"path": str(deck_path), "sha256": input_digest, "role": "calculation_input"})
+            for companion in companion_paths:
+                report.envelope.input_artifacts.append({"path": str(companion), "sha256": sha256_file(companion), "role": "metadynamics_companion"})
+            reports.append(report)
+        result = write_report_artifacts(reports, args.output_dir)
+        result["reports"] = [
+            {"job_id": report.envelope.job_id, "status": report.status, "converged": report.converged,
+             "families": report.family_names, "alerts": [item.code for item in report.alerts]}
+            for report in reports
+        ]
+        _emit_json(result)
+        return 0
 
     if args.command == "inspect-cp2k-health":
         from .cp2k_runtime_watchdog import inspect_cp2k_runtime_health, plan_cp2k_remediation
