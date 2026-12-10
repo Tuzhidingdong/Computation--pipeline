@@ -138,6 +138,7 @@ def test_builder_freezes_final_geometry_removes_centering_and_preserves_physics(
     assert "EPS_SCF 1e-06" in deck
     assert "RUN_TYPE VIBRATIONAL_ANALYSIS" in deck
     assert "DX [bohr] 0.01" in deck
+    assert "FULLY_ANALYTIC" not in deck
     assert "TC_TEMPERATURE [K] 298.15" in deck
     assert "TC_PRESSURE [Pa] 101325" in deck
     assert "&GEO_OPT" not in deck

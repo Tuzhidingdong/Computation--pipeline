@@ -65,3 +65,12 @@ the diagnostics and CSV. The default significant-imaginary threshold is
 Energies are reported in eV and Hartree; entropy is reported in J mol^-1 K^-1.
 When output_dir is supplied, deterministic vibrational_thermochemistry.json
 and vibrational_modes.csv files are written there.
+
+## CP2K input-schema compatibility note
+
+The CP2K VIBRATIONAL_ANALYSIS input reference and the CP2K source definition
+list DX, NPROC_REP, INTENSITIES, THERMOCHEMISTRY, TC_TEMPERATURE and
+TC_PRESSURE, but do not define a FULLY_ANALYTIC keyword. The builder therefore
+omits FULLY_ANALYTIC rather than emitting an unknown keyword that can make CP2K
+reject the input deck. The calculation remains the finite-difference workflow
+selected by RUN_TYPE VIBRATIONAL_ANALYSIS and DX.

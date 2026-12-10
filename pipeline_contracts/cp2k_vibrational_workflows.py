@@ -471,7 +471,6 @@ def build_cp2k_vibrational_input(
         "&VIBRATIONAL_ANALYSIS\n"
         f"  DX [bohr] {dx_value:.8g}\n"
         f"  NPROC_REP {selected_nproc}\n"
-        "  FULLY_ANALYTIC F\n"
         "  INTENSITIES F\n"
         "  THERMOCHEMISTRY T\n"
         f"  TC_TEMPERATURE [K] {temp_value:.8g}\n"
