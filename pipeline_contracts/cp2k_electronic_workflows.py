@@ -534,15 +534,22 @@ def build_electronic_properties_handoff_manifest(
     }
     if cdd_fragments is not None:
         cdd_default = {key: dict(value) for key, value in cdd_fragments.items()}
+    default_cation_multiplicity, default_anion_multiplicity = (
+        (multiplicity + 1, multiplicity + 1)
+        if multiplicity == 1
+        else (multiplicity - 1, multiplicity + 1)
+    )
     fukui_default = {
         "neutral_n": {
             "e_density_cube": "", "charge": charge, "multiplicity": multiplicity,
         },
         "cation_n_minus_1": {
-            "e_density_cube": "", "charge": charge + 1, "multiplicity": 2,
+            "e_density_cube": "", "charge": charge + 1,
+            "multiplicity": default_cation_multiplicity,
         },
         "anion_n_plus_1": {
-            "e_density_cube": "", "charge": charge - 1, "multiplicity": 2,
+            "e_density_cube": "", "charge": charge - 1,
+            "multiplicity": default_anion_multiplicity,
         },
     }
     if fukui_states is not None:
