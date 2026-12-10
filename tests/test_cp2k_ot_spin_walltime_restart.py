@@ -280,6 +280,47 @@ def test_restart_and_wfn_artifacts_are_bound_into_generated_input(tmp_path: Path
     assert again == deck
 
 
+
+def test_shared_filesystem_wfn_absolute_path_is_sha_verified_and_emitted(tmp_path: Path):
+    wfn, wfn_path = _binding(tmp_path, role="wfn", name="parent-RESTART.wfn")
+    shared_path = f"/shared/cp2k/parents/{wfn_path.name}"
+    wfn["shared_filesystem_path"] = shared_path
+
+    deck, receipt = bind_restart_artifacts(
+        _deck(),
+        wfn_binding=wfn,
+        local_paths={"wfn": wfn_path},
+        expected_parent_run_id="RUN-PARENT-1",
+    )
+
+    assert f"WFN_RESTART_FILE_NAME {shared_path}" in deck
+    dft = policy._block(deck, "DFT")
+    scf = policy._block(deck, "SCF")
+    assert dft is not None and scf is not None
+    assert f"WFN_RESTART_FILE_NAME {shared_path}" in dft.group("body")
+    assert "WFN_RESTART_FILE_NAME" not in scf.group("body")
+    assert receipt["bindings"][0]["shared_filesystem_path"] == shared_path
+
+    again, again_receipt = bind_restart_artifacts(
+        deck,
+        wfn_binding=wfn,
+        local_paths={"wfn": wfn_path},
+        expected_parent_run_id="RUN-PARENT-1",
+    )
+    assert again == deck
+    assert again_receipt["bindings"][0]["sha256"] == wfn["sha256"]
+
+
+def test_shared_filesystem_wfn_path_requires_absolute_safe_path_and_matching_basename(tmp_path: Path):
+    wfn, wfn_path = _binding(tmp_path, role="wfn", name="parent-RESTART.wfn")
+    for unsafe in ("relative/parent-RESTART.wfn", "/shared/../escape.wfn", "/shared/other.wfn"):
+        invalid = dict(wfn, shared_filesystem_path=unsafe)
+        with pytest.raises(RestartBindingError):
+            bind_restart_artifacts(
+                _deck(), wfn_binding=invalid, local_paths={"wfn": wfn_path},
+            )
+
+
 def test_nested_ext_restart_is_moved_to_top_level(tmp_path: Path):
     restart, restart_path = _binding(tmp_path, role="restart", name="parent-1.restart")
     nested = _deck().replace(

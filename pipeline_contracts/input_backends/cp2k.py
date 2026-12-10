@@ -53,6 +53,162 @@ def _cp2k_builder_file_name(value: Any, label: str) -> str:
     return " ".join(_cp2k_file_name_tokens(value, label))
 
 
+def _cp2k_dispersion_configuration(method: Mapping[str, Any]) -> dict[str, Any] | None:
+    """Resolve an explicitly declared D3(BJ) method to safe CP2K input values."""
+    supplied = method.get("dispersion")
+    dispersion = supplied if isinstance(supplied, Mapping) else {}
+    model = (
+        method.get("dispersion_model")
+        or dispersion.get("model")
+        or dispersion.get("type")
+        or (supplied if isinstance(supplied, str) else None)
+    )
+    token = re.sub(r"\s+", "", str(model or "")).upper()
+    if token not in {"D3(BJ)", "DFTD3(BJ)"}:
+        return None
+
+    xc = method.get("xc")
+    if isinstance(xc, Mapping):
+        xc = xc.get("functional") or xc.get("name")
+    reference = (
+        method.get("dispersion_reference_functional")
+        or dispersion.get("reference_functional")
+        or dispersion.get("reference")
+        or xc
+    )
+    reference = re.sub(r"-D3(?:\(BJ\))?$", "", str(reference or "").strip(), flags=re.I)
+    if not re.fullmatch(r"[A-Za-z][A-Za-z0-9_-]*", reference):
+        raise CalculationInputError(
+            "D3(BJ) requires a safe, explicit underlying XC reference functional",
+            code="CP2K_DISPERSION_CONFIGURATION_INVALID",
+        )
+
+    parameter_file = (
+        method.get("dispersion_parameter_file")
+        or dispersion.get("parameter_file")
+        or dispersion.get("parameter_file_name")
+        or "dftd3.dat"
+    )
+    if not isinstance(parameter_file, str) or not re.fullmatch(r"[A-Za-z0-9_.+-]+", parameter_file):
+        raise CalculationInputError(
+            "D3(BJ) parameter file must be a safe filename token",
+            code="CP2K_DISPERSION_CONFIGURATION_INVALID",
+        )
+    raw_cutoff = (
+        method.get("dispersion_r_cutoff_angstrom")
+        or method.get("dispersion_r_cutoff")
+        or dispersion.get("r_cutoff_angstrom")
+        or dispersion.get("r_cutoff")
+        or 15.0
+    )
+    try:
+        cutoff = float(raw_cutoff)
+    except (TypeError, ValueError) as exc:
+        raise CalculationInputError(
+            "D3(BJ) R_CUTOFF must be a positive finite number in angstrom",
+            code="CP2K_DISPERSION_CONFIGURATION_INVALID",
+        ) from exc
+    if not math.isfinite(cutoff) or cutoff <= 0:
+        raise CalculationInputError(
+            "D3(BJ) R_CUTOFF must be a positive finite number in angstrom",
+            code="CP2K_DISPERSION_CONFIGURATION_INVALID",
+        )
+    return {
+        "model": "D3(BJ)",
+        "cp2k_type": "DFTD3(BJ)",
+        "reference_functional": reference.upper(),
+        "parameter_file": parameter_file,
+        "r_cutoff_angstrom": cutoff,
+    }
+
+
+def _inject_cp2k_d3bj(text: str, configuration: Mapping[str, Any]) -> str:
+    """Insert or replace one complete D3(BJ) pair-potential block inside &XC."""
+    xc_pattern = re.compile(
+        r"(?ims)^(?P<indent>[ \t]*)&XC\b(?P<header>[^\n]*)\n"
+        r"(?P<body>.*?)^(?P<endindent>[ \t]*)&END\s+XC\b(?P<endtail>[^\n]*)(?:\n|$)"
+    )
+    xc_matches = list(xc_pattern.finditer(text))
+    if len(xc_matches) != 1:
+        raise CalculationInputError(
+            "D3(BJ) input generation requires exactly one &XC section",
+            code="CP2K_BUILDER_RESULT_INVALID",
+        )
+    xc = xc_matches[0]
+    vdw_pattern = re.compile(
+        r"(?ims)^[ \t]*&VDW_POTENTIAL\b[^\n]*\n.*?"
+        r"^[ \t]*&END\s+VDW_POTENTIAL\b[^\n]*(?:\n|$)"
+    )
+    vdw_matches = list(vdw_pattern.finditer(xc.group("body")))
+    if len(vdw_matches) > 1:
+        raise CalculationInputError(
+            "D3(BJ) input generation found ambiguous duplicate &VDW_POTENTIAL sections",
+            code="CP2K_BUILDER_RESULT_INVALID",
+        )
+
+    vdw_indent = (
+        re.match(r"(?m)^([ \t]*)&VDW_POTENTIAL", vdw_matches[0].group(0)).group(1)
+        if vdw_matches
+        else xc.group("indent") + "  "
+    )
+    pair_indent = vdw_indent + "  "
+    keyword_indent = pair_indent + "  "
+    block = "\n".join((
+        f"{vdw_indent}&VDW_POTENTIAL",
+        f"{pair_indent}POTENTIAL_TYPE PAIR_POTENTIAL",
+        f"{pair_indent}&PAIR_POTENTIAL",
+        f"{keyword_indent}TYPE {configuration['cp2k_type']}",
+        f"{keyword_indent}REFERENCE_FUNCTIONAL {configuration['reference_functional']}",
+        f"{keyword_indent}PARAMETER_FILE_NAME {configuration['parameter_file']}",
+        f"{keyword_indent}R_CUTOFF {configuration['r_cutoff_angstrom']:.10g}",
+        f"{pair_indent}&END PAIR_POTENTIAL",
+        f"{vdw_indent}&END VDW_POTENTIAL",
+    )) + "\n"
+
+    body = xc.group("body")
+    if vdw_matches:
+        match = vdw_matches[0]
+        body = body[:match.start()] + block + body[match.end():]
+    else:
+        if body and not body.endswith("\n"):
+            body += "\n"
+        body += block
+    revised = (
+        text[:xc.start()]
+        + xc.group("indent") + "&XC" + xc.group("header") + "\n"
+        + body
+        + xc.group("endindent") + "&END XC" + xc.group("endtail") + "\n"
+        + text[xc.end():]
+    )
+    required = (
+        "&VDW_POTENTIAL",
+        "POTENTIAL_TYPE PAIR_POTENTIAL",
+        "&PAIR_POTENTIAL",
+        f"TYPE {configuration['cp2k_type']}",
+        f"REFERENCE_FUNCTIONAL {configuration['reference_functional']}",
+        f"PARAMETER_FILE_NAME {configuration['parameter_file']}",
+        f"R_CUTOFF {configuration['r_cutoff_angstrom']:.10g}",
+        "&END PAIR_POTENTIAL",
+        "&END VDW_POTENTIAL",
+    )
+    if len(re.findall(r"(?im)^[ \t]*&VDW_POTENTIAL\b", revised)) != 1 or any(item not in revised for item in required):
+        raise CalculationInputError(
+            "D3(BJ) &VDW_POTENTIAL block did not survive deterministic input translation",
+            code="CP2K_BUILDER_RESULT_INVALID",
+        )
+    return revised
+
+
+def _remove_cp2k_center_coordinates(text: str) -> str:
+    """Remove CP2K coordinate-centering sections without changing atom coordinates."""
+    return re.sub(
+        r"(?ims)^[ \t]*&CENTER_COORDINATES\b[^\n]*\n.*?"
+        r"^[ \t]*&END\s+CENTER_COORDINATES\b[^\n]*(?:\n|$)",
+        "",
+        text,
+    )
+
+
 _CP2K_BS_GROUP_KEYS = {"kind_label", "element", "atom_indices", "alpha", "beta"}
 _CP2K_BS_ORBITAL_KEYS = {"nel", "l", "n"}
 _CP2K_KIND_TOKEN_RE = re.compile(r"^[A-Za-z][A-Za-z0-9_.+-]*$")
@@ -497,6 +653,7 @@ def refine_cp2k_generated_input(
         policy_receipt = {key: value for key, value in policy_receipt.items() if key != "deck"}
     result = refine_cp2k_draft_once(
         policy_draft, geometry, resources, group_policy=group_policy,
+        task_type=task_type,
     )
     status = str(result.get("status") or "NEEDS_OWNER_DECISION")
     audit_before = result.get("audit_before")
@@ -1590,6 +1747,7 @@ class CP2KCalculationInputBackend:
             )
 
         atoms, cell = self._structure_geometry(plan, context)
+        dispersion_configuration = _cp2k_dispersion_configuration(method)
         builder_kind_definitions = dict(method["kind_definitions"])
         if broken_symmetry_groups:
             actual_elements = _cp2k_structure_element_symbols(
@@ -1609,7 +1767,7 @@ class CP2KCalculationInputBackend:
             "cell_periodicity": str(method["cell_periodicity"]),
             "poisson_periodicity": str(method["poisson_periodicity"]),
             "poisson_solver": str(method["poisson_solver"]),
-            "center_coordinates": bool(method["center_coordinates"]),
+            "center_coordinates": bool(method["center_coordinates"]) and run_type != "ENERGY",
             "basis_file_name": _cp2k_builder_file_name(
                 method.get("basis_set_file_name", method.get("basis_file_name")),
                 "method.basis_set_file_name",
@@ -1619,9 +1777,9 @@ class CP2KCalculationInputBackend:
                 "method.potential_file_name",
             ),
             "xc_functional": str(method["xc"]),
-            "dispersion_model": method.get("dispersion_model"),
-            "dispersion_reference_functional": method.get("dispersion_reference_functional"),
-            "dispersion_parameter_file": method.get("dispersion_parameter_file"),
+            "dispersion_model": dispersion_configuration["model"] if dispersion_configuration else method.get("dispersion_model"),
+            "dispersion_reference_functional": dispersion_configuration["reference_functional"] if dispersion_configuration else method.get("dispersion_reference_functional"),
+            "dispersion_parameter_file": dispersion_configuration["parameter_file"] if dispersion_configuration else method.get("dispersion_parameter_file"),
             "cutoff_ry": float(method["cutoff_ry"]),
             "rel_cutoff_ry": float(method["rel_cutoff_ry"]),
             "run_type": builder_run_type,
@@ -1649,6 +1807,10 @@ class CP2KCalculationInputBackend:
                 "CP2K builder must return UTF-8 text or bytes",
                 code="CP2K_BUILDER_RESULT_INVALID",
             )
+        if dispersion_configuration is not None:
+            text = _inject_cp2k_d3bj(text, dispersion_configuration)
+        if run_type == "ENERGY":
+            text = _remove_cp2k_center_coordinates(text)
         if broken_symmetry_groups:
             text = _rewrite_cp2k_coordinate_kind_labels(text, atoms)
             text = _inject_cp2k_broken_symmetry_sections(text, broken_symmetry_groups)
@@ -1692,8 +1854,11 @@ class CP2KCalculationInputBackend:
             local_paths=context.get("restart_local_paths"),
             expected_parent_run_id=context.get("expected_parent_run_id"),
         )
+        final_draft = str(advised["draft"])
+        if run_type == "ENERGY":
+            final_draft = _remove_cp2k_center_coordinates(final_draft)
         return CP2KGeneratedDraft(
-            advised["draft"],
+            final_draft,
             generation_status=advised["status"],
             receipt=advised["cp2k_advisor_receipt"],
             resources=advised.get("resources", context.get("resources") or {}),

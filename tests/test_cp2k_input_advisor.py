@@ -566,3 +566,58 @@ def test_already_ot_closed_shell_deck_removes_smearing_and_normalizes_ot():
     assert next(line for line in scf_lines[scf_end + 1:] if line) == "&POISSON"
     assert "&SMEAR" not in result["draft"]
     assert "ADDED_MOS" not in result["draft"]
+
+
+def test_energy_single_point_does_not_request_coordinate_centering():
+    geometry = _geometry(["H", "H"], [[9.63, 10.0, 10.0], [10.37, 10.0, 10.0]])
+    audit = audit_cp2k_draft(_deck(), geometry, _resources(), task_type="ENERGY")
+
+    revision_fields = {item["field"] for item in audit["revision_advice"]}
+    diagnostic_codes = {item["code"] for item in audit["diagnostics"]}
+    assert "subsys.topology.center_coordinates" not in revision_fields
+    assert "geometry.center_coordinates" not in revision_fields
+    assert "NONPERIODIC_TOPOLOGY_CENTERING_MISSING" not in diagnostic_codes
+
+
+def test_energy_out_of_cell_coordinates_require_owner_review_without_translation():
+    geometry = _geometry(["H", "H"], [[1.0, 1.0, 1.0], [7.0, 7.0, 7.0]])
+    geometry["cell"] = {
+        "a": 8.0, "b": 8.0, "c": 8.0,
+        "alpha": 90.0, "beta": 90.0, "gamma": 90.0,
+    }
+    deck = _deck().replace(
+        "  &SUBSYS\n",
+        "  &SUBSYS\n    &COORD\n      H 1.0 1.0 1.0\n      H 7.0 7.0 7.0\n    &END COORD\n",
+    )
+    result = refine_cp2k_draft_once(
+        deck, geometry, _resources(), task_type="ENERGY",
+    )
+
+    assert result["status"] == "NEEDS_OWNER_DECISION"
+    codes = {item["code"] for item in result["audit_before"]["diagnostics"]}
+    assert "ENERGY_COORDINATES_OUTSIDE_CELL" in codes
+    assert "geometry.center_coordinates" not in {
+        item["field"] for item in result["audit_before"]["revision_advice"]
+    }
+    assert "H 1.0 1.0 1.0" in result["draft"]
+    assert "H 7.0 7.0 7.0" in result["draft"]
+
+
+def test_energy_task_type_does_not_override_vibrational_analysis_deck():
+    geometry = _geometry(["H", "H"], [[1.0, 1.0, 1.0], [15.0, 15.0, 15.0]])
+    deck = _deck().replace(
+        "RUN_TYPE ENERGY",
+        "RUN_TYPE VIBRATIONAL_ANALYSIS",
+    )
+    deck = deck.replace(
+        "&END FORCE_EVAL",
+        "&END FORCE_EVAL\n&VIBRATIONAL_ANALYSIS\n&END VIBRATIONAL_ANALYSIS",
+    )
+
+    audit = audit_cp2k_draft(
+        deck, geometry, _resources(), task_type="ENERGY",
+    )
+
+    codes = {item["code"] for item in audit["diagnostics"]}
+    assert "ENERGY_COORDINATES_OUTSIDE_CELL" not in codes
+    assert "NONPERIODIC_TOPOLOGY_CENTERING_MISSING" in codes
