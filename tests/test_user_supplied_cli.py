@@ -379,7 +379,21 @@ class UserSuppliedCliEndToEndTests(unittest.TestCase):
                 "X SYNTHETIC-POTENTIAL\n", encoding="utf-8",
             )
             deck = source / "decks" / "case-alpha.inp"
-            deck.write_text(CP2K_DECK, encoding="utf-8")
+            vibration_deck = CP2K_DECK.replace(
+                "RUN_TYPE ENERGY", "RUN_TYPE VIBRATIONAL_ANALYSIS", 1
+            ).replace(
+                "&END GLOBAL\n",
+                "&END GLOBAL\n"
+                "&VIBRATIONAL_ANALYSIS\n"
+                "  &PRINT\n"
+                "    &PROGRAM_RUN_INFO ON\n"
+                "      FILENAME =case-alpha.vibLog\n"
+                "    &END PROGRAM_RUN_INFO\n"
+                "  &END PRINT\n"
+                "&END VIBRATIONAL_ANALYSIS\n",
+                1,
+            )
+            deck.write_text(vibration_deck, encoding="utf-8")
 
             workspace = root / "data-analysis"
             workspace.mkdir()
@@ -598,6 +612,7 @@ class UserSuppliedCliEndToEndTests(unittest.TestCase):
                             "optimized_structure": "optimized_structure.xyz",
                             "slurm_stdout": "slurm.out",
                             "slurm_stderr": "slurm.err",
+                            "vibrational_analysis": "case-alpha.vibLog",
                         }
                         output_path = output_root / output_names.get(role, f"{role}.dat")
                         if role == "cp2k_output":
@@ -752,8 +767,8 @@ class UserSuppliedCliEndToEndTests(unittest.TestCase):
             self.assertEqual(hpc_calls.count("status"), 2)
             self.assertEqual(hpc_calls.count("collect"), 1)
             self.assertEqual(len(output_validation_calls), 1)
-            self.assertEqual(output_validation_calls[0]["run_type"], "ENERGY")
-            self.assertGreaterEqual(len(registered_output_ids), 1)
+            self.assertEqual(output_validation_calls[0]["run_type"], "VIBRATIONAL_ANALYSIS")
+            self.assertGreaterEqual(len(registered_output_ids), 2)
             self.assertGreaterEqual(api_calls["list_readers"], 1)
             self.assertGreaterEqual(api_calls["list_operations"], 1)
             self.assertGreaterEqual(api_calls["get_operation"], 2)
