@@ -601,3 +601,23 @@ def test_energy_out_of_cell_coordinates_require_owner_review_without_translation
     }
     assert "H 1.0 1.0 1.0" in result["draft"]
     assert "H 7.0 7.0 7.0" in result["draft"]
+
+
+def test_energy_task_type_does_not_override_vibrational_analysis_deck():
+    geometry = _geometry(["H", "H"], [[1.0, 1.0, 1.0], [15.0, 15.0, 15.0]])
+    deck = _deck().replace(
+        "RUN_TYPE ENERGY",
+        "RUN_TYPE VIBRATIONAL_ANALYSIS",
+    )
+    deck = deck.replace(
+        "&END FORCE_EVAL",
+        "&END FORCE_EVAL\n&VIBRATIONAL_ANALYSIS\n&END VIBRATIONAL_ANALYSIS",
+    )
+
+    audit = audit_cp2k_draft(
+        deck, geometry, _resources(), task_type="ENERGY",
+    )
+
+    codes = {item["code"] for item in audit["diagnostics"]}
+    assert "ENERGY_COORDINATES_OUTSIDE_CELL" not in codes
+    assert "NONPERIODIC_COORDINATES_OUTSIDE_CELL" in codes

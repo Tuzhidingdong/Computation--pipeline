@@ -347,12 +347,11 @@ def _is_static_energy_task(draft: Any, task_type: Any) -> bool:
     if str(task_type or "").strip().upper() != "ENERGY":
         return False
     text = _draft_text(draft)
-    if re.search(r"(?im)^\\s*RUN_TYPE\\s+VIBRATIONAL_ANALYSIS\\b", text):
+    if re.search(r"(?im)^\s*RUN_TYPE\s+VIBRATIONAL_ANALYSIS\b", text):
         return False
-    if re.search(r"(?im)^\\s*&VIBRATIONAL_ANALYSIS\\b", text):
+    if re.search(r"(?im)^\s*&VIBRATIONAL_ANALYSIS\b", text):
         return False
     return True
-
 
 def audit_cp2k_draft(
     draft: Any,
