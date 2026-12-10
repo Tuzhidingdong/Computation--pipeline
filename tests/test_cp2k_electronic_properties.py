@@ -142,13 +142,23 @@ def test_electronic_property_print_sections_are_complete_and_idempotent():
     deck = first["deck"]
 
     for name in (
-        "PDOS", "E_DENSITY_CUBE", "E_DENSITY_SPIN", "V_HARTREE_CUBE",
+        "PDOS", "E_DENSITY_CUBE", "V_HARTREE_CUBE",
         "MO_MOLDEN", "MO_CUBES",
     ):
         assert _section_count(deck, name) == 1
     assert _section_count(deck, "LDOS") == 2
     assert "COMPONENTS T" in deck
     assert "NLUMO 4" in deck
+    pdos_match = re.search(
+        r"(?ims)^[ \\t]*&PDOS\\b[^\\r\\n]*\\r?\\n(?P<body>.*?)^[ \\t]*&END\\s+PDOS\\b",
+        deck,
+    )
+    assert pdos_match is not None
+    assert pdos_match.group("body").count("&LDOS") == 2
+    assert "LIST 1" in pdos_match.group("body")
+    assert "LIST 2" in pdos_match.group("body")
+    assert not re.search(r"(?im)^[ \\t]*&E_DENSITY_SPIN\\b", deck)
+    assert "E_DENSITY_SPIN" not in first["applied"]
     assert "NHOMO 2" in deck
     assert "NLUMO 3" in deck
     assert "STRIDE 1 1 1" in deck
@@ -160,6 +170,30 @@ def test_electronic_property_print_sections_are_complete_and_idempotent():
     assert second["deck"] == deck
     assert first["bader_input_section"] == "E_DENSITY_CUBE"
     assert first["bader_eligible_sections"] == ["E_DENSITY_CUBE"]
+
+
+def test_uks_spin_density_is_handed_off_from_e_density_cube_without_separate_section():
+    uks_deck = SYNTHETIC_ENERGY_DECK.replace(
+        "  &DFT\\n", "  &DFT\\n    UKS .TRUE.\\n", 1
+    )
+    result = prepare_cdd_fragment_inputs(
+        uks_deck,
+        fragment_a_indices=[0],
+        fragment_b_indices=[1],
+        charge_a=0,
+        mult_a=2,
+        charge_b=0,
+        mult_b=2,
+        system_label="uks-system",
+        electronic_properties={"e_density_cube": True},
+    )
+    manifest = result["handoff_manifest"]
+    spin_density = manifest["artifacts"]["cubes"]["spin_density"]
+    assert spin_density["path"] == "uks-system.complex-ab.spin-density.cube"
+    assert all(
+        "&E_DENSITY_CUBE" in deck and "&E_DENSITY_SPIN" not in deck
+        for deck in result["inputs"].values()
+    )
 
 
 def test_electronic_property_policy_rejects_invalid_stride_and_atom_indices():
