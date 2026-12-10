@@ -228,11 +228,11 @@ def test_prepare_inputs_writes_final_ot_d3bj_wfn_deck_and_checks_it(tmp_path: Pa
 
     structure_path = tmp_path / "approved-h2.extxyz"
     structure_path.write_text(
-        '2\\n'
+        '2\n'
         'Lattice="18 0 0 0 18 0 0 0 18" '
-        'Properties=species:S:1:pos:R:3:atom_id:S:1 pbc="F F F"\\n'
-        'H 8.630000 9.000000 9.000000 H1\\n'
-        'H 9.370000 9.000000 9.000000 H2\\n',
+        'Properties=species:S:1:pos:R:3:atom_id:S:1 pbc="F F F"\n'
+        'H 8.630000 9.000000 9.000000 H1\n'
+        'H 9.370000 9.000000 9.000000 H2\n',
         encoding="utf-8",
     )
     pytest.importorskip("ase")
@@ -255,9 +255,9 @@ def test_prepare_inputs_writes_final_ot_d3bj_wfn_deck_and_checks_it(tmp_path: Pa
     else:
         asset_root = tmp_path / "cp2k-data"
         asset_root.mkdir()
-        (asset_root / "BASIS_MOLOPT").write_text("basis fixture\\n", encoding="utf-8")
-        (asset_root / "GTH_POTENTIALS").write_text("potential fixture\\n", encoding="utf-8")
-        (asset_root / "dftd3.dat").write_text("D3 fixture\\n", encoding="utf-8")
+        (asset_root / "BASIS_MOLOPT").write_text("basis fixture\n", encoding="utf-8")
+        (asset_root / "GTH_POTENTIALS").write_text("potential fixture\n", encoding="utf-8")
+        (asset_root / "dftd3.dat").write_text("D3 fixture\n", encoding="utf-8")
         data_root = asset_root
         builder_class = _FakeBuilder
         validator = lambda **_kwargs: {"status": "passed", "errors": 0, "warnings": 0}
@@ -357,26 +357,26 @@ def test_prepare_inputs_writes_final_ot_d3bj_wfn_deck_and_checks_it(tmp_path: Pa
     assert input_path.is_file()
     deck = input_path.read_text(encoding="utf-8")
 
-    assert re.search(r"(?m)^\\s*MINIMIZER CG$", deck)
-    assert re.search(r"(?m)^\\s*PRECONDITIONER FULL_SINGLE_INVERSE$", deck)
-    assert re.search(r"(?m)^\\s*ENERGY_GAP 0\\.05$", deck)
-    assert re.search(r"(?m)^\\s*LINESEARCH 2PNT$", deck)
-    assert re.search(r"(?m)^\\s*&OUTER_SCF\\s*$", deck)
-    assert re.search(r"(?m)^\\s*MAX_SCF 50$", deck)
-    assert len(re.findall(r"(?m)^\\s*&OUTER_SCF\\b", deck)) == 1
-    assert len(re.findall(r"(?m)^\\s*&END OUTER_SCF\\b", deck)) == 1
-    assert "PRECO\\n" not in deck
+    assert re.search(r"(?m)^\s*MINIMIZER CG$", deck)
+    assert re.search(r"(?m)^\s*PRECONDITIONER FULL_SINGLE_INVERSE$", deck)
+    assert re.search(r"(?m)^\s*ENERGY_GAP 0\.05$", deck)
+    assert re.search(r"(?m)^\s*LINESEARCH 2PNT$", deck)
+    assert re.search(r"(?m)^\s*&OUTER_SCF\s*$", deck)
+    assert re.search(r"(?m)^\s*MAX_SCF 50$", deck)
+    assert len(re.findall(r"(?m)^\s*&OUTER_SCF\b", deck)) == 1
+    assert len(re.findall(r"(?m)^\s*&END OUTER_SCF\b", deck)) == 1
+    assert "PRECO\n" not in deck
     assert "NDITIONER FULL_ALL" not in deck
 
     assert "TYPE DFTD3(BJ)" in deck
     assert "REFERENCE_FUNCTIONAL PBE" in deck
     assert "PARAMETER_FILE_NAME dftd3.dat" in deck
-    assert re.search(r"(?m)^\\s*R_CUTOFF\\s+15(?:\\.0+)?$", deck)
+    assert re.search(r"(?m)^\s*R_CUTOFF\s+15(?:\.0+)?$", deck)
 
-    wfn_reference = re.search(r"(?m)^\\s*WFN_RESTART_FILE_NAME\\s+(\\S+)$", deck)
+    wfn_reference = re.search(r"(?m)^\s*WFN_RESTART_FILE_NAME\s+(\S+)$", deck)
     assert wfn_reference and wfn_reference.group(1) == parent_wfn.as_posix()
     assert "WFN_RESTART_FILE_NAME" not in re.search(
-        r"(?ims)^\\s*&SCF\\b.*?^\\s*&END SCF\\b", deck
+        r"(?ims)^\s*&SCF\b.*?^\s*&END SCF\b", deck
     ).group(0)
 
     linter = result["parser_linter_result"]
@@ -393,4 +393,4 @@ def test_prepare_inputs_writes_final_ot_d3bj_wfn_deck_and_checks_it(tmp_path: Pa
             [cp2k_executable, "--check", "-i", str(input_path)],
             check=False, capture_output=True, text=True, timeout=180,
         )
-        assert checked.returncode == 0, checked.stdout + "\\n" + checked.stderr
+        assert checked.returncode == 0, checked.stdout + "\n" + checked.stderr
