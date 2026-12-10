@@ -952,12 +952,16 @@ def _normalise_atom_records(atoms: Any, coords: Sequence[Any] | None, *,
     if isinstance(atoms, Mapping):
         bonds = atoms.get("bonds") or ()
         donors = atoms.get("donor_indices") or atoms.get("anchor_indices") or ()
-        if isinstance(atoms.get("atoms"), Sequence):
+        if atoms.get("atoms") is not None:
             records = atoms.get("atoms")
         else:
-            symbols = atoms.get("symbols") or atoms.get("elements")
+            symbols = atoms.get("symbols")
+            if symbols is None:
+                symbols = atoms.get("elements")
             if points is None:
-                points = atoms.get("coords") or atoms.get("coordinates")
+                points = atoms.get("coords")
+                if points is None:
+                    points = atoms.get("coordinates")
     elif isinstance(atoms, Sequence) and not isinstance(atoms, (str, bytes)):
         if atoms and isinstance(atoms[0], Mapping):
             records = atoms
@@ -977,15 +981,23 @@ def _normalise_atom_records(atoms: Any, coords: Sequence[Any] | None, *,
         record_coords: list[Any] = []
         for record in records:
             if isinstance(record, Mapping):
-                symbol = record.get("symbol") or record.get("element")
-                point = record.get("coords") or record.get("coordinate") or record.get("position")
+                symbol = record.get("symbol")
+                if symbol is None:
+                    symbol = record.get("element")
+                point = record.get("coords")
+                if point is None:
+                    point = record.get("coordinate")
+                if point is None:
+                    point = record.get("position")
                 if point is None and all(key in record for key in ("x", "y", "z")):
                     point = (record["x"], record["y"], record["z"])
             else:
                 try:
                     symbol, point = record[0], record[1]
                 except (TypeError, IndexError) as exc:
-                    raise ChemicalCommonsenseError(f"{label} atom records need a symbol and 3D coordinate") from exc
+                    raise ChemicalCommonsenseError(
+                        f"{label} atom records need a symbol and 3D coordinate"
+                    ) from exc
             record_symbols.append(str(symbol or "").strip().capitalize())
             record_coords.append(point)
         symbols = record_symbols
@@ -1010,7 +1022,6 @@ def _normalise_atom_records(atoms: Any, coords: Sequence[Any] | None, *,
         normalized_bonds.append((first, second))
     normalized_donors = [int(index) for index in donors]
     return elements, coordinates, normalized_bonds, normalized_donors
-
 
 def _normalise_adsorbate_atoms(atoms: Any) -> dict[str, Any]:
     symbols, coords, bonds, donors = _normalise_atom_records(atoms, None, label="adsorbate_atoms")
@@ -1043,32 +1054,61 @@ def _automatic_site_normal(substrate_coords: Sequence[Sequence[float]],
             raise ChemicalCommonsenseError("the top-site outward direction is ambiguous; pass normal_vector")
         return _unit(outward)
 
-    neighbors = sorted(
-        (index for index in range(len(substrate_coords)) if index not in site_indices),
-        key=lambda index: distance(substrate_coords[index], center),
-    )[:10]
-    local_points = [substrate_coords[index] for index in site_indices]
-    local_points.extend(substrate_coords[index] for index in neighbors)
-    local_vectors = [_subtract(point, center) for point in local_points
-                     if _norm(_subtract(point, center)) > 1e-10]
-    best_normal: tuple[float, float, float] | None = None
-    best_area = 0.0
-    for first in range(len(local_vectors)):
-        for second in range(first + 1, len(local_vectors)):
-            candidate = _cross(local_vectors[first], local_vectors[second])
-            area = _norm(candidate)
-            if area > best_area:
-                best_area, best_normal = area, candidate
-    if best_normal is None or best_area < 1e-10:
-        raise ChemicalCommonsenseError("the local site does not define a unique surface normal; pass normal_vector")
     if _norm(outward) < 1e-10:
         raise ChemicalCommonsenseError("the substrate centroid cannot orient this local normal; pass normal_vector")
-    normal = _unit(best_normal)
-    orientation = _dot(normal, outward)
-    if abs(orientation) < 1e-10:
-        raise ChemicalCommonsenseError("the local normal is tangent to the centroid direction; pass normal_vector")
-    return normal if orientation > 0 else (-normal[0], -normal[1], -normal[2])
+    outward_unit = _unit(outward)
+    site_vectors = [
+        _subtract(substrate_coords[index], center)
+        for index in site_indices
+        if _norm(_subtract(substrate_coords[index], center)) > 1e-10
+    ]
+    best_normal: tuple[float, float, float] | None = None
+    best_score = 0.0
 
+    # A hollow site is defined by its selected atoms. Prefer their own plane
+    # instead of letting a lower substrate layer distort the local normal.
+    if len(site_vectors) >= 2:
+        for first in range(len(site_vectors)):
+            for second in range(first + 1, len(site_vectors)):
+                candidate = _cross(site_vectors[first], site_vectors[second])
+                area = _norm(candidate)
+                if area > best_score:
+                    best_score, best_normal = area, candidate
+
+    # For a bridge edge (or collinear hollow selection), find a nearby
+    # non-site atom lying in the local tangent direction, then cross it with
+    # the site edge. Substrate atoms displaced along the inward normal are
+    # down-weighted, preventing a bottom layer from defining a side-facing normal.
+    if best_normal is None or best_score < 1e-10:
+        if not site_vectors:
+            raise ChemicalCommonsenseError("the local site does not define a surface normal; pass normal_vector")
+        edge = max(site_vectors, key=_norm)
+        neighbors = sorted(
+            (index for index in range(len(substrate_coords)) if index not in site_indices),
+            key=lambda index: distance(substrate_coords[index], center),
+        )[:min(24, max(1, len(substrate_coords) - len(site_indices)))]
+        for index in neighbors:
+            local_vector = _subtract(substrate_coords[index], center)
+            if _norm(local_vector) < 1e-10:
+                continue
+            candidate = _cross(edge, local_vector)
+            area = _norm(candidate)
+            tangent_weight = max(0.0, 1.0 - abs(_dot(_unit(local_vector), outward_unit)))
+            score = area * tangent_weight
+            if score > best_score:
+                best_score, best_normal = score, candidate
+
+    if best_normal is None or best_score < 1e-10:
+        raise ChemicalCommonsenseError(
+            "the local site does not define a unique surface normal; pass normal_vector"
+        )
+    normal = _unit(best_normal)
+    orientation = _dot(normal, outward_unit)
+    if abs(orientation) < 1e-10:
+        raise ChemicalCommonsenseError(
+            "the local normal is tangent to the centroid direction; pass normal_vector"
+        )
+    return normal if orientation > 0 else (-normal[0], -normal[1], -normal[2])
 
 def _anchor_outward_direction(ligand: Mapping[str, Any], anchor_index: int) -> tuple[float, float, float] | None:
     coordinates = ligand["coords"]
@@ -1284,7 +1324,7 @@ def place_adsorbate_on_site(
     target_center = _mean_point(target_anchor_points)
     helper_axis = (1.0, 0.0, 0.0) if abs(surface_normal[0]) < 0.9 else (0.0, 1.0, 0.0)
     tilt_axis = _unit(_cross(surface_normal, helper_axis))
-    raw_tilts = [float(value) for value in (tilt_angles_degrees or (0.0,))] or [0.0]
+    raw_tilts = [float(value) for value in ((0.0,) if tilt_angles_degrees is None else tilt_angles_degrees)] or [0.0]
     if any(not math.isfinite(value) for value in raw_tilts):
         raise ChemicalCommonsenseError("tilt_angles_degrees must contain finite values")
     azimuth_count = max(1, int(math.ceil(360.0 / azimuth_step)))
