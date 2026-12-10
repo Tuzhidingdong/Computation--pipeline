@@ -1,0 +1,56 @@
+name: CP2K legacy regression baseline (main)
+
+on:
+  pull_request:
+    paths:
+      - ".github/workflows/cp2k-main-baseline-diagnostic.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  baseline:
+    name: Main baseline / \${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: \${{ matrix.os }}
+    timeout-minutes: 35
+    steps:
+      - name: Check out main-baseline diagnostic commit
+        uses: actions/checkout@v4
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install Linux Packmol
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y packmol
+      - name: Install Windows Packmol
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          python -m pip install "packmol==100.4.0"
+          python -c "import shutil; assert shutil.which('packmol'), 'Packmol missing on PATH'"
+      - name: Install test dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install pytest jsonschema
+          python -m pip install -r requirements-literature-acquisition.txt
+          python -m pip install -r requirements-finite-cluster-modelrecipe.txt
+      - name: Run exact failing CP2K regressions on unmodified main
+        run: python -m pytest -q tests/test_cp2k_input_advisor.py::test_already_ot_closed_shell_deck_removes_smearing_and_normalizes_ot tests/test_prepare_inputs_ot_d3bj_wfn_regression.py::test_prepare_inputs_writes_final_ot_d3bj_wfn_deck_and_checks_it
+      - name: Compile affected main-baseline modules
+        if: always()
+        run: python -m compileall -q pipeline_contracts/cp2k_input_advisor.py pipeline_contracts/cp2k_input_policy.py pipeline_contracts/project_pipeline.py
+      - name: Publish baseline evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: main-baseline-cp2k-regressions-\${{ matrix.os }}
+          path: baseline-junit.xml
+          if-no-files-found: warn
