@@ -173,6 +173,8 @@ def _freeze_energy_deck(deck: str) -> tuple[str, dict[str, Any]]:
     valence["total_valence_electrons"] = electrons
     charge, multiplicity = _dft_charge_multiplicity(frozen)
     _validate_electron_state(electrons - charge, multiplicity, label="AB/neutral state")
+    uks_value = (_direct_value(dft.group("body"), dft.group("indent"), "UKS") or "").upper()
+    uks = uks_value in {"TRUE", "T", "ON", ".TRUE."}
     return frozen, {
         "cell_angstrom": cell_matrix,
         "poisson_solver": "WAVELET",
@@ -181,6 +183,7 @@ def _freeze_energy_deck(deck: str) -> tuple[str, dict[str, Any]]:
         "atoms": atoms,
         "charge": charge,
         "multiplicity": multiplicity,
+        "uks": uks,
         "expected_valence_electrons": electrons - charge,
     }
 
@@ -850,10 +853,13 @@ def _property_options(properties: Mapping[str, Any] | None) -> dict[str, Any]:
         raise CP2KElectronicWorkflowError(
             f"unsupported electronic property options: {sorted(unknown)}"
         )
+    legacy_spin_density_request = bool(options.pop("e_density_spin", False))
     if options.get("e_density_cube") is False:
         raise CP2KElectronicWorkflowError(
             "frozen fragment/Fukui workflows require E_DENSITY_CUBE"
         )
+    if legacy_spin_density_request:
+        options["e_density_cube"] = True
     if options.get("mo_indices") and not (
         options.get("mo_cubes")
         or options.get("mo_cubes_nhomo") is not None
@@ -1062,8 +1068,11 @@ def prepare_cdd_fragment_inputs(
         cp2k_out_path=f"{label}.complex-ab.out",
         wfn_restart_path=f"{label}.complex-ab-RESTART.wfn",
         e_density_cube_path=cdd_records["complex_ab"]["e_density_cube"],
+        # LSD/UKS writes spin density as a second output of E_DENSITY_CUBE.
+        # CP2K has no separate E_DENSITY_SPIN input section.
         spin_density_cube_path=(
-            f"{label}.complex-ab.spin-density.cube" if properties.get("e_density_spin") else ""
+            f"{label}.complex-ab.spin-density.cube"
+            if info.get("uks") and properties.get("e_density_cube") else ""
         ),
         v_hartree_cube_path=(
             f"{label}.complex-ab.v-hartree.cube" if properties.get("v_hartree_cube") else ""
