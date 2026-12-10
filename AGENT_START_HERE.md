@@ -41,3 +41,10 @@ Post-processing is a node in the workflow, not the workflow engine itself.
 6. Run unit/Mock E2E tests and update STATUS.md with implementation versus real-science validation clearly separated.
 
 Do not treat a successful Mock run, Slurm COMPLETED, or parser success as scientific validation.
+
+
+## Current Universal Reporting Protocol
+
+This task's reporting framework supersedes any earlier informal reporting examples. Every execution/monitoring Agent must use the registered engine parser and deterministic report renderer for status delivery. Select exactly one trigger mode: MONITORING_SNAPSHOT (polling), MANUAL_INSPECTION (owner diagnosis), TERMINAL_SUMMARY (known terminal/recovered job), or INCIDENT_GATE_REPORT (pathology or blocked gate). Do not freehand a substitute table or omit unavailable fields.
+
+The canonical artifacts are report.json and report.md, both with SHA-256 receipts. Preserve MetricValue states exactly: MEASURED, NOT_PRINTED, NOT_APPLICABLE and PENDING_INCOMPLETE. No unprinted quantity may be written as zero. Never set converged=true without a terminal completion marker and the relevant family convergence evidence. See docs/UNIVERSAL_CALCULATION_REPORTING.md and skills/computation-pipeline/SKILL.md for the required CLI protocol.

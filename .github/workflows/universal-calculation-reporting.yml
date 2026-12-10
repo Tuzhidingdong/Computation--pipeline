@@ -1,0 +1,64 @@
+name: Universal calculation reporting
+
+on:
+  pull_request:
+    paths:
+      - "pipeline_contracts/reporting.py"
+      - "pipeline_contracts/reporting_registry.py"
+      - "pipeline_contracts/reporting_integrations.py"
+      - "pipeline_contracts/cp2k_reporting.py"
+      - "pipeline_contracts/cli.py"
+      - "tests/test_universal_calculation_reporting.py"
+      - "examples/reporting/**"
+      - ".github/workflows/universal-calculation-reporting.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  reporting-contract:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install focused test dependencies
+        run: python -m pip install pytest jsonschema
+      - name: Run universal report contract tests
+        run: python -m pytest -q tests/test_universal_calculation_reporting.py
+      - name: Render three CP2K fixture reports
+        run: |
+          python -m pipeline_contracts.cli render-report --input-file examples/reporting/geo_opt.out --input-deck examples/reporting/geo_opt.inp --trigger-mode TERMINAL_SUMMARY --output-dir $RUNNER_TEMP/report-geo-opt
+          python -m pipeline_contracts.cli render-report --input-file examples/reporting/vibrational.out --input-deck examples/reporting/vibrational.inp --trigger-mode TERMINAL_SUMMARY --output-dir $RUNNER_TEMP/report-vibrational
+          python -m pipeline_contracts.cli render-report --input-file examples/reporting/md_metadyn.out --input-deck examples/reporting/md_metadyn.inp --trigger-mode INCIDENT_GATE_REPORT --output-dir $RUNNER_TEMP/report-md-metadyn
+      - name: Export and validate report JSON Schema
+        run: |
+          python -m pipeline_contracts.cli export-report-schema --output $RUNNER_TEMP/universal_calculation_report.schema.json
+          python - <<'PY'
+          import json
+          import os
+          from pathlib import Path
+          from jsonschema import validate
+          root = Path(os.environ["RUNNER_TEMP"])
+          schema = json.loads((root / "universal_calculation_report.schema.json").read_text(encoding="utf-8"))
+          report = json.loads((root / "report-geo-opt" / "report.json").read_text(encoding="utf-8"))
+          validate(instance=report, schema=schema)
+          print("report.json validates against the exported Draft 2020-12 schema")
+          PY
+      - name: Compile reporting modules and tests
+        run: python -m compileall -q pipeline_contracts/reporting.py pipeline_contracts/reporting_registry.py pipeline_contracts/reporting_integrations.py pipeline_contracts/cp2k_reporting.py pipeline_contracts/cli.py tests/test_universal_calculation_reporting.py
+      - name: Upload rendered report examples and schema
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: universal-calculation-reporting-examples
+          path: |
+            ${{ runner.temp }}/report-geo-opt/
+            ${{ runner.temp }}/report-vibrational/
+            ${{ runner.temp }}/report-md-metadyn/
+            ${{ runner.temp }}/universal_calculation_report.schema.json
+          if-no-files-found: warn

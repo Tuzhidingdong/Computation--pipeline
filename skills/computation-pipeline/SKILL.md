@@ -335,3 +335,30 @@ Artifact custody, model validation, backend authorization or --authorize-submit
 gates. If a runtime override changes an energy-sensitive field and current approval
 does not bind the exact new input digest, stop and obtain the required review /
 authorization through the existing lifecycle before resubmission.
+
+
+## Universal Calculation Reporting Protocol (mandatory)
+
+Every Agent that emits a calculation status, monitoring update, manual diagnosis, terminal recovery summary or incident/gate decision **must use the shared renderer**. Freehand report tables and ad-hoc field lists are not accepted as the report of record.
+
+Use python -m pipeline_contracts.cli render-report with one of the four exact modes:
+
+- MONITORING_SNAPSHOT for every periodic monitoring/watchdog poll; keep the report compact.
+- MANUAL_INSPECTION when the Owner requests a one-off diagnosis or metric explanation.
+- TERMINAL_SUMMARY when a job is collected/recovered and its final state is known.
+- INCIDENT_GATE_REPORT for runtime pathologies, missing lineage, failed QC, a blocked downstream gate, or other incidents requiring an explicit action.
+
+For one output, pass --input-file CP2K_OUTPUT; repeat --input-file for each job in a batch. Supply --input-deck EXACT_INPUT whenever available so declared dispersion and task settings can be compared with measured output. Pass trusted --job-id, --scheduler-json, --pipeline-commit-sha and --parent-continuation-sha256 metadata when available. Never fabricate these values. When continuation lineage is genuinely inapplicable, leave it absent; when it is applicable but unavailable, keep it unresolved rather than substituting a new parent.
+
+Example:
+
+~~~bash
+python -m pipeline_contracts.cli render-report \
+  --input-file OUTPUT_FILE --input-deck INPUT_FILE \
+  --engine CP2K --trigger-mode TERMINAL_SUMMARY \
+  --job-id SCHEDULER_JOB_ID --output-dir REPORT_DIRECTORY
+~~~
+
+The official outputs are report.json and report.md; include the CLI's returned paths and SHA-256 receipts in the handoff. Use export-report-schema to generate the versioned schema for external Agent integrations. For multiple jobs, pass each output file as a repeated --input-file; the renderer creates the horizontal inspection view.
+
+Never turn NOT_PRINTED, NOT_APPLICABLE or PENDING_INCOMPLETE into numeric zero, an empty string, or a guessed value. A process-end marker alone does not prove SCF, geometry, TS, frequency, sampling or other scientific convergence. Do not edit the renderer's report after generation; provide factual interpretation separately and preserve the JSON/Markdown receipts unchanged.
