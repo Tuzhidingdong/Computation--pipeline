@@ -535,7 +535,7 @@ def test_metallic_ot_without_smearing_is_routed_to_diagonalization_smear_and_add
     assert "ADDED_MOS 100" in result["draft"]
 
 
-def test_already_ot_closed_shell_deck_removes_smearing_and_normalizes_ot():
+def test_already_ot_closed_shell_deck_removes_smearing_and_preserves_explicit_ot():
     geometry = _geometry(["H", "H"], [[5.8, 6.0, 6.0], [6.2, 6.0, 6.0]])
     geometry["cell"] = {"a": 12.0, "b": 12.0, "c": 12.0}
     geometry["boundary_conditions"] = "NONE"
@@ -554,7 +554,7 @@ def test_already_ot_closed_shell_deck_removes_smearing_and_normalizes_ot():
     )
     assert result["status"] == "PASS_AFTER_REWRITE"
     assert "&OT" in result["draft"]
-    assert "MINIMIZER DIIS" in result["draft"]
+    assert "MINIMIZER CG" in result["draft"]
     assert "PRECONDITIONER FULL_ALL" in result["draft"]
     assert "&OUTER_SCF" in result["draft"]
     scf_lines = [line.strip() for line in result["draft"].splitlines()]
