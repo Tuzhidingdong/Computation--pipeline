@@ -162,8 +162,8 @@ def test_energy_builder_disables_centering_and_preserves_absolute_coordinates(mo
 
     assert builder.arguments["center_coordinates"] is False
     assert "CENTER_COORDINATES" not in draft
-    assert re.search(r"(?m)^\\s*H\\s+9\\.630000\\s+10\\.000000\\s+10\\.000000$", draft)
-    assert re.search(r"(?m)^\\s*H\\s+10\\.370000\\s+10\\.000000\\s+10\\.000000$", draft)
+    assert re.search(r"(?m)^\s*H\s+9\.630000\s+10\.000000\s+10\.000000$", draft)
+    assert re.search(r"(?m)^\s*H\s+10\.370000\s+10\.000000\s+10\.000000$", draft)
 
 
 def test_geo_opt_keeps_existing_coordinate_centering_behavior(monkeypatch):
