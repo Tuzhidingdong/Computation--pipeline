@@ -921,3 +921,491 @@ __all__ = [
     "build_oxo_bridged", "safe_dock_fragments", "register_relax_backend",
     "available_relax_backends", "pre_relax_structure",
 ]
+
+def _mean_point(points: Sequence[Sequence[float]]) -> tuple[float, float, float]:
+    if not points:
+        raise ChemicalCommonsenseError("at least one coordinate is required")
+    return tuple(sum(float(point[axis]) for point in points) / len(points) for axis in range(3))  # type: ignore[return-value]
+
+
+def _rotate_about_axis(point: Sequence[float], origin: Sequence[float], axis: Sequence[float],
+                       angle_degrees: float) -> tuple[float, float, float]:
+    """Rotate one point around an arbitrary axis using Rodrigues' formula."""
+    unit_axis = _unit(axis)
+    relative = _subtract(point, origin)
+    angle = math.radians(float(angle_degrees))
+    cosine, sine = math.cos(angle), math.sin(angle)
+    cross = _cross(unit_axis, relative)
+    projection = _dot(unit_axis, relative) * (1.0 - cosine)
+    return tuple(float(origin[i]) + relative[i] * cosine + cross[i] * sine + unit_axis[i] * projection
+                 for i in range(3))  # type: ignore[return-value]
+
+
+def _normalise_atom_records(atoms: Any, coords: Sequence[Any] | None, *,
+                            label: str) -> tuple[list[str], list[tuple[float, float, float]], list[tuple[int, int]], list[int]]:
+    """Accept symbols+coordinates or atom records without changing geometry."""
+    records: Sequence[Any] | None = None
+    bonds: Sequence[Any] = ()
+    donors: Sequence[Any] = ()
+    symbols: Sequence[Any] | None = None
+    points: Sequence[Any] | None = coords
+    if isinstance(atoms, Mapping):
+        bonds = atoms.get("bonds") or ()
+        donors = atoms.get("donor_indices") or atoms.get("anchor_indices") or ()
+        if isinstance(atoms.get("atoms"), Sequence):
+            records = atoms.get("atoms")
+        else:
+            symbols = atoms.get("symbols") or atoms.get("elements")
+            if points is None:
+                points = atoms.get("coords") or atoms.get("coordinates")
+    elif isinstance(atoms, Sequence) and not isinstance(atoms, (str, bytes)):
+        if atoms and isinstance(atoms[0], Mapping):
+            records = atoms
+        elif atoms and isinstance(atoms[0], Sequence) and not isinstance(atoms[0], (str, bytes)):
+            first = atoms[0]
+            if len(first) == 2 and isinstance(first[0], str):
+                records = atoms
+            else:
+                symbols = atoms
+        else:
+            symbols = atoms
+    else:
+        raise ChemicalCommonsenseError(f"{label} must be atom records or element symbols")
+
+    if records is not None:
+        record_symbols: list[str] = []
+        record_coords: list[Any] = []
+        for record in records:
+            if isinstance(record, Mapping):
+                symbol = record.get("symbol") or record.get("element")
+                point = record.get("coords") or record.get("coordinate") or record.get("position")
+                if point is None and all(key in record for key in ("x", "y", "z")):
+                    point = (record["x"], record["y"], record["z"])
+            else:
+                try:
+                    symbol, point = record[0], record[1]
+                except (TypeError, IndexError) as exc:
+                    raise ChemicalCommonsenseError(f"{label} atom records need a symbol and 3D coordinate") from exc
+            record_symbols.append(str(symbol or "").strip().capitalize())
+            record_coords.append(point)
+        symbols = record_symbols
+        if points is None:
+            points = record_coords
+
+    if symbols is None or points is None:
+        raise ChemicalCommonsenseError(f"{label} requires both element symbols and 3D coordinates")
+    elements = [str(symbol or "").strip().capitalize() for symbol in symbols]
+    coordinates = [_vector(point, label=f"{label} coordinate") for point in points]
+    if not elements or len(elements) != len(coordinates):
+        raise ChemicalCommonsenseError(f"{label} symbols and coordinates must be non-empty and equal length")
+    if any(not symbol for symbol in elements):
+        raise ChemicalCommonsenseError(f"{label} contains an empty element symbol")
+    normalized_bonds: list[tuple[int, int]] = []
+    for pair in bonds:
+        if len(pair) < 2:
+            continue
+        first, second = int(pair[0]), int(pair[1])
+        if first < 0 or second < 0 or first >= len(elements) or second >= len(elements) or first == second:
+            raise ChemicalCommonsenseError(f"{label} bond index is outside the atom array")
+        normalized_bonds.append((first, second))
+    normalized_donors = [int(index) for index in donors]
+    return elements, coordinates, normalized_bonds, normalized_donors
+
+
+def _normalise_adsorbate_atoms(atoms: Any) -> dict[str, Any]:
+    symbols, coords, bonds, donors = _normalise_atom_records(atoms, None, label="adsorbate_atoms")
+    if not donors:
+        donors = [index for index, symbol in enumerate(symbols) if symbol in DONOR_ELEMENTS][:1]
+    if not donors:
+        donors = [0]
+    return _normalize_ligand({
+        "symbols": symbols, "coords": coords, "bonds": bonds,
+        "donor_indices": donors, "embedding_method": "caller-supplied",
+    }, label="adsorbate")
+
+
+def _automatic_site_normal(substrate_coords: Sequence[Sequence[float]],
+                           site_indices: Sequence[int]) -> tuple[float, float, float]:
+    """Infer a local surface normal and orient it away from the substrate centroid."""
+    center = _mean_point([substrate_coords[index] for index in site_indices])
+    substrate_center = _mean_point(substrate_coords)
+    outward = _subtract(center, substrate_center)
+    if len(site_indices) == 1:
+        if _norm(outward) < 1e-10:
+            neighbors = sorted(
+                (index for index in range(len(substrate_coords)) if index not in site_indices),
+                key=lambda index: distance(substrate_coords[index], center),
+            )[:min(8, max(1, len(substrate_coords) - 1))]
+            if neighbors:
+                shell_center = _mean_point([substrate_coords[index] for index in neighbors])
+                outward = _subtract(center, shell_center)
+        if _norm(outward) < 1e-10:
+            raise ChemicalCommonsenseError("the top-site outward direction is ambiguous; pass normal_vector")
+        return _unit(outward)
+
+    neighbors = sorted(
+        (index for index in range(len(substrate_coords)) if index not in site_indices),
+        key=lambda index: distance(substrate_coords[index], center),
+    )[:10]
+    local_points = [substrate_coords[index] for index in site_indices]
+    local_points.extend(substrate_coords[index] for index in neighbors)
+    local_vectors = [_subtract(point, center) for point in local_points
+                     if _norm(_subtract(point, center)) > 1e-10]
+    best_normal: tuple[float, float, float] | None = None
+    best_area = 0.0
+    for first in range(len(local_vectors)):
+        for second in range(first + 1, len(local_vectors)):
+            candidate = _cross(local_vectors[first], local_vectors[second])
+            area = _norm(candidate)
+            if area > best_area:
+                best_area, best_normal = area, candidate
+    if best_normal is None or best_area < 1e-10:
+        raise ChemicalCommonsenseError("the local site does not define a unique surface normal; pass normal_vector")
+    if _norm(outward) < 1e-10:
+        raise ChemicalCommonsenseError("the substrate centroid cannot orient this local normal; pass normal_vector")
+    normal = _unit(best_normal)
+    orientation = _dot(normal, outward)
+    if abs(orientation) < 1e-10:
+        raise ChemicalCommonsenseError("the local normal is tangent to the centroid direction; pass normal_vector")
+    return normal if orientation > 0 else (-normal[0], -normal[1], -normal[2])
+
+
+def _anchor_outward_direction(ligand: Mapping[str, Any], anchor_index: int) -> tuple[float, float, float] | None:
+    coordinates = ligand["coords"]
+    neighbors = sorted({
+        second if first == anchor_index else first
+        for first, second in ligand["bonds"]
+        if first == anchor_index or second == anchor_index
+    })
+    if not neighbors:
+        neighbors = [index for index in range(len(coordinates)) if index != anchor_index]
+    if not neighbors:
+        return None
+    center = _mean_point([coordinates[index] for index in neighbors])
+    direction = _subtract(coordinates[anchor_index], center)
+    return _unit(direction) if _norm(direction) >= 1e-10 else None
+
+
+def _farthest_site_pair(substrate_coords: Sequence[Sequence[float]],
+                        site_indices: Sequence[int]) -> tuple[int, int] | None:
+    if len(site_indices) < 2:
+        return None
+    best_pair = (site_indices[0], site_indices[1])
+    best_distance = -1.0
+    for position, first in enumerate(site_indices):
+        for second in site_indices[position + 1:]:
+            separation = distance(substrate_coords[first], substrate_coords[second])
+            if separation > best_distance:
+                best_distance, best_pair = separation, (first, second)
+    return best_pair
+
+
+def _minimum_nonbonded_clearance(adsorbate_coords: Sequence[Sequence[float]],
+                                substrate_coords: Sequence[Sequence[float]],
+                                anchor_indices: Sequence[int],
+                                site_indices: Sequence[int]) -> float | None:
+    nonanchors = [point for index, point in enumerate(adsorbate_coords) if index not in anchor_indices]
+    nonsites = [point for index, point in enumerate(substrate_coords) if index not in site_indices]
+    if not nonanchors or not nonsites:
+        return None
+    return min(distance(first, second) for first in nonanchors for second in nonsites)
+
+
+def place_adsorbate_on_site(
+    substrate_atoms: Any,
+    substrate_coords: Sequence[Any] | None = None,
+    *,
+    site_indices: Sequence[int],
+    adsorbate_smiles: str | None = None,
+    adsorbate_atoms: Any = None,
+    anchor_indices: Sequence[int] | None = None,
+    normal_vector: Any = None,
+    bond_length_angstrom: float | None = None,
+    bond_length_scale: float = 1.05,
+    clearance_target_angstrom: float = 2.0,
+    azimuth_step_degrees: float = 15.0,
+    tilt_angles_degrees: Sequence[float] = (0.0,),
+    max_normal_lift_angstrom: float = 8.0,
+    lift_step_angstrom: float = 0.1,
+    pre_relax: bool = False,
+    forcefield: str = "mmff",
+    random_seed: int = 20261210,
+    include_advisory_card: bool = False,
+    substrate_bonds: Sequence[Any] | None = None,
+) -> dict[str, Any]:
+    """Constructively place a caller-supplied adsorbate on a generic surface site.
+
+    substrate_atoms accepts element symbols plus substrate_coords, a mapping
+    with symbols/coords, or atom records with symbol/coords. adsorbate_smiles
+    takes precedence when supplied and uses RDKit ETKDGv3 plus MMFF/UFF;
+    otherwise adsorbate_atoms accepts atom records or symbols/coordinates.
+    Site indices are zero-based. One, two, and three-or-more sites are top,
+    bridge, and hollow respectively. One or two adsorbate anchors are supported.
+    The substrate is copied verbatim; construction acts only on the adsorbate.
+    """
+    substrate_symbols, fixed_substrate_coords, parsed_substrate_bonds, _ = _normalise_atom_records(
+        substrate_atoms, substrate_coords, label="substrate_atoms"
+    )
+    if substrate_bonds is not None:
+        parsed_substrate_bonds = [(int(pair[0]), int(pair[1])) for pair in substrate_bonds if len(pair) >= 2]
+    provided_sites = [int(index) for index in site_indices]
+    selected_sites = list(dict.fromkeys(provided_sites))
+    if not selected_sites or any(index < 0 or index >= len(substrate_symbols) for index in selected_sites):
+        raise ChemicalCommonsenseError("site_indices must contain valid zero-based substrate atom indices")
+    if len(selected_sites) != len(provided_sites):
+        raise ChemicalCommonsenseError("site_indices must not contain duplicates")
+
+    if adsorbate_smiles is not None:
+        ligand = embed_ligand_3d(
+            adsorbate_smiles, donor_indices=anchor_indices, forcefield=forcefield,
+            random_seed=random_seed,
+        )
+        input_source = "adsorbate_smiles"
+    elif adsorbate_atoms is not None:
+        ligand = _normalise_adsorbate_atoms(adsorbate_atoms)
+        input_source = "adsorbate_atoms"
+    else:
+        raise ChemicalCommonsenseError("provide adsorbate_smiles or adsorbate_atoms")
+
+    selected_anchors = ([int(index) for index in anchor_indices] if anchor_indices is not None
+                        else [int(ligand["donor_indices"][0])])
+    if len(selected_anchors) not in {1, 2}:
+        raise ChemicalCommonsenseError("anchor_indices must identify one or two adsorbate atoms")
+    if len(set(selected_anchors)) != len(selected_anchors) or any(
+        index < 0 or index >= len(ligand["symbols"]) for index in selected_anchors
+    ):
+        raise ChemicalCommonsenseError("anchor_indices contain an invalid or duplicate adsorbate atom index")
+
+    explicit_length = None if bond_length_angstrom is None else float(bond_length_angstrom)
+    if explicit_length is not None and (not math.isfinite(explicit_length) or explicit_length <= 0):
+        raise ChemicalCommonsenseError("bond_length_angstrom must be positive and finite")
+    scale = float(bond_length_scale)
+    clearance_target = float(clearance_target_angstrom)
+    azimuth_step = float(azimuth_step_degrees)
+    lift_step = float(lift_step_angstrom)
+    max_lift = float(max_normal_lift_angstrom)
+    if not math.isfinite(scale) or scale <= 0:
+        raise ChemicalCommonsenseError("bond_length_scale must be positive and finite")
+    if not math.isfinite(clearance_target) or clearance_target < 0:
+        raise ChemicalCommonsenseError("clearance_target_angstrom must be finite and non-negative")
+    if not math.isfinite(azimuth_step) or azimuth_step <= 0:
+        raise ChemicalCommonsenseError("azimuth_step_degrees must be positive and finite")
+    if not math.isfinite(lift_step) or lift_step <= 0 or not math.isfinite(max_lift) or max_lift < 0:
+        raise ChemicalCommonsenseError("normal lift settings must be finite, with a positive step and non-negative maximum")
+
+    if normal_vector is None:
+        surface_normal = _automatic_site_normal(fixed_substrate_coords, selected_sites)
+        normal_source = "automatic"
+    else:
+        surface_normal = _unit(_vector(normal_vector, label="normal_vector"))
+        normal_source = "caller"
+
+    site_type = "top" if len(selected_sites) == 1 else ("bridge" if len(selected_sites) == 2 else "hollow")
+    site_center = _mean_point([fixed_substrate_coords[index] for index in selected_sites])
+    target_site_pair = _farthest_site_pair(fixed_substrate_coords, selected_sites) if len(selected_anchors) == 2 else None
+
+    target_lengths: list[float] = []
+    for anchor_position, anchor_index in enumerate(selected_anchors):
+        if explicit_length is not None:
+            target_length = explicit_length
+        else:
+            site_index = target_site_pair[anchor_position] if target_site_pair is not None else selected_sites[0]
+            target_length = (
+                covalent_radius(substrate_symbols[site_index])
+                + covalent_radius(ligand["symbols"][anchor_index]) * scale
+            )
+        target_lengths.append(target_length)
+
+    if len(selected_anchors) == 1:
+        target_anchor_points = [tuple(site_center[axis] + surface_normal[axis] * target_lengths[0]
+                                      for axis in range(3))]
+        anchor_site_indices: list[int | None] = [selected_sites[0] if len(selected_sites) == 1 else None]
+    elif target_site_pair is not None:
+        target_anchor_points = [
+            tuple(fixed_substrate_coords[site_index][axis] + surface_normal[axis] * target_lengths[position]
+                  for axis in range(3))
+            for position, site_index in enumerate(target_site_pair)
+        ]
+        anchor_site_indices = list(target_site_pair)
+    else:
+        pair_vector = _subtract(ligand["coords"][selected_anchors[1]], ligand["coords"][selected_anchors[0]])
+        tangent = _subtract(pair_vector, tuple(_dot(pair_vector, surface_normal) * surface_normal[axis]
+                                              for axis in range(3)))
+        if _norm(tangent) < 1e-10:
+            helper = (1.0, 0.0, 0.0) if abs(surface_normal[0]) < 0.9 else (0.0, 1.0, 0.0)
+            tangent = _cross(surface_normal, helper)
+        tangent = _unit(tangent)
+        pair_span = distance(ligand["coords"][selected_anchors[0]], ligand["coords"][selected_anchors[1]])
+        mean_length = sum(target_lengths) / len(target_lengths)
+        midpoint = tuple(site_center[axis] + surface_normal[axis] * mean_length for axis in range(3))
+        target_anchor_points = [
+            tuple(midpoint[axis] - tangent[axis] * pair_span / 2.0 for axis in range(3)),
+            tuple(midpoint[axis] + tangent[axis] * pair_span / 2.0 for axis in range(3)),
+        ]
+        anchor_site_indices = [None, None]
+
+    ligand_coords = list(ligand["coords"])
+    pre_relax_report: dict[str, Any] = {
+        "requested": bool(pre_relax), "applied": False, "backend_used": None, "notes": [],
+    }
+    if pre_relax:
+        if ligand["bonds"]:
+            relaxed = pre_relax_structure(
+                ligand["symbols"], ligand_coords, bonds=ligand["bonds"],
+                frozen_indices=selected_anchors, forcefield=forcefield, steps=24,
+            )
+            ligand_coords = list(relaxed["coords"])
+            pre_relax_report.update({
+                "applied": True, "backend_used": relaxed.get("backend_used"),
+                "notes": list(relaxed.get("notes") or []),
+            })
+        else:
+            pre_relax_report["notes"].append(
+                "No adsorbate bond topology was supplied; internal-coordinate relaxation was skipped."
+            )
+
+    if len(selected_anchors) == 1:
+        attachment_direction = _anchor_outward_direction({**ligand, "coords": ligand_coords}, selected_anchors[0])
+        if attachment_direction is not None:
+            orient = _rotation_from_to(
+                attachment_direction, (-surface_normal[0], -surface_normal[1], -surface_normal[2])
+            )
+            anchor_origin = ligand_coords[selected_anchors[0]]
+            ligand_coords = [
+                tuple(anchor_origin[axis] + _apply_rotation(orient, _subtract(point, anchor_origin))[axis]
+                      for axis in range(3))
+                for point in ligand_coords
+            ]
+
+    initial_alignment = _rigid_transform(
+        [ligand_coords[index] for index in selected_anchors], target_anchor_points
+    )
+    oriented_coords = [initial_alignment(point) for point in ligand_coords]
+    target_center = _mean_point(target_anchor_points)
+    helper_axis = (1.0, 0.0, 0.0) if abs(surface_normal[0]) < 0.9 else (0.0, 1.0, 0.0)
+    tilt_axis = _unit(_cross(surface_normal, helper_axis))
+    raw_tilts = [float(value) for value in (tilt_angles_degrees or (0.0,))] or [0.0]
+    if any(not math.isfinite(value) for value in raw_tilts):
+        raise ChemicalCommonsenseError("tilt_angles_degrees must contain finite values")
+    azimuth_count = max(1, int(math.ceil(360.0 / azimuth_step)))
+    azimuth_values = [index * azimuth_step for index in range(azimuth_count)]
+
+    best_coords: list[tuple[float, float, float]] | None = None
+    best_clearance: float | None = None
+    best_score = -math.inf
+    selected_azimuth, selected_tilt = 0.0, 0.0
+    for azimuth in azimuth_values:
+        spun = [_rotate_about_axis(point, target_center, surface_normal, azimuth) for point in oriented_coords]
+        for tilt in raw_tilts:
+            tilted = ([_rotate_about_axis(point, target_center, tilt_axis, tilt) for point in spun]
+                      if tilt else list(spun))
+            anchor_alignment = _rigid_transform(
+                [tilted[index] for index in selected_anchors], target_anchor_points
+            )
+            candidate = [anchor_alignment(point) for point in tilted]
+            clearance = _minimum_nonbonded_clearance(
+                candidate, fixed_substrate_coords, selected_anchors, selected_sites
+            )
+            score = clearance if clearance is not None else math.inf
+            if best_coords is None or score > best_score + 1e-12:
+                best_coords, best_clearance, best_score = candidate, clearance, score
+                selected_azimuth, selected_tilt = float(azimuth % 360.0), float(tilt)
+
+    if best_coords is None:
+        raise ChemicalCommonsenseError("adsorbate placement scan produced no candidate")
+    lifted_coords = list(best_coords)
+    lift_distance = 0.0
+    while best_clearance is not None and best_clearance < clearance_target and lift_distance + lift_step <= max_lift + 1e-12:
+        lifted_coords = [
+            tuple(point[axis] + surface_normal[axis] * lift_step for axis in range(3))
+            for point in lifted_coords
+        ]
+        lift_distance += lift_step
+        best_clearance = _minimum_nonbonded_clearance(
+            lifted_coords, fixed_substrate_coords, selected_anchors, selected_sites
+        )
+
+    anchor_site_distances: list[dict[str, Any]] = []
+    for position, anchor_index in enumerate(selected_anchors):
+        site_index = anchor_site_indices[position]
+        comparison_point = fixed_substrate_coords[site_index] if site_index is not None else site_center
+        anchor_site_distances.append({
+            "adsorbate_anchor_index": anchor_index,
+            "substrate_site_atom_index": site_index,
+            "site_indices": list(selected_sites),
+            "distance_angstrom": distance(lifted_coords[anchor_index], comparison_point),
+            "target_bond_length_angstrom": target_lengths[position],
+        })
+
+    substrate_count = len(substrate_symbols)
+    combined_symbols = list(substrate_symbols) + list(ligand["symbols"])
+    combined_coords = list(fixed_substrate_coords) + list(lifted_coords)
+    combined_bonds = [list(pair) for pair in parsed_substrate_bonds]
+    combined_bonds.extend([[substrate_count + first, substrate_count + second] for first, second in ligand["bonds"]])
+    coordination_bonds: list[list[int]] = []
+    for position, anchor_index in enumerate(selected_anchors):
+        site_index = anchor_site_indices[position]
+        if site_index is not None:
+            coordination_bonds.append([site_index, substrate_count + anchor_index])
+    if len(selected_anchors) == 1 and len(selected_sites) > 1:
+        coordination_bonds.extend([[site_index, substrate_count + selected_anchors[0]] for site_index in selected_sites])
+    combined_bonds.extend(coordination_bonds)
+
+    minimum_clearance = _minimum_nonbonded_clearance(
+        lifted_coords, fixed_substrate_coords, selected_anchors, selected_sites
+    )
+    clearance_reached = None if minimum_clearance is None else bool(minimum_clearance >= clearance_target)
+    atom_records = [
+        {"symbol": symbol, "coords": [float(value) for value in point],
+         "role": "substrate" if index < substrate_count else "adsorbate"}
+        for index, (symbol, point) in enumerate(zip(combined_symbols, combined_coords))
+    ]
+    result: dict[str, Any] = {
+        "schema_version": "1.0.0", "status": "CONSTRUCTED", "input_source": input_source,
+        "site_type": site_type, "site_indices": list(selected_sites),
+        "site_center": [float(value) for value in site_center],
+        "normal_vector": [float(value) for value in surface_normal], "normal_source": normal_source,
+        "anchor_indices": list(selected_anchors), "anchor_site_distances": anchor_site_distances,
+        "selected_azimuth_degrees": selected_azimuth, "selected_tilt_degrees": selected_tilt,
+        "azimuth_scan_count": len(azimuth_values),
+        "clearance_target_angstrom": clearance_target,
+        "minimum_nonbonded_clearance_angstrom": minimum_clearance,
+        "clearance_target_reached": clearance_reached, "normal_lift_angstrom": lift_distance,
+        "pre_relax": pre_relax_report, "adsorbate_embedding_method": ligand.get("embedding_method"),
+        "symbols": combined_symbols, "coords": [[float(value) for value in point] for point in combined_coords],
+        "atoms": atom_records, "bonds": combined_bonds,
+        "coordination_bonds": coordination_bonds,
+        "substrate_atom_count": substrate_count, "adsorbate_atom_count": len(ligand["symbols"]),
+        "adsorbate_atom_offset": substrate_count,
+        "adsorbate_bonds": [list(pair) for pair in ligand["bonds"]],
+        "adsorbate_internal_coords_before_placement": [[float(value) for value in point] for point in ligand_coords],
+        "warnings": [],
+    }
+    if clearance_reached is False:
+        result["warnings"].append(
+            "The soft clearance target was not reached within max_normal_lift_angstrom; "
+            "the best-effort structure is returned without a geometry hard block."
+        )
+
+    if include_advisory_card:
+        from .structure_advisory import StructureAdvisoryCard
+        card = StructureAdvisoryCard()
+        card.geometry = {
+            "symbols": list(combined_symbols),
+            "coords": [[float(value) for value in point] for point in combined_coords],
+            "site_type": site_type, "normal_vector": [float(value) for value in surface_normal],
+        }
+        if clearance_reached is False:
+            card.advisories.append({
+                "code": "ADSORBATE_CLEARANCE_TARGET_NOT_REACHED", "severity": "SOFT",
+                "blocking": False, "minimum_clearance_angstrom": minimum_clearance,
+                "target_clearance_angstrom": clearance_target,
+                "message": "Placement clearance is a construction objective, not an execution gate.",
+            })
+        card.hard_blocks = []
+        card.hard_block = False
+        result["advisory_card"] = card.to_dict()
+    return result
+
+
+__all__ += ["place_adsorbate_on_site"]

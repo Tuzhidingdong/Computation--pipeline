@@ -1,0 +1,50 @@
+name: Generic adsorbate placement engine
+
+on:
+  pull_request:
+    paths:
+      - "pipeline_contracts/coordination_motifs.py"
+      - "pipeline_contracts/__init__.py"
+      - "tests/test_adsorbate_placement.py"
+      - "docs/architecture/ADSORBATE_PLACEMENT_ENGINE.md"
+      - ".github/workflows/adsorbate-placement.yml"
+  push:
+    branches:
+      - "feat/generic-adsorbate-placement-engine"
+    paths:
+      - "pipeline_contracts/coordination_motifs.py"
+      - "pipeline_contracts/__init__.py"
+      - "tests/test_adsorbate_placement.py"
+      - "docs/architecture/ADSORBATE_PLACEMENT_ENGINE.md"
+      - ".github/workflows/adsorbate-placement.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  placement-contract:
+    name: adsorbate placement (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os:
+          - ubuntu-latest
+          - windows-latest
+        python-version:
+          - "3.11"
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+      - name: Install focused runtime and test dependencies
+        run: python -m pip install --upgrade pip pytest numpy rdkit openpyxl python-docx jsonschema pyyaml
+      - name: Run generic adsorbate placement tests
+        run: python -m pytest -q tests/test_adsorbate_placement.py
+      - name: Compile pipeline contracts
+        run: python -m compileall -q pipeline_contracts
+      - name: Check undefined names
+        run: python -m pip install ruff && python -m ruff check pipeline_contracts/coordination_motifs.py pipeline_contracts/__init__.py tests/test_adsorbate_placement.py --select F821

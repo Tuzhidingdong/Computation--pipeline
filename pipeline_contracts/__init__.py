@@ -103,3 +103,7 @@ __all__ += [
     "validate_input_generation_overrides",
     "resolve_input_generation_selection",
 ]
+
+from .coordination_motifs import place_adsorbate_on_site
+
+__all__ += ["place_adsorbate_on_site"]
