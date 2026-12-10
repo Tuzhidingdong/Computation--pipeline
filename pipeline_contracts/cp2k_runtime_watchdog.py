@@ -194,8 +194,8 @@ def inspect_cp2k_runtime_health(
     upper_text = output_text.upper()
     runtime_markers = (
         "NAN", "INFINITY", "CHOLESKY", "ENERGY|", "TOTAL ENERGY",
-        "SCF", "CHARGE", "RMS GRADIENT", "MAXIMUM FORCE", "MAX. FORCE",
-        "MAXIMUM GRADIENT", "MAX. GRADIENT", "SPIN DENSITY",
+        "SCF", "CHARGE", "RMS GRADIENT", "MAXIMUM FORCE", "MAX FORCE", "MAX. FORCE",
+        "MAXIMUM GRADIENT", "MAX GRADIENT", "MAX. GRADIENT", "SPIN DENSITY",
         "TOTAL MAGNETIZATION", "UKS", "UNRESTRICTED KOHN-SHAM",
         "METHOD OT", "&OT", "DIIS", "PULAY", "BROY", "P_MIX", "ANDERSON",
         "SLURM_JOB_ID", "SBATCH_JOB_ID", "JOB_ID", "WALLTIME",
