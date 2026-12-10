@@ -595,9 +595,12 @@ def validate_electronic_properties_handoff_manifest(manifest: Mapping[str, Any])
         raise CP2KElectronicWorkflowError("handoff requires run_type ENERGY and center_coordinates false")
     if manifest["poisson_solver"] != "WAVELET":
         raise CP2KElectronicWorkflowError("handoff v1.0.0 requires WAVELET")
-    _strict_int(manifest["charge"], "charge")
-    _strict_int(manifest["multiplicity"], "multiplicity", minimum=1)
-    _strict_int(manifest["expected_valence_electrons"], "expected_valence_electrons", minimum=1)
+    top_charge = _strict_int(manifest["charge"], "charge")
+    top_multiplicity = _strict_int(manifest["multiplicity"], "multiplicity", minimum=1)
+    top_electrons = _strict_int(
+        manifest["expected_valence_electrons"], "expected_valence_electrons", minimum=1
+    )
+    _validate_electron_state(top_electrons, top_multiplicity, label="handoff top-level state")
 
     cell = manifest["cell_angstrom"]
     if not isinstance(cell, Sequence) or len(cell) != 3:
@@ -615,22 +618,36 @@ def validate_electronic_properties_handoff_manifest(manifest: Mapping[str, Any])
     }
     if not isinstance(artifacts, Mapping) or set(artifacts) != artifact_fields:
         raise CP2KElectronicWorkflowError("artifacts fields differ from handoff.v1.0.0")
-    _validate_artifact_ref(artifacts["cp2k_out"], "artifacts.cp2k_out")
-    _validate_artifact_ref(artifacts["wfn_restart"], "artifacts.wfn_restart")
+    for name in ("cp2k_out", "wfn_restart"):
+        if set(artifacts[name]) != {"path", "sha256"}:
+            raise CP2KElectronicWorkflowError(
+                f"artifacts.{name} fields differ from handoff.v1.0.0"
+            )
+        _validate_artifact_ref(artifacts[name], f"artifacts.{name}")
 
     cubes = artifacts["cubes"]
     if not isinstance(cubes, Mapping) or set(cubes) != {
         "e_density", "spin_density", "v_hartree", "mo_cubes"
     }:
         raise CP2KElectronicWorkflowError("cube artifact fields differ from handoff.v1.0.0")
-    for key, quantity in (
-        ("e_density", "electron_density"),
-        ("spin_density", "spin_density"),
-        ("v_hartree", "hartree_potential"),
-    ):
+    expected_cube_fields = {
+        "e_density": {"path", "sha256", "field_quantity", "bader_eligible"},
+        "spin_density": {"path", "sha256", "field_quantity"},
+        "v_hartree": {"path", "sha256", "field_quantity"},
+    }
+    expected_quantities = {
+        "e_density": "electron_density",
+        "spin_density": "spin_density",
+        "v_hartree": "hartree_potential",
+    }
+    for key, expected_fields in expected_cube_fields.items():
         reference = cubes[key]
+        if set(reference) != expected_fields:
+            raise CP2KElectronicWorkflowError(
+                f"artifacts.cubes.{key} fields differ from handoff.v1.0.0"
+            )
         _validate_artifact_ref(reference, f"artifacts.cubes.{key}")
-        if reference.get("field_quantity") != quantity:
+        if reference.get("field_quantity") != expected_quantities[key]:
             raise CP2KElectronicWorkflowError(f"artifacts.cubes.{key}.field_quantity is invalid")
     if cubes["e_density"].get("bader_eligible") is not True:
         raise CP2KElectronicWorkflowError("only E_DENSITY_CUBE is designated as Bader eligible")
@@ -662,8 +679,12 @@ def validate_electronic_properties_handoff_manifest(manifest: Mapping[str, Any])
             raise CP2KElectronicWorkflowError("PDOS spin is invalid")
         if not isinstance(item["atom_indices_1based"], list):
             raise CP2KElectronicWorkflowError("PDOS atom_indices_1based must be an array")
-        for atom_index in item["atom_indices_1based"]:
+        normalized_indices = [
             _strict_int(atom_index, "PDOS atom index", minimum=1)
+            for atom_index in item["atom_indices_1based"]
+        ]
+        if len(normalized_indices) != len(set(normalized_indices)):
+            raise CP2KElectronicWorkflowError("PDOS atom_indices_1based must be unique")
 
     molden = artifacts["molden"]
     if set(molden) != {"path", "sha256", "pseudopotential_family", "effective_core_charges"}:
@@ -681,6 +702,16 @@ def validate_electronic_properties_handoff_manifest(manifest: Mapping[str, Any])
     expected_cdd = {"complex_ab", "fragment_a", "fragment_b"}
     if not isinstance(cdd, Mapping) or set(cdd) != expected_cdd:
         raise CP2KElectronicWorkflowError("cdd_fragments fields differ from handoff.v1.0.0")
+    complex_state = cdd["complex_ab"]
+    if (
+        _strict_int(complex_state["charge"], "cdd_fragments.complex_ab.charge") != top_charge
+        or _strict_int(
+            complex_state["multiplicity"],
+            "cdd_fragments.complex_ab.multiplicity",
+            minimum=1,
+        ) != top_multiplicity
+    ):
+        raise CP2KElectronicWorkflowError("CDD complex state differs from the top-level handoff state")
     for key in expected_cdd:
         item = cdd[key]
         expected = {"e_density_cube", "sha256", "charge", "multiplicity"}
@@ -704,14 +735,27 @@ def validate_electronic_properties_handoff_manifest(manifest: Mapping[str, Any])
     expected_states = {"neutral_n", "cation_n_minus_1", "anion_n_plus_1"}
     if not isinstance(states, Mapping) or set(states) != expected_states:
         raise CP2KElectronicWorkflowError("fukui_states fields differ from handoff.v1.0.0")
+    expected_state_charges = {
+        "neutral_n": top_charge,
+        "cation_n_minus_1": top_charge + 1,
+        "anion_n_plus_1": top_charge - 1,
+    }
     for key in expected_states:
         item = states[key]
         if set(item) != {"e_density_cube", "charge", "multiplicity"}:
             raise CP2KElectronicWorkflowError(f"fukui_states.{key} fields differ from handoff.v1.0.0")
         if not isinstance(item["e_density_cube"], str):
             raise CP2KElectronicWorkflowError(f"fukui_states.{key}.e_density_cube must be a string")
-        _strict_int(item["charge"], f"fukui_states.{key}.charge")
-        _strict_int(item["multiplicity"], f"fukui_states.{key}.multiplicity", minimum=1)
+        state_charge = _strict_int(item["charge"], f"fukui_states.{key}.charge")
+        state_multiplicity = _strict_int(
+            item["multiplicity"], f"fukui_states.{key}.multiplicity", minimum=1
+        )
+        if state_charge != expected_state_charges[key]:
+            raise CP2KElectronicWorkflowError(
+                f"fukui_states.{key}.charge does not match its N/N-1/N+1 definition"
+            )
+        state_electrons = top_electrons + top_charge - state_charge
+        _validate_electron_state(state_electrons, state_multiplicity, label=f"fukui_states.{key}")
 
 
 def _property_options(properties: Mapping[str, Any] | None) -> dict[str, Any]:
@@ -970,6 +1014,8 @@ def prepare_fukui_single_points(
     _assert_structure_matches_deck(neutral_structure, atoms)
     total_valence = info["valence_model"]["total_valence_electrons"]
     neutral_charge = info["charge"]
+    if neutral_charge != 0:
+        raise CP2KElectronicWorkflowError("Fukui N-state baseline must be neutral (DFT/CHARGE 0)")
     neutral_multiplicity = info["multiplicity"]
     neutral_electrons = total_valence - neutral_charge
     cation_charge = neutral_charge + 1
