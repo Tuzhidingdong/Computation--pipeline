@@ -337,6 +337,12 @@ FARMING
 &END GLOBAL
 &DFT
   EPS_SCF 1.0E-6
+  &VDW_POTENTIAL
+    POTENTIAL_TYPE PAIR_POTENTIAL
+    &PAIR_POTENTIAL
+      TYPE DFTD3(BJ)
+    &END PAIR_POTENTIAL
+  &END VDW_POTENTIAL
 &END DFT
 &MOTION
   &GEO_OPT
@@ -344,13 +350,6 @@ FARMING
   &END GEO_OPT
 &END MOTION
 """
-        deck = deck.replace("&END DFT", """&END DFT
-&VDW_POTENTIAL
-  POTENTIAL_TYPE PAIR_POTENTIAL
-  &PAIR_POTENTIAL
-    TYPE DFTD3(BJ)
-  &END PAIR_POTENTIAL
-&END VDW_POTENTIAL""")
         report = parse_cp2k_report(log, deck, envelope=ReportEnvelope(job_id="12597006", job_name="cp2k_2025_2_geo_opt"))
         self.assertEqual(report.status, "COMPLETED_CONVERGED")
         self.assertTrue(report.completion_marker_seen)
