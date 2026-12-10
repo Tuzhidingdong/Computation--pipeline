@@ -181,6 +181,10 @@ def test_cdd_fragment_workflow_builds_three_frozen_energy_decks_and_manifest():
         charge_b=0,
         mult_b=2,
         system_label="synthetic-system",
+        ab_structure=[
+            ("H", (0.0, 0.0, 0.0)),
+            ("H", (0.74, 0.0, 0.0)),
+        ],
         electronic_properties={"pdos": True, "e_density_cube": True},
     )
 
