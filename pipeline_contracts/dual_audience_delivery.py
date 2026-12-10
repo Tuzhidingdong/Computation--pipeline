@@ -18,7 +18,6 @@ from .final_project_report import (
     FinalProjectReportRequest,
     FinalProjectReportResult,
     _PASS_STATES,
-    _QUALITY_NOT_ASSESSED if False else _PASS_STATES,
 )
 from .manuscript_and_viz_delivery import build_manuscript_grade_deliverables
 
@@ -248,6 +247,11 @@ def _number(value: Any) -> float | None:
         return None
     number = float(value)
     return number if math.isfinite(number) else None
+
+
+def _si_cell_value(value: Any) -> Any:
+    number = _number(value)
+    return number if number is not None else _academic_value(value)
 
 
 def _system_name(task: Mapping[str, Any]) -> Any:
@@ -604,7 +608,7 @@ def _build_si_tables(path: Path, request: FinalProjectReportRequest, known_ids: 
             continue
         values: dict[str, Any] = {}
         for column, aliases in _ENERGY_FIELDS:
-            values[column] = _academic_value(_first_value(base_sources, aliases))
+            values[column] = _si_cell_value(_first_value(base_sources, aliases))
         energy_ha = _number(_first_value(base_sources, _ENERGY_FIELDS[0][1]))
         total_ha = _number(_first_value(base_sources, _ENERGY_FIELDS[3][1]))
         total_ev = _number(_first_value(base_sources, _ENERGY_FIELDS[4][1]))
@@ -677,8 +681,7 @@ def _write_coordinates(
             warnings.append(f"task {task.get('task_id') or index}: no verified converged Cartesian coordinate frame with complete scientific metadata")
             continue
         frames.append(frame[0])
-    if frames:
-        path.write_text("".join(frames), encoding="utf-8", newline="\n")
+    path.write_text("".join(frames), encoding="utf-8", newline="\n")
     return len(frames), warnings
 
 
@@ -759,7 +762,7 @@ def build_dual_audience_delivery(
             warnings=("The existing final-report gate blocked packaging; no journal package was populated.",),
         )
 
-    methods_path = _copy_report_artifact("computational_methods.md", owner_dir / "computational_methods_internal.md", report, data_analysis_api, root)
+    _copy_report_artifact("computational_methods.md", owner_dir / "computational_methods_internal.md", report, data_analysis_api, root)
     _copy_report_artifact("scientific_conclusions.md", owner_dir / "scientific_conclusions.md", report, data_analysis_api, root)
     _copy_report_artifact("project_results_summary.xlsx", owner_dir / "project_results_summary_full.xlsx", report, data_analysis_api, root)
     _copy_report_artifact("visualization_bundle", owner_dir / "visualization_bundle.json", report, data_analysis_api, root)
@@ -839,6 +842,10 @@ def _task_records_from_payload(payload: Any) -> list[Mapping[str, Any]]:
         if isinstance(nested, Mapping):
             return [nested]
     if any(key in payload for key in ("parsed_results", "analysis_result", "task_status", "slurm_terminal_state")):
+        return [payload]
+    if any(key in payload for key in ("task_id", "subtask_id", "id")) and any(
+        key in payload for key in ("status", "state", "qc", "quality_status")
+    ):
         return [payload]
     return []
 
