@@ -156,6 +156,57 @@ def test_builder_freezes_final_geometry_removes_centering_and_preserves_physics(
     assert receipt["expected_force_evaluations"] == 13
 
 
+@pytest.mark.parametrize(
+    ("parallel_strategy", "expected_source"),
+    [
+        ({"mpi_ranks": 64, "replica_groups": 2}, "parallel_strategy.mpi_ranks"),
+        (
+            {"total_mpi_ranks": 64, "replica_groups": 4},
+            "parallel_strategy.total_mpi_ranks",
+        ),
+    ],
+)
+def test_builder_defaults_nproc_rep_to_total_job_mpi_ranks(
+    parallel_strategy, expected_source
+):
+    template = _geo_opt_template() + """&VIBRATIONAL_ANALYSIS
+  NPROC_REP 8
+&END VIBRATIONAL_ANALYSIS
+"""
+    deck, receipt = build_cp2k_vibrational_input(
+        template,
+        _FINAL_FRAME_XYZ,
+        parallel_strategy=parallel_strategy,
+    )
+
+    assert re.search(r"(?m)^  NPROC_REP 64$", deck)
+    assert len(re.findall(r"(?im)^\s*NPROC_REP\s+", deck)) == 1
+    assert receipt["nproc_rep"] == 64
+    assert receipt["nproc_rep_source"] == expected_source
+
+
+def test_builder_explicit_nproc_rep_overrides_job_mpi_ranks():
+    deck, receipt = build_cp2k_vibrational_input(
+        _geo_opt_template(),
+        _FINAL_FRAME_XYZ,
+        nproc_rep=16,
+        parallel_strategy={"total_mpi_ranks": 64, "replica_groups": 4},
+    )
+
+    assert re.search(r"(?m)^  NPROC_REP 16$", deck)
+    assert receipt["nproc_rep"] == 16
+    assert receipt["nproc_rep_source"] == "explicit"
+
+
+def test_builder_rejects_conflicting_total_and_legacy_mpi_rank_values():
+    with pytest.raises(CP2KVibrationalWorkflowError, match="disagree"):
+        build_cp2k_vibrational_input(
+            _geo_opt_template(),
+            _FINAL_FRAME_XYZ,
+            parallel_strategy={"total_mpi_ranks": 64, "mpi_ranks": 32},
+        )
+
+
 def test_builder_supports_custom_cp2k_kind_labels():
     template = _geo_opt_template().replace("      C 0.000", "      C_site 0.000")
     template = template.replace("&KIND C\n", "&KIND C_site\n")

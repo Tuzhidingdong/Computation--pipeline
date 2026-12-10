@@ -402,6 +402,9 @@ def build_cp2k_vibrational_input(
     atom mappings, (element, x, y, z) records, or bare coordinate triples.
     XYZ and bare coordinates are interpreted in Angstrom. Atom labels, when
     supplied, are checked against the optimized input's KIND/COORD ordering.
+    When parallel_strategy contains total_mpi_ranks (or the compatible
+    mpi_ranks field), NPROC_REP defaults to that full job allocation; it is
+    not divided by replica_groups. The explicit nproc_rep argument still wins.
     """
     if not isinstance(optimized_input, str) or not optimized_input.strip():
         raise CP2KVibrationalWorkflowError("optimized_input must be a non-empty CP2K input string")
@@ -480,29 +483,56 @@ def build_cp2k_vibrational_input(
             except CP2KVibrationalWorkflowError:
                 retained_nproc = None
     strategy_nproc: int | None = None
+    strategy_nproc_source: str | None = None
     if parallel_strategy is not None:
         if not isinstance(parallel_strategy, Mapping):
             raise CP2KVibrationalWorkflowError("parallel_strategy must be a mapping")
         raw_strategy_nproc = parallel_strategy.get("nproc_rep")
-        if raw_strategy_nproc is None:
-            ranks = parallel_strategy.get("mpi_ranks")
-            replica_groups = parallel_strategy.get("replica_groups")
-            if ranks is not None and replica_groups is not None:
-                ranks_value = _strict_integer(ranks, "parallel_strategy.mpi_ranks")
-                groups_value = _strict_integer(replica_groups, "parallel_strategy.replica_groups")
-                if ranks_value % groups_value:
-                    raise CP2KVibrationalWorkflowError(
-                        "parallel_strategy.mpi_ranks must be divisible by replica_groups"
-                    )
-                raw_strategy_nproc = ranks_value // groups_value
         if raw_strategy_nproc is not None:
-            strategy_nproc = _strict_integer(raw_strategy_nproc, "parallel_strategy.nproc_rep")
+            strategy_nproc = _strict_integer(
+                raw_strategy_nproc, "parallel_strategy.nproc_rep"
+            )
+            strategy_nproc_source = "parallel_strategy.nproc_rep"
+        else:
+            # NPROC_REP must follow the total MPI allocation for this job.
+            # Do not divide by replica_groups: that field describes the
+            # replica topology, not a smaller job-wide MPI allocation.
+            total_ranks = parallel_strategy.get("total_mpi_ranks")
+            mpi_ranks = parallel_strategy.get("mpi_ranks")
+            if total_ranks is not None and mpi_ranks is not None:
+                total_value = _strict_integer(
+                    total_ranks, "parallel_strategy.total_mpi_ranks"
+                )
+                mpi_value = _strict_integer(
+                    mpi_ranks, "parallel_strategy.mpi_ranks"
+                )
+                if total_value != mpi_value:
+                    raise CP2KVibrationalWorkflowError(
+                        "parallel_strategy.total_mpi_ranks and mpi_ranks disagree"
+                    )
+                strategy_nproc = total_value
+                strategy_nproc_source = "parallel_strategy.total_mpi_ranks"
+            elif total_ranks is not None:
+                strategy_nproc = _strict_integer(
+                    total_ranks, "parallel_strategy.total_mpi_ranks"
+                )
+                strategy_nproc_source = "parallel_strategy.total_mpi_ranks"
+            elif mpi_ranks is not None:
+                strategy_nproc = _strict_integer(
+                    mpi_ranks, "parallel_strategy.mpi_ranks"
+                )
+                strategy_nproc_source = "parallel_strategy.mpi_ranks"
+            replica_groups = parallel_strategy.get("replica_groups")
+            if replica_groups is not None:
+                _strict_integer(
+                    replica_groups, "parallel_strategy.replica_groups"
+                )
     if nproc_rep is not None:
         selected_nproc = _strict_integer(nproc_rep, "nproc_rep")
         nproc_source = "explicit"
     elif strategy_nproc is not None:
         selected_nproc = strategy_nproc
-        nproc_source = "parallel_strategy"
+        nproc_source = strategy_nproc_source or "parallel_strategy"
     elif retained_nproc is not None:
         selected_nproc = retained_nproc
         nproc_source = "template_vibrational_analysis"
