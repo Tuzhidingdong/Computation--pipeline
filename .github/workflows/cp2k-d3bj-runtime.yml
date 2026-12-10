@@ -46,6 +46,6 @@ jobs:
           echo "CHEM_SCI_TOOLKIT_SOURCE_ROOT=$GITHUB_WORKSPACE/chem-scitoolkit" >> "$GITHUB_ENV"
       - name: Run CP2K D3(BJ) and prepare-inputs end-to-end regressions
         run: |
-          REQUIRE_CP2K_PREPARE_E2E=1 python -m pytest -q \
+          REQUIRE_CP2K_PREPARE_E2E=1 python -m pytest -q -s \
             tests/test_cp2k_d3bj_runtime.py \
             tests/test_prepare_inputs_ot_d3bj_wfn_regression.py
