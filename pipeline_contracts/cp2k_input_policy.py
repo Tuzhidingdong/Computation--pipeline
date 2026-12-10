@@ -16,7 +16,7 @@ import json
 import math
 import re
 from pathlib import Path, PurePosixPath
-from typing import Any, Mapping
+from typing import Any, Mapping, Sequence
 
 RULES_PATH = (
     Path(__file__).resolve().parent
@@ -1336,6 +1336,31 @@ def ensure_nonperiodic_box(deck: str, coords: Any, *,
     return revised, receipt
 
 
+
+def _remove_center_coordinates_from_deck(deck: str) -> tuple[str, bool]:
+    """Remove every CENTER_COORDINATES section from an ENERGY input deck."""
+    revised, count = re.subn(
+        r"(?ims)^[ \t]*&CENTER_COORDINATES\b[^\r\n]*(?:\r?\n).*?^[ \t]*&END\s+CENTER_COORDINATES\b[^\r\n]*(?:\r?\n|$)",
+        "",
+        deck,
+    )
+    if re.search(r"(?im)^[ \t]*&CENTER_COORDINATES\b", revised):
+        raise CP2KInputPolicyError(
+            "ENERGY single-point decks must not contain any CENTER_COORDINATES section"
+        )
+    return revised, count > 0
+
+
+def _declares_energy_run(deck: str, task_type: Any = None) -> bool:
+    """Recognize a strict ENERGY single point from GLOBAL or its task descriptor."""
+    global_block = _block(deck, "GLOBAL")
+    if global_block is not None:
+        match = re.search(r"(?im)^[ \t]*RUN_TYPE[ \t]+(\S+)", global_block.group("body"))
+        if match and match.group(1).strip().upper() == "ENERGY":
+            return True
+    return str(task_type or "").strip().upper() == "ENERGY"
+
+
 def apply_cp2k_input_policy(
     deck: str, *, system: Mapping[str, Any] | None = None,
     method: Mapping[str, Any] | None = None, task_type: Any = None,
@@ -1361,10 +1386,23 @@ def apply_cp2k_input_policy(
     met_map = dict(method) if isinstance(method, Mapping) else {}
     res_map = dict(resources) if isinstance(resources, Mapping) else {}
     revised = deck
+    energy_single_point = _declares_energy_run(revised, task_type)
+    center_coordinates_removed = False
+    if energy_single_point:
+        revised, center_coordinates_removed = _remove_center_coordinates_from_deck(revised)
     receipt: dict[str, Any] = {
         "schema_version": "1.0.0", "applied": [], "scientific_approval": "NOT_CLAIMED",
         "execution_authorization": "NOT_GRANTED_BY_INPUT_POLICY",
     }
+    if energy_single_point:
+        receipt["energy_geometry_lock"] = {
+            "run_type": "ENERGY",
+            "center_coordinates": False,
+            "cell_and_grid_recalculation": "SKIPPED",
+            "center_coordinates_removed": center_coordinates_removed,
+        }
+        if center_coordinates_removed:
+            receipt["applied"].append("remove_energy_center_coordinates")
     strategy = resolve_scf_strategy(sys_map, met_map, group_policy=group_policy)
     receipt["scf_strategy"] = strategy
     revised, solver_changed = ensure_ot_solver(revised, strategy)
@@ -1403,7 +1441,14 @@ def apply_cp2k_input_policy(
         )
         receipt["restart"] = restart_receipt
         receipt["applied"].append("restart_binding")
-    if coordinates is not None:
+    if energy_single_point:
+        # An ENERGY single point must reuse the converged absolute coordinates,
+        # cell and grid. Recentring or resizing would change the evaluated state.
+        receipt["nonperiodic_box"] = {
+            "center_coordinates": False,
+            "cell_and_grid_recalculation": "SKIPPED",
+        }
+    elif coordinates is not None:
         revised, box_receipt = ensure_nonperiodic_box(
             revised, coordinates, poisson_solver=poisson_solver,
             current_length=(res_map.get("cell_length")
@@ -1419,12 +1464,309 @@ def apply_cp2k_input_policy(
     return receipt
 
 
+def _direct_print_section_matches(body: str, parent_indent: str, name: str) -> list[re.Match[str]]:
+    pattern = re.compile(
+        rf"(?ims)^(?P<indent>[ \t]*)&{re.escape(name)}\b(?P<header>[^\r\n]*)\r?\n"
+        rf"(?P<body>.*?)^[ \t]*&END\s+{re.escape(name)}\b[^\r\n]*(?:\r?\n|$)"
+    )
+    return [
+        match for match in pattern.finditer(body)
+        if len(match.group("indent")) == len(parent_indent) + 2
+    ]
+
+
+def _set_direct_print_keywords(
+    body: str, section_indent: str, values: Mapping[str, str]
+) -> str:
+    if not values:
+        return body
+    keyword_indent = section_indent + "  "
+    output: list[str] = []
+    seen: set[str] = set()
+    for line in body.splitlines(keepends=True):
+        match = re.match(
+            r"^([ \t]*)([A-Za-z_][A-Za-z0-9_]*)\b(.*?)(\r?\n)?$",
+            line,
+        )
+        if (
+            match
+            and match.group(1) == keyword_indent
+            and match.group(2).upper() in values
+        ):
+            key = match.group(2).upper()
+            if key not in seen:
+                output.append(f"{keyword_indent}{key} {values[key]}{match.group(4) or chr(10)}")
+                seen.add(key)
+        else:
+            output.append(line)
+    for key, value in values.items():
+        if key not in seen:
+            if output and not output[-1].endswith(("\n", "\r")):
+                output[-1] += "\n"
+            output.append(f"{keyword_indent}{key} {value}\n")
+    return "".join(output)
+
+
+def _upsert_direct_print_section(
+    body: str, print_indent: str, name: str, values: Mapping[str, str]
+) -> str:
+    matches = _direct_print_section_matches(body, print_indent, name)
+    if len(matches) > 1:
+        raise CP2KInputPolicyError(f"ambiguous duplicate &{name} sections in &DFT/&PRINT")
+    if matches:
+        match = matches[0]
+        section_indent = match.group("indent")
+        section_body = _set_direct_print_keywords(match.group("body"), section_indent, values)
+        updated_block = (
+            body[match.start():match.start("body")]
+            + section_body
+            + body[match.end("body"):match.end()]
+        )
+        return body[:match.start()] + updated_block + body[match.end():]
+    section_indent = print_indent + "  "
+    keyword_indent = section_indent + "  "
+    keywords = "".join(
+        f"{keyword_indent}{key} {value}\n" for key, value in values.items()
+    )
+    block = (
+        f"{section_indent}&{name}\n"
+        + keywords
+        + f"{section_indent}&END {name}\n"
+    )
+    return body + ("" if not body or body.endswith(("\n", "\r")) else "\n") + block
+
+
+def _replace_direct_print_sections(
+    body: str, print_indent: str, name: str, blocks: Sequence[str]
+) -> str:
+    matches = _direct_print_section_matches(body, print_indent, name)
+    for match in reversed(matches):
+        body = body[:match.start()] + body[match.end():]
+    label_indent = print_indent + "  "
+    body = re.sub(
+        rf"(?im)^{re.escape(label_indent)}! GROUP_LABEL[^\r\n]*(?:\r?\n|$)",
+        "",
+        body,
+    )
+    return body + ("" if not body or body.endswith(("\n", "\r")) else "\n") + "".join(blocks)
+
+
+def _positive_int_policy(value: Any, name: str, *, allow_zero: bool = False) -> int:
+    if isinstance(value, bool):
+        raise CP2KInputPolicyError(f"{name} must be an integer")
+    try:
+        number = int(value)
+    except (TypeError, ValueError, OverflowError) as exc:
+        raise CP2KInputPolicyError(f"{name} must be an integer") from exc
+    if str(value).strip() not in {str(number), f"{number}.0"}:
+        raise CP2KInputPolicyError(f"{name} must be an integer")
+    if number < (0 if allow_zero else 1):
+        qualifier = "non-negative" if allow_zero else "positive"
+        raise CP2KInputPolicyError(f"{name} must be a " + qualifier + " integer")
+    return number
+
+
+def apply_cp2k_electronic_properties_policy(
+    deck: str,
+    *,
+    pdos: bool = False,
+    pdos_nlumo: int | None = None,
+    ldos_groups: Sequence[Mapping[str, Any]] | None = None,
+    e_density_cube: bool = False,
+    e_density_spin: bool = False,
+    v_hartree_cube: bool = False,
+    cube_stride: Sequence[int] = (1, 1, 1),
+    molden: bool = False,
+    mo_cubes: bool = False,
+    mo_cubes_nhomo: int | None = None,
+    mo_cubes_nlumo: int | None = None,
+) -> dict[str, Any]:
+    """Idempotently add electronic-property PRINT sections under &DFT.
+
+    Existing MULLIKEN, HIRSHFELD and unrelated PRINT content are preserved.
+    The returned receipt never writes a file or authorizes a calculation.
+    """
+    if not isinstance(deck, str):
+        raise CP2KInputPolicyError("deck must be a string")
+    if ldos_groups is not None and (
+        not isinstance(ldos_groups, Sequence)
+        or isinstance(ldos_groups, (str, bytes))
+    ):
+        raise CP2KInputPolicyError("ldos_groups must be a sequence of mappings")
+
+    pdos_enabled = bool(pdos or pdos_nlumo is not None)
+    mo_cubes_enabled = bool(
+        mo_cubes or mo_cubes_nhomo is not None or mo_cubes_nlumo is not None
+    )
+    requested = any((
+        pdos_enabled, bool(ldos_groups), e_density_cube, e_density_spin,
+        v_hartree_cube, molden, mo_cubes_enabled,
+    ))
+    if not requested:
+        return {"deck": deck, "applied": [], "changed": False}
+
+    stride = tuple(cube_stride)
+    if len(stride) != 3:
+        raise CP2KInputPolicyError("cube_stride must contain exactly three positive integers")
+    stride_values = [
+        _positive_int_policy(value, "cube_stride item") for value in stride
+    ]
+    stride_text = " ".join(str(value) for value in stride_values)
+
+    pdos_keywords: dict[str, str] = {"COMPONENTS": "T"}
+    if pdos_nlumo is not None:
+        pdos_keywords["NLUMO"] = str(_positive_int_policy(
+            pdos_nlumo, "pdos_nlumo", allow_zero=True
+        ))
+
+    normalized_ldos: list[tuple[str, list[int]]] = []
+    for index, group in enumerate(ldos_groups or ()):
+        if not isinstance(group, Mapping):
+            raise CP2KInputPolicyError("each ldos_groups item must be a mapping")
+        label = str(group.get("group_label", group.get("label", f"group-{index + 1}"))).strip()
+        if not label or any(character in label for character in "\r\n"):
+            raise CP2KInputPolicyError("LDOS group_label must be a non-empty single-line string")
+        raw_indices = group.get("atom_indices_1based", group.get("indices"))
+        if not isinstance(raw_indices, Sequence) or isinstance(raw_indices, (str, bytes)):
+            raise CP2KInputPolicyError("LDOS atom_indices_1based must be a sequence")
+        indices = [
+            _positive_int_policy(item, "LDOS atom index") for item in raw_indices
+        ]
+        if not indices or len(indices) != len(set(indices)):
+            raise CP2KInputPolicyError(
+                "each LDOS group requires unique positive 1-based atom indices"
+            )
+        normalized_ldos.append((label, indices))
+
+    mo_keywords: dict[str, str] = {}
+    if mo_cubes_nhomo is not None:
+        mo_keywords["NHOMO"] = str(_positive_int_policy(
+            mo_cubes_nhomo, "mo_cubes_nhomo", allow_zero=True
+        ))
+    if mo_cubes_nlumo is not None:
+        mo_keywords["NLUMO"] = str(_positive_int_policy(
+            mo_cubes_nlumo, "mo_cubes_nlumo", allow_zero=True
+        ))
+
+    dft = _block(deck, "DFT")
+    if dft is None:
+        raise CP2KInputPolicyError("cannot enable electronic properties: &DFT section is missing")
+    dft_body = dft.group("body")
+    print_matches = [
+        match for match in re.finditer(
+            r"(?im)^(?P<indent>[ \t]*)&PRINT\b[^\r\n]*\r?\n",
+            dft_body,
+        )
+        if len(match.group("indent")) == len(dft.group("indent")) + 2
+    ]
+    if len(print_matches) > 1:
+        raise CP2KInputPolicyError("ambiguous duplicate direct &PRINT sections in &DFT")
+
+    if print_matches:
+        print_match = print_matches[0]
+        print_indent = print_match.group("indent")
+        end_match = re.search(
+            r"(?im)^[ \t]*&END\s+PRINT\b[^\r\n]*(?:\r?\n|$)",
+            dft_body[print_match.end():],
+        )
+        if end_match is None:
+            raise CP2KInputPolicyError("unterminated &DFT/&PRINT section")
+        body_start = print_match.end()
+        body_end = body_start + end_match.start()
+        print_body = dft_body[body_start:body_end]
+        prefix = dft_body[:print_match.start()]
+        suffix = dft_body[body_end:]
+    else:
+        print_indent = dft.group("indent") + "  "
+        print_body = ""
+        prefix = dft_body
+        suffix = ""
+
+    if pdos_enabled:
+        print_body = _upsert_direct_print_section(
+            print_body, print_indent, "PDOS", pdos_keywords
+        )
+    if e_density_cube:
+        print_body = _upsert_direct_print_section(
+            print_body, print_indent, "E_DENSITY_CUBE", {"STRIDE": stride_text}
+        )
+    if e_density_spin:
+        print_body = _upsert_direct_print_section(
+            print_body, print_indent, "E_DENSITY_SPIN", {}
+        )
+    if v_hartree_cube:
+        print_body = _upsert_direct_print_section(
+            print_body, print_indent, "V_HARTREE_CUBE", {}
+        )
+    if molden:
+        print_body = _upsert_direct_print_section(
+            print_body, print_indent, "MO_MOLDEN", {"NDIGITS": "8"}
+        )
+    if mo_cubes_enabled:
+        print_body = _upsert_direct_print_section(
+            print_body, print_indent, "MO_CUBES", mo_keywords
+        )
+    # Canonicalize LDOS groups last. The replacement helper removes/rebuilds
+    # them; placing them last on every pass makes repeated application stable.
+    if normalized_ldos:
+        ldos_blocks: list[str] = []
+        child_indent = print_indent + "  "
+        keyword_indent = child_indent + "  "
+        for label, indices in normalized_ldos:
+            ldos_blocks.append(
+                f"{child_indent}! GROUP_LABEL {label}\n"
+                f"{child_indent}&LDOS\n"
+                f"{keyword_indent}COMPONENTS T\n"
+                f"{keyword_indent}LIST {' '.join(str(item) for item in indices)}\n"
+                f"{child_indent}&END LDOS\n"
+            )
+        print_body = _replace_direct_print_sections(
+            print_body, print_indent, "LDOS", ldos_blocks
+        )
+
+    if print_matches:
+        updated_print = (
+            dft_body[print_match.start():print_match.end()]
+            + print_body
+            + suffix
+        )
+        updated_dft_body = prefix + updated_print
+    else:
+        print_block = (
+            f"{print_indent}&PRINT\n"
+            + print_body
+            + f"{print_indent}&END PRINT\n"
+        )
+        updated_dft_body = (
+            prefix
+            + ("" if not prefix or prefix.endswith(("\n", "\r")) else "\n")
+            + print_block
+        )
+
+    updated = deck[:dft.start("body")] + updated_dft_body + deck[dft.end("body"):]
+    applied = [
+        name for name, enabled in (
+            ("PDOS", pdos_enabled), ("LDOS", bool(normalized_ldos)),
+            ("E_DENSITY_CUBE", e_density_cube), ("E_DENSITY_SPIN", e_density_spin),
+            ("V_HARTREE_CUBE", v_hartree_cube), ("MO_MOLDEN", molden),
+            ("MO_CUBES", mo_cubes_enabled),
+        ) if enabled
+    ]
+    return {
+        "deck": updated,
+        "applied": applied,
+        "changed": updated != deck,
+        "bader_input_section": "E_DENSITY_CUBE" if e_density_cube else None,
+        "bader_eligible_sections": ["E_DENSITY_CUBE"] if e_density_cube else [],
+    }
+
+
 __all__ = [
     "CP2KInputPolicyError", "RestartBindingError", "load_input_generation_policy",
     "classify_system", "resolve_scf_strategy", "ensure_ot_solver",
     "ensure_spin_population_print", "estimate_cp2k_walltime", "ensure_global_walltime",
     "prepare_restart_binding", "bind_restart_artifacts", "apply_cp2k_runtime_overrides",
-    "apply_cp2k_input_policy",
+    "apply_cp2k_input_policy", "apply_cp2k_electronic_properties_policy",
     "molecular_envelope", "harmonize_series_box",
     "resolve_nonperiodic_box", "ensure_nonperiodic_box",
 ]
