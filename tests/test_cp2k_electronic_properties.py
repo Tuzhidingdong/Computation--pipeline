@@ -332,16 +332,16 @@ def test_fukui_workflow_reuses_verified_wfn_binding(tmp_path: Path):
         "sha256": digest,
         "parent_run_id": "synthetic-parent-run",
         "file_name": wfn_path.name,
-        "shared_filesystem_path": wfn_path.as_posix(),
     }
     result = prepare_fukui_single_points(
         [("H", (0.0, 0.0, 0.0)), ("H", (0.74, 0.0, 0.0))],
         SYNTHETIC_ENERGY_DECK,
         wfn_bindings={"neutral_n": binding},
+        local_wfn_paths={"neutral_n": wfn_path},
         expected_parent_run_id="synthetic-parent-run",
     )
     neutral = result["inputs"]["neutral_n"]
-    assert f"WFN_RESTART_FILE_NAME {wfn_path.as_posix()}" in neutral
+    assert f"WFN_RESTART_FILE_NAME {wfn_path.name}" in neutral
     assert "SCF_GUESS RESTART" in neutral
     scf = re.search(r"(?ims)^    &SCF\b(.*?)^    &END SCF\b", neutral)
     assert scf is not None
