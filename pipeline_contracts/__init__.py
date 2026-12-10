@@ -121,3 +121,7 @@ __all__ += [
     "prepare_cdd_fragment_inputs",
     "prepare_fukui_single_points",
 ]
+
+from .coordination_motifs import place_adsorbate_on_site
+
+__all__ += ["place_adsorbate_on_site"]
