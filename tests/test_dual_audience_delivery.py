@@ -1,0 +1,503 @@
+from __future__ import annotations
+
+import hashlib
+import json
+from contextlib import contextmanager
+from pathlib import Path
+from typing import Any, Iterator, Mapping
+
+import pytest
+from ase.io import read as ase_read
+
+from openpyxl import load_workbook
+
+from pipeline_contracts.dual_audience_delivery import (
+    DualAudienceDeliveryError,
+    _scan_for_leaks,
+    build_dual_audience_delivery,
+    collect_subtask_results_from_dirs,
+)
+from pipeline_contracts.project_result_delivery import VisualizationRequest
+
+
+class SyntheticArtifactAPI:
+    """Minimal Data_analysis-compatible API backed by local synthetic records."""
+
+    def __init__(self, root: Path):
+        self.root = root.resolve()
+        self.records: dict[str, dict[str, Any]] = {}
+        self.paths: dict[str, Path] = {}
+        self.registered: list[dict[str, Any]] = []
+        (self.root / "data" / "original_received").mkdir(parents=True)
+        (self.root / "data" / "derived").mkdir(parents=True)
+
+    @staticmethod
+    def _digest(payload: bytes) -> str:
+        return hashlib.sha256(payload).hexdigest()
+
+    def add_artifact(
+        self,
+        artifact_id: str,
+        payload: bytes,
+        *,
+        format_id: str,
+        role: str,
+        original_name: str,
+        parents: tuple[str, ...] = (),
+    ) -> dict[str, Any]:
+        path = self.root / "data" / "original_received" / original_name
+        path.write_bytes(payload)
+        record = {
+            "schema_version": "1.0.0",
+            "artifact_id": artifact_id,
+            "custody_class": "original_as_received",
+            "source_class": "computational_output",
+            "size_bytes": len(payload),
+            "sha256": self._digest(payload),
+            "format_id": format_id,
+            "role": role,
+            "original_name": original_name,
+            "stored_relative_path": path.relative_to(self.root).as_posix(),
+            "parent_artifact_ids": list(parents),
+            "provenance": {
+                "project_id": "PROJECT-SYNTHETIC",
+                "project_run_id": "RUN-SYNTHETIC",
+            },
+            "parse_status": "parsed",
+            "parse_assurance": "verified",
+            "quality_status": "passed",
+            "analysis_eligibility": "eligible",
+            "use_status": "approved",
+            "warnings": [],
+            "limitations": [],
+        }
+        self.records[artifact_id] = record
+        self.paths[artifact_id] = path
+        return {
+            "object_ref": {
+                "object_type": "DataAnalysisArtifact",
+                "object_id": artifact_id,
+                "schema_version": "1.0.0",
+                "sha256": record["sha256"],
+            },
+            "format_id": format_id,
+            "size_bytes": len(payload),
+            "parent_artifact_ids": list(parents),
+            "role": role,
+        }
+
+    def read_artifact_record(self, project_root: str | Path, artifact_id: str) -> dict[str, Any]:
+        assert Path(project_root).resolve() == self.root
+        return dict(self.records[artifact_id])
+
+    def resolve_artifact_path(self, project_root: str | Path, artifact_id: str) -> Path:
+        assert Path(project_root).resolve() == self.root
+        return self.paths[artifact_id]
+
+    @contextmanager
+    def open_artifact(self, project_root: str | Path, artifact_id: str) -> Iterator[Any]:
+        assert Path(project_root).resolve() == self.root
+        with self.paths[artifact_id].open("rb") as stream:
+            yield stream
+
+    def register_derived_artifact(
+        self,
+        project_root: str | Path,
+        file_path: str | Path,
+        *,
+        source_artifact_ids: list[str],
+        format_id: str,
+        source_class: str = "computational_output",
+        provenance: Mapping[str, Any] | None = None,
+        **kwargs: Any,
+    ) -> dict[str, Any]:
+        assert Path(project_root).resolve() == self.root
+        path = Path(file_path).resolve()
+        path.relative_to((self.root / "data" / "derived").resolve())
+        payload = path.read_bytes()
+        artifact_id = f"DERIVED-{len(self.registered) + 1:03d}"
+        record = {
+            "schema_version": "1.0.0",
+            "artifact_id": artifact_id,
+            "custody_class": "generated",
+            "source_class": source_class,
+            "size_bytes": len(payload),
+            "sha256": self._digest(payload),
+            "format_id": format_id,
+            "role": kwargs.get("role"),
+            "original_name": path.name,
+            "stored_relative_path": path.relative_to(self.root).as_posix(),
+            "parent_artifact_ids": list(source_artifact_ids),
+            "derived_from_artifact_ids": list(source_artifact_ids),
+            "provenance": dict(provenance or {}),
+            "parse_status": "not_attempted",
+            "parse_assurance": "not_applicable",
+            "quality_status": "not_assessed",
+            "analysis_eligibility": "not_assessed",
+            "use_status": "undecided",
+            "warnings": list(kwargs.get("warnings") or []),
+            "limitations": list(kwargs.get("limitations") or []),
+        }
+        self.records[artifact_id] = record
+        self.paths[artifact_id] = path
+        self.registered.append({
+            "artifact_id": artifact_id,
+            "path": str(path),
+            "parents": list(source_artifact_ids),
+            "format_id": format_id,
+        })
+        return {"artifact_id": artifact_id, "sha256": record["sha256"], "artifact": record}
+
+
+class SyntheticFigureRenderer:
+    def list_registered_operations(self):
+        return [{
+            "operation_id": "synthetic.figure.plot",
+            "operation_version": "1.0.0",
+            "status": "implemented",
+            "delivery_kind": "visualization",
+        }]
+
+    def execute(self, operation, *, input_paths, output_dir, parameters):
+        assert operation["operation_id"] == "synthetic.figure.plot"
+        assert input_paths
+        path = output_dir / "synthetic_plot.png"
+        path.write_bytes(b"\x89PNG\r\n\x1a\nsynthetic publication figure")
+        return {
+            "operation_id": operation["operation_id"],
+            "operation_version": operation["operation_version"],
+            "source_artifact_ids": list(parameters["source_artifact_ids"]),
+            "outputs": [{"path": str(path), "format_id": "png", "role": "figure"}],
+            "warnings": [],
+        }
+
+
+def _task(
+    *,
+    task_id: str,
+    job_id: str,
+    system: str,
+    formula: str,
+    energy: float,
+    result_id: str,
+    coordinate_id: str,
+    xyz: str,
+) -> dict[str, Any]:
+    return {
+        "task_id": task_id,
+        "job_id": job_id,
+        "system": system,
+        "formula": formula,
+        "charge": 0,
+        "multiplicity": 1,
+        "calculation_type": "geometry_optimization",
+        "status": "COMPLETED",
+        "slurm_terminal_state": "COMPLETED",
+        "qc": {"status": "PASSED", "grade": "A"},
+        "result_artifact_ids": [result_id, coordinate_id],
+        "parsed_results": {
+            "total_energy_ha": energy,
+            "zpe_ev": 0.12,
+            "g_corr_ev": 0.08,
+            "total_free_energy_ha": energy + 0.005,
+            "relative_energy_ev": 0.0 if system == "mol_a" else 0.25,
+            "reaction_energy_ev": 0.25,
+            "vibrational_frequencies_cm1": [100.0, 200.0, -35.0],
+            "key_bond_lengths": {"A-B": 1.25},
+            "coordination_numbers": {"A": 4},
+            "spin_moments": {"A": 0.5},
+            "charge_transfer": {"A": 0.1},
+            "converged": True,
+            "convergence_status": "CONVERGED",
+            "optimized_coordinates": xyz,
+        },
+    }
+
+
+def _fixture(tmp_path: Path):
+    root = tmp_path / "analysis_project"
+    root.mkdir()
+    api = SyntheticArtifactAPI(root)
+
+    input_ref = api.add_artifact(
+        "SOURCE-001",
+        b"synthetic source structure\n",
+        format_id="structure",
+        role="input",
+        original_name="source.structure",
+    )
+    result_a_ref = api.add_artifact(
+        "RESULT-001",
+        b"verified parsed result for mol_a\n",
+        format_id="parsed_result",
+        role="output",
+        original_name="mol_a.result.json",
+        parents=("SOURCE-001",),
+    )
+    result_b_ref = api.add_artifact(
+        "RESULT-002",
+        b"verified parsed result for cat_1\n",
+        format_id="parsed_result",
+        role="output",
+        original_name="cat_1.result.json",
+        parents=("SOURCE-001",),
+    )
+    xyz_a = (
+        "3\nsource frame is deliberately rewritten by the packager\n"
+        "C 0.000000 0.000000 0.000000\n"
+        "H 0.000000 0.000000 1.000000\n"
+        "H 1.000000 0.000000 0.000000\n"
+    )
+    xyz_b = (
+        "2\nsecond source frame comment is not retained\n"
+        "H 0.000000 0.000000 0.000000\n"
+        "He 0.000000 1.000000 0.000000\n"
+    )
+    coordinate_a_ref = api.add_artifact(
+        "COORD-001", xyz_a.encode(), format_id="xyz", role="optimized_structure",
+        original_name="mol_a_optimized.xyz", parents=("RESULT-001",),
+    )
+    coordinate_b_ref = api.add_artifact(
+        "COORD-002", xyz_b.encode(), format_id="xyz", role="optimized_structure",
+        original_name="cat_1_optimized.xyz", parents=("RESULT-002",),
+    )
+
+    task_a = _task(
+        task_id="task-a", job_id="J-001", system="mol_a", formula="CH2",
+        energy=-10.0, result_id="RESULT-001", coordinate_id="COORD-001", xyz=xyz_a,
+    )
+    task_b = _task(
+        task_id="task-b", job_id="J-002", system="cat_1", formula="HHe",
+        energy=-20.0, result_id="RESULT-002", coordinate_id="COORD-002", xyz=xyz_b,
+    )
+    receipt = {
+        "status": "completed",
+        "analysis_run_id": "ANALYSIS-RUN-SYNTHETIC",
+        "analysis_run_locator": "registry/analysis_runs/synthetic.json",
+        "operation": {
+            "operation_id": "synthetic.result.parse",
+            "operation_version": "1.0.0",
+            "effective_parameters": {"reader": "synthetic-reader"},
+        },
+        "reader_receipts": [{"reader_id": "synthetic-reader", "reader_version": "1.0.0"}],
+        "consumed_input_artifacts": [input_ref],
+        "derived_artifacts": [result_a_ref, result_b_ref, coordinate_a_ref, coordinate_b_ref],
+        "qc": {"status": "passed", "checks": [{"check_id": "finite-results", "status": "passed"}]},
+        "warnings": [],
+        "blocking_reasons": [],
+        "provenance": {"project_id": "PROJECT-SYNTHETIC", "project_run_id": "RUN-SYNTHETIC"},
+    }
+    request = {
+        "project_id": "PROJECT-SYNTHETIC",
+        "project_run_id": "RUN-SYNTHETIC",
+        "all_tasks_completed": True,
+        "explicit_user_request": False,
+        "subtasks": [task_a, task_b],
+        "calculation_plan": {
+            "schema_version": "1.0",
+            "plan_id": "PLAN-SYNTHETIC",
+            "method": {
+                "functional": "PBE",
+                "dispersion_correction": "D3(BJ)",
+                "basis_set": "GENERIC-BASIS",
+                "pseudopotential": "GENERIC-PSEUDO",
+                "cutoff_ry": 500,
+                "rel_cutoff_ry": 60,
+                "cell": [20, 20, 20],
+                "poisson_solver": "MT",
+                "eps_scf": 1.0e-6,
+                "geometry_convergence_threshold": 0.001,
+                "frequency_convergence_threshold": 1.0e-5,
+            },
+            "structure": {"periodicity": "NONE"},
+            "metadata": {"frozen": True},
+        },
+        "calculation_plan_frozen": True,
+        "input_deck_parameters": {},
+        "analysis_receipt": receipt,
+        "requested_visualizations": [{
+            "operation_id": "synthetic.figure.plot",
+            "operation_version": "1.0.0",
+            "input_artifact_ids": ["RESULT-001"],
+            "parameters": {},
+        }],
+    }
+    return root, api, request
+
+
+def _assert_journal_has_no_internal_leaks(directory: Path):
+    forbidden = ("sha256", "ART-", "project-", "wf-", "JobID", "watchdog", "[未在已验证输入中声明]")
+    for path in directory.rglob("*"):
+        if not path.is_file():
+            continue
+        if path.suffix.lower() == ".xlsx":
+            workbook = load_workbook(path, read_only=True, data_only=True)
+            try:
+                values = [
+                    value
+                    for sheet in workbook.worksheets
+                    for row in sheet.iter_rows(values_only=True)
+                    for value in row
+                    if isinstance(value, str)
+                ]
+            finally:
+                workbook.close()
+            text = "\n".join(values)
+        else:
+            text = path.read_bytes().decode("utf-8", errors="ignore")
+        lowered = text.lower()
+        assert not any(marker.lower() in lowered for marker in forbidden), path.name
+        assert "c:\\" not in lowered and "f:\\" not in lowered
+        assert "/home/" not in lowered and "/mnt/" not in lowered
+
+
+def test_dual_package_separates_owner_lineage_from_clean_journal_si(tmp_path: Path):
+    root, api, request = _fixture(tmp_path)
+    result = build_dual_audience_delivery(
+        request,
+        data_analysis_api=api,
+        project_root=root,
+        delivery_root=tmp_path / "delivery",
+        visualization_executor=SyntheticFigureRenderer(),
+    )
+
+    assert result.status == "COMPLETED"
+    owner = Path(result.owner_audit_directory)
+    journal = Path(result.journal_submission_directory)
+    assert (owner / "scientific_conclusions.md").is_file()
+    assert (owner / "computational_methods_internal.md").is_file()
+    assert (owner / "owner_audit_summary.xlsx").is_file()
+    assert (owner / "project_results_summary_full.xlsx").is_file()
+    assert (owner / "provenance_manifest.json").is_file()
+    assert (owner / "visualization_inventory.json").is_file()
+    assert (owner / "visualization_manifest.json").is_file()
+
+    owner_book = load_workbook(owner / "owner_audit_summary.xlsx", data_only=True)
+    assert owner_book.sheetnames == [
+        "Overview", "Subtask_QC_and_Results", "Artifact_Provenance", "Visualization_Inventory",
+    ]
+    task_sheet = owner_book["Subtask_QC_and_Results"]
+    task_headers = [cell.value for cell in task_sheet[1]]
+    task_row = dict(zip(task_headers, [cell.value for cell in task_sheet[2]]))
+    assert task_row["JobID"] == "J-001"
+    assert task_row["QC_Status"] == "PASSED"
+    assert task_row["Convergence_Status"] == "CONVERGED"
+    provenance_sheet = owner_book["Artifact_Provenance"]
+    provenance_headers = [cell.value for cell in provenance_sheet[1]]
+    provenance_rows = [
+        dict(zip(provenance_headers, row))
+        for row in provenance_sheet.iter_rows(min_row=2, values_only=True)
+    ]
+    provenance_by_id = {row["Artifact_ID"]: row for row in provenance_rows}
+    for artifact_id in ("SOURCE-001", "RESULT-001", "RESULT-002", "COORD-001", "COORD-002"):
+        assert artifact_id in provenance_by_id
+        assert len(provenance_by_id[artifact_id]["SHA-256"]) == 64
+    assert any(str(row["Artifact_ID"]).startswith("DERIVED-") for row in provenance_rows)
+    owner_book.close()
+
+    methods = journal / "computational_methods_manuscript.md"
+    si_tables = journal / "SI_tables.xlsx"
+    coordinates = journal / "SI_optimized_coordinates.xyz"
+    assert methods.is_file() and si_tables.is_file() and coordinates.is_file()
+    method_text = methods.read_text(encoding="utf-8")
+    assert "PBE" in method_text and "D3(BJ)" in method_text
+    assert "[未在已验证输入中声明]" not in method_text
+    assert (journal / "figures_for_manuscript" / "figure_001.png").is_file()
+
+    si = load_workbook(si_tables, data_only=True)
+    assert si.sheetnames == [
+        "Energies_and_Thermodynamics", "Vibrational_Frequencies", "Electronic_and_Structural",
+    ]
+    energy_headers = [cell.value for cell in si["Energies_and_Thermodynamics"][1]]
+    energy_row = dict(zip(energy_headers, [cell.value for cell in si["Energies_and_Thermodynamics"][2]]))
+    assert energy_row["System"] == "mol_a"
+    assert energy_row["Electronic_Energy_Ha"] == -10.0
+    assert energy_row["ZPE_eV"] == 0.12
+    vibration_headers = [cell.value for cell in si["Vibrational_Frequencies"][1]]
+    vibration_row = dict(zip(vibration_headers, [cell.value for cell in si["Vibrational_Frequencies"][2]]))
+    assert vibration_row["Imaginary_Frequency_Count"] == 1
+    assert vibration_row["Real_Frequencies_cm-1"] == "100, 200"
+    structure_headers = [cell.value for cell in si["Electronic_and_Structural"][1]]
+    structure_row = dict(zip(structure_headers, [cell.value for cell in si["Electronic_and_Structural"][2]]))
+    assert "A-B" in structure_row["Key_Bond_Lengths_Angstrom"]
+    si.close()
+
+    xyz_lines = coordinates.read_text(encoding="utf-8").splitlines()
+    frame_count = 0
+    cursor = 0
+    comments = []
+    while cursor < len(xyz_lines):
+        atom_count = int(xyz_lines[cursor])
+        comment = xyz_lines[cursor + 1]
+        assert comment.startswith("System=")
+        assert "Formula=" in comment and "Charge=" in comment
+        assert "Multiplicity=" in comment and "E_Ha=" in comment
+        comments.append(comment)
+        cursor += atom_count + 2
+        frame_count += 1
+    assert frame_count == 2
+    assert "mol_a" in comments[0] and "cat_1" in comments[1]
+    parsed_frames = ase_read(str(coordinates), index=":")
+    assert len(parsed_frames) == 2
+    assert parsed_frames[0].get_chemical_symbols() == ["C", "H", "H"]
+    assert parsed_frames[1].get_chemical_symbols() == ["H", "He"]
+
+    _assert_journal_has_no_internal_leaks(journal)
+    manifest = json.loads((owner / "provenance_manifest.json").read_text(encoding="utf-8"))
+    assert any(item["artifact_id"] == "RESULT-001" for item in manifest["source_artifacts"])
+
+
+def test_collector_reads_multiple_execution_directories_and_builds_request(tmp_path: Path):
+    root, api, request = _fixture(tmp_path)
+    base_request = dict(request)
+    task_records = list(base_request["subtasks"])
+    base_request["subtasks"] = []
+    base_request["all_tasks_completed"] = False
+
+    sources = []
+    originals = []
+    for label, task in zip(("session-a", "session-b"), task_records):
+        directory = tmp_path / label
+        directory.mkdir()
+        manifest_path = directory / "subtask_result.json"
+        payload = {"task": task, "metadata": {"source": label}}
+        manifest_path.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
+        originals.append(manifest_path.read_bytes())
+        sources.append((label, directory))
+
+    collected = collect_subtask_results_from_dirs(sources, request_template=base_request)
+    assert [task["task_id"] for task in collected.subtasks] == ["task-a", "task-b"]
+    assert collected.all_tasks_completed is True
+    assert [Path(location, "subtask_result.json").read_bytes() for _, location in sources] == originals
+
+    result = build_dual_audience_delivery(
+        collected,
+        data_analysis_api=api,
+        project_root=root,
+        delivery_root=tmp_path / "collected_delivery",
+        visualization_executor=SyntheticFigureRenderer(),
+    )
+    assert result.status == "COMPLETED"
+    assert (Path(result.owner_audit_directory) / "owner_audit_summary.xlsx").is_file()
+    assert (Path(result.journal_submission_directory) / "SI_tables.xlsx").is_file()
+
+
+
+def test_journal_leak_scanner_rejects_operational_markers_and_absolute_paths(tmp_path: Path):
+    payloads = (
+        "SHA-256: abcdef",
+        "Artifact_ID: ART-001",
+        "JobID: 12345",
+        "project-run internal record",
+        r"input=C:\Users\operator\run\result.xyz",
+        r"input=F:\workspace\private\result.inp",
+        "input=/opt/shared/results/final.xyz",
+        "input=/home/user/private/result.xyz",
+        "watchdog status",
+    )
+    for index, payload in enumerate(payloads):
+        package = tmp_path / f"leak-{index}"
+        package.mkdir()
+        (package / "notes.md").write_text(payload, encoding="utf-8")
+        with pytest.raises(DualAudienceDeliveryError):
+            _scan_for_leaks(package)
