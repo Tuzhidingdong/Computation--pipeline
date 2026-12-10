@@ -150,7 +150,7 @@ def test_electronic_property_print_sections_are_complete_and_idempotent():
     assert "COMPONENTS T" in deck
     assert "NLUMO 4" in deck
     pdos_match = re.search(
-        r"(?ims)^[ \t]*&PDOS\b[^\r\n]*\r?\n(?P<body>.*?)^[ \t]*&END\\s+PDOS\b",
+        r"(?ims)^[ \t]*&PDOS\b[^\r\n]*\r?\n(?P<body>.*?)^[ \t]*&END\s+PDOS\b",
         deck,
     )
     assert pdos_match is not None
