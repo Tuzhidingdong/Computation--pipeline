@@ -480,7 +480,7 @@ def _section_metric_rows(section: FamilySection) -> list[tuple[str, str]]:
         rows.extend([
             ("Completed optimization steps", str(len(steps)) if steps else "NOT_PRINTED"),
             ("Final max gradient", _metric_text(_last_optimization_metric(section.force_convergence_matrix, "max_force"))),
-            ("rms_force (final RMS gradient)", _metric_text(_last_optimization_metric(section.rms_force_convergence_matrix, "rms_force", section.rms_force))),
+            ("Final RMS gradient (rms_force)", _metric_text(_last_optimization_metric(section.rms_force_convergence_matrix, "rms_force", section.rms_force))),
             ("Final max step size", _metric_text(_last_optimization_metric(section.displacement_convergence_matrix, "max_displacement"))),
             ("Final RMS step size", _metric_text(_last_optimization_metric(section.displacement_convergence_matrix, "rms_displacement"))),
             ("Convergence target met", "YES" if section.converged else "NO"),

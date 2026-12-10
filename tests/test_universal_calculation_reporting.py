@@ -344,7 +344,14 @@ FARMING
   &END GEO_OPT
 &END MOTION
 """
-        report = parse_cp2k_report(log, deck)
+        deck = deck.replace("&END DFT", """&END DFT
+&VDW_POTENTIAL
+  POTENTIAL_TYPE PAIR_POTENTIAL
+  &PAIR_POTENTIAL
+    TYPE DFTD3(BJ)
+  &END PAIR_POTENTIAL
+&END VDW_POTENTIAL""")
+        report = parse_cp2k_report(log, deck, envelope=ReportEnvelope(job_id="12597006", job_name="cp2k_2025_2_geo_opt"))
         self.assertEqual(report.status, "COMPLETED_CONVERGED")
         self.assertTrue(report.completion_marker_seen)
         self.assertTrue(report.converged)
@@ -380,6 +387,7 @@ FARMING
             self.assertNotIn("force_convergence_matrix", Path(artifacts["report_markdown"]).read_text(encoding="utf-8"))
         batch = render_batch_markdown([report])
         self.assertIn("| JobID | Job | Family | Status | Step | Energy (Ha) | Dispersion (Ha) | Max grad | RMS grad | Alerts | Gate |", batch)
+        self.assertIn("| 12597006 | cp2k_2025_2_geo_opt |", batch)
         self.assertIn("| 19 |", batch)
 
     def test_numerical_failure_markers_use_complete_word_boundaries(self):
