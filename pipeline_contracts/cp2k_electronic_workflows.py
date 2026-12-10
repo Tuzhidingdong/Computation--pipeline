@@ -228,7 +228,10 @@ def _parse_valence_model(deck: str) -> dict[str, Any]:
 
 def _parse_coord_lines(deck: str) -> tuple[re.Match[str], list[tuple[str, str]]]:
     subsys = _one_section(deck, "SUBSYS")
-    coord_blocks = _child_sections(subsys.group("body"), subsys.group("indent"), "COORD")
+    coord_blocks = [
+        match for match in _section_matches(deck, "COORD")
+        if len(match.group("indent")) == len(subsys.group("indent")) + 2
+    ]
     if len(coord_blocks) != 1:
         raise CP2KElectronicWorkflowError("expected exactly one &SUBSYS/&COORD section")
     lines: list[tuple[str, str]] = []
