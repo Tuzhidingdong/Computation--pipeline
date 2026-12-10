@@ -11,12 +11,12 @@ permissions:
 
 jobs:
   baseline:
-    name: Main baseline / \${{ matrix.os }}
+    name: Main baseline / ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, windows-latest]
-    runs-on: \${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 35
     steps:
       - name: Check out main-baseline diagnostic commit
@@ -43,7 +43,7 @@ jobs:
           python -m pip install -r requirements-literature-acquisition.txt
           python -m pip install -r requirements-finite-cluster-modelrecipe.txt
       - name: Run exact failing CP2K regressions on unmodified main
-        run: python -m pytest -q tests/test_cp2k_input_advisor.py::test_already_ot_closed_shell_deck_removes_smearing_and_normalizes_ot tests/test_prepare_inputs_ot_d3bj_wfn_regression.py::test_prepare_inputs_writes_final_ot_d3bj_wfn_deck_and_checks_it
+        run: python -m pytest -q tests/test_cp2k_input_advisor.py::test_already_ot_closed_shell_deck_removes_smearing_and_normalizes_ot tests/test_prepare_inputs_ot_d3bj_wfn_regression.py::test_prepare_inputs_writes_final_ot_d3bj_wfn_deck_and_checks_it --junitxml=baseline-junit.xml
       - name: Compile affected main-baseline modules
         if: always()
         run: python -m compileall -q pipeline_contracts/cp2k_input_advisor.py pipeline_contracts/cp2k_input_policy.py pipeline_contracts/project_pipeline.py
@@ -51,6 +51,6 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: main-baseline-cp2k-regressions-\${{ matrix.os }}
+          name: main-baseline-cp2k-regressions-${{ matrix.os }}
           path: baseline-junit.xml
           if-no-files-found: warn
