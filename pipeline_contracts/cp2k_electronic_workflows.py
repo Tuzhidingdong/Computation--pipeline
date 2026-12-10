@@ -958,6 +958,7 @@ def prepare_cdd_fragment_inputs(
     charge_b: int,
     mult_b: int,
     system_label: str = "system",
+    ab_structure: Any = None,
     electronic_properties: Mapping[str, Any] | None = None,
     wfn_bindings: Mapping[str, Mapping[str, Any]] | None = None,
     local_wfn_paths: Mapping[str, str | Path] | None = None,
@@ -972,6 +973,8 @@ def prepare_cdd_fragment_inputs(
     label = _safe_system_label(system_label)
     base, info = _freeze_energy_deck(ab_energy_deck)
     atoms = info["atoms"]
+    if ab_structure is not None:
+        _assert_structure_matches_deck(ab_structure, atoms)
     indices_a, indices_b = _validate_fragment_indices(
         len(atoms), fragment_a_indices, fragment_b_indices
     )
