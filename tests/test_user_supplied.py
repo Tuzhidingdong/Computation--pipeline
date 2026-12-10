@@ -346,6 +346,88 @@ class UserSuppliedPackageTests(unittest.TestCase):
                         confirm_exact_package=True,
                     )
 
+    def test_vibrational_analysis_is_registered_and_runs_through_authorized_user_supplied_route(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            source, structure = self.make_source(root)
+            deck = source / "decks" / "case-alpha.inp"
+            vibration_deck = CP2K_DECK.format(case_name="alpha").replace(
+                "RUN_TYPE ENERGY", "RUN_TYPE VIBRATIONAL_ANALYSIS", 1
+            ).replace(
+                "&END GLOBAL\n",
+                "&END GLOBAL\n"
+                "&VIBRATIONAL_ANALYSIS\n"
+                "  &PRINT\n"
+                "    &PROGRAM_RUN_INFO ON\n"
+                "      FILENAME =case-alpha.vibLog\n"
+                "    &END PROGRAM_RUN_INFO\n"
+                "  &END PRINT\n"
+                "&END VIBRATIONAL_ANALYSIS\n",
+                1,
+            )
+            deck.write_text(vibration_deck, encoding="utf-8")
+            package = UserSuppliedPackage.import_package(
+                source,
+                structure_file=structure,
+                input_files=[deck],
+                store_root=root / "vibrational-packages",
+                project_id="vibrational-user-supplied-project",
+                run_id="vibrational-user-supplied-run",
+                imported_by="test-owner",
+            )
+            target = {"backend": "ucas", "resources": {"profile": "fixture-small"}}
+            runtime = {
+                "execution": target,
+                "hpc_backends": {"ucas": {"enabled": True}},
+                "resource_profiles": {"fixture-small": {"nodes": 1}},
+            }
+            report = package.validate(
+                cp2k_version="2025.2",
+                linter=self.fake_linter,
+                execution_target=target,
+                structure_target_id="vibrational-target",
+            )
+            self.assertEqual(report["status"], "READY_FOR_USER_CONFIRMATION")
+            case = report["cases"][0]
+            self.assertEqual(case["run_type"], "VIBRATIONAL_ANALYSIS")
+            self.assertEqual(case["workflow_operation"], "cp2k.vibrational_analysis")
+            self.assertEqual(case["vibrational_analysis_output"], "case-alpha.vibLog")
+
+            authorization = package.confirm_execution(
+                report,
+                runtime_config=runtime,
+                actor="test-owner",
+                confirm_exact_package=True,
+            )
+            artifact_ids = {package.manifest["structure_path"]: "ART-STRUCTURE"}
+            artifact_ids[case["deck_path"]] = "ART-VIBRATIONAL-DECK"
+            for dependency in case["dependencies"]:
+                artifact_ids[dependency["path"]] = "ART-DEP-" + dependency["sha256"][:12]
+            registration = self.fake_artifact_registration(package, report, artifact_ids)
+            plan, tasks = package.build_workflow(
+                report,
+                authorization,
+                runtime_config=runtime,
+                project_root=root,
+                artifact_registration=registration,
+            )
+            self.assertEqual(plan.calculations[0]["operation"], "cp2k.vibrational_analysis")
+            self.assertEqual(
+                plan.calculations[0]["output_files"]["vibrational_analysis"],
+                "case-alpha.vibLog",
+            )
+            self.assertIn("case-alpha.vibLog", tasks[0]["expected_outputs"])
+
+            adapter = FakeUserSuppliedAdapter()
+            store = WorkflowStore(root / "vibrational-user-supplied.sqlite")
+            controller = WorkflowController(store, adapter)
+            workflow_run_id = controller.create_user_supplied(plan, tasks)
+            self.assertEqual(controller.run(workflow_run_id, plan), "COMPLETED")
+            self.assertEqual(adapter.preflights, [(tasks[0]["task_id"], case["case_id"])])
+            self.assertEqual(len(adapter.executions), 1)
+            self.assertEqual(store.tasks(workflow_run_id)[0]["operation"], "cp2k.vibrational_analysis")
+            store.close()
+
     def test_byte_preserving_import_validates_and_confirms_three_independent_decks(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
