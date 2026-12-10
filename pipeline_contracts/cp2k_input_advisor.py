@@ -342,6 +342,18 @@ def _square_mpi_target(
     return next((candidate for candidate in candidates if candidate <= rank_limit), None)
 
 
+def _is_static_energy_task(draft: Any, task_type: Any) -> bool:
+    """Identify a true static ENERGY deck, excluding vibrational-analysis base decks."""
+    if str(task_type or "").strip().upper() != "ENERGY":
+        return False
+    text = _draft_text(draft)
+    if re.search(r"(?im)^\\s*RUN_TYPE\\s+VIBRATIONAL_ANALYSIS\\b", text):
+        return False
+    if re.search(r"(?im)^\\s*&VIBRATIONAL_ANALYSIS\\b", text):
+        return False
+    return True
+
+
 def audit_cp2k_draft(
     draft: Any,
     geometry: Mapping[str, Any] | None,
@@ -358,8 +370,8 @@ def audit_cp2k_draft(
     """
     geometry_map = geometry if isinstance(geometry, Mapping) else {}
     resource_map = resources if isinstance(resources, Mapping) else {}
-    preserve_absolute_coordinates = str(task_type or "").strip().upper() == "ENERGY"
     text = _draft_text(draft)
+    preserve_absolute_coordinates = _is_static_energy_task(text, task_type)
     diagnostics: list[dict[str, Any]] = []
     advice: list[dict[str, Any]] = []
 
@@ -1052,8 +1064,8 @@ def _default_rewriter(
     group_policy: Mapping[str, Any] | None = None,
     task_type: Any = None,
 ) -> dict[str, Any]:
-    preserve_absolute_coordinates = str(task_type or "").strip().upper() == "ENERGY"
     revised_text = _draft_text(draft)
+    preserve_absolute_coordinates = _is_static_energy_task(revised_text, task_type)
     revised_geometry = deepcopy(dict(geometry)) if isinstance(geometry, Mapping) else geometry
     revised_resources = deepcopy(dict(resources)) if isinstance(resources, Mapping) else {}
     for item in revision_advice:

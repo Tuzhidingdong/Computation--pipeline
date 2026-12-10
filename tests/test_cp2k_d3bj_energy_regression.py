@@ -114,6 +114,13 @@ class _Builder:
             "  &END SUBSYS",
             "&END FORCE_EVAL",
         ])
+        if kwargs["run_type"] == "GEO_OPT":
+            lines.extend([
+                "&MOTION",
+                "  &GEO_OPT",
+                "  &END GEO_OPT",
+                "&END MOTION",
+            ])
         return "\n".join(lines) + "\n"
 
 
