@@ -126,9 +126,30 @@ def _freeze_energy_deck(deck: str) -> tuple[str, dict[str, Any]]:
     solver_token = (solver or "").split()
     if not solver_token or solver_token[0].upper() != "WAVELET":
         raise CP2KElectronicWorkflowError("frozen electronic workflows require the baseline WAVELET solver")
+    if (_direct_value(poisson_body, poisson_indent, "PERIODIC") or "").upper() != "NONE":
+        raise CP2KElectronicWorkflowError("frozen electronic workflows require a non-periodic WAVELET Poisson solver")
 
-    if not re.search(r"(?i)\bTYPE\s+DFTD3\s*\(\s*BJ\s*\)", deck):
-        raise CP2KElectronicWorkflowError("baseline ENERGY deck must retain its D3(BJ) dispersion section")
+    subsys = _one_section(deck, "SUBSYS")
+    cell_blocks = _child_sections(subsys.group("body"), subsys.group("indent"), "CELL")
+    if len(cell_blocks) != 1:
+        raise CP2KElectronicWorkflowError("baseline ENERGY deck requires exactly one &SUBSYS/&CELL")
+    if (_direct_value(cell_blocks[0].group("body"), cell_blocks[0].group("indent"), "PERIODIC") or "").upper() != "NONE":
+        raise CP2KElectronicWorkflowError("frozen electronic workflows require CELL/PERIODIC NONE")
+
+    force_eval = _one_section(deck, "FORCE_EVAL")
+    vdw_blocks = [
+        match for match in _section_matches(deck, "VDW_POTENTIAL")
+        if len(match.group("indent")) == len(force_eval.group("indent")) + 2
+    ]
+    if len(vdw_blocks) != 1:
+        raise CP2KElectronicWorkflowError("baseline ENERGY deck requires exactly one FORCE_EVAL/VDW_POTENTIAL")
+    pair_blocks = _child_sections(vdw_blocks[0].group("body"), vdw_blocks[0].group("indent"), "PAIR_POTENTIAL")
+    if len(pair_blocks) != 1:
+        raise CP2KElectronicWorkflowError("baseline ENERGY deck requires exactly one D3(BJ) pair-potential section")
+    pair_type = _direct_value(pair_blocks[0].group("body"), pair_blocks[0].group("indent"), "TYPE")
+    normalized_pair_type = re.sub(r"\\s+", "", pair_type or "").upper()
+    if normalized_pair_type != "DFTD3(BJ)":
+        raise CP2KElectronicWorkflowError("baseline ENERGY deck must use DFTD3(BJ) in FORCE_EVAL/VDW_POTENTIAL")
 
     frozen = _remove_center_coordinates(deck)
     if re.search(r"(?im)^[ \t]*&CENTER_COORDINATES\b", frozen):
