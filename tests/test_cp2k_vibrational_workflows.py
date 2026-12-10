@@ -3,6 +3,7 @@ from __future__ import annotations
 import hashlib
 import json
 import math
+import re
 
 import pytest
 
@@ -135,7 +136,9 @@ def test_builder_freezes_final_geometry_removes_centering_and_preserves_physics(
     assert "MINIMIZER DIIS" in deck
     assert "PRECONDITIONER FULL_ALL" in deck
     assert "CUTOFF 500" in deck
-    assert "EPS_SCF 1e-06" in deck
+    assert re.search(r"(?m)^      EPS_SCF 1e-06$", deck)
+    assert re.search(r"(?m)^        EPS_SCF 1e-06$", deck)
+    assert not re.search(r"(?m)^    EPS_SCF\b", deck)
     assert "RUN_TYPE VIBRATIONAL_ANALYSIS" in deck
     assert "DX [bohr] 0.01" in deck
     assert "FULLY_ANALYTIC" not in deck

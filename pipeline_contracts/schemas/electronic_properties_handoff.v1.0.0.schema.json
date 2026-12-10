@@ -112,6 +112,7 @@
               }
             },
             "spin_density": {
+              "description": "For LSD/UKS inputs this output is emitted together with the electron-density cube by the single E_DENSITY_CUBE print section; CP2K has no E_DENSITY_SPIN section.",
               "type": "object",
               "additionalProperties": false,
               "required": [

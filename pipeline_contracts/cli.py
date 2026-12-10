@@ -904,6 +904,8 @@ def _user_supplied_cli(args) -> int:
             "cases": [{
                 "case_id": item["case_id"],
                 "deck_path": item["deck_path"],
+                "workflow_operation": item.get("workflow_operation"),
+                "run_type": item.get("run_type"),
                 "status": item["status"],
                 "stages": item["stages"],
                 "blockers": item["blockers"],
