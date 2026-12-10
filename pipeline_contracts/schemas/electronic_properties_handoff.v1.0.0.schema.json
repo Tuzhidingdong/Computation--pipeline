@@ -17,14 +17,34 @@
     "artifacts"
   ],
   "properties": {
-    "schema_version": { "const": "electronic_properties_handoff.v1.0.0" },
-    "system_label": { "type": "string", "minLength": 1, "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]*$" },
-    "run_type": { "const": "ENERGY" },
-    "center_coordinates": { "const": false },
-    "charge": { "type": "integer" },
-    "multiplicity": { "type": "integer", "minimum": 1 },
-    "expected_valence_electrons": { "type": "integer", "minimum": 1 },
-    "poisson_solver": { "const": "WAVELET" },
+    "schema_version": {
+      "const": "electronic_properties_handoff.v1.0.0"
+    },
+    "system_label": {
+      "type": "string",
+      "minLength": 1,
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]*$"
+    },
+    "run_type": {
+      "const": "ENERGY"
+    },
+    "center_coordinates": {
+      "const": false
+    },
+    "charge": {
+      "type": "integer"
+    },
+    "multiplicity": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "expected_valence_electrons": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "poisson_solver": {
+      "const": "WAVELET"
+    },
     "cell_angstrom": {
       "type": "array",
       "minItems": 3,
@@ -33,7 +53,9 @@
         "type": "array",
         "minItems": 3,
         "maxItems": 3,
-        "items": { "type": "number" }
+        "items": {
+          "type": "number"
+        }
       }
     },
     "artifacts": {
@@ -49,57 +71,114 @@
         "fukui_states"
       ],
       "properties": {
-        "cp2k_out": { "$ref": "#/$defs/artifactReference" },
-        "wfn_restart": { "$ref": "#/$defs/artifactReference" },
+        "cp2k_out": {
+          "$ref": "#/$defs/artifactReference"
+        },
+        "wfn_restart": {
+          "$ref": "#/$defs/artifactReference"
+        },
         "cubes": {
           "type": "object",
           "additionalProperties": false,
-          "required": ["e_density", "spin_density", "v_hartree", "mo_cubes"],
+          "required": [
+            "e_density",
+            "spin_density",
+            "v_hartree",
+            "mo_cubes"
+          ],
           "properties": {
             "e_density": {
-              "allOf": [
-                { "$ref": "#/$defs/artifactReference" },
-                {
-                  "type": "object",
-                  "required": ["field_quantity", "bader_eligible"],
-                  "properties": {
-                    "field_quantity": { "const": "electron_density" },
-                    "bader_eligible": { "const": true }
-                  }
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "path",
+                "sha256",
+                "field_quantity",
+                "bader_eligible"
+              ],
+              "properties": {
+                "path": {
+                  "type": "string"
+                },
+                "sha256": {
+                  "$ref": "#/$defs/sha256"
+                },
+                "field_quantity": {
+                  "const": "electron_density"
+                },
+                "bader_eligible": {
+                  "const": true
                 }
-              ]
+              }
             },
             "spin_density": {
-              "allOf": [
-                { "$ref": "#/$defs/artifactReference" },
-                {
-                  "type": "object",
-                  "required": ["field_quantity"],
-                  "properties": { "field_quantity": { "const": "spin_density" } }
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "path",
+                "sha256",
+                "field_quantity"
+              ],
+              "properties": {
+                "path": {
+                  "type": "string"
+                },
+                "sha256": {
+                  "$ref": "#/$defs/sha256"
+                },
+                "field_quantity": {
+                  "const": "spin_density"
                 }
-              ]
+              }
             },
             "v_hartree": {
-              "allOf": [
-                { "$ref": "#/$defs/artifactReference" },
-                {
-                  "type": "object",
-                  "required": ["field_quantity"],
-                  "properties": { "field_quantity": { "const": "hartree_potential" } }
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "path",
+                "sha256",
+                "field_quantity"
+              ],
+              "properties": {
+                "path": {
+                  "type": "string"
+                },
+                "sha256": {
+                  "$ref": "#/$defs/sha256"
+                },
+                "field_quantity": {
+                  "const": "hartree_potential"
                 }
-              ]
+              }
             },
             "mo_cubes": {
               "type": "array",
               "items": {
                 "type": "object",
                 "additionalProperties": false,
-                "required": ["path", "sha256", "mo_index", "spin"],
+                "required": [
+                  "path",
+                  "sha256",
+                  "mo_index",
+                  "spin"
+                ],
                 "properties": {
-                  "path": { "type": "string" },
-                  "sha256": { "$ref": "#/$defs/sha256" },
-                  "mo_index": { "type": "integer", "minimum": 0 },
-                  "spin": { "enum": ["alpha", "beta"] }
+                  "path": {
+                    "type": "string"
+                  },
+                  "sha256": {
+                    "$ref": "#/$defs/sha256"
+                  },
+                  "mo_index": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "spin": {
+                    "enum": [
+                      "alpha",
+                      "beta"
+                    ]
+                  }
                 }
               }
             }
@@ -110,54 +189,118 @@
           "items": {
             "type": "object",
             "additionalProperties": false,
-            "required": ["path", "sha256", "scope", "group_label", "atom_indices_1based", "spin"],
+            "required": [
+              "path",
+              "sha256",
+              "scope",
+              "group_label",
+              "atom_indices_1based",
+              "spin"
+            ],
             "properties": {
-              "path": { "type": "string" },
-              "sha256": { "$ref": "#/$defs/sha256" },
-              "scope": { "enum": ["kind", "ldos"] },
-              "group_label": { "type": "string", "minLength": 1 },
+              "path": {
+                "type": "string"
+              },
+              "sha256": {
+                "$ref": "#/$defs/sha256"
+              },
+              "scope": {
+                "enum": [
+                  "kind",
+                  "ldos"
+                ]
+              },
+              "group_label": {
+                "type": "string",
+                "minLength": 1
+              },
               "atom_indices_1based": {
                 "type": "array",
-                "items": { "type": "integer", "minimum": 1 },
+                "items": {
+                  "type": "integer",
+                  "minimum": 1
+                },
                 "uniqueItems": true
               },
-              "spin": { "enum": ["alpha", "beta", "unpolarized"] }
+              "spin": {
+                "enum": [
+                  "alpha",
+                  "beta",
+                  "unpolarized"
+                ]
+              }
             }
           }
         },
         "molden": {
           "type": "object",
           "additionalProperties": false,
-          "required": ["path", "sha256", "pseudopotential_family", "effective_core_charges"],
+          "required": [
+            "path",
+            "sha256",
+            "pseudopotential_family",
+            "effective_core_charges"
+          ],
           "properties": {
-            "path": { "type": "string" },
-            "sha256": { "$ref": "#/$defs/sha256" },
-            "pseudopotential_family": { "const": "GTH" },
+            "path": {
+              "type": "string"
+            },
+            "sha256": {
+              "$ref": "#/$defs/sha256"
+            },
+            "pseudopotential_family": {
+              "const": "GTH"
+            },
             "effective_core_charges": {
               "type": "object",
-              "propertyNames": { "pattern": "^[A-Z][a-z]?$" },
-              "additionalProperties": { "type": "integer", "minimum": 1 }
+              "propertyNames": {
+                "pattern": "^[A-Z][a-z]?$"
+              },
+              "additionalProperties": {
+                "type": "integer",
+                "minimum": 1
+              }
             }
           }
         },
         "cdd_fragments": {
           "type": "object",
           "additionalProperties": false,
-          "required": ["complex_ab", "fragment_a", "fragment_b"],
+          "required": [
+            "complex_ab",
+            "fragment_a",
+            "fragment_b"
+          ],
           "properties": {
-            "complex_ab": { "$ref": "#/$defs/cddComplex" },
-            "fragment_a": { "$ref": "#/$defs/cddFragment" },
-            "fragment_b": { "$ref": "#/$defs/cddFragment" }
+            "complex_ab": {
+              "$ref": "#/$defs/cddComplex"
+            },
+            "fragment_a": {
+              "$ref": "#/$defs/cddFragment"
+            },
+            "fragment_b": {
+              "$ref": "#/$defs/cddFragment"
+            }
           }
         },
         "fukui_states": {
           "type": "object",
           "additionalProperties": false,
-          "required": ["neutral_n", "cation_n_minus_1", "anion_n_plus_1"],
+          "required": [
+            "neutral_n",
+            "cation_n_minus_1",
+            "anion_n_plus_1"
+          ],
           "properties": {
-            "neutral_n": { "$ref": "#/$defs/fukuiState" },
-            "cation_n_minus_1": { "$ref": "#/$defs/fukuiState" },
-            "anion_n_plus_1": { "$ref": "#/$defs/fukuiState" }
+            "neutral_n": {
+              "$ref": "#/$defs/fukuiState"
+            },
+            "cation_n_minus_1": {
+              "$ref": "#/$defs/fukuiState"
+            },
+            "anion_n_plus_1": {
+              "$ref": "#/$defs/fukuiState"
+            }
           }
         }
       }
@@ -171,47 +314,97 @@
     "artifactReference": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["path", "sha256"],
+      "required": [
+        "path",
+        "sha256"
+      ],
       "properties": {
-        "path": { "type": "string" },
-        "sha256": { "$ref": "#/$defs/sha256" }
+        "path": {
+          "type": "string"
+        },
+        "sha256": {
+          "$ref": "#/$defs/sha256"
+        }
       }
     },
     "cddComplex": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["e_density_cube", "sha256", "charge", "multiplicity"],
+      "required": [
+        "e_density_cube",
+        "sha256",
+        "charge",
+        "multiplicity"
+      ],
       "properties": {
-        "e_density_cube": { "type": "string" },
-        "sha256": { "$ref": "#/$defs/sha256" },
-        "charge": { "type": "integer" },
-        "multiplicity": { "type": "integer", "minimum": 1 }
+        "e_density_cube": {
+          "type": "string"
+        },
+        "sha256": {
+          "$ref": "#/$defs/sha256"
+        },
+        "charge": {
+          "type": "integer"
+        },
+        "multiplicity": {
+          "type": "integer",
+          "minimum": 1
+        }
       }
     },
     "cddFragment": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["e_density_cube", "sha256", "atom_indices_0based", "charge", "multiplicity"],
+      "required": [
+        "e_density_cube",
+        "sha256",
+        "atom_indices_0based",
+        "charge",
+        "multiplicity"
+      ],
       "properties": {
-        "e_density_cube": { "type": "string" },
-        "sha256": { "$ref": "#/$defs/sha256" },
+        "e_density_cube": {
+          "type": "string"
+        },
+        "sha256": {
+          "$ref": "#/$defs/sha256"
+        },
         "atom_indices_0based": {
           "type": "array",
-          "items": { "type": "integer", "minimum": 0 },
+          "items": {
+            "type": "integer",
+            "minimum": 0
+          },
           "uniqueItems": true
         },
-        "charge": { "type": "integer" },
-        "multiplicity": { "type": "integer", "minimum": 1 }
+        "charge": {
+          "type": "integer"
+        },
+        "multiplicity": {
+          "type": "integer",
+          "minimum": 1
+        }
       }
     },
     "fukuiState": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["e_density_cube", "charge", "multiplicity"],
+      "required": [
+        "e_density_cube",
+        "charge",
+        "multiplicity"
+      ],
       "properties": {
-        "e_density_cube": { "type": "string" },
-        "charge": { "type": "integer" },
-        "multiplicity": { "type": "integer", "minimum": 1 }
+        "e_density_cube": {
+          "type": "string"
+        },
+        "charge": {
+          "type": "integer"
+        },
+        "multiplicity": {
+          "type": "integer",
+          "minimum": 1
+        }
       }
     }
   }
