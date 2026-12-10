@@ -135,8 +135,11 @@ def _freeze_energy_deck(deck: str) -> tuple[str, dict[str, Any]]:
     atoms = _parse_deck_atoms(frozen, valence["kind_to_element"])
     if not atoms:
         raise CP2KElectronicWorkflowError("baseline ENERGY deck has an empty &COORD section")
+    electrons = sum(
+        valence["effective_core_charges"][atom["element"]] for atom in atoms
+    )
+    valence["total_valence_electrons"] = electrons
     charge, multiplicity = _dft_charge_multiplicity(frozen)
-    electrons = valence["total_valence_electrons"]
     _validate_electron_state(electrons - charge, multiplicity, label="AB/neutral state")
     return frozen, {
         "cell_angstrom": cell_matrix,
@@ -708,7 +711,7 @@ def _property_options(properties: Mapping[str, Any] | None) -> dict[str, Any]:
     unknown = set(options) - {
         "pdos", "pdos_nlumo", "ldos_groups", "e_density_cube",
         "e_density_spin", "v_hartree_cube", "cube_stride", "molden",
-        "mo_cubes", "mo_cubes_nhomo", "mo_cubes_nlumo",
+        "mo_cubes", "mo_cubes_nhomo", "mo_cubes_nlumo", "mo_indices",
     }
     if unknown:
         raise CP2KElectronicWorkflowError(
@@ -865,7 +868,8 @@ def prepare_cdd_fragment_inputs(
         clone = source if selected is None else _subset_coordinates(source, selected)
         clone = _set_dft_state(clone, charge, multiplicity)
         clone = _set_project(clone, f"{label}-{role.replace('_', '-')}")
-        property_receipt = apply_cp2k_electronic_properties_policy(clone, **properties)
+        policy_options = {key: value for key, value in properties.items() if key != "mo_indices"}
+        property_receipt = apply_cp2k_electronic_properties_policy(clone, **policy_options)
         clone = property_receipt["deck"]
         clone, restart_receipt = _bind_optional_wfn(
             clone, role, wfn_bindings, local_wfn_paths, expected_parent_run_id
@@ -995,7 +999,8 @@ def prepare_fukui_single_points(
     for role, (charge, multiplicity) in states.items():
         clone = _set_dft_state(base, charge, multiplicity)
         clone = _set_project(clone, f"{label}-{role.replace('_', '-')}")
-        property_receipt = apply_cp2k_electronic_properties_policy(clone, **properties)
+        policy_options = {key: value for key, value in properties.items() if key != "mo_indices"}
+        property_receipt = apply_cp2k_electronic_properties_policy(clone, **policy_options)
         clone = property_receipt["deck"]
         clone, restart_receipt = _bind_optional_wfn(
             clone, role, wfn_bindings, local_wfn_paths, expected_parent_run_id
