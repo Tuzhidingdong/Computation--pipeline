@@ -502,6 +502,26 @@ def _owner_workbook(
             json.dumps(record.get("parent_artifact_ids") or [], ensure_ascii=False),
             record.get("stored_relative_path"),
         ])
+    for name, descriptor in report_result.deliverables.items():
+        provenance.append([
+            descriptor.get("artifact_id"),
+            f"report_deliverable:{name}",
+            descriptor.get("format_id"),
+            descriptor.get("sha256"),
+            descriptor.get("size_bytes"),
+            json.dumps(descriptor.get("parent_artifact_ids") or [], ensure_ascii=False),
+            None,
+        ])
+    for item in report_result.visualization_artifacts:
+        provenance.append([
+            item.get("artifact_id"),
+            item.get("role") or "figure",
+            item.get("format_id"),
+            item.get("sha256"),
+            item.get("size_bytes"),
+            json.dumps(item.get("parent_artifact_ids") or [], ensure_ascii=False),
+            None,
+        ])
     provenance.freeze_panes = "A2"
     provenance.auto_filter.ref = provenance.dimensions
 
