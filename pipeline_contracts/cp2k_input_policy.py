@@ -16,7 +16,7 @@ import json
 import math
 import re
 from pathlib import Path, PurePosixPath
-from typing import Any, Mapping
+from typing import Any, Mapping, Sequence
 
 RULES_PATH = (
     Path(__file__).resolve().parent
