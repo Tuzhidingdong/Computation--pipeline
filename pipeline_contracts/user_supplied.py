@@ -349,9 +349,8 @@ def _vibrational_output_filename(info: Mapping[str, Any]) -> str:
     candidates: list[str] = []
     for path, values in raw_parameters.items():
         if (
-            str(path).upper().endswith(
-                "/VIBRATIONAL_ANALYSIS/PRINT/PROGRAM_RUN_INFO/FILENAME"
-            )
+            str(path).strip("/").upper()
+            == "VIBRATIONAL_ANALYSIS/PRINT/PROGRAM_RUN_INFO/FILENAME"
             and values
         ):
             raw = str(values[-1]).strip().strip(chr(34) + "'")
