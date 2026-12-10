@@ -1337,28 +1337,18 @@ def ensure_nonperiodic_box(deck: str, coords: Any, *,
 
 
 
-def _remove_center_coordinates_from_cell(deck: str) -> tuple[str, bool]:
-    """Remove CENTER_COORDINATES from CELL without changing cell values."""
-    cell = _block(deck, "CELL")
-    if cell is None:
-        return deck, False
-    body = cell.group("body")
-    revised_body = re.sub(
+def _remove_center_coordinates_from_deck(deck: str) -> tuple[str, bool]:
+    """Remove every CENTER_COORDINATES section from an ENERGY input deck."""
+    revised, count = re.subn(
         r"(?ims)^[ \t]*&CENTER_COORDINATES\b[^\r\n]*(?:\r?\n).*?^[ \t]*&END\s+CENTER_COORDINATES\b[^\r\n]*(?:\r?\n|$)",
         "",
-        body,
+        deck,
     )
-    if revised_body == body:
-        revised = deck
-        changed = False
-    else:
-        revised = deck[:cell.start("body")] + revised_body + deck[cell.end("body"):]
-        changed = True
     if re.search(r"(?im)^[ \t]*&CENTER_COORDINATES\b", revised):
         raise CP2KInputPolicyError(
             "ENERGY single-point decks must not contain any CENTER_COORDINATES section"
         )
-    return revised, changed
+    return revised, count > 0
 
 
 def _declares_energy_run(deck: str, task_type: Any = None) -> bool:
@@ -1399,7 +1389,7 @@ def apply_cp2k_input_policy(
     energy_single_point = _declares_energy_run(revised, task_type)
     center_coordinates_removed = False
     if energy_single_point:
-        revised, center_coordinates_removed = _remove_center_coordinates_from_cell(revised)
+        revised, center_coordinates_removed = _remove_center_coordinates_from_deck(revised)
     receipt: dict[str, Any] = {
         "schema_version": "1.0.0", "applied": [], "scientific_approval": "NOT_CLAIMED",
         "execution_authorization": "NOT_GRANTED_BY_INPUT_POLICY",
