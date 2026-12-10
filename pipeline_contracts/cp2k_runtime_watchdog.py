@@ -188,6 +188,25 @@ def inspect_cp2k_runtime_health(
         raise TypeError("has_bs must be a boolean")
 
     lines = output_text.splitlines()
+    # Most report-only CP2K excerpts contain no runtime-health signals. Avoid
+    # running the multi-pass watchdog heuristics on these large, metadata-light
+    # snapshots; preserve terminal/healthy classification directly.
+    upper_text = output_text.upper()
+    runtime_markers = (
+        "NAN", "INFINITY", "CHOLESKY", "ENERGY|", "TOTAL ENERGY",
+        "SCF", "CHARGE", "RMS GRADIENT", "MAXIMUM FORCE", "MAX. FORCE",
+        "MAXIMUM GRADIENT", "MAX. GRADIENT", "SPIN DENSITY",
+        "TOTAL MAGNETIZATION", "UKS", "UNRESTRICTED KOHN-SHAM",
+        "METHOD OT", "&OT", "DIIS", "PULAY", "BROY", "P_MIX", "ANDERSON",
+        "SLURM_JOB_ID", "SBATCH_JOB_ID", "JOB_ID", "WALLTIME",
+        "RUN TERMINATED", "EXCEEDED REQUESTED EXECUTION TIME",
+    )
+    if not any(marker in upper_text for marker in runtime_markers):
+        terminal = [i for i, line in enumerate(lines) if "PROGRAM ENDED AT" in line.upper()]
+        if terminal:
+            return _report("COMPLETED", None, "NO_ACTION", lines, terminal[-1:], {}, job_id)
+        return _report("HEALTHY", None, "CONTINUE_MONITORING", lines, [], {}, job_id)
+
     if job_id is None:
         for line in lines:
             match = _JOB_ID_RE.search(line)
