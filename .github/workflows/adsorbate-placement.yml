@@ -47,4 +47,6 @@ jobs:
       - name: Compile pipeline contracts
         run: python -m compileall -q pipeline_contracts
       - name: Check undefined names
-        run: python -m pip install ruff && python -m ruff check pipeline_contracts/coordination_motifs.py pipeline_contracts/__init__.py tests/test_adsorbate_placement.py --select F821
+        run: |
+          python -m pip install ruff
+          python -m ruff check pipeline_contracts/coordination_motifs.py pipeline_contracts/__init__.py tests/test_adsorbate_placement.py --select F821

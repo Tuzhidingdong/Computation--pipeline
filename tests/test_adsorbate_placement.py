@@ -140,7 +140,7 @@ def test_sp2_sp3_and_linear_geometries_are_not_hand_reconstructed(
 def test_azimuth_scan_rotates_tail_away_from_a_sidewall_protrusion():
     symbols, coords = _slab()
     target_anchor_height = 1.5
-    angle = math.radians(26.5650511771)
+    angle = math.radians(-26.5650511771)
     expected_tail = (math.sin(angle), 0.0, math.cos(angle) + target_anchor_height)
     symbols.append("Cu")
     coords.append(expected_tail)

@@ -950,8 +950,14 @@ def _normalise_atom_records(atoms: Any, coords: Sequence[Any] | None, *,
     symbols: Sequence[Any] | None = None
     points: Sequence[Any] | None = coords
     if isinstance(atoms, Mapping):
-        bonds = atoms.get("bonds") or ()
-        donors = atoms.get("donor_indices") or atoms.get("anchor_indices") or ()
+        bonds = atoms.get("bonds")
+        if bonds is None:
+            bonds = ()
+        donors = atoms.get("donor_indices")
+        if donors is None:
+            donors = atoms.get("anchor_indices")
+        if donors is None:
+            donors = ()
         if atoms.get("atoms") is not None:
             records = atoms.get("atoms")
         else:
