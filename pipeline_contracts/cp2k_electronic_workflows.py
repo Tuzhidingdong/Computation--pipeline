@@ -114,7 +114,11 @@ def _freeze_energy_deck(deck: str) -> tuple[str, dict[str, Any]]:
     if len(mgrid_blocks) != 1:
         raise CP2KElectronicWorkflowError("baseline ENERGY deck requires exactly one &DFT/&MGRID")
     cutoff = _direct_value(mgrid_blocks[0].group("body"), mgrid_blocks[0].group("indent"), "CUTOFF")
-    if cutoff is None or _finite_number(cutoff.split()[0]) <= 0:
+    cutoff_values = [
+        _finite_number(token) for token in (cutoff or "").split()
+        if _FLOAT_RE.fullmatch(token)
+    ]
+    if not cutoff_values or cutoff_values[0] <= 0:
         raise CP2KElectronicWorkflowError("baseline ENERGY deck requires a positive MGRID/CUTOFF")
 
     poisson_blocks = _child_sections(dft.group("body"), dft.group("indent"), "POISSON")
@@ -846,6 +850,14 @@ def _property_options(properties: Mapping[str, Any] | None) -> dict[str, Any]:
     if options.get("e_density_cube") is False:
         raise CP2KElectronicWorkflowError(
             "frozen fragment/Fukui workflows require E_DENSITY_CUBE"
+        )
+    if options.get("mo_indices") and not (
+        options.get("mo_cubes")
+        or options.get("mo_cubes_nhomo") is not None
+        or options.get("mo_cubes_nlumo") is not None
+    ):
+        raise CP2KElectronicWorkflowError(
+            "mo_indices require the MO_CUBES PRINT section to be enabled"
         )
     options["e_density_cube"] = True
     return options
