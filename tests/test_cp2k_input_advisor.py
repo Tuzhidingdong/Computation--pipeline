@@ -236,7 +236,8 @@ def test_h2cco_in_locked_comparison_group_uses_variational_equivalent_ot():
     assert all(12.0 <= value <= 15.0 for value in cell)
     assert result["resources"]["mpi_ranks"] == 9
     assert "&OT" in result["draft"]
-    assert "MINIMIZER DIIS" in result["draft"]
+    # Explicit OT minimizers are frozen input settings; fill only missing defaults.
+    assert "MINIMIZER CG" in result["draft"]
     assert "PRECONDITIONER FULL_ALL" in result["draft"]
     assert "&OUTER_SCF" in result["draft"]
     assert "&DIAGONALIZATION" not in result["draft"]
@@ -535,7 +536,7 @@ def test_metallic_ot_without_smearing_is_routed_to_diagonalization_smear_and_add
     assert "ADDED_MOS 100" in result["draft"]
 
 
-def test_already_ot_closed_shell_deck_removes_smearing_and_normalizes_ot():
+def test_already_ot_closed_shell_deck_removes_smearing_and_preserves_explicit_ot():
     geometry = _geometry(["H", "H"], [[5.8, 6.0, 6.0], [6.2, 6.0, 6.0]])
     geometry["cell"] = {"a": 12.0, "b": 12.0, "c": 12.0}
     geometry["boundary_conditions"] = "NONE"

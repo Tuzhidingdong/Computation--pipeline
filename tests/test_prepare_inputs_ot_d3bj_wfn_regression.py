@@ -315,7 +315,7 @@ def test_prepare_inputs_writes_final_ot_d3bj_wfn_deck_and_checks_it(tmp_path: Pa
             "sha256": parent_sha,
             "parent_run_id": "parent-run-001",
             "file_name": parent_wfn.name,
-            "shared_filesystem_path": parent_wfn.as_posix(),
+            "shared_filesystem_path": "/shared/parent-RESTART.wfn",
         },
     }
 
@@ -349,6 +349,7 @@ def test_prepare_inputs_writes_final_ot_d3bj_wfn_deck_and_checks_it(tmp_path: Pa
         data_analysis_project_root=project_root,
         input_generation_tier="Balanced",
         restart_bindings=restart_bindings,
+        restart_local_paths={"wfn": parent_wfn},
         expected_parent_run_id="parent-run-001",
     )
 
@@ -379,7 +380,7 @@ def test_prepare_inputs_writes_final_ot_d3bj_wfn_deck_and_checks_it(tmp_path: Pa
     assert re.search(r"(?m)^\s*R_CUTOFF\s+15(?:\.0+)?$", deck)
 
     wfn_reference = re.search(r"(?m)^\s*WFN_RESTART_FILE_NAME\s+(\S+)$", deck)
-    assert wfn_reference and wfn_reference.group(1) == parent_wfn.as_posix()
+    assert wfn_reference and wfn_reference.group(1) == "/shared/parent-RESTART.wfn"
     assert "WFN_RESTART_FILE_NAME" not in re.search(
         r"(?ims)^\s*&SCF\b.*?^\s*&END SCF\b", deck
     ).group(0)

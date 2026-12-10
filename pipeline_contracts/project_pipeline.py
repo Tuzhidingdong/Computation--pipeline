@@ -10845,9 +10845,14 @@ class ProjectPipeline:
         resources: Mapping[str, Any] | None = None,
         spin_branch_id: str | None = None,
         restart_bindings: Mapping[str, Any] | None = None,
+        restart_local_paths: Mapping[str, str | Path] | None = None,
         expected_parent_run_id: str | None = None,
     ) -> dict:
         """Create and register local CP2K input decks from a frozen plan and approved structure.
+
+        restart_local_paths supplies locally accessible files for digest verification;
+        each binding's shared_filesystem_path remains the absolute POSIX path
+        visible to the target CP2K runtime.
 
         This function does not create a Workflow Run, call a CP2K executable,
         connect to HPC, or submit/monitor a scheduler job.
@@ -11408,6 +11413,7 @@ class ProjectPipeline:
             method=method,
             task_type=builder_run_type,
             restart_bindings=restart_bindings,
+            local_paths=restart_local_paths,
             expected_parent_run_id=expected_parent_run_id,
         )
         advisor_receipt = advisor_result["cp2k_advisor_receipt"]
