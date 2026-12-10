@@ -307,5 +307,5 @@ def test_handoff_json_schema_is_parseable_and_freezes_bader_input():
     )
     schema = json.loads(schema_path.read_text(encoding="utf-8"))
     e_density = schema["properties"]["artifacts"]["properties"]["cubes"]["properties"]["e_density"]
-    assert e_density["allOf"][1]["properties"]["bader_eligible"]["const"] is True
+    assert e_density["properties"]["bader_eligible"]["const"] is True
     assert "tot_density" not in schema["properties"]["artifacts"]["properties"]["cubes"]["properties"]
