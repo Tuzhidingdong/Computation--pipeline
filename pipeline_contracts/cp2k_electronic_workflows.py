@@ -224,7 +224,10 @@ def _parse_valence_model(deck: str) -> dict[str, Any]:
     kind_to_element: dict[str, str] = {}
     effective_core_charges: dict[str, int] = {}
     for block in kind_blocks:
-        header = re.match(r"&KIND\s+(\S+)", deck[block.start():].splitlines()[0].strip(), re.I)
+        # _child_sections returns offsets relative to SUBSYS.body, so parse the
+        # header from this section match rather than applying its start to deck.
+        header_line = block.group(0).splitlines()[0].strip()
+        header = re.match(r"&KIND\s+(\S+)", header_line, re.I)
         if not header:
             raise CP2KElectronicWorkflowError("unable to read a KIND label")
         kind_label = header.group(1)

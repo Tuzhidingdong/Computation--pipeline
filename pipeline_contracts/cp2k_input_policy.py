@@ -1686,21 +1686,6 @@ def apply_cp2k_electronic_properties_policy(
         print_body = _upsert_direct_print_section(
             print_body, print_indent, "PDOS", pdos_keywords
         )
-    if normalized_ldos:
-        ldos_blocks: list[str] = []
-        child_indent = print_indent + "  "
-        keyword_indent = child_indent + "  "
-        for label, indices in normalized_ldos:
-            ldos_blocks.append(
-                f"{child_indent}! GROUP_LABEL {label}\n"
-                f"{child_indent}&LDOS\n"
-                f"{keyword_indent}COMPONENTS T\n"
-                f"{keyword_indent}LIST {' '.join(str(item) for item in indices)}\n"
-                f"{child_indent}&END LDOS\n"
-            )
-        print_body = _replace_direct_print_sections(
-            print_body, print_indent, "LDOS", ldos_blocks
-        )
     if e_density_cube:
         print_body = _upsert_direct_print_section(
             print_body, print_indent, "E_DENSITY_CUBE", {"STRIDE": stride_text}
@@ -1720,6 +1705,23 @@ def apply_cp2k_electronic_properties_policy(
     if mo_cubes_enabled:
         print_body = _upsert_direct_print_section(
             print_body, print_indent, "MO_CUBES", mo_keywords
+        )
+    # Canonicalize LDOS groups last. The replacement helper removes/rebuilds
+    # them; placing them last on every pass makes repeated application stable.
+    if normalized_ldos:
+        ldos_blocks: list[str] = []
+        child_indent = print_indent + "  "
+        keyword_indent = child_indent + "  "
+        for label, indices in normalized_ldos:
+            ldos_blocks.append(
+                f"{child_indent}! GROUP_LABEL {label}\n"
+                f"{child_indent}&LDOS\n"
+                f"{keyword_indent}COMPONENTS T\n"
+                f"{keyword_indent}LIST {' '.join(str(item) for item in indices)}\n"
+                f"{child_indent}&END LDOS\n"
+            )
+        print_body = _replace_direct_print_sections(
+            print_body, print_indent, "LDOS", ldos_blocks
         )
 
     if print_matches:
