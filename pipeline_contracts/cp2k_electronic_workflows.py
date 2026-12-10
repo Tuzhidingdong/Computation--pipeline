@@ -265,6 +265,8 @@ def _parse_coord_lines(deck: str) -> tuple[re.Match[str], list[tuple[str, str]]]
         if not stripped:
             continue
         fields = stripped.split()
+        if fields[0].upper() == "UNIT":
+            continue
         if len(fields) < 4:
             raise CP2KElectronicWorkflowError(f"malformed CP2K coordinate line: {line.strip()!r}")
         for component in fields[1:4]:
@@ -277,17 +279,32 @@ def _parse_coord_lines(deck: str) -> tuple[re.Match[str], list[tuple[str, str]]]
 def _parse_deck_atoms(
     deck: str, kind_to_element: Mapping[str, str]
 ) -> list[dict[str, Any]]:
-    _, lines = _parse_coord_lines(deck)
+    coord, lines = _parse_coord_lines(deck)
+    header = coord.group(0).splitlines()[0]
+    header_unit = re.search(r"(?i)\\bUNIT\\s+(\\S+)", header)
+    unit = (
+        header_unit.group(1) if header_unit
+        else _direct_value(coord.group("body"), coord.group("indent"), "UNIT") or "ANGSTROM"
+    ).upper()
+    if unit in {"ANGSTROM", "ANGSTROMS", "A"}:
+        coordinate_factor = 1.0
+    elif unit in {"BOHR", "A.U.", "AU"}:
+        coordinate_factor = 0.529177210903
+    else:
+        raise CP2KElectronicWorkflowError(f"unsupported CP2K coordinate unit {unit!r}")
     atoms: list[dict[str, Any]] = []
     for kind, line in lines:
         fields = line.split("!", 1)[0].split()
         element = kind_to_element.get(kind)
         if element is None:
             element = _normalize_element(kind)
+        coordinates = tuple(
+            _finite_number(value) * coordinate_factor for value in fields[1:4]
+        )
         atoms.append({
             "kind": kind,
             "element": element,
-            "coordinates": tuple(_finite_number(value) for value in fields[1:4]),
+            "coordinates": coordinates,
             "line": line,
         })
     return atoms
@@ -813,31 +830,37 @@ def _property_options(properties: Mapping[str, Any] | None) -> dict[str, Any]:
 
 
 def _pdos_manifest_entries(
-    label: str, atoms: Sequence[Mapping[str, Any]], properties: Mapping[str, Any]
+    label: str,
+    atoms: Sequence[Mapping[str, Any]],
+    properties: Mapping[str, Any],
+    *,
+    multiplicity: int = 1,
 ) -> list[dict[str, Any]]:
     entries: list[dict[str, Any]] = []
-    spin = "alpha" if properties.get("e_density_spin") else "unpolarized"
+    spins = ("unpolarized",) if multiplicity == 1 else ("alpha", "beta")
     if properties.get("pdos") or properties.get("pdos_nlumo") is not None:
         for element in sorted({str(atom["element"]) for atom in atoms}):
-            entries.append({
-                "path": f"{label}.pdos.{element}",
-                "sha256": "",
-                "scope": "kind",
-                "group_label": element,
-                "atom_indices_1based": [],
-                "spin": spin,
-            })
+            for spin in spins:
+                entries.append({
+                    "path": f"{label}.pdos.{element}.{spin}",
+                    "sha256": "",
+                    "scope": "kind",
+                    "group_label": element,
+                    "atom_indices_1based": [],
+                    "spin": spin,
+                })
     for index, group in enumerate(properties.get("ldos_groups") or ()):
         label_value = str(group.get("group_label", group.get("label", f"group-{index + 1}")))
         raw_indices = group.get("atom_indices_1based", group.get("indices"))
-        entries.append({
-            "path": f"{label}.ldos.{index + 1}",
-            "sha256": "",
-            "scope": "ldos",
-            "group_label": label_value,
-            "atom_indices_1based": list(raw_indices),
-            "spin": spin,
-        })
+        for spin in spins:
+            entries.append({
+                "path": f"{label}.ldos.{index + 1}.{spin}",
+                "sha256": "",
+                "scope": "ldos",
+                "group_label": label_value,
+                "atom_indices_1based": list(raw_indices),
+                "spin": spin,
+            })
     return entries
 
 
@@ -1006,7 +1029,9 @@ def prepare_cdd_fragment_inputs(
             f"{label}.complex-ab.v-hartree.cube" if properties.get("v_hartree_cube") else ""
         ),
         molden_path=f"{label}.complex-ab.molden" if properties.get("molden") else "",
-        pdos=_pdos_manifest_entries(label, atoms, properties),
+        pdos=_pdos_manifest_entries(
+            label, atoms, properties, multiplicity=info["multiplicity"]
+        ),
         mo_cubes=_mo_manifest_entries(label, properties),
         cdd_fragments=cdd_records,
     )
@@ -1145,7 +1170,9 @@ def prepare_fukui_single_points(
             f"{label}.neutral-n.v-hartree.cube" if properties.get("v_hartree_cube") else ""
         ),
         molden_path=f"{label}.neutral-n.molden" if properties.get("molden") else "",
-        pdos=_pdos_manifest_entries(label, atoms, properties),
+        pdos=_pdos_manifest_entries(
+            label, atoms, properties, multiplicity=neutral_multiplicity
+        ),
         mo_cubes=_mo_manifest_entries(label, properties),
         cdd_fragments=blank_cdd,
         fukui_states=fukui_records,
