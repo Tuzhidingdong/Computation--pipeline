@@ -1734,10 +1734,10 @@ def apply_cp2k_electronic_properties_policy(
         keyword_indent = child_indent + "  "
         for label, indices in normalized_ldos:
             ldos_blocks.append(
-                f"{child_indent}! GROUP_LABEL {label}\\n"
-                f"{child_indent}&LDOS\\n"
-                f"{keyword_indent}LIST {' '.join(str(item) for item in indices)}\\n"
-                f"{child_indent}&END LDOS\\n"
+                f"{child_indent}! GROUP_LABEL {label}\n"
+                f"{child_indent}&LDOS\n"
+                f"{keyword_indent}LIST {' '.join(str(item) for item in indices)}\n"
+                f"{child_indent}&END LDOS\n"
             )
         pdos_body = _replace_direct_print_sections(
             pdos_body, pdos_indent, "LDOS", ldos_blocks
