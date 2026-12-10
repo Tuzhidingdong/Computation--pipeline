@@ -258,6 +258,21 @@ def _system_name(task: Mapping[str, Any]) -> Any:
     return _value_from_task(task, ("system", "system_name", "structure_id", "name"))
 
 
+def _convergence_label(task: Mapping[str, Any]) -> Any:
+    parsed = _parsed(task)
+    for source in (task, parsed):
+        for key in ("convergence_status", "optimization_status", "geometry_optimization_status"):
+            value = source.get(key)
+            if value is not None and value != "":
+                return str(value)
+    for source in (task, parsed):
+        for key in ("converged", "scf_converged", "geometry_optimization_converged"):
+            value = source.get(key)
+            if isinstance(value, bool):
+                return "CONVERGED" if value else "NOT_CONVERGED"
+    return None
+
+
 def _formula_from_symbols(symbols: Sequence[str]) -> str:
     counts: dict[str, int] = {}
     for symbol in symbols:
@@ -478,7 +493,7 @@ def _owner_workbook(
             _task_status(task),
             _qc_status(task),
             _first_value((qc, task), ("grade", "quality_grade", "level")),
-            _value_from_task(task, ("convergence_status", "optimization_status", "geometry_optimization_status", "converged")),
+            _convergence_label(task),
             _value_from_task(task, ("total_energy_ha", "total_energy_hartree", "energy_ha", "electronic_energy_ha")),
             ", ".join(_task_artifact_ids(task)),
         ])
