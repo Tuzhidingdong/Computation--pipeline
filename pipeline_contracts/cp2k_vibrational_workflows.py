@@ -853,18 +853,44 @@ def compute_harmonic_thermochemistry(
         )
 
     included_indices = set(range(len(frequencies))) - imaginary_indices - external_indices
-    if not included_indices:
-        raise CP2KVibrationalWorkflowError("no positive vibrational frequencies remain after mode classification")
-    untruncated_positive = [frequencies[index] for index in sorted(included_indices)]
     zero_indices = {index for index in included_indices if frequencies[index] == 0.0}
     corrected_by_index = {
         index: max(frequencies[index], cutoff) for index in included_indices
     }
-    corrected_positive = [corrected_by_index[index] for index in sorted(included_indices)]
-    harmonic = _thermochemistry_summary(untruncated_positive, temperature, gas_terms)
-    quasi_harmonic = _thermochemistry_summary(corrected_positive, temperature, gas_terms)
+    if included_indices:
+        untruncated_positive = [frequencies[index] for index in sorted(included_indices)]
+        corrected_positive = [corrected_by_index[index] for index in sorted(included_indices)]
+        harmonic = _thermochemistry_summary(untruncated_positive, temperature, gas_terms)
+        quasi_harmonic = _thermochemistry_summary(corrected_positive, temperature, gas_terms)
+        thermo_status = "available"
+    else:
+        # Imaginary-only spectra are diagnostics, not a workflow-blocking error.
+        # Keep independently defined ideal-gas translation/rotation terms, but
+        # mark total vibrational/free-energy corrections unavailable rather than
+        # reporting a misleading zero-vibration free energy.
+        unit_none = {"ev": None, "hartree": None}
+        trans_h = float(gas_terms.get("delta_h_translation_j", 0.0)) if gas_terms else 0.0
+        rot_h = float(gas_terms.get("delta_h_rotation_j", 0.0)) if gas_terms else 0.0
+        trans_s = float(gas_terms.get("s_translation_j_k", 0.0)) if gas_terms else 0.0
+        rot_s = float(gas_terms.get("s_rotation_j_k", 0.0)) if gas_terms else 0.0
+        harmonic = {
+            "zpe": unit_none,
+            "delta_h_vib": unit_none,
+            "delta_h_translation": _energy_units(trans_h),
+            "delta_h_rotation": _energy_units(rot_h),
+            "delta_h_total": unit_none,
+            "s_vib_j_mol_k": None,
+            "s_translation_j_mol_k": trans_s * _AVOGADRO_MOL,
+            "s_rotation_j_mol_k": rot_s * _AVOGADRO_MOL,
+            "s_total_j_mol_k": None,
+            "ts_vib": unit_none,
+            "ts_total": unit_none,
+            "g_corr": unit_none,
+        }
+        quasi_harmonic = dict(harmonic)
+        thermo_status = "unavailable_no_positive_vibrational_modes"
 
-    # An exact zero mode has a divergent unregularized entropy; retain finite ZPE/H
+    # An exact zero mode has a divergent untruncated entropy; retain finite ZPE/H
     # where defined and expose the pure-harmonic G/TS as unavailable rather than NaN.
     if zero_indices:
         harmonic["ts_vib"] = {"ev": None, "hartree": None}
@@ -893,6 +919,7 @@ def compute_harmonic_thermochemistry(
             frequencies[index] for index in sorted(external_indices)
         ],
         "vibrational_mode_count": len(included_indices),
+        "thermochemistry_status": thermo_status,
         "low_frequency_modes_count": sum(
             1 for index in included_indices if 0 <= frequencies[index] < cutoff
         ),

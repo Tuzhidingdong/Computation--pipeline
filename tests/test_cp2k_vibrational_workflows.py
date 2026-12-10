@@ -300,6 +300,20 @@ def test_imaginary_modes_are_reported_but_do_not_block_thermochemistry():
     assert result["g_corr_ev"] is not None
 
 
+def test_imaginary_only_spectrum_is_diagnostic_and_does_not_raise():
+    result = compute_harmonic_thermochemistry(
+        [-120.0, -240.0, -360.0],
+        system_type="adsorbate",
+    )
+
+    assert result["imaginary_modes_count"] == 3
+    assert result["has_significant_imaginary_mode"] is True
+    assert result["vibrational_mode_count"] == 0
+    assert result["thermochemistry_status"] == "unavailable_no_positive_vibrational_modes"
+    assert result["g_corr_ev"] is None
+    assert result["thermochemistry"]["quasi_harmonic_cutoff"]["g_corr"]["ev"] is None
+
+
 def test_zero_mode_has_finite_quasi_harmonic_result_and_untruncated_entropy_diagnostic():
     result = compute_harmonic_thermochemistry(
         [0.0, 120.0],
