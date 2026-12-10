@@ -180,7 +180,7 @@ def test_builder_defaults_nproc_rep_to_total_job_mpi_ranks(
     )
 
     assert re.search(r"(?m)^  NPROC_REP 64$", deck)
-    assert len(re.findall(r"(?im)^\\s*NPROC_REP\\s+", deck)) == 1
+    assert len(re.findall(r"(?im)^\s*NPROC_REP\s+", deck)) == 1
     assert receipt["nproc_rep"] == 64
     assert receipt["nproc_rep_source"] == expected_source
 
