@@ -620,4 +620,4 @@ def test_energy_task_type_does_not_override_vibrational_analysis_deck():
 
     codes = {item["code"] for item in audit["diagnostics"]}
     assert "ENERGY_COORDINATES_OUTSIDE_CELL" not in codes
-    assert "NONPERIODIC_COORDINATES_OUTSIDE_CELL" in codes
+    assert "NONPERIODIC_TOPOLOGY_CENTERING_MISSING" in codes
