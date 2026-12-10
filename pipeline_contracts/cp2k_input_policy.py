@@ -1594,15 +1594,22 @@ def apply_cp2k_electronic_properties_policy(
     ):
         raise CP2KInputPolicyError("ldos_groups must be a sequence of mappings")
 
-    pdos_enabled = bool(pdos or pdos_nlumo is not None)
+    # E_DENSITY_CUBE also emits spin density for LSD/UKS calculations.
+    # Keep e_density_spin as a compatibility alias, but never write the
+    # non-existent E_DENSITY_SPIN section.
+    e_density_cube_enabled = bool(e_density_cube or e_density_spin)
+    pdos_enabled = bool(pdos or pdos_nlumo is not None or bool(ldos_groups))
     mo_cubes_enabled = bool(
         mo_cubes or mo_cubes_nhomo is not None or mo_cubes_nlumo is not None
     )
     requested = any((
-        pdos_enabled, bool(ldos_groups), e_density_cube, e_density_spin,
-        v_hartree_cube, molden, mo_cubes_enabled,
+        pdos_enabled, e_density_cube_enabled, v_hartree_cube, molden,
+        mo_cubes_enabled,
     ))
-    if not requested:
+    legacy_spin_section_present = bool(
+        re.search(r"(?im)^[ \t]*&E_DENSITY_SPIN\b", deck)
+    )
+    if not requested and not legacy_spin_section_present:
         return {"deck": deck, "applied": [], "changed": False}
 
     stride = tuple(cube_stride)
@@ -1682,17 +1689,17 @@ def apply_cp2k_electronic_properties_policy(
         prefix = dft_body
         suffix = ""
 
+    # Remove the invalid section from older generated inputs as well.
+    print_body = _replace_direct_print_sections(
+        print_body, print_indent, "E_DENSITY_SPIN", []
+    )
     if pdos_enabled:
         print_body = _upsert_direct_print_section(
             print_body, print_indent, "PDOS", pdos_keywords
         )
-    if e_density_cube:
+    if e_density_cube_enabled:
         print_body = _upsert_direct_print_section(
             print_body, print_indent, "E_DENSITY_CUBE", {"STRIDE": stride_text}
-        )
-    if e_density_spin:
-        print_body = _upsert_direct_print_section(
-            print_body, print_indent, "E_DENSITY_SPIN", {}
         )
     if v_hartree_cube:
         print_body = _upsert_direct_print_section(
@@ -1706,24 +1713,45 @@ def apply_cp2k_electronic_properties_policy(
         print_body = _upsert_direct_print_section(
             print_body, print_indent, "MO_CUBES", mo_keywords
         )
-    # Canonicalize LDOS groups last. The replacement helper removes/rebuilds
-    # them; placing them last on every pass makes repeated application stable.
+    # CP2K 2025.2 requires atom-list LDOS blocks inside DFT/PRINT/PDOS.
+    # Scrub invalid LDOS siblings that may exist in older generated decks.
+    print_body = _replace_direct_print_sections(
+        print_body, print_indent, "LDOS", []
+    )
     if normalized_ldos:
+        pdos_matches = _direct_print_section_matches(
+            print_body, print_indent, "PDOS"
+        )
+        if len(pdos_matches) != 1:
+            raise CP2KInputPolicyError(
+                "LDOS groups require exactly one direct &PDOS section under &DFT/&PRINT"
+            )
+        pdos_match = pdos_matches[0]
+        pdos_indent = pdos_match.group("indent")
+        pdos_body = pdos_match.group("body")
         ldos_blocks: list[str] = []
-        child_indent = print_indent + "  "
+        child_indent = pdos_indent + "  "
         keyword_indent = child_indent + "  "
         for label, indices in normalized_ldos:
             ldos_blocks.append(
-                f"{child_indent}! GROUP_LABEL {label}\n"
-                f"{child_indent}&LDOS\n"
-                f"{keyword_indent}COMPONENTS T\n"
-                f"{keyword_indent}LIST {' '.join(str(item) for item in indices)}\n"
-                f"{child_indent}&END LDOS\n"
+                f"{child_indent}! GROUP_LABEL {label}\\n"
+                f"{child_indent}&LDOS\\n"
+                f"{keyword_indent}LIST {' '.join(str(item) for item in indices)}\\n"
+                f"{child_indent}&END LDOS\\n"
             )
-        print_body = _replace_direct_print_sections(
-            print_body, print_indent, "LDOS", ldos_blocks
+        pdos_body = _replace_direct_print_sections(
+            pdos_body, pdos_indent, "LDOS", ldos_blocks
         )
-
+        updated_pdos = (
+            print_body[pdos_match.start():pdos_match.start("body")]
+            + pdos_body
+            + print_body[pdos_match.end("body"):pdos_match.end()]
+        )
+        print_body = (
+            print_body[:pdos_match.start()]
+            + updated_pdos
+            + print_body[pdos_match.end():]
+        )
     if print_matches:
         updated_print = (
             dft_body[print_match.start():print_match.end()]
@@ -1747,7 +1775,7 @@ def apply_cp2k_electronic_properties_policy(
     applied = [
         name for name, enabled in (
             ("PDOS", pdos_enabled), ("LDOS", bool(normalized_ldos)),
-            ("E_DENSITY_CUBE", e_density_cube), ("E_DENSITY_SPIN", e_density_spin),
+            ("E_DENSITY_CUBE", e_density_cube_enabled),
             ("V_HARTREE_CUBE", v_hartree_cube), ("MO_MOLDEN", molden),
             ("MO_CUBES", mo_cubes_enabled),
         ) if enabled
@@ -1756,8 +1784,8 @@ def apply_cp2k_electronic_properties_policy(
         "deck": updated,
         "applied": applied,
         "changed": updated != deck,
-        "bader_input_section": "E_DENSITY_CUBE" if e_density_cube else None,
-        "bader_eligible_sections": ["E_DENSITY_CUBE"] if e_density_cube else [],
+        "bader_input_section": "E_DENSITY_CUBE" if e_density_cube_enabled else None,
+        "bader_eligible_sections": ["E_DENSITY_CUBE"] if e_density_cube_enabled else [],
     }
 
 
