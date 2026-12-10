@@ -36,6 +36,14 @@ FIXED_ATOMS/LIST and COMPONENTS_TO_FIX XYZ. The receipt includes the selected
 mode, active/fixed counts, one-based fixed indices and
 2 * 3 * N_active + 1 expected force evaluations.
 
+For replica parallelization, pass the current job allocation through
+parallel_strategy.total_mpi_ranks (preferred) or parallel_strategy.mpi_ranks.
+The generated NPROC_REP is aligned to that full MPI-rank count (for example,
+64 ranks produces NPROC_REP 64); replica_groups does not divide the job-wide
+rank count. An explicit nproc_rep argument overrides the automatic value.
+A template NPROC_REP is retained only when no current-job rank allocation is
+provided.
+
 ## Frequency parsing and thermochemistry
 
 parse_cp2k_vibrational_output() reads native VIB| Frequency (cm^-1) records
