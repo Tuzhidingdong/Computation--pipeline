@@ -17,6 +17,7 @@ from .reporting import (
 
 _FLOAT = r"[-+]?(?:\d+(?:\.\d*)?|\.\d+)(?:[EeDd][-+]?\d+)?"
 _FLOAT_RE = re.compile(_FLOAT)
+_TASK_TOKEN_RE = re.compile(r"[A-Z][A-Z0-9_]*", re.I)
 _OPTIMIZER_DONE_RE = re.compile(r"(?i)(?:GEOMETRY OPTIMIZATION COMPLETED|CELL OPTIMIZATION COMPLETED|OPTIMIZATION CONVERGED)")
 _SCF_DONE_RE = re.compile(r"(?i)(?:SCF run converged|outer SCF loop converged)")
 _SCF_FAILED_RE = re.compile(r"(?i)(?:SCF run NOT converged|SCF run failed|outer SCF loop FAILED to converge)")
@@ -250,24 +251,33 @@ def _task_types(log: str, deck: str) -> list[str]:
     # when no deck RUN_TYPE was provided.
     tasks = list(dict.fromkeys(deck_run_types or log_run_types))
     combined = deck + "\n" + log
-    explicit_md_execution = bool(re.search(r"(?im)^\s*MD\|", log))
-    md_block_in_deck = bool(re.search(r"(?im)^\s*&MD(?:\s|$)", deck))
+    tokens = set(_TASK_TOKEN_RE.findall(combined.upper()))
+    explicit_md_execution = any(line.lstrip().upper().startswith("MD|") for line in log.splitlines())
+    md_block_in_deck = any(
+        line.lstrip().upper() == "&MD" or line.lstrip().upper().startswith("&MD ")
+        for line in deck.splitlines()
+    )
     md_declared = "MD" in tasks or (not deck_run_types and (md_block_in_deck or explicit_md_execution))
     families = {
-        "BAND": bool(re.search(r"(?i)\b(?:BAND|NEB)\b", combined)),
-        "DIMER": bool(re.search(r"(?i)\bDIMER\b", combined)),
-        "IRC": bool(re.search(r"(?i)\bIRC\b", combined)),
-        "VIBRATIONAL_ANALYSIS": bool(re.search(r"(?i)VIBRATIONAL_ANALYSIS|VIBRATIONAL ANALYSIS|PARTIAL HESSIAN|PHONOPY", combined)),
+        "BAND": bool(tokens.intersection({"BAND", "NEB"})),
+        "DIMER": "DIMER" in tokens,
+        "IRC": "IRC" in tokens,
+        "VIBRATIONAL_ANALYSIS": (
+            "VIBRATIONAL_ANALYSIS" in tokens
+            or ("VIBRATIONAL" in tokens and "ANALYSIS" in tokens)
+            or ("PARTIAL" in tokens and "HESSIAN" in tokens)
+            or "PHONOPY" in tokens
+        ),
         # Never infer a task from the CP2K startup banner/cited prose.
         "MD": md_declared,
-        "METADYN": bool(re.search(r"(?i)\bMETADYN\b|METADYNAMICS|&FREE_ENERGY", combined)),
+        "METADYN": bool(tokens.intersection({"METADYN", "METADYNAMICS", "FREE_ENERGY"})),
     }
     for name, detected in families.items():
         if detected and name not in tasks:
             tasks.append(name)
     for name in ("TDDFPT", "LINEAR_RESPONSE", "NMR", "EPR", "XAS", "RT_PROPAGATION", "EHRENFEST_DYN",
                  "FARMING", "SWARM", "MC", "TMC", "PINT", "CELL_OPT", "GEO_OPT", "UMBRELLA", "SLOW_GROWTH", "TI"):
-        if re.search(rf"(?i)\b{name}\b", combined) and name not in tasks:
+        if name in tokens and name not in tasks:
             tasks.append(name)
     if "ENERGY_FORCE" in tasks and "ENERGY" in tasks:
         tasks.remove("ENERGY")
