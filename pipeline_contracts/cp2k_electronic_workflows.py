@@ -131,6 +131,10 @@ def _freeze_energy_deck(deck: str) -> tuple[str, dict[str, Any]]:
         raise CP2KElectronicWorkflowError("baseline ENERGY deck must retain its D3(BJ) dispersion section")
 
     frozen = _remove_center_coordinates(deck)
+    if re.search(r"(?im)^[ \\t]*&CENTER_COORDINATES\\b", frozen):
+        raise CP2KElectronicWorkflowError(
+            "ENERGY workflow baseline contains an unsupported CENTER_COORDINATES section"
+        )
     cell_matrix = _parse_cell_angstrom(frozen)
     valence = _parse_valence_model(frozen)
     atoms = _parse_deck_atoms(frozen, valence["kind_to_element"])
