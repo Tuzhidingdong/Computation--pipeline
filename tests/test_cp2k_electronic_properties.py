@@ -150,14 +150,14 @@ def test_electronic_property_print_sections_are_complete_and_idempotent():
     assert "COMPONENTS T" in deck
     assert "NLUMO 4" in deck
     pdos_match = re.search(
-        r"(?ims)^[ \\t]*&PDOS\\b[^\\r\\n]*\\r?\\n(?P<body>.*?)^[ \\t]*&END\\s+PDOS\\b",
+        r"(?ims)^[ \t]*&PDOS\b[^\r\n]*\r?\n(?P<body>.*?)^[ \t]*&END\\s+PDOS\b",
         deck,
     )
     assert pdos_match is not None
     assert pdos_match.group("body").count("&LDOS") == 2
     assert "LIST 1" in pdos_match.group("body")
     assert "LIST 2" in pdos_match.group("body")
-    assert not re.search(r"(?im)^[ \\t]*&E_DENSITY_SPIN\\b", deck)
+    assert not re.search(r"(?im)^[ \t]*&E_DENSITY_SPIN\b", deck)
     assert "E_DENSITY_SPIN" not in first["applied"]
     assert "NHOMO 2" in deck
     assert "NLUMO 3" in deck
@@ -174,7 +174,7 @@ def test_electronic_property_print_sections_are_complete_and_idempotent():
 
 def test_uks_spin_density_is_handed_off_from_e_density_cube_without_separate_section():
     uks_deck = SYNTHETIC_ENERGY_DECK.replace(
-        "  &DFT\\n", "  &DFT\\n    UKS .TRUE.\\n", 1
+        "  &DFT\n", "  &DFT\n    UKS .TRUE.\n", 1
     )
     result = prepare_cdd_fragment_inputs(
         uks_deck,
