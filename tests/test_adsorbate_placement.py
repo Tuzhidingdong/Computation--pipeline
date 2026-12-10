@@ -232,3 +232,21 @@ def test_smiles_path_uses_existing_rdkit_etkdgv3_embedding_when_available():
     )
     assert result["input_source"] == "adsorbate_smiles"
     assert result["adsorbate_embedding_method"].startswith("etkdgv3")
+
+
+def test_coincident_double_anchors_return_best_effort_without_geometry_gate():
+    symbols, substrate = _slab()
+    result = place_adsorbate_on_site(
+        symbols, substrate, site_indices=[4, 5],
+        adsorbate_atoms={
+            "symbols": ["O", "N", "C"],
+            "coords": [(0.0, 0.0, 0.0), (0.0, 0.0, 0.0), (0.0, 0.0, 1.0)],
+            "bonds": [(1, 2)],
+        },
+        anchor_indices=[0, 1], clearance_target_angstrom=0.0,
+        max_normal_lift_angstrom=0.0,
+    )
+    offset = len(symbols)
+    assert result["status"] == "CONSTRUCTED"
+    assert distance(result["coords"][offset], result["coords"][offset + 1]) == pytest.approx(0.0, abs=1e-12)
+    json.dumps(result, allow_nan=False)

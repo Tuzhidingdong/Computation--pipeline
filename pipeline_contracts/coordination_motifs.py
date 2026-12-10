@@ -1146,6 +1146,20 @@ def _farthest_site_pair(substrate_coords: Sequence[Sequence[float]],
     return best_pair
 
 
+
+def _placement_anchor_transform(source: Sequence[Sequence[float]],
+                                target: Sequence[Sequence[float]]) -> Callable[[Sequence[float]], tuple[float, float, float]]:
+    """Fit one/two anchors without rejecting coincident special geometries."""
+    if len(source) == 2 and (
+        distance(source[0], source[1]) < 1e-12
+        or distance(target[0], target[1]) < 1e-12
+    ):
+        source_center = _mean_point(source)
+        target_center = _mean_point(target)
+        shift = _subtract(target_center, source_center)
+        return lambda point: tuple(float(point[axis]) + shift[axis] for axis in range(3))  # type: ignore[return-value]
+    return _rigid_transform(source, target)
+
 def _minimum_nonbonded_clearance(adsorbate_coords: Sequence[Sequence[float]],
                                 substrate_coords: Sequence[Sequence[float]],
                                 anchor_indices: Sequence[int],
@@ -1323,7 +1337,7 @@ def place_adsorbate_on_site(
                 for point in ligand_coords
             ]
 
-    initial_alignment = _rigid_transform(
+    initial_alignment = _placement_anchor_transform(
         [ligand_coords[index] for index in selected_anchors], target_anchor_points
     )
     oriented_coords = [initial_alignment(point) for point in ligand_coords]
@@ -1345,7 +1359,7 @@ def place_adsorbate_on_site(
         for tilt in raw_tilts:
             tilted = ([_rotate_about_axis(point, target_center, tilt_axis, tilt) for point in spun]
                       if tilt else list(spun))
-            anchor_alignment = _rigid_transform(
+            anchor_alignment = _placement_anchor_transform(
                 [tilted[index] for index in selected_anchors], target_anchor_points
             )
             candidate = [anchor_alignment(point) for point in tilted]
