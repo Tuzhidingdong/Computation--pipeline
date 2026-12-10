@@ -281,7 +281,7 @@ def _parse_deck_atoms(
 ) -> list[dict[str, Any]]:
     coord, lines = _parse_coord_lines(deck)
     header = coord.group(0).splitlines()[0]
-    header_unit = re.search(r"(?i)\\bUNIT\\s+(\\S+)", header)
+    header_unit = re.search(r"(?i)\bUNIT\s+(\S+)", header)
     unit = (
         header_unit.group(1) if header_unit
         else _direct_value(coord.group("body"), coord.group("indent"), "UNIT") or "ANGSTROM"
