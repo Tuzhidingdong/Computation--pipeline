@@ -51,7 +51,7 @@ jobs:
       - name: Install CP2K input linter and generator dependencies
         run: |
           python -m pip install --upgrade pip
-          python -m pip install "cp2k-input-tools==0.9.3" ase numpy pytest
+          python -m pip install "cp2k-input-tools==0.9.3" ase numpy pytest jsonschema pyyaml
       - name: Pull official CP2K 2025.2 Linux image
         run: docker pull "$CP2K_IMAGE"
       - name: Verify target CP2K executable version
