@@ -27,7 +27,11 @@ from typing import Any, Callable, Iterator, Mapping, Sequence
 SCHEMA_VERSION = "1.0.0"
 SOURCE_KIND = "USER_SUPPLIED"
 _SHA256 = re.compile(r"^[0-9a-f]{64}$")
-_SUPPORTED_RUN_TYPES = {"GEO_OPT": "cp2k.geo_opt", "ENERGY": "cp2k.energy"}
+_SUPPORTED_RUN_TYPES = {
+    "GEO_OPT": "cp2k.geo_opt",
+    "ENERGY": "cp2k.energy",
+    "VIBRATIONAL_ANALYSIS": "cp2k.vibrational_analysis",
+}
 _BOHR_TO_ANGSTROM = 0.529177210903
 
 
@@ -337,6 +341,40 @@ class CP2KDeckInfo:
     kinds: Mapping[str, Mapping[str, str]]
     includes: tuple[str, ...]
     raw_parameters: Mapping[str, Any]
+
+
+def _vibrational_output_filename(info: Mapping[str, Any]) -> str:
+    """Resolve the exact PROGRAM_RUN_INFO filename that CP2K will write."""
+    raw_parameters = info.get("raw_parameters") or {}
+    candidates: list[str] = []
+    for path, values in raw_parameters.items():
+        if (
+            str(path).upper().endswith(
+                "/VIBRATIONAL_ANALYSIS/PRINT/PROGRAM_RUN_INFO/FILENAME"
+            )
+            and values
+        ):
+            raw = str(values[-1]).strip().strip(chr(34) + "'")
+            if raw.startswith("="):
+                raw = raw[1:]
+            candidates.append(raw.strip())
+    if len(candidates) != 1:
+        raise UserSuppliedPackageError(
+            "VIBRATIONAL_ANALYSIS requires exactly one explicit "
+            "&PRINT/&PROGRAM_RUN_INFO FILENAME for its .vibLog output"
+        )
+    filename = candidates[0]
+    if (
+        not filename
+        or PurePosixPath(filename).name != filename
+        or not re.fullmatch(r"[A-Za-z0-9_.=-]+", filename)
+        or not filename.endswith(".vibLog")
+        or filename in {".", ".."}
+    ):
+        raise UserSuppliedPackageError(
+            "VIBRATIONAL_ANALYSIS PROGRAM_RUN_INFO FILENAME must be a safe .vibLog basename"
+        )
+    return filename
 
 
 def _parse_cp2k_text(text: str, *, require_run_type: bool = True) -> dict[str, Any]:
@@ -1099,6 +1137,10 @@ class UserSuppliedPackage:
                     blockers.append("no target-version CP2K parser/linter was supplied; compatibility is UNVERIFIED")
                 run_type = str(info["run_type"])
                 operation = _SUPPORTED_RUN_TYPES.get(run_type)
+                vibrational_output = (
+                    _vibrational_output_filename(info)
+                    if run_type == "VIBRATIONAL_ANALYSIS" else None
+                )
                 if operation is None:
                     blockers.append(f"RUN_TYPE {run_type!r} is parsed but no existing execution adapter is registered for it")
                 required_pass = all(stages[x] == "PASS" for x in ("PARSED", "DEPENDENCIES_RESOLVED", "STRUCTURE_MATCHED", "VERSION_COMPATIBLE"))
@@ -1107,6 +1149,7 @@ class UserSuppliedPackage:
                     "case_id": f"case-{index:03d}-{canonical_sha256({'deck': deck_relative, 'sha': file_entries[deck_relative]['sha256']})[:12]}",
                     "deck_path": deck_relative, "deck_sha256": file_entries[deck_relative]["sha256"],
                     "run_type": run_type, "workflow_operation": operation,
+                    "vibrational_analysis_output": vibrational_output,
                     "basis_file": info.get("basis_file"), "potential_file": info.get("potential_file"),
                     "basis_file_path": info.get("resolved_basis_file"),
                     "potential_file_path": info.get("resolved_potential_file"),
@@ -1264,10 +1307,16 @@ class UserSuppliedPackage:
                     or int(observed.get("size_bytes", -1)) != int(entry["size_bytes"])
                 ):
                     raise UserSuppliedPackageError(f"validation report dependency SHA/size differs from package: {relative}")
-            operation = _SUPPORTED_RUN_TYPES.get(str(info.get("run_type") or "").upper())
+            run_type = str(info.get("run_type") or "").upper()
+            operation = _SUPPORTED_RUN_TYPES.get(run_type)
+            vibrational_output = (
+                _vibrational_output_filename(info)
+                if run_type == "VIBRATIONAL_ANALYSIS" else None
+            )
             if (
                 case.get("run_type") != info.get("run_type")
                 or case.get("workflow_operation") != operation
+                or case.get("vibrational_analysis_output") != vibrational_output
                 or case.get("charge") != info.get("charge")
                 or case.get("multiplicity") != info.get("multiplicity")
                 or case.get("uks") != info.get("uks")
@@ -1836,6 +1885,8 @@ class UserSuppliedPackage:
             outputs = {"cp2k_output": "cp2k.out", "slurm_stdout": "slurm-JOB_ID.out", "slurm_stderr": "slurm-JOB_ID.err"}
             if op == "cp2k.geo_opt":
                 outputs["optimized_structure"] = "optimized_structure.xyz"
+            elif op == "cp2k.vibrational_analysis":
+                outputs["vibrational_analysis"] = str(case["vibrational_analysis_output"])
             calculation_stages.append({
                 "id": case_id, "operation": op, "tool_version": report["target_cp2k_version"],
                 "output_files": outputs,
