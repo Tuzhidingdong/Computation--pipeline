@@ -15,7 +15,7 @@ import hashlib
 import json
 import math
 import re
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Any, Mapping
 
 RULES_PATH = (
@@ -135,6 +135,25 @@ def _safe_file_name(value: Any, *, role: str) -> str:
     if role == "wfn" and not lowered.endswith(".wfn"):
         raise RestartBindingError("wfn binding file_name must be a CP2K *.wfn file")
     return name
+
+
+def _safe_shared_cp2k_path(value: Any, *, role: str) -> str:
+    """Validate an explicit absolute POSIX path visible to the target CP2K runtime."""
+    raw = str(value or "").strip()
+    path = PurePosixPath(raw)
+    if (
+        not raw
+        or not path.is_absolute()
+        or raw.startswith("//")
+        or any(part in {".", ".."} for part in path.parts)
+        or any(character.isspace() or ord(character) < 32 for character in raw)
+        or any(character in raw for character in {'"', "'", "\\", "\x00"})
+    ):
+        raise RestartBindingError(
+            f"{role} binding shared_filesystem_path must be a normalized absolute POSIX path without whitespace"
+        )
+    _safe_file_name(path.name, role=role)
+    return str(path)
 
 
 def _block(text: str, name: str) -> re.Match[str] | None:
@@ -643,24 +662,57 @@ def prepare_restart_binding(
             "object_type": "DataAnalysisArtifact", "object_id": artifact_id,
             "schema_version": "1.0.0", "sha256": sha,
         }
+    shared_path_value = binding.get("shared_filesystem_path")
+    cp2k_path_value = binding.get("cp2k_path")
+    if shared_path_value is not None and cp2k_path_value is not None:
+        if str(shared_path_value).strip() != str(cp2k_path_value).strip():
+            raise RestartBindingError("shared_filesystem_path and cp2k_path conflict")
+    shared_path = _safe_shared_cp2k_path(
+        shared_path_value if shared_path_value is not None else cp2k_path_value,
+        role=normalized_role,
+    ) if shared_path_value is not None or cp2k_path_value is not None else None
+
     file_name = str(binding.get("file_name") or "").strip()
-    if local_path is not None:
-        path = Path(local_path)
-        if not path.is_file():
+    if not file_name and shared_path:
+        file_name = PurePosixPath(shared_path).name
+    verification_path = Path(local_path) if local_path is not None else None
+    if verification_path is None and shared_path:
+        candidate = Path(shared_path)
+        if candidate.is_file():
+            verification_path = candidate
+    if verification_path is not None:
+        if not verification_path.is_file():
             raise RestartBindingError("restart binding local file does not exist")
         if not file_name:
-            file_name = path.name
-        actual = _sha256_file(path)
+            file_name = verification_path.name
+        actual = _sha256_file(verification_path)
         if actual != sha:
             raise RestartBindingError(
                 f"restart binding SHA-256 mismatch for {normalized_role}: declared {sha}, actual {actual}"
             )
+    elif shared_path is not None:
+        raise RestartBindingError(
+            "shared filesystem restart path must be mounted or accompanied by a locally SHA-verified artifact"
+        )
+
     file_name = _safe_file_name(file_name, role=normalized_role)
+    if shared_path and PurePosixPath(shared_path).name != file_name:
+        raise RestartBindingError(
+            "shared_filesystem_path basename must match the verified binding file_name"
+        )
+    if shared_path:
+        shared_file = Path(shared_path)
+        if shared_file.is_file() and _sha256_file(shared_file) != sha:
+            raise RestartBindingError(
+                f"shared filesystem path SHA-256 mismatch for {normalized_role}"
+            )
     normalized: dict[str, Any] = {
         "role": normalized_role, "artifact_id": artifact_id, "sha256": sha,
         "parent_run_id": parent_run_id, "file_name": file_name,
         "object_ref": canonical_ref,
     }
+    if shared_path:
+        normalized["shared_filesystem_path"] = shared_path
     for key in ("parent_job_id", "format_id", "size_bytes", "parent_artifact_ids"):
         if key in binding:
             normalized[key] = binding[key]
@@ -701,12 +753,13 @@ def bind_restart_artifacts(
         if len(ext_matches) > 1:
             raise RestartBindingError("ambiguous duplicate &EXT_RESTART sections")
         ext = ext_matches[0] if ext_matches else None
-        line = f"{global_block.group('indent')}  RESTART_FILE_NAME {bound['file_name']}"
+        restart_reference = bound.get("shared_filesystem_path", bound["file_name"])
+        line = f"{global_block.group('indent')}  RESTART_FILE_NAME {restart_reference}"
         if ext is not None:
             existing_names = re.findall(
                 r"(?im)^[ \t]*RESTART_FILE_NAME[ \t]+(\S+)", ext.group("body"),
             )
-            if any(name != bound["file_name"] for name in existing_names):
+            if any(name != restart_reference for name in existing_names):
                 raise RestartBindingError("existing EXT_RESTART RESTART_FILE_NAME conflicts with binding")
             if ext.group("indent") != global_block.group("indent"):
                 # Move a legacy nested section to the top level.
@@ -728,7 +781,7 @@ def bind_restart_artifacts(
             )
             ext_body = _set_scf_keywords(
                 ext_body, ext.group("indent"),
-                {"RESTART_FILE_NAME": bound["file_name"]},
+                {"RESTART_FILE_NAME": restart_reference},
             )
             revised = revised[:ext.start("body")] + ext_body + revised[ext.end("body"):]
         receipt["bindings"].append(bound)
@@ -761,7 +814,8 @@ def bind_restart_artifacts(
         existing = list(re.finditer(
             r"(?im)^[ \t]*WFN_RESTART_FILE_NAME[ \t]+(\S+)", dft_body,
         ))
-        if any(match.group(1) != bound["file_name"] for match in existing):
+        wfn_reference = bound.get("shared_filesystem_path", bound["file_name"])
+        if any(match.group(1) != wfn_reference for match in existing):
             raise RestartBindingError("existing WFN_RESTART_FILE_NAME conflicts with binding")
         dft_body = re.sub(
             r"(?im)^[ \t]*WFN_RESTART_FILE_NAME\b[^\r\n]*(?:\r?\n|$)", "",
@@ -769,7 +823,7 @@ def bind_restart_artifacts(
         )
         dft_body = _set_scf_keywords(
             dft_body, dft.group("indent"),
-            {"WFN_RESTART_FILE_NAME": bound["file_name"]},
+            {"WFN_RESTART_FILE_NAME": wfn_reference},
         )
         revised = revised[:dft.start("body")] + dft_body + revised[dft.end("body"):]
         receipt["bindings"].append(bound)

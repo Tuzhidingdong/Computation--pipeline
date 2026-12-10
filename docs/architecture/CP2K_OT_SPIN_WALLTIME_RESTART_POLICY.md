@@ -73,3 +73,17 @@ keywords idempotently. OT line-search values are limited to `2PNT`, `3PNT` and
 than `5.0E-5` are rejected; geometry optimization must retain a force-safe SCF
 threshold. This input policy does not prescribe a final single-point threshold or
 authorize execution.
+
+
+### Shared-filesystem parent restart paths
+
+A parent artifact may optionally declare `shared_filesystem_path` (or
+the canonical alias `cp2k_path`). It must be a normalized absolute POSIX path
+on the target CP2K shared filesystem, contain no whitespace or traversal
+segments, and have the same basename and restart/WFN suffix as the verified
+artifact. The ordinary local artifact SHA-256, parent Run ID, role, and
+ObjectRef checks remain mandatory. When the shared path is mounted in the
+binding environment, its own bytes are SHA-256 checked too. CP2K then receives
+the absolute path in `&EXT_RESTART/RESTART_FILE_NAME` or directly in
+`&DFT/WFN_RESTART_FILE_NAME`; without the explicit field, existing basename
+behavior is unchanged.
