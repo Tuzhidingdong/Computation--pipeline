@@ -5,8 +5,11 @@ on:
     paths:
       - "pipeline_contracts/input_backends/cp2k.py"
       - "pipeline_contracts/cp2k_input_advisor.py"
+      - "pipeline_contracts/cp2k_input_policy.py"
+      - "pipeline_contracts/project_pipeline.py"
       - "tests/test_cp2k_d3bj_energy_regression.py"
       - "tests/test_cp2k_d3bj_runtime.py"
+      - "tests/test_prepare_inputs_ot_d3bj_wfn_regression.py"
       - ".github/workflows/cp2k-d3bj-runtime.yml"
   workflow_dispatch:
 
@@ -41,5 +44,8 @@ jobs:
           python -m pip install pytest
           python -m pip install -e './chem-scitoolkit[dft]'
           echo "CHEM_SCI_TOOLKIT_SOURCE_ROOT=$GITHUB_WORKSPACE/chem-scitoolkit" >> "$GITHUB_ENV"
-      - name: Run CP2K D3(BJ) syntax, linter, and runtime regression
-        run: python -m pytest -q tests/test_cp2k_d3bj_runtime.py
+      - name: Run CP2K D3(BJ) and prepare-inputs end-to-end regressions
+        run: |
+          REQUIRE_CP2K_PREPARE_E2E=1 python -m pytest -q \
+            tests/test_cp2k_d3bj_runtime.py \
+            tests/test_prepare_inputs_ot_d3bj_wfn_regression.py
