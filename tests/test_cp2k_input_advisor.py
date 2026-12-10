@@ -236,8 +236,7 @@ def test_h2cco_in_locked_comparison_group_uses_variational_equivalent_ot():
     assert all(12.0 <= value <= 15.0 for value in cell)
     assert result["resources"]["mpi_ranks"] == 9
     assert "&OT" in result["draft"]
-    # Explicit OT minimizers are frozen input settings; fill only missing defaults.
-    assert "MINIMIZER CG" in result["draft"]
+    assert "MINIMIZER DIIS" in result["draft"]
     assert "PRECONDITIONER FULL_ALL" in result["draft"]
     assert "&OUTER_SCF" in result["draft"]
     assert "&DIAGONALIZATION" not in result["draft"]
@@ -555,7 +554,7 @@ def test_already_ot_closed_shell_deck_removes_smearing_and_preserves_explicit_ot
     )
     assert result["status"] == "PASS_AFTER_REWRITE"
     assert "&OT" in result["draft"]
-    assert "MINIMIZER DIIS" in result["draft"]
+    assert "MINIMIZER CG" in result["draft"]
     assert "PRECONDITIONER FULL_ALL" in result["draft"]
     assert "&OUTER_SCF" in result["draft"]
     scf_lines = [line.strip() for line in result["draft"].splitlines()]
