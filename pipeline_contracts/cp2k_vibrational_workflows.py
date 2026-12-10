@@ -309,7 +309,7 @@ def _validate_and_replace_coordinates(deck: str, final_structure: Any) -> tuple[
         if len(fields) >= 4 and all(_FLOAT_TOKEN.fullmatch(token) for token in fields[1:4]):
             old_label = current_rows[seen_atom][0]
             final_label, xyz_angstrom = final_rows[seen_atom]
-            expected_element = kinds.get(old_label, _normalize_element(old_label))
+            expected_element = kinds[old_label] if old_label in kinds else _normalize_element(old_label)
             if final_label is not None and final_label != expected_element:
                 raise CP2KVibrationalWorkflowError(
                     f"coordinate mismatch at atom {seen_atom}: template element "

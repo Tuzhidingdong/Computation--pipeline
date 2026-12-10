@@ -153,6 +153,16 @@ def test_builder_freezes_final_geometry_removes_centering_and_preserves_physics(
     assert receipt["expected_force_evaluations"] == 13
 
 
+def test_builder_supports_custom_cp2k_kind_labels():
+    template = _geo_opt_template().replace("      C 0.000", "      C_site 0.000")
+    template = template.replace("&KIND C\n", "&KIND C_site\n")
+    deck, receipt = build_cp2k_vibrational_input(template, _FINAL_FRAME_XYZ)
+
+    assert "C_site" in deck
+    assert "CUTOFF 500" in deck
+    assert receipt["mode"] == "full_hessian"
+
+
 def test_builder_full_hessian_and_repeated_call_are_idempotent():
     first, receipt = build_cp2k_vibrational_input(_geo_opt_template(), _FINAL_FRAME_XYZ)
     second, second_receipt = build_cp2k_vibrational_input(first, _FINAL_FRAME_XYZ)
