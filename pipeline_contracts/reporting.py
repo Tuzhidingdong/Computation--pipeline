@@ -438,11 +438,24 @@ def export_json_schema(path: str | Path) -> Path:
     return destination
 
 
+def _ascii_safe_markdown(value: str) -> str:
+    """Keep generated Markdown portable across Windows consoles and legacy readers."""
+    replacements = str.maketrans({
+        "—": "--", "–": "-", "−": "-", "Δ": "Delta ",
+        "⟨": "<", "⟩": ">", "²": "^2", "³": "^3",
+        "’": "'", "‘": "'", "“": '"', "”": '"',
+        "…": "...", "≤": "<=", "≥": ">=", "±": "+/-",
+        "×": "x", "·": "*", "Å": "angstrom", "°": " deg",
+    })
+    translated = value.translate(replacements)
+    return translated.encode("ascii", "backslashreplace").decode("ascii")
+
+
 def _metric_text(value: MetricValue) -> str:
     if value.state is MetricState.MEASURED:
         suffix = f" {value.unit}" if value.unit else ""
         return f"{value.value}{suffix}"
-    return value.state.value + (f" — {value.note}" if value.note else "")
+    return value.state.value + (f" -- {value.note}" if value.note else "")
 
 
 def _optimization_steps(section: OptimizationSection) -> list[int]:
@@ -490,7 +503,7 @@ def _section_metric_rows(section: FamilySection) -> list[tuple[str, str]]:
 def _render_report_body(report: CalculationReport, detail: str) -> list[str]:
     core = report.physics_core
     lines = [
-        f"# Calculation report — {report.envelope.job_name or report.envelope.job_id or 'unnamed job'}",
+        f"# Calculation report -- {report.envelope.job_name or report.envelope.job_id or 'unnamed job'}",
         "",
         f"- Trigger mode: {report.envelope.trigger_mode.value}",
         f"- Status: **{report.status}** | converged: **{str(report.converged).lower()}**",
@@ -507,12 +520,12 @@ def _render_report_body(report: CalculationReport, detail: str) -> list[str]:
         "",
     ]
     core_values = [
-        ("Total energy", core.total_energy), ("ΔE", core.delta_energy),
+        ("Total energy", core.total_energy), ("Delta E", core.delta_energy),
         ("Dispersion energy", core.dispersion_energy), ("EPS_SCF", core.eps_scf),
         ("Last SCF residual", core.last_scf_residual),
         ("Max |r-space charge|", core.max_rspace_charge),
         ("Integrated spin density", core.integrated_spin_density),
-        ("Target multiplicity", core.target_multiplicity), ("Measured ⟨S²⟩", core.measured_s2),
+        ("Target multiplicity", core.target_multiplicity), ("Measured <S^2>", core.measured_s2),
         ("Engine warning count", core.engine_warning_count),
     ]
     for label, metric in core_values:
@@ -555,9 +568,9 @@ def _render_report_body(report: CalculationReport, detail: str) -> list[str]:
         lines.extend(["", "## Alerts", "- No parser or reporting alerts."])
     lines.extend(["", "## Provenance", ""])
     for item in report.envelope.input_artifacts:
-        lines.append(f"- Input artifact: {item.get('path', 'unknown')} — SHA-256 {item.get('sha256', 'UNKNOWN')}")
+        lines.append(f"- Input artifact: {item.get('path', 'unknown')} -- SHA-256 {item.get('sha256', 'UNKNOWN')}")
     for item in report.envelope.output_artifacts:
-        lines.append(f"- Output artifact: {item.get('path', 'unknown')} — SHA-256 {item.get('sha256', 'UNKNOWN')}")
+        lines.append(f"- Output artifact: {item.get('path', 'unknown')} -- SHA-256 {item.get('sha256', 'UNKNOWN')}")
     return lines
 
 
@@ -566,7 +579,7 @@ def render_markdown(report: CalculationReport) -> str:
     detail = "snapshot" if mode is TriggerMode.MONITORING_SNAPSHOT else "full"
     if mode is TriggerMode.INCIDENT_GATE_REPORT:
         detail = "incident"
-    return "\n".join(_render_report_body(report, detail)).rstrip() + "\n"
+    return _ascii_safe_markdown("\n".join(_render_report_body(report, detail)).rstrip() + "\n")
 
 
 def render_batch_markdown(reports: Sequence[CalculationReport]) -> str:
@@ -585,10 +598,10 @@ def render_batch_markdown(reports: Sequence[CalculationReport]) -> str:
         families = ", ".join(report.family_names) or "UNCLASSIFIED"
         optimization = next((item for item in report.sections if isinstance(item, OptimizationSection)), None)
         if optimization is None:
-            step, max_gradient, rms_gradient = "—", MetricValue.not_printed(), MetricValue.not_printed()
+            step, max_gradient, rms_gradient = "--", MetricValue.not_printed(), MetricValue.not_printed()
         else:
             observed_steps = _optimization_steps(optimization)
-            step = str(observed_steps[-1]) if observed_steps else "—"
+            step = str(observed_steps[-1]) if observed_steps else "--"
             max_gradient = _last_optimization_metric(optimization.force_convergence_matrix, "max_force")
             rms_gradient = _last_optimization_metric(optimization.rms_force_convergence_matrix, "rms_force", optimization.rms_force)
         alerts = ", ".join(alert.code for alert in report.alerts) if report.alerts else "0"
@@ -600,7 +613,7 @@ def render_batch_markdown(reports: Sequence[CalculationReport]) -> str:
         escaped = [str(value).replace("|", r"\|").replace("\n", " ") for value in cells]
         lines.append("| " + " | ".join(escaped) + " |")
     lines.extend(["", f"Total jobs: {len(ordered)}"])
-    return "\n".join(lines) + "\n"
+    return _ascii_safe_markdown("\n".join(lines) + "\n")
 
 def sha256_file(path: str | Path) -> str:
     digest = hashlib.sha256()
@@ -625,9 +638,10 @@ def write_report_artifacts(reports: Sequence[CalculationReport], output_dir: str
     json_path.write_text(json.dumps(payload, ensure_ascii=False, indent=2, allow_nan=False) + "\n", encoding="utf-8")
     json_digest = sha256_file(json_path)
     markdown += "\n## Generated artifacts and SHA-256\n\n"
-    markdown += f"- {json_path.resolve()} — SHA-256: {json_digest}\n"
-    markdown += f"- {markdown_path.resolve()} — SHA-256: see {manifest_path.resolve()} (self-hash is intentionally not embedded)\n"
-    markdown += f"- {manifest_path.resolve()} — contains SHA-256 receipts for report.json and report.md\n"
+    markdown += f"- {json_path.resolve()} -- SHA-256: {json_digest}\n"
+    markdown += f"- {markdown_path.resolve()} -- SHA-256: see {manifest_path.resolve()} (self-hash is intentionally not embedded)\n"
+    markdown += f"- {manifest_path.resolve()} -- contains SHA-256 receipts for report.json and report.md\n"
+    markdown = _ascii_safe_markdown(markdown)
     markdown_path.write_text(markdown, encoding="utf-8")
     markdown_digest = sha256_file(markdown_path)
     manifest = {
