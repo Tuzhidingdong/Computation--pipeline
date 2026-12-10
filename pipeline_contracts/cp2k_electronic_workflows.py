@@ -147,7 +147,7 @@ def _freeze_energy_deck(deck: str) -> tuple[str, dict[str, Any]]:
     if len(pair_blocks) != 1:
         raise CP2KElectronicWorkflowError("baseline ENERGY deck requires exactly one D3(BJ) pair-potential section")
     pair_type = _direct_value(pair_blocks[0].group("body"), pair_blocks[0].group("indent"), "TYPE")
-    normalized_pair_type = re.sub(r"\\s+", "", pair_type or "").upper()
+    normalized_pair_type = re.sub(r"\s+", "", pair_type or "").upper()
     if normalized_pair_type != "DFTD3(BJ)":
         raise CP2KElectronicWorkflowError("baseline ENERGY deck must use DFTD3(BJ) in FORCE_EVAL/VDW_POTENTIAL")
 
