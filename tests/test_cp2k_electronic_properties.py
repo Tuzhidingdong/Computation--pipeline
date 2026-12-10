@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import copy
+import hashlib
 import json
 import re
 from pathlib import Path
@@ -280,6 +281,65 @@ def test_fukui_workflow_rejects_structure_mismatch_and_invalid_explicit_spin():
             SYNTHETIC_ENERGY_DECK,
             multiplicity_n_minus_1=1,
         )
+
+
+
+def test_fukui_workflow_converts_bohr_coordinates_for_comparison_and_preserves_units():
+    second_atom_bohr = 0.74 / 0.529177210903
+    bohr_deck = SYNTHETIC_ENERGY_DECK.replace(
+        "    &COORD\n",
+        "    &COORD\n      UNIT BOHR\n",
+        1,
+    ).replace(
+        "H 0.740000 0.000000 0.000000",
+        f"H {second_atom_bohr:.12f} 0.000000 0.000000",
+        1,
+    )
+    structure = [
+        ("H", (0.0, 0.0, 0.0)),
+        ("H", (0.74, 0.0, 0.0)),
+    ]
+    result = prepare_fukui_single_points(structure, bohr_deck)
+    assert "UNIT BOHR" in result["inputs"]["neutral_n"]
+
+    fragments = prepare_cdd_fragment_inputs(
+        bohr_deck,
+        fragment_a_indices=[0],
+        fragment_b_indices=[1],
+        charge_a=0,
+        mult_a=2,
+        charge_b=0,
+        mult_b=2,
+    )
+    assert "UNIT BOHR" in fragments["inputs"]["fragment_a"]
+    assert "UNIT BOHR" in fragments["inputs"]["fragment_b"]
+
+
+def test_fukui_workflow_reuses_verified_wfn_binding(tmp_path: Path):
+    wfn_path = tmp_path / "parent.wfn"
+    wfn_path.write_bytes(b"verified synthetic WFN bytes")
+    digest = hashlib.sha256(wfn_path.read_bytes()).hexdigest()
+    binding = {
+        "role": "wfn",
+        "artifact_id": "synthetic-wfn-artifact",
+        "sha256": digest,
+        "parent_run_id": "synthetic-parent-run",
+        "file_name": wfn_path.name,
+        "shared_filesystem_path": wfn_path.as_posix(),
+    }
+    result = prepare_fukui_single_points(
+        [("H", (0.0, 0.0, 0.0)), ("H", (0.74, 0.0, 0.0))],
+        SYNTHETIC_ENERGY_DECK,
+        wfn_bindings={"neutral_n": binding},
+        expected_parent_run_id="synthetic-parent-run",
+    )
+    neutral = result["inputs"]["neutral_n"]
+    assert f"WFN_RESTART_FILE_NAME {wfn_path.as_posix()}" in neutral
+    assert "SCF_GUESS RESTART" in neutral
+    scf = re.search(r"(?ims)^    &SCF\b(.*?)^    &END SCF\b", neutral)
+    assert scf is not None
+    assert "WFN_RESTART_FILE_NAME" not in scf.group(1)
+    assert "neutral_n" in result["restart_bindings"]
 
 
 def test_handoff_manifest_validator_fails_closed_on_bader_and_extra_fields():
