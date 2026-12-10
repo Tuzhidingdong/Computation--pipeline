@@ -87,15 +87,18 @@ def _replace_section_body(text: str, match: re.Match[str], body: str) -> str:
 
 
 def _remove_center_coordinates(deck: str) -> str:
-    cell = _one_section(deck, "CELL")
-    body = cell.group("body")
-    stripped = re.sub(
+    """Remove all CENTER_COORDINATES blocks without altering coordinate or cell values."""
+    revised = re.sub(
         r"(?ims)^[ \t]*&CENTER_COORDINATES\b[^\r\n]*(?:\r?\n)"
         r".*?^[ \t]*&END\s+CENTER_COORDINATES\b[^\r\n]*(?:\r?\n|$)",
         "",
-        body,
+        deck,
     )
-    return _replace_section_body(deck, cell, stripped)
+    if re.search(r"(?im)^[ \t]*&CENTER_COORDINATES\b", revised):
+        raise CP2KElectronicWorkflowError(
+            "unable to remove every CENTER_COORDINATES section from frozen ENERGY deck"
+        )
+    return revised
 
 
 def _freeze_energy_deck(deck: str) -> tuple[str, dict[str, Any]]:
