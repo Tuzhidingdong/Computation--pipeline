@@ -449,6 +449,14 @@ FARMING
                 for item in reports[1]["envelope"]["input_artifacts"]
             ))
 
+            outside = root / "external" / "cp2k-HILLS.metadynLog"
+            outside.parent.mkdir()
+            outside.write_text("#! FIELDS time cv1 height\\n0.0 0.0 0.002\\n", encoding="utf-8")
+            invalid_batch_argv = batch_argv[:-2] + ["--metadyn-log", str(outside)] + batch_argv[-2:]
+            with contextlib.redirect_stdout(io.StringIO()):
+                with self.assertRaisesRegex(ValueError, "Batch --metadyn-log files must be in the matching job log directory"):
+                    main(invalid_batch_argv)
+
             # The exact same external path remains legal for an explicitly single-job inspection.
             single_stdout = io.StringIO()
             with contextlib.redirect_stdout(single_stdout):
