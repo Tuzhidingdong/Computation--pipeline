@@ -172,7 +172,13 @@ def _kind_to_element(deck: str, subsys: re.Match[str]) -> dict[str, str]:
 
 def _coordinate_section(deck: str) -> tuple[re.Match[str], list[tuple[str, tuple[float, float, float]]], str]:
     subsys = _one_section(deck, "SUBSYS")
-    blocks = _child_sections(subsys.group("body"), subsys.group("indent"), "COORD")
+    # Keep match offsets relative to the complete deck because the replacement
+    # below splices into the complete source, not the SUBSYS body substring.
+    blocks = [
+        match for match in _section_matches(deck, "COORD")
+        if subsys.start("body") <= match.start() < subsys.end("body")
+        and len(match.group("indent")) == len(subsys.group("indent")) + 2
+    ]
     if len(blocks) != 1:
         raise CP2KVibrationalWorkflowError(
             f"expected exactly one &SUBSYS/&COORD section, found {len(blocks)}"
