@@ -24,8 +24,9 @@ The final-frame coordinates replace only the coordinate rows. The cell, DFT
 functional, D3(BJ), Poisson solver, OT settings, basis/potential configuration and
 other method settings remain inherited from the optimization deck. All
 CENTER_COORDINATES sections and the old optimizer MOTION block are removed.
-EPS_SCF is tightened to the requested threshold (default 1.0E-6) but an already
-tighter template value is retained. A WFN binding may be supplied through the
+EPS_SCF is written only under DFT/SCF (and synchronized under an existing
+DFT/SCF/OUTER_SCF). The tighter of the requested threshold (default 1.0E-6)
+and the template SCF threshold is retained; a legacy DFT-level EPS_SCF is migrated. A WFN binding may be supplied through the
 existing bind_restart_artifacts() lineage/SHA-256 validation path.
 
 When active_atom_indices_0based is omitted, the complete Hessian is requested.
