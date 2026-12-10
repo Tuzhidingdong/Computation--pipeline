@@ -25,11 +25,20 @@ HARTREE_TO_EV = 27.211386245988
 _FIGURE_SUFFIXES = {".png", ".tif", ".tiff", ".svg", ".pdf"}
 _TEXT_SUFFIXES = {".md", ".txt", ".json", ".xyz", ".csv", ".tsv", ".xml", ".svg", ".html"}
 _INTERNAL_MARKERS = re.compile(
-    r"sha256|ART-|project-|wf-|JobID|watchdog|未在已验证输入中声明",
+    r"sha[-_ ]?256|\bART-[A-Za-z0-9_-]*\b|\bArtifact[_ ]ID\b|"
+    r"\bproject-[A-Za-z0-9_-]*\b|\bwf-[A-Za-z0-9_-]*\b|"
+    r"\bJobID\b|\bwatchdog\b|未在已验证输入中声明",
     re.IGNORECASE,
 )
-_WINDOWS_PATH = re.compile(r"\b[A-Za-z]:[\\/][^\s<>\"']+")
-_POSIX_PATH = re.compile(r"(?<![A-Za-z0-9])/(?:home|Users|mnt|tmp|workspace|workspaces)/[^\s<>\"']+")
+_WINDOWS_PATH = re.compile(r"\b[A-Za-z]:[\\/][^\s<>\"']*")
+_POSIX_PATH = re.compile(
+    r"(?<![:/A-Za-z0-9])/(?:[A-Za-z0-9_.@+~-]+/)+[A-Za-z0-9_.@+~-]+"
+)
+)
+_WINDOWS_PATH = re.compile(r"\\b[A-Za-z]:[\\\\/][^\\s<>\"']*")
+_POSIX_PATH = re.compile(
+    r"(?<![:/A-Za-z0-9])/(?:[A-Za-z0-9_.@+~-]+/)+[A-Za-z0-9_.@+~-]+"
+)
 
 
 class DualAudienceDeliveryError(ValueError):

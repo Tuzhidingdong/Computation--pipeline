@@ -6,9 +6,14 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, Iterator, Mapping
 
+import pytest
+from ase.io import read as ase_read
+
 from openpyxl import load_workbook
 
 from pipeline_contracts.dual_audience_delivery import (
+    DualAudienceDeliveryError,
+    _scan_for_leaks,
     build_dual_audience_delivery,
     collect_subtask_results_from_dirs,
 )
@@ -245,8 +250,8 @@ def _fixture(tmp_path: Path):
     )
     xyz_b = (
         "2\nsecond source frame comment is not retained\n"
-        "X 0.000000 0.000000 0.000000\n"
-        "Y 0.000000 1.000000 0.000000\n"
+        "H 0.000000 0.000000 0.000000\n"
+        "He 0.000000 1.000000 0.000000\n"
     )
     coordinate_a_ref = api.add_artifact(
         "COORD-001", xyz_a.encode(), format_id="xyz", role="optimized_structure",
@@ -262,7 +267,7 @@ def _fixture(tmp_path: Path):
         energy=-10.0, result_id="RESULT-001", coordinate_id="COORD-001", xyz=xyz_a,
     )
     task_b = _task(
-        task_id="task-b", job_id="J-002", system="cat_1", formula="XY",
+        task_id="task-b", job_id="J-002", system="cat_1", formula="HHe",
         energy=-20.0, result_id="RESULT-002", coordinate_id="COORD-002", xyz=xyz_b,
     )
     receipt = {
@@ -432,6 +437,10 @@ def test_dual_package_separates_owner_lineage_from_clean_journal_si(tmp_path: Pa
         frame_count += 1
     assert frame_count == 2
     assert "mol_a" in comments[0] and "cat_1" in comments[1]
+    parsed_frames = ase_read(str(coordinates), index=":")
+    assert len(parsed_frames) == 2
+    assert parsed_frames[0].get_chemical_symbols() == ["C", "H", "H"]
+    assert parsed_frames[1].get_chemical_symbols() == ["H", "He"]
 
     _assert_journal_has_no_internal_leaks(journal)
     manifest = json.loads((owner / "provenance_manifest.json").read_text(encoding="utf-8"))
@@ -471,3 +480,24 @@ def test_collector_reads_multiple_execution_directories_and_builds_request(tmp_p
     assert result.status == "COMPLETED"
     assert (Path(result.owner_audit_directory) / "owner_audit_summary.xlsx").is_file()
     assert (Path(result.journal_submission_directory) / "SI_tables.xlsx").is_file()
+
+
+
+def test_journal_leak_scanner_rejects_operational_markers_and_absolute_paths(tmp_path: Path):
+    payloads = (
+        "SHA-256: abcdef",
+        "Artifact_ID: ART-001",
+        "JobID: 12345",
+        "project-run internal record",
+        r"input=C:\Users\operator\run\result.xyz",
+        r"input=F:\workspace\private\result.inp",
+        "input=/opt/shared/results/final.xyz",
+        "input=/home/user/private/result.xyz",
+        "watchdog status",
+    )
+    for index, payload in enumerate(payloads):
+        package = tmp_path / f"leak-{index}"
+        package.mkdir()
+        (package / "notes.md").write_text(payload, encoding="utf-8")
+        with pytest.raises(DualAudienceDeliveryError):
+            _scan_for_leaks(package)
