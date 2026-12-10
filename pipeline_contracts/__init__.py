@@ -125,3 +125,18 @@ __all__ += [
 from .coordination_motifs import place_adsorbate_on_site
 
 __all__ += ["place_adsorbate_on_site"]
+
+
+from .cp2k_vibrational_workflows import (
+    CP2KVibrationalWorkflowError,
+    build_cp2k_vibrational_input,
+    parse_cp2k_vibrational_output,
+    compute_harmonic_thermochemistry,
+)
+
+__all__ += [
+    "CP2KVibrationalWorkflowError",
+    "build_cp2k_vibrational_input",
+    "parse_cp2k_vibrational_output",
+    "compute_harmonic_thermochemistry",
+]
