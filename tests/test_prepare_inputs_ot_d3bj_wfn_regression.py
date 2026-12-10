@@ -356,6 +356,11 @@ def test_prepare_inputs_writes_final_ot_d3bj_wfn_deck_and_checks_it(tmp_path: Pa
     input_path = Path(result["input_path"])
     assert input_path.is_file()
     deck = input_path.read_text(encoding="utf-8")
+    dft_match = re.search(r"(?ims)^\s*&DFT\b.*?^\s*&END DFT\b[^\\r\\n]*", deck)
+    assert dft_match, "generated input is missing a complete &DFT section"
+    print("PREPARE_INPUTS_FINAL_DFT_SECTION_BEGIN")
+    print(dft_match.group(0))
+    print("PREPARE_INPUTS_FINAL_DFT_SECTION_END")
 
     assert re.search(r"(?m)^\s*MINIMIZER CG$", deck)
     assert re.search(r"(?m)^\s*PRECONDITIONER FULL_SINGLE_INVERSE$", deck)
