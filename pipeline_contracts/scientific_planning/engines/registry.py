@@ -70,7 +70,8 @@ def _request_field_present(request: Mapping[str, Any], field_path: str) -> bool:
         elif isinstance(value, (list, tuple, set)):
             if value:
                 return True
-        elif value is not None and bool(value):
+        elif value is not None and (not isinstance(value, str) or bool(value.strip())):
+            # Zero is a valid explicit value for fields such as molecular charge.
             return True
     return False
 
