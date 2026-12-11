@@ -69,6 +69,19 @@ def _is_visualization_operation(operation: Mapping[str, Any]) -> bool:
     )
 
 
+_DELIVERY_ONLY_VISUALIZATION_KEYS = frozenset({
+    "table_ids", "figure_caption", "figure_number", "related_structures",
+})
+
+
+def _strip_delivery_metadata(parameters: Mapping[str, Any]) -> dict[str, Any]:
+    """Remove packaging-only fields before dispatching scientific plotting operations."""
+    return {
+        str(key): value for key, value in parameters.items()
+        if str(key) not in _DELIVERY_ONLY_VISUALIZATION_KEYS
+    }
+
+
 class DefaultDataAnalysisVisualizationExecutor:
     """Dispatch registered Data_analysis renderers and DFT visualization operations.
 
@@ -491,7 +504,7 @@ class DefaultDataAnalysisVisualizationExecutor:
         operation_output_dir = output_dir / safe_operation / uuid.uuid4().hex[:12]
         operation_output_dir.mkdir(parents=True, exist_ok=False)
         execution_parameters = {
-            key: value for key, value in parameters.items()
+            key: value for key, value in _strip_delivery_metadata(parameters).items()
             if key not in {"source_artifact_ids", "_project_root", "project_root", "output_dir"}
         }
         execution_parameters.update({

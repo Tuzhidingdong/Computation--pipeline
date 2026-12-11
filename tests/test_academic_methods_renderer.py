@@ -78,12 +78,15 @@ def test_full_methods_renderer_builds_dynamic_publication_paragraphs():
         "CP2K 2025.2", "PBE", "D3(BJ)", "DZVP-MOLOPT", "GTH",
         "500 Ry", "60 Ry", "20, 20, 20 Å", "MT Poisson solver",
         "UKS", "FULL_ALL", "2PNT", "10 cycles", "1e-06 Ha",
-        "0.001 Ha/Bohr", "local Sub-Hessian", "0.01 Å",
+        "0.001 Ha/Bohr", "local (partial) Hessian", "0.01 Å",
         "298.15 K", "1 atm", "50 cm⁻¹", r"$G = E_{\text{elec}}",
         r"\varepsilon_d", r"\rho_d(E)", r"\Delta\rho",
         "N+1", "N-1", "Mayer and Fuzzy bond orders", "GTH-corrected",
     ):
         assert token in rendered
+    assert "OT OT solver" not in rendered
+    assert "orbital transformation (OT) solver" in rendered
+    assert "frozen-coordinate/basis strategy" not in rendered
     assert rendered.count("\n\n") >= 3
 
 
@@ -98,3 +101,25 @@ def test_disabled_descriptor_paragraphs_are_not_invented():
     assert "PDOS/LDOS" not in rendered
     assert "Fukui" not in rendered
     assert "charge-density differences" not in rendered
+
+
+
+def test_outer_scf_mapping_renders_academic_english_without_python_repr():
+    spec = _complete_spec()
+    spec["outer_scf"] = {"max_scf": 50}
+    rendered = render_academic_methods(spec)
+    assert "outer-SCF maximum of 50 iterations" in rendered
+    assert "{'max_scf': 50}" not in rendered
+    assert "{'max_scf': 50}" not in rendered
+    assert '{"max_scf": 50}' not in rendered
+    assert "OT OT solver" not in rendered
+
+
+def test_full_atom_hessian_does_not_claim_frozen_coordinates():
+    spec = _complete_spec()
+    spec["hessian_scope"] = "full-atom"
+    spec["frozen_basis_strategy"] = "all atoms included in the Hessian"
+    rendered = render_academic_methods(spec)
+    assert "full-atom Hessian with all atomic coordinates included" in rendered
+    assert "no coordinates were frozen" in rendered
+    assert "partial-and-full-atom Hessian" not in rendered

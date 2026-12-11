@@ -150,6 +150,70 @@ def _text(value: Any, field_name: str, *, required: bool = False) -> str | None:
     return rendered or None
 
 
+def _outer_scf_value(value: Any) -> str | dict[str, Any] | None:
+    if value is None or value == "":
+        return None
+    if not isinstance(value, Mapping):
+        return _text(value, "outer_scf")
+    result: dict[str, Any] = {}
+    for key, item in value.items():
+        label = _text(str(key), "outer_scf key")
+        if not label:
+            continue
+        if isinstance(item, bool) or not isinstance(item, (str, int, float)):
+            raise MethodsValidationError("outer_scf mapping values must be finite scalars")
+        if isinstance(item, (int, float)) and not math.isfinite(float(item)):
+            raise MethodsValidationError("outer_scf mapping values must be finite scalars")
+        if isinstance(item, str):
+            item = _text(item, "outer_scf value")
+        result[label] = item
+    return result or None
+
+
+def _format_outer_scf(value: str | Mapping[str, Any] | None) -> str | None:
+    if value is None:
+        return None
+    if not isinstance(value, Mapping):
+        return f"outer-SCF {value}"
+    iteration_keys = {
+        "maxscf", "maxiterations", "maximumiterations", "maxiter",
+        "maxscfiterations", "maximumscfiterations",
+    }
+    parts: list[str] = []
+    for key, item in value.items():
+        normalized = "".join(character.casefold() for character in str(key) if character.isalnum())
+        if normalized in iteration_keys:
+            parts.append(f"maximum of {item} iterations")
+        else:
+            readable = str(key).replace("_", " ").replace("-", " ").strip()
+            parts.append(f"{readable}: {item}")
+    return "outer-SCF " + " and ".join(parts) if parts else None
+
+
+def _hessian_narrative(scope: str | None, strategy: str | None) -> str:
+    normalized = (scope or "full-atom").casefold().replace("_", "-")
+    strategy_text = (strategy or "").strip()
+    strategy_folded = strategy_text.casefold()
+    explicitly_all = any(term in strategy_folded for term in ("all atoms included", "all coordinates included"))
+    explicitly_frozen = any(term in strategy_folded for term in ("spectator", "freeze", "frozen"))
+    is_partial = any(term in normalized for term in ("local", "partial", "sub-hessian", "active-region", "active region"))
+    is_full = any(term in normalized for term in ("full", "all-atom", "all atom", "global"))
+    if explicitly_all or (is_full and not explicitly_frozen):
+        return (
+            "Vibrational analysis used a full-atom Hessian with all atomic coordinates included; "
+            "no coordinates were frozen."
+        )
+    if is_partial or explicitly_frozen:
+        if strategy_text:
+            detail = f" Spectator coordinates were frozen according to the declared strategy ({strategy_text})."
+        else:
+            detail = " Coordinates outside the selected active region were frozen."
+        return "Vibrational analysis used a local (partial) Hessian." + detail
+    if strategy_text:
+        return f"Vibrational analysis used a {scope} Hessian with the declared coordinate strategy: {strategy_text}."
+    return f"Vibrational analysis used a {scope} Hessian."
+
+
 @dataclass(frozen=True)
 class ComputationalMethodsSpec:
     """Validated methods metadata assembled from the actual executed workflow."""
@@ -168,7 +232,7 @@ class ComputationalMethodsSpec:
     ot_solver: str | None = None
     ot_preconditioner: str | None = None
     ot_line_search: str | None = None
-    outer_scf: str | None = None
+    outer_scf: str | Mapping[str, Any] | None = None
     scf_tolerance: PhysicalQuantity | None = None
     max_force: PhysicalQuantity | None = None
     frequency_tolerance: PhysicalQuantity | None = None
@@ -250,7 +314,7 @@ class ComputationalMethodsSpec:
             ot_solver=_text(_first(source, "ot_solver", "orbital_transformation_solver"), "ot_solver"),
             ot_preconditioner=_text(_first(source, "ot_preconditioner", "preconditioner"), "ot_preconditioner"),
             ot_line_search=_text(_first(source, "ot_line_search", "line_search"), "ot_line_search"),
-            outer_scf=_text(_first(source, "outer_scf", "outer_scf_settings"), "outer_scf"),
+            outer_scf=_outer_scf_value(_first(source, "outer_scf", "outer_scf_settings")),
             scf_tolerance=_quantity(scf_raw, "scf_tolerance", source),
             max_force=_quantity(force_raw, "max_force", source),
             frequency_tolerance=q("frequency_tolerance", "frequency_convergence_threshold", "eps_vib"),
@@ -331,13 +395,19 @@ def render_academic_methods(spec: ComputationalMethodsSpec | Mapping[str, Any]) 
     if selected.ot_solver or selected.ot_preconditioner or selected.ot_line_search or selected.outer_scf:
         pieces = []
         if selected.ot_solver:
-            pieces.append(f"the {selected.ot_solver} OT solver")
+            solver = selected.ot_solver.strip()
+            pieces.append(
+                "the OT solver" if solver.casefold() in {"ot", "orbital transformation (ot)"}
+                else f"the {solver} (OT) solver"
+            )
         if selected.ot_preconditioner:
             pieces.append(f"{selected.ot_preconditioner} preconditioning")
         if selected.ot_line_search:
             pieces.append(f"{selected.ot_line_search} line search")
         if selected.outer_scf:
-            pieces.append(f"outer-SCF settings of {selected.outer_scf}")
+            rendered_outer_scf = _format_outer_scf(selected.outer_scf)
+            if rendered_outer_scf:
+                pieces.append(rendered_outer_scf)
         p1 += " The self-consistent-field optimization used " + ", ".join(pieces) + "."
     p1 += (
         f" The SCF convergence threshold was {_format_q(selected.scf_tolerance, 'scf_tolerance')}, "
@@ -348,10 +418,11 @@ def render_academic_methods(spec: ComputationalMethodsSpec | Mapping[str, Any]) 
     paragraphs = [p1]
     modules = set(selected.workflow_modules)
     if modules.intersection({"vibrational_analysis", "vibrations", "frequency", "thermochemistry"}):
-        hessian = selected.hessian_scope or "full-atom"
+        hessian_description = _hessian_narrative(
+            selected.hessian_scope, selected.frozen_basis_strategy,
+        )
         p2 = (
-            f"Vibrational analysis was carried out using a {hessian} Hessian; "
-            f"the frozen-coordinate/basis strategy was {selected.frozen_basis_strategy}. "
+            hessian_description + " "
             f"Finite displacements of {_format_q(selected.finite_displacement, 'finite_displacement')} "
             f"were used. Thermochemical corrections were evaluated at "
             f"{_format_q(selected.temperature, 'temperature')} and "
