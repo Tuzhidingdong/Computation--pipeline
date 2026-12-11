@@ -7,7 +7,15 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 import math
+import re
 from typing import Any, Mapping, Sequence
+
+_INTERNAL_TEXT = re.compile(
+    r"sha[-_ ]?256|\\b(?:jobid|artifact[_ ]?id|project-[A-Za-z0-9_-]+|wf-[A-Za-z0-9_-]+)\\b",
+    re.IGNORECASE,
+)
+_WINDOWS_PATH = re.compile(r"\\b[A-Za-z]:[\\\\/][^\\s<>\\\"']*")
+_POSIX_PATH = re.compile(r"(?<![:/A-Za-z0-9])/(?:[A-Za-z0-9_.@+~-]+/)+[A-Za-z0-9_.@+~-]+")
 
 
 class MethodsValidationError(ValueError):
@@ -135,6 +143,10 @@ def _text(value: Any, field_name: str, *, required: bool = False) -> str | None:
         rendered = str(value).strip()
     if not rendered and required:
         raise MethodsValidationError(f"core methods field {field_name!r} is required")
+    if rendered and (_INTERNAL_TEXT.search(rendered) or _WINDOWS_PATH.search(rendered) or _POSIX_PATH.search(rendered)):
+        raise MethodsValidationError(
+            f"methods field {field_name!r} contains an internal identifier or local path"
+        )
     return rendered or None
 
 
