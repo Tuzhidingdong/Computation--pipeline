@@ -95,6 +95,7 @@ Contract identifier: `pipeline-hpc-call`; version: `1.0.0`.
   "contract_id": "pipeline-hpc-call",
   "contract_version": "1.0.0",
   "backend_id": "ucas",
+  "engine_name": "cp2k",
   "operation": "prepare",
   "invocation_id": "opaque invocation id",
   "idempotency_key": "stable package/task/backend key",
