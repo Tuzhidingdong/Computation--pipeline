@@ -426,7 +426,7 @@ def test_dual_package_separates_owner_lineage_from_clean_journal_si(tmp_path: Pa
     method_text = methods.read_text(encoding="utf-8")
     assert "PBE" in method_text and "D3(BJ)" in method_text
     assert "[未在已验证输入中声明]" not in method_text
-    assert (journal / "figures_for_manuscript" / "figure_001.png").is_file()
+    assert (journal / "figures" / "figure_001.png").is_file()
 
     si = load_workbook(si_tables, data_only=True)
     assert si.sheetnames == [
@@ -593,6 +593,18 @@ def test_visual_qa_failure_blocks_journal_figure_packaging(tmp_path: Path):
                 "dpi": 300,
                 "collisions": [{"type": "label_overlap"}],
             }],
+        )
+
+
+def test_visual_qa_missing_report_blocks_by_default(tmp_path: Path):
+    root, api, request = _fixture(tmp_path)
+    with pytest.raises(DualAudienceDeliveryError, match="missing visual_qa_report"):
+        build_dual_audience_delivery(
+            request,
+            data_analysis_api=api,
+            project_root=root,
+            delivery_root=tmp_path / "missing_qa_delivery",
+            visualization_executor=SyntheticFigureRenderer(),
         )
 
 
