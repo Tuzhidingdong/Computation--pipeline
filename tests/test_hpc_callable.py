@@ -1121,13 +1121,6 @@ class BackendCallableContractTests(unittest.TestCase):
             {"capabilities", "preflight"},
         )
 
-    @staticmethod
-    def request_backend_id(request):
-        return request["backend_id"]
-
-
-if __name__ == "__main__":
-    unittest.main()
 
 
     def test_engine_name_is_forwarded_separately_from_hpc_backend_id(self):
@@ -1164,3 +1157,11 @@ if __name__ == "__main__":
                 engine_name="orca",
             )
         self.assertEqual(runner.calls, [])
+
+    @staticmethod
+    def request_backend_id(request):
+        return request["backend_id"]
+
+
+if __name__ == "__main__":
+    unittest.main()
