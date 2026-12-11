@@ -349,7 +349,7 @@ def test_provider_revision_lock_and_publication_plot_contracts_are_aligned():
         "strict": True,
         "thresholds": {
             "minimum_dpi": 300.0,
-            "minimum_font_size_pt": 6.0,
+            "minimum_font_size_pt": 7.0,
             "canvas_tolerance_px": 1.0,
             "text_overlap_iou": 0.0,
             "text_overlap_area_px2": 2.0,
