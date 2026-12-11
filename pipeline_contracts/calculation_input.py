@@ -615,14 +615,35 @@ def prepare_calculation_input(
     """
     if not callable(getattr(plan, "require_valid", None)):
         raise CalculationInputError("plan must expose require_valid()")
+
+    # Preserve the historical CP2K order: validate the plan first, then resolve
+    # its backend. Only declared ORCA/LAMMPS routes are pre-resolved so that an
+    # unsupported engine is blocked before CP2K-oriented plan validation.
+    execution = getattr(plan, "execution", {})
+    explicit_backend_id = (
+        execution.get("input_backend_id")
+        if isinstance(execution, Mapping)
+        else None
+    )
+    operations = [
+        str(item.get("operation") or "").strip().casefold()
+        for item in (getattr(plan, "calculations", ()) or ())
+        if isinstance(item, Mapping)
+    ]
+    declared_engine_requested = (
+        str(explicit_backend_id or "").strip().casefold() in {"orca", "lammps"}
+        or any(operation.startswith(("orca.", "lammps.")) for operation in operations)
+    )
+    if declared_engine_requested:
+        early_backend_id = resolve_plan_backend_id(plan)
+        early_backend = get_calculation_input_backend(early_backend_id)
+        if early_backend.capability.metadata.get("implementation_status") == "DECLARED_ONLY":
+            early_backend.validate_plan(plan)
+
+    plan.require_valid(include_backend_plan=existing_input_path is None)
     backend_id = resolve_plan_backend_id(plan)
     backend = get_calculation_input_backend(backend_id)
     capability = backend.capability
-    if capability.metadata.get("implementation_status") == "DECLARED_ONLY":
-        # These IDs are reserved but intentionally have no executable backend.
-        # Block before generic/engine-specific validation can choose a fallback.
-        backend.validate_plan(plan)
-    plan.require_valid(include_backend_plan=existing_input_path is None)
     selected_context = dict(context or {})
     selected_stage = _target_stage(
         plan, str(target_id), str(selected_context.get("stage_id") or "") or None
