@@ -523,6 +523,79 @@ def test_collector_reads_multiple_execution_directories_and_builds_request(tmp_p
 
 
 
+def test_coordinate_export_recomputes_hill_formula_and_rejects_88_vs_89(tmp_path: Path):
+    root, api, request = _fixture(tmp_path)
+    task = dict(request["subtasks"][0])
+    parsed = dict(task["parsed_results"])
+    symbols = ["H"] * 88
+    xyz = "88\\nsynthetic 88-atom frame\\n" + "".join(
+        f"H {index * 0.1:.6f} 0.000000 0.000000\\n" for index in range(88)
+    )
+    parsed["optimized_coordinates"] = xyz
+    task["parsed_results"] = parsed
+    task["formula"] = "H89"
+    task["atom_count"] = 89
+    known_ids = {"RESULT-001", "COORD-001"}
+    with pytest.raises(DualAudienceDeliveryError, match="does not match coordinate composition"):
+        _task_coordinate_frame(task, api=api, project_root=root, known_ids=known_ids)
+
+    task["formula"] = "H88"
+    with pytest.raises(DualAudienceDeliveryError, match="atom count 89"):
+        _task_coordinate_frame(task, api=api, project_root=root, known_ids=known_ids)
+
+
+def test_coordinate_export_uses_geometry_baseline_and_separates_single_point_energy(tmp_path: Path):
+    root, api, request = _fixture(tmp_path)
+    task = dict(request["subtasks"][0])
+    parsed = dict(task["parsed_results"])
+    parsed["geo_opt_baseline_energy_ha"] = -10.0
+    parsed["single_point_energy_ha"] = -9.5
+    task["parsed_results"] = parsed
+    frame = _task_coordinate_frame(
+        task,
+        api=api,
+        project_root=root,
+        known_ids={"RESULT-001", "COORD-001"},
+    )
+    assert frame is not None
+    comment = frame[0].splitlines()[1]
+    assert "Energy_Ha=-10.000000" in comment
+    assert "SP_Energy_Ha=-9.500000" in comment
+    assert "Formula=CH2" in comment
+
+    single_point = dict(task)
+    single_point["task_family"] = "single_point"
+    single_point["calculation_type"] = "single_point"
+    single_point["energy_role"] = "single_point"
+    with pytest.raises(DualAudienceDeliveryError, match="non-geometry-optimization energy"):
+        _task_coordinate_frame(
+            single_point,
+            api=api,
+            project_root=root,
+            known_ids={"RESULT-001", "COORD-001"},
+        )
+
+
+def test_visual_qa_failure_blocks_journal_figure_packaging(tmp_path: Path):
+    root, api, request = _fixture(tmp_path)
+    with pytest.raises(DualAudienceDeliveryError, match="collision_count"):
+        build_dual_audience_delivery(
+            request,
+            data_analysis_api=api,
+            project_root=root,
+            delivery_root=tmp_path / "blocked_delivery",
+            visualization_executor=SyntheticFigureRenderer(),
+            visual_qa_reports=[{
+                "schema_version": "visual_qa_report.v1.0.0",
+                "passed": False,
+                "collision_count": 1,
+                "clipping_count": 0,
+                "dpi": 300,
+                "collisions": [{"type": "label_overlap"}],
+            }],
+        )
+
+
 def test_journal_leak_scanner_rejects_operational_markers_and_absolute_paths(tmp_path: Path):
     payloads = (
         "SHA-256: abcdef",
