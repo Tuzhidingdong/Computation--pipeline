@@ -766,6 +766,7 @@ def _load_visual_qa_report(
         supplied_reports.get(artifact_id)
         or supplied_reports.get(file_name)
         or supplied_reports.get("*")
+        or (next(iter(supplied_reports.values())) if len(supplied_reports) == 1 else None)
     )
 
 
