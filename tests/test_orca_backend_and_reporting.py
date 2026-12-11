@@ -25,6 +25,7 @@ def _plan(*, dialect="orca_5", charge=0, multiplicity=1, family="MOLECULE", pbc=
         "basis_set": "def2-SVP",
         "charge": charge,
         "multiplicity": multiplicity,
+        "solvent": "none",
     }
     if dialect is not None:
         method["orca_version_dialect"] = dialect
@@ -102,6 +103,15 @@ def test_orca_input_generation_parse_and_validation_for_explicit_dialect(tmp_pat
     assert validated["status"] == "PASS"
     assert validated["electron_count"] == 2
     assert validated["nonperiodic_coordinates"] is True
+
+
+def test_orca_requires_explicit_solvent_declaration():
+    backend = OrcaCalculationInputBackend()
+    plan = _plan()
+    del plan.method["solvent"]
+    with pytest.raises(CalculationInputError) as error:
+        backend.generate_input(plan, plan.calculations[0], context={})
+    assert error.value.code == "ORCA_SOLVENT_CONFIGURATION_REQUIRED"
 
 
 def test_orca_requires_explicit_version_dialect():
