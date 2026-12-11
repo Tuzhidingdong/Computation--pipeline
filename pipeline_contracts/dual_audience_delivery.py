@@ -1929,6 +1929,11 @@ def _scan_for_leaks(journal_dir: Path) -> None:
             text = raw.decode("utf-8", errors="ignore")
             if _contains_internal_or_path(text):
                 failures.append(path.name)
+            if suffix == ".md":
+                try:
+                    _validate_academic_typography(text, label=path.name)
+                except DualAudienceDeliveryError:
+                    failures.append(f"{path.name}:academic-typography")
     if failures:
         raise DualAudienceDeliveryError(
             "journal package contains internal engineering metadata or local paths: "
@@ -2042,13 +2047,43 @@ def build_dual_audience_delivery(
     methods, missing_methods = _build_methods_manuscript(selected, known_ids)
     (journal_dir / "computational_methods_manuscript.md").write_text(methods, encoding="utf-8")
     _build_si_tables(journal_dir / "SI_tables.xlsx", selected, known_ids)
+    structures_dir = journal_dir / "structures"
     coordinate_count, coordinate_warnings = _write_coordinates(
         journal_dir / "SI_optimized_coordinates.xyz",
         selected,
         data_analysis_api,
         root,
         known_ids,
+        structures_dir=structures_dir,
     )
+    _copy_source_data(
+        inventory,
+        report,
+        api=data_analysis_api,
+        project_root=root,
+        journal_dir=journal_dir,
+    )
+    structure_rows, structure_by_artifact = _structure_rows_by_artifact(
+        selected,
+        api=data_analysis_api,
+        project_root=root,
+        known_ids=known_ids,
+        structures_dir=structures_dir,
+    )
+    figure_contexts = _build_figure_contexts(
+        inventory,
+        report,
+        selected,
+        structure_by_artifact=structure_by_artifact,
+    )
+    captions = _build_figure_captions(figure_contexts)
+    results_discussion = _build_results_and_discussion(selected, figure_contexts)
+    delivery_index = _build_delivery_index(figure_contexts)
+    (journal_dir / "figure_captions.md").write_text(captions, encoding="utf-8")
+    (journal_dir / "Results_and_Discussion.md").write_text(results_discussion, encoding="utf-8")
+    (journal_dir / "DELIVERY_INDEX.md").write_text(delivery_index, encoding="utf-8")
+    (journal_dir / "README.md").write_text("# Publication package guide\\n", encoding="utf-8")
+    (journal_dir / "README.md").write_text(_build_package_readme(journal_dir), encoding="utf-8")
     warnings = [
         *(f"Method parameter not declared in verified scientific metadata: {item}" for item in missing_methods),
         *coordinate_warnings,
