@@ -635,7 +635,15 @@ def prepare_calculation_input(
         or any(operation.startswith(("orca.", "lammps.")) for operation in operations)
     )
     if declared_engine_requested:
-        early_backend_id = resolve_plan_backend_id(plan)
+        try:
+            early_backend_id = resolve_plan_backend_id(plan)
+        except CalculationInputError as exc:
+            if exc.code in {"INPUT_BACKEND_ID_REQUIRED", "INPUT_BACKEND_ID_AMBIGUOUS"}:
+                raise CalculationInputError(
+                    "declared engine task operations do not form one supported input-backend route",
+                    code="UNSUPPORTED_ENGINE_CAPABILITY",
+                ) from exc
+            raise
         early_backend = get_calculation_input_backend(early_backend_id)
         declared_operations = {
             str(value).strip().casefold()
