@@ -957,6 +957,11 @@ def test_four_publication_plot_operations_execute_and_enter_full_journal_package
     )
     assert result.status == "COMPLETED"
     assert {operation_id for operation_id, _parameters in api.plot_calls} == set(visual_specs)
+    plot_output_dirs = {parameters["output_dir"] for _operation_id, parameters in api.plot_calls}
+    assert len(plot_output_dirs) == len(visual_specs)
+    assert all((Path(directory) / f"{operation_id.rsplit('.', 1)[-1]}_visual_qa_report.json").is_file()
+               for operation_id, parameters in api.plot_calls
+               for directory in [parameters["output_dir"]])
     journal = Path(result.journal_submission_directory)
     owner = Path(result.owner_audit_directory)
     assert len(list((journal / "figures").glob("*.png"))) == 4

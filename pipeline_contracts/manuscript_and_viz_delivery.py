@@ -485,13 +485,18 @@ class DefaultDataAnalysisVisualizationExecutor:
         registrar = getattr(self.data_analysis_api, "register_derived_artifact", None)
         if not callable(api_runner) or not callable(registrar):
             raise RuntimeError("Data_analysis public DFT dispatcher and derived-Artifact registrar are required")
+        # Each invocation owns a unique subdirectory: upstream exports a fixed
+        # visual_qa_report.json name that must never be overwritten by another plot.
+        safe_operation = re.sub(r"[^A-Za-z0-9_.-]+", "_", operation_id)
+        operation_output_dir = output_dir / safe_operation / uuid.uuid4().hex[:12]
+        operation_output_dir.mkdir(parents=True, exist_ok=False)
         execution_parameters = {
             key: value for key, value in parameters.items()
             if key not in {"source_artifact_ids", "_project_root", "project_root", "output_dir"}
         }
         execution_parameters.update({
             "project_root": str(project_root),
-            "output_dir": str(output_dir),
+            "output_dir": str(operation_output_dir),
         })
         response = self._successful_operation(
             api_runner(operation_id, **execution_parameters), operation_id,
@@ -504,7 +509,7 @@ class DefaultDataAnalysisVisualizationExecutor:
             qa_path_value = raw_outputs.get("visual_qa_report")
             if not qa_path_value:
                 raise RuntimeError(f"Data_analysis {operation_id} did not return visual_qa_report.v1.0.0")
-            qa_path = self._safe_output_path(qa_path_value, output_dir)
+            qa_path = self._safe_output_path(qa_path_value, operation_output_dir)
             try:
                 qa = json.loads(qa_path.read_text(encoding="utf-8"))
             except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
@@ -532,7 +537,7 @@ class DefaultDataAnalysisVisualizationExecutor:
         qa_artifact_id: str | None = None
         from .data_analysis_artifact_readback import read_data_analysis_artifact
         for output_key, format_id, role in output_specs:
-            path = self._safe_output_path(raw_outputs[output_key], output_dir)
+            path = self._safe_output_path(raw_outputs[output_key], operation_output_dir)
             expected_suffix = {"png": {".png"}, "pdf": {".pdf"}, "csv": {".csv"}, "json": {".json"}}[format_id]
             if path.suffix.casefold() not in expected_suffix or path.stat().st_size <= 0:
                 raise RuntimeError(f"Data_analysis {operation_id} {role} output has an invalid format or is empty")
