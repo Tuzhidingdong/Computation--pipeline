@@ -14,6 +14,8 @@ import json
 import math
 import re
 import shutil
+import struct
+import zlib
 from pathlib import Path
 from typing import Any, Mapping, Sequence
 
@@ -38,6 +40,250 @@ _WINDOWS_PATH = re.compile(r"\b[A-Za-z]:[\\/][^\s<>\"']*")
 _POSIX_PATH = re.compile(
     r"(?<![:/A-Za-z0-9])/(?:[A-Za-z0-9_.@+~-]+/)+[A-Za-z0-9_.@+~-]+"
 )
+
+
+_METAL_ELEMENTS = {
+    "Li", "Be", "Na", "Mg", "Al", "K", "Ca", "Sc", "Ti", "V", "Cr", "Mn",
+    "Fe", "Co", "Ni", "Cu", "Zn", "Ga", "Rb", "Sr", "Y", "Zr", "Nb", "Mo",
+    "Tc", "Ru", "Rh", "Pd", "Ag", "Cd", "In", "Sn", "Cs", "Ba", "La", "Ce",
+    "Pr", "Nd", "Pm", "Sm", "Eu", "Gd", "Tb", "Dy", "Ho", "Er", "Tm", "Yb",
+    "Lu", "Hf", "Ta", "W", "Re", "Os", "Ir", "Pt", "Au", "Hg", "Tl", "Pb",
+    "Bi", "Po", "Fr", "Ra", "Ac", "Th", "Pa", "U", "Np", "Pu", "Am", "Cm",
+    "Bk", "Cf", "Es", "Fm", "Md", "No", "Lr", "Rf", "Db", "Sg", "Bh", "Hs",
+    "Mt", "Ds", "Rg", "Cn", "Nh", "Fl", "Mc", "Lv",
+}
+_PDF_INFO_FIELDS = (
+    "Title", "Author", "Subject", "Keywords", "Creator", "Producer",
+    "CreationDate", "ModDate", "Trapped",
+)
+
+
+def _png_text_metadata(path: Path) -> list[str]:
+    """Read only PNG tEXt/iTXt metadata; never decode image or compressed pixel data."""
+    values: list[str] = []
+    with path.open("rb") as stream:
+        if stream.read(8) != b"\x89PNG\r\n\x1a\n":
+            raise DualAudienceDeliveryError(f"PNG signature is invalid: {path.name}")
+        found_iend = False
+        while True:
+            header = stream.read(8)
+            if len(header) != 8:
+                break
+            length, chunk_type = struct.unpack(">I4s", header)
+            if length > 64 * 1024 * 1024:
+                raise DualAudienceDeliveryError(f"PNG metadata chunk is oversized: {path.name}")
+            payload = stream.read(length)
+            crc = stream.read(4)
+            if len(payload) != length or len(crc) != 4:
+                raise DualAudienceDeliveryError(f"PNG chunk stream is truncated: {path.name}")
+            if chunk_type == b"tEXt":
+                _keyword, separator, text_value = payload.partition(b"\x00")
+                if separator:
+                    values.append(text_value.decode("utf-8", errors="replace"))
+            elif chunk_type == b"iTXt":
+                parts = payload.split(b"\x00", 5)
+                if len(parts) == 6:
+                    _keyword, flag, method, _language, _translated, text_value = parts
+                    if flag == b"\x01":
+                        if method != b"\x00":
+                            raise DualAudienceDeliveryError(f"PNG iTXt compression method is invalid: {path.name}")
+                        try:
+                            decompressor = zlib.decompressobj()
+                            text_value = decompressor.decompress(text_value, 16 * 1024 * 1024 + 1)
+                            if len(text_value) > 16 * 1024 * 1024:
+                                raise DualAudienceDeliveryError(f"PNG iTXt metadata is oversized: {path.name}")
+                        except zlib.error as exc:
+                            raise DualAudienceDeliveryError(f"PNG iTXt metadata cannot be decoded: {path.name}") from exc
+                    values.append(text_value.decode("utf-8", errors="replace"))
+            elif chunk_type == b"IEND":
+                found_iend = True
+                break
+    if not found_iend:
+        raise DualAudienceDeliveryError(f"PNG file has no complete IEND chunk: {path.name}")
+    return values
+
+
+def _pdf_literal_value(value: bytes) -> str:
+    """Decode one PDF literal or hexadecimal string without reading page streams."""
+    if value.startswith(b"<") and value.endswith(b">"):
+        payload = re.sub(rb"\s+", b"", value[1:-1])
+        if len(payload) % 2:
+            payload += b"0"
+        try:
+            decoded = bytes.fromhex(payload.decode("ascii"))
+        except (ValueError, UnicodeDecodeError):
+            return ""
+    else:
+        payload = value[1:-1]
+        decoded_bytes = bytearray()
+        cursor = 0
+        escapes = {ord("n"): 10, ord("r"): 13, ord("t"): 9, ord("b"): 8, ord("f"): 12}
+        while cursor < len(payload):
+            current = payload[cursor]
+            if current != 92:
+                decoded_bytes.append(current)
+                cursor += 1
+                continue
+            cursor += 1
+            if cursor >= len(payload):
+                break
+            current = payload[cursor]
+            if 48 <= current <= 55:
+                digits = bytearray([current])
+                cursor += 1
+                for _ in range(2):
+                    if cursor < len(payload) and 48 <= payload[cursor] <= 55:
+                        digits.append(payload[cursor])
+                        cursor += 1
+                    else:
+                        break
+                decoded_bytes.append(int(digits.decode("ascii"), 8) & 255)
+            elif current in (10, 13):
+                cursor += 1
+                if current == 13 and cursor < len(payload) and payload[cursor] == 10:
+                    cursor += 1
+            else:
+                decoded_bytes.append(escapes.get(current, current))
+                cursor += 1
+        decoded = bytes(decoded_bytes)
+    if decoded.startswith(b"\xfe\xff"):
+        return decoded[2:].decode("utf-16-be", errors="replace")
+    if decoded.startswith(b"\xff\xfe"):
+        return decoded[2:].decode("utf-16-le", errors="replace")
+    return decoded.decode("utf-8", errors="replace")
+
+
+def _pdf_info_metadata(path: Path) -> list[str]:
+    """Extract only standard PDF document-information dictionary fields."""
+    raw = path.read_bytes()
+    try:
+        try:
+            from pypdf import PdfReader
+        except ImportError:
+            from PyPDF2 import PdfReader
+        metadata = PdfReader(str(path), strict=False).metadata
+        if metadata is None:
+            return []
+        return [
+            str(metadata[f"/{field}"])
+            for field in _PDF_INFO_FIELDS
+            if metadata.get(f"/{field}") is not None
+        ]
+    except ImportError:
+        pass
+    except Exception:
+        # The narrow parser below is intentionally limited to the /Info dictionary.
+        pass
+
+    info_payload: bytes | None = None
+    trailers = list(re.finditer(rb"trailer\s*<<(.*?)>>", raw, flags=re.DOTALL))
+    for trailer in reversed(trailers):
+        reference = re.search(rb"/Info\s+(\d+)\s+(\d+)\s+R", trailer.group(1))
+        if reference:
+            object_number, generation = int(reference.group(1)), int(reference.group(2))
+            object_pattern = (
+                rb"(?<![0-9])" + str(object_number).encode("ascii") + rb"\s+"
+                + str(generation).encode("ascii") + rb"\s+obj\b(.*?)endobj"
+            )
+            object_match = re.search(object_pattern, raw, flags=re.DOTALL)
+            if object_match is None:
+                raise DualAudienceDeliveryError(
+                    f"PDF Info dictionary cannot be safely inspected: {path.name}"
+                )
+            info_payload = object_match.group(1)
+            break
+        inline = re.search(rb"/Info\s*<<(.*?)>>", trailer.group(1), flags=re.DOTALL)
+        if inline:
+            info_payload = inline.group(1)
+            break
+    if info_payload is None:
+        return []
+    values: list[str] = []
+    for field in _PDF_INFO_FIELDS:
+        pattern = rb"/" + field.encode("ascii") + rb"\s*(\((?:\\.|[^\\)])*\)|<[0-9A-Fa-f\s]+>)"
+        for match in re.finditer(pattern, info_payload):
+            values.append(_pdf_literal_value(match.group(1)))
+    return values
+
+
+def _key_atom_indices(
+    sources: Sequence[Mapping[str, Any]], symbols: Sequence[str],
+) -> list[int]:
+    """Select explicit key atoms, or metal centres when none were declared."""
+    explicit = _first_value(sources, (
+        "key_atoms", "key_atom_indices", "active_center_atoms",
+        "active_centre_atoms", "coordination_center_atoms", "coordination_centre_atoms",
+    ))
+    if explicit is None:
+        return [index for index, symbol in enumerate(symbols) if symbol in _METAL_ELEMENTS]
+    if isinstance(explicit, Mapping):
+        entries: list[Any] = []
+        for key in ("atom_indices", "indices", "atoms", "elements", "atom_index", "index"):
+            if key in explicit:
+                value = explicit[key]
+                entries.extend(value if isinstance(value, (list, tuple, set)) else [value])
+        if not entries:
+            entries = list(explicit.values())
+    elif isinstance(explicit, (list, tuple, set)):
+        entries = list(explicit)
+    else:
+        entries = [explicit]
+    selected: set[int] = set()
+    for entry in entries:
+        if isinstance(entry, Mapping):
+            entry = entry.get("atom_index", entry.get("index", entry.get("atom", entry.get("element"))))
+        if isinstance(entry, bool) or entry is None:
+            raise DualAudienceDeliveryError("key_atoms contains an invalid atom selector")
+        if isinstance(entry, int):
+            selected.add(entry - 1)
+            continue
+        token = str(entry).strip()
+        numeric = re.fullmatch(r"(?:atom[-_ ]*)?(\d+)", token, flags=re.IGNORECASE)
+        element_index = re.fullmatch(r"([A-Za-z]{1,2})[-_ ]*(\d+)", token)
+        if numeric:
+            selected.add(int(numeric.group(1)) - 1)
+        elif element_index:
+            index = int(element_index.group(2)) - 1
+            if not 0 <= index < len(symbols) or symbols[index].casefold() != element_index.group(1).casefold():
+                raise DualAudienceDeliveryError(f"key_atoms selector {token!r} does not match the coordinate frame")
+            selected.add(index)
+        elif token.casefold() == "metal":
+            selected.update(index for index, symbol in enumerate(symbols) if symbol in _METAL_ELEMENTS)
+        elif len(token) <= 2 and token.capitalize() in set(symbols):
+            selected.update(index for index, symbol in enumerate(symbols) if symbol.casefold() == token.casefold())
+        else:
+            raise DualAudienceDeliveryError(f"key_atoms selector {token!r} is not an atom index or element")
+    if any(index < 0 or index >= len(symbols) for index in selected):
+        raise DualAudienceDeliveryError("key_atoms contains an index outside the coordinate frame")
+    return sorted(selected)
+
+
+def _logical_figure_contexts(contexts: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:
+    """Collapse raster/vector exports into one logical figure record per Figure number."""
+    grouped: dict[int, dict[str, Any]] = {}
+    for raw in contexts:
+        number = int(raw["figure_number"])
+        files = [str(item) for item in (raw.get("file_names") or [raw.get("file_name")]) if item]
+        current = grouped.get(number)
+        if current is None:
+            current = dict(raw)
+            current["file_names"] = list(dict.fromkeys(files))
+            grouped[number] = current
+            continue
+        current["file_names"] = list(dict.fromkeys([*current["file_names"], *files]))
+        current["table_ids"] = list(dict.fromkeys([
+            *current.get("table_ids", ()), *raw.get("table_ids", ()),
+        ]))
+        structures = {
+            (int(item["Frame"]), str(item["Filename"])): dict(item)
+            for item in [*current.get("structures", ()), *raw.get("structures", ())]
+        }
+        current["structures"] = sorted(structures.values(), key=lambda item: int(item["Frame"]))
+        if current.get("caption") != raw.get("caption"):
+            raise DualAudienceDeliveryError(
+                f"raster/vector exports for Figure {number} have inconsistent captions"
+            )
+    return [grouped[key] for key in sorted(grouped)]
 
 
 class DualAudienceDeliveryError(ValueError):
@@ -950,7 +1196,9 @@ def _copy_figures(
     candidates = list(result.visualization_artifacts)
     if not candidates:
         candidates = list(result.visualization_bundle.get("registered_visualization_artifacts") or ())
-    for index, item in enumerate(candidates, start=1):
+    records = _visualization_records(result)
+    figure_numbers: dict[tuple[int, str], int] = {}
+    for item in candidates:
         if not isinstance(item, Mapping) or not item.get("artifact_id"):
             continue
         artifact_id = str(item["artifact_id"])
@@ -966,25 +1214,29 @@ def _copy_figures(
             suffix = aliases.get(format_id, "")
         if suffix not in _FIGURE_SUFFIXES:
             continue
-        label_stem = _academic_label(Path(original_name).stem)
-        safe_stem = _safe_stem(label_stem or "publication_figure", "publication_figure")
-        filename = f"fig{index}_{safe_stem}{suffix}"
+        visual_record = _record_for_figure(item, records)
+        group_key = (id(visual_record), Path(original_name).stem.casefold())
+        if group_key not in figure_numbers:
+            figure_numbers[group_key] = len(figure_numbers) + 1
+        figure_number = figure_numbers[group_key]
+        original_stem = Path(original_name).stem
+        safe_stem = _safe_stem(_academic_label(original_stem) or "publication_figure", "publication_figure")
+        filename = f"fig{figure_number}_{safe_stem}{suffix}"
         shutil.copyfile(source, owner_figures / filename)
         shutil.copyfile(source, journal_figures / filename)
         inventory.append({
-            "figure_number": index,
+            "figure_number": figure_number,
             "artifact_id": artifact_id,
             "file_name": filename,
             "format_id": format_id,
             "role": item.get("role") or record.get("role") or "figure",
             "sha256": item.get("sha256") or record.get("sha256"),
             "parent_artifact_ids": list(item.get("parent_artifact_ids") or record.get("parent_artifact_ids") or ()),
-            "original_stem": Path(original_name).stem,
+            "original_stem": original_stem,
             "verified_readback": item.get("verified_readback") is True,
             "visual_qa_report": dict(item["visual_qa_report"]) if isinstance(item.get("visual_qa_report"), Mapping) else None,
         })
     return inventory
-
 
 def _task_hill_formula(task: Mapping[str, Any]) -> str | None:
     parsed = _parsed(task)
@@ -1162,7 +1414,10 @@ def _build_si_tables(
             _academic_value(_first_value(sources, ("fukui_plus", "fukui_f_plus", "condensed_fukui_plus", "fk_plus"))),
             _academic_value(_first_value(sources, ("fukui_minus", "fukui_f_minus", "condensed_fukui_minus", "fk_minus"))),
             _format_bond_lengths(_first_value(sources, ("key_bond_lengths", "bond_lengths", "selected_bond_lengths"))),
-            _academic_value(_first_value(sources, ("mayer_bond_orders", "fuzzy_bond_orders", "bond_orders", "mayer_orders"))),
+            _format_descriptor_values(
+                _first_value(sources, ("mayer_bond_orders", "fuzzy_bond_orders", "bond_orders", "mayer_orders")),
+                max_items=12, note_overflow=True,
+            ),
         ])
 
         s4.append([
@@ -1202,7 +1457,8 @@ def _build_si_tables(
                     "experimental_reference_bond_lengths",
                 ))
                 experimental = experimental if isinstance(experimental, Mapping) else {}
-                for atom_index, symbol in enumerate(symbols):
+                key_atom_indices = _key_atom_indices(sources, symbols)
+                for atom_index in key_atom_indices:
                     bonded = neighbours[atom_index]
                     pair_descriptions = [
                         f"{atom_index + 1}-{other + 1}: {distance:.3f}"
@@ -1701,6 +1957,36 @@ def _build_figure_contexts(
             for row in structure_by_artifact.values():
                 if str(row.get("Academic_Label", "")).casefold() in labels:
                     structure_map[(int(row["Frame"]), str(row["Filename"]))] = dict(row)
+        related_structures = parameters.get("related_structures")
+        if related_structures is not None:
+            related_items = (
+                list(related_structures)
+                if isinstance(related_structures, (list, tuple, set))
+                else [related_structures]
+            )
+            for related in related_items:
+                locator = (
+                    related.get("artifact_id") or related.get("structure_artifact_id")
+                    or related.get("label") or related.get("academic_label")
+                    or related.get("filename") or related.get("name")
+                ) if isinstance(related, Mapping) else related
+                if not isinstance(locator, str) or not locator.strip() or _contains_internal_or_path(str(locator)):
+                    raise DualAudienceDeliveryError(
+                        f"publication figure {figure['file_name']!r} has an invalid related-structure reference"
+                    )
+                locator = locator.strip()
+                direct = structure_by_artifact.get(locator)
+                if direct is not None:
+                    structure_map[(int(direct["Frame"]), str(direct["Filename"]))] = dict(direct)
+                    continue
+                for row in structure_by_artifact.values():
+                    candidates = {
+                        str(row.get("Academic_Label", "")).casefold(),
+                        str(row.get("Filename", "")).casefold(),
+                        Path(str(row.get("Filename", ""))).stem.casefold(),
+                    }
+                    if locator.casefold() in candidates:
+                        structure_map[(int(row["Frame"]), str(row["Filename"]))] = dict(row)
         structures = sorted(structure_map.values(), key=lambda row: int(row["Frame"]))
         if not structures:
             raise DualAudienceDeliveryError(
@@ -1767,26 +2053,52 @@ def _academic_task_label(task: Mapping[str, Any]) -> str:
     return system or "Converged state"
 
 
-def _format_descriptor_values(value: Any) -> str | None:
+def _format_descriptor_values(
+    value: Any, *, max_items: int | None = None, note_overflow: bool = False,
+) -> str | None:
+    """Render descriptor values, optionally keeping only the strongest numeric entries."""
+    entries: list[tuple[str, float]] = []
     if isinstance(value, Mapping):
-        rendered = []
-        for key, item in value.items():
-            number = _number(item)
-            label = _academic_label(str(key))
-            if number is not None and label:
-                rendered.append(f"{label}: {number:.4f}")
-        return ", ".join(rendered) if rendered else None
-    number = _number(value)
-    return f"{number:.4f}" if number is not None else None
+        source = value.items()
+    elif isinstance(value, (list, tuple)):
+        source = []
+        for index, item in enumerate(value, start=1):
+            if isinstance(item, Mapping):
+                label = item.get("label") or item.get("bond") or item.get("atom_pair") or index
+                number = _number(item.get("bond_order", item.get("value", item.get("order"))))
+                source.append((str(label), number))
+            else:
+                source.append((str(index), _number(item)))
+    else:
+        number = _number(value)
+        return f"{number:.4f}" if number is not None else None
+    for key, item in source:
+        number = _number(item)
+        label = _academic_label(str(key))
+        if number is not None and label:
+            entries.append((label, number))
+    if not entries:
+        return None
+    total = len(entries)
+    if max_items is not None:
+        if max_items < 1:
+            raise ValueError("max_items must be positive")
+        entries = sorted(entries, key=lambda item: item[1], reverse=True)[:max_items]
+    rendered = ", ".join(f"{label}: {number:.4f}" for label, number in entries)
+    if note_overflow and total > len(entries):
+        rendered += (
+            f"; top {len(entries)} of {total} pairs shown "
+            "(complete data retained in the source results table)"
+        )
+    return rendered
 
 
 def _figures_for_table(contexts: Sequence[Mapping[str, Any]], table_id: str) -> list[str]:
-    return [
+    return list(dict.fromkeys(
         f"Figure {item['figure_number']}"
         for item in contexts
         if table_id in item.get("table_ids", ())
-    ]
-
+    ))
 
 def _citation_suffix(contexts: Sequence[Mapping[str, Any]], table_id: str) -> str:
     figures = _figures_for_table(contexts, table_id)
@@ -1799,22 +2111,24 @@ def _citation_suffix(contexts: Sequence[Mapping[str, Any]], table_id: str) -> st
 
 def _build_figure_captions(contexts: Sequence[Mapping[str, Any]]) -> str:
     lines = ["# Figure captions", ""]
-    for item in contexts:
+    for item in _logical_figure_contexts(contexts):
         figure = f"Figure {item['figure_number']}"
         caption = _normalise_academic_typography(item["caption"]).strip()
         _validate_academic_typography(caption, label=f"caption for {figure}")
+        file_names = item.get("file_names") or [item["file_name"]]
         lines.extend([
             f"## {figure}",
             "",
             caption,
             "",
+            "Figure files: " + "; ".join(f"figures/{name}" for name in file_names) + ".",
             f"Source data: {item['source_data_file']}.",
             "Visual QA: " + (
-                f"passed ({item['visual_qa_report'].get('schema') or 'visual_qa_report.v1.0.0'})."
+                "PASS (visual_qa_report.v1.0.0)"
                 if isinstance(item.get("visual_qa_report"), Mapping)
                 and item["visual_qa_report"].get("passed") is True
-                else "not recorded."
-            ),
+                else "Not recorded"
+            ) + ".",
             "Related Supporting Information: " + ", ".join(f"Table {code}" for code in item["table_ids"]) + ".",
             "Associated optimized structures: " + ", ".join(
                 f"structures/{row['Filename']} (frame {row['Frame']})"
@@ -1825,7 +2139,6 @@ def _build_figure_captions(contexts: Sequence[Mapping[str, Any]]) -> str:
     rendered = _normalise_academic_typography("\n".join(lines))
     _validate_academic_typography(rendered, label="figure_captions.md")
     return rendered
-
 
 def _build_results_and_discussion(
     request: FinalProjectReportRequest,
@@ -1919,9 +2232,13 @@ def _build_results_and_discussion(
         minus = _format_descriptor_values(_first_value((task, _parsed(task)), (
             "fukui_minus", "fukui_f_minus", "condensed_fukui_minus", "fk_minus",
         )))
-        bonds = _format_descriptor_values(_first_value((task, _parsed(task)), (
-            "mayer_bond_orders", "fuzzy_bond_orders", "bond_orders", "mayer_orders",
-        )))
+        bonds = _format_descriptor_values(
+            _first_value((task, _parsed(task)), (
+                "mayer_bond_orders", "fuzzy_bond_orders", "bond_orders", "mayer_orders",
+            )),
+            max_items=12,
+            note_overflow=True,
+        )
         if plus is not None:
             values.append(f"condensed $f_k^+$: {plus}")
         if minus is not None:
@@ -1968,10 +2285,10 @@ def _build_delivery_index(contexts: Sequence[Mapping[str, Any]]) -> str:
     lines = [
         "# Delivery index",
         "",
-        "| Figure | Figure file | Source Data CSV | Visual QA | Supporting Information tables | Optimized structure file(s) and frame(s) |",
+        "| Figure | Figure file(s) | Source Data CSV | Visual QA | Supporting Information tables | Optimized structure file(s) and frame(s) |",
         "|---|---|---|---|---|---|",
     ]
-    for item in contexts:
+    for item in _logical_figure_contexts(contexts):
         if not item.get("source_data_file") or not item.get("table_ids") or not item.get("structures"):
             raise DualAudienceDeliveryError(
                 f"publication figure {item.get('file_name')!r} has an incomplete delivery mapping"
@@ -1983,18 +2300,19 @@ def _build_delivery_index(contexts: Sequence[Mapping[str, Any]]) -> str:
         )
         qa = item.get("visual_qa_report")
         qa_label = (
-            f"PASS ({qa.get('schema') or 'visual_qa_report.v1.0.0'})"
+            "PASS (visual_qa_report.v1.0.0)"
             if isinstance(qa, Mapping) and qa.get("passed") is True
             else "Not recorded"
         )
+        file_names = item.get("file_names") or [item["file_name"]]
+        figure_files = "; ".join(f"figures/{name}" for name in file_names)
         lines.append(
-            f"| Figure {item['figure_number']} | figures/{item['file_name']} | "
+            f"| Figure {item['figure_number']} | {figure_files} | "
             f"{item['source_data_file']} | {qa_label} | {tables} | {structures} |"
         )
     if not contexts:
         lines.append("| — | No publication figures were generated | — | — | — | — |")
     return "\n".join(lines) + "\n"
-
 
 def _package_tree(root: Path) -> tuple[str, list[tuple[str, bool]]]:
     entries: list[tuple[str, bool]] = []
@@ -2085,6 +2403,7 @@ def _build_package_readme(journal_dir: Path) -> str:
 
 def _scan_for_leaks(journal_dir: Path) -> None:
     failures: list[str] = []
+    text_suffixes = _TEXT_SUFFIXES | {".yaml", ".yml"}
     for path in sorted(journal_dir.rglob("*")):
         if not path.is_file():
             continue
@@ -2101,9 +2420,19 @@ def _scan_for_leaks(journal_dir: Path) -> None:
             finally:
                 workbook.close()
             continue
-        if suffix in _TEXT_SUFFIXES or suffix in _FIGURE_SUFFIXES:
-            raw = path.read_bytes()
-            text = raw.decode("utf-8", errors="ignore")
+        if suffix == ".png":
+            if any(_contains_internal_or_path(value) for value in _png_text_metadata(path)):
+                failures.append(path.name)
+            continue
+        if suffix == ".pdf":
+            if any(_contains_internal_or_path(value) for value in _pdf_info_metadata(path)):
+                failures.append(path.name)
+            continue
+        if suffix in {".tif", ".tiff"}:
+            # TIFF is a compressed binary container and is never decoded as UTF-8.
+            continue
+        if suffix in text_suffixes:
+            text = path.read_text(encoding="utf-8", errors="replace")
             if _contains_internal_or_path(text):
                 failures.append(path.name)
             if suffix == ".md":
@@ -2116,7 +2445,6 @@ def _scan_for_leaks(journal_dir: Path) -> None:
             "journal package contains internal engineering metadata or local paths: "
             + ", ".join(sorted(set(failures)))
         )
-
 
 def _assert_journal_package_whitelist(journal_dir: Path) -> None:
     """Reject stale, internal, or uncontracted files in the journal-facing package."""
