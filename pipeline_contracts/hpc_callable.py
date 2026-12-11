@@ -299,7 +299,14 @@ class BackendCallableClient:
         if selected_engine_name is not None:
             if not isinstance(selected_engine_name, str) or not selected_engine_name.strip():
                 raise BackendCallableError("engine_name must be a non-empty string when supplied")
-            body["engine_name"] = selected_engine_name.strip().casefold()
+            normalized_engine = selected_engine_name.strip().casefold()
+            operation_name = str((package_payload or {}).get("calculation_operation") or "")
+            operation_engine = operation_name.split(".", 1)[0].casefold() if "." in operation_name else None
+            if operation_engine and operation_engine != normalized_engine:
+                raise BackendCallableError(
+                    f"engine_name {normalized_engine!r} does not match calculation_operation {operation_name!r}"
+                )
+            body["engine_name"] = normalized_engine
         if operation in {"prepare", "submit"}:
             source = authorization_source
             if source is None and isinstance(authorization, Mapping):
