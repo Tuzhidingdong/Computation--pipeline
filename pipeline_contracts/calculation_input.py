@@ -664,6 +664,24 @@ def prepare_calculation_input(
     backend = get_calculation_input_backend(backend_id)
     capability = backend.capability
     selected_context = dict(context or {})
+    # Pass plan-owned chemistry, finite geometry metadata and resources through
+    # the neutral dispatch context so engine plugins can validate supplied decks.
+    plan_execution = getattr(plan, "execution", {})
+    plan_execution = plan_execution if isinstance(plan_execution, Mapping) else {}
+    selected_context.setdefault("method", getattr(plan, "method", {}))
+    selected_context.setdefault("structure", getattr(plan, "structure", {}))
+    selected_context.setdefault("resources", plan_execution.get("resources", {}))
+    plan_metadata = getattr(plan, "metadata", {})
+    plan_metadata = plan_metadata if isinstance(plan_metadata, Mapping) else {}
+    plan_structure = selected_context.get("structure")
+    plan_structure = plan_structure if isinstance(plan_structure, Mapping) else {}
+    selected_context.setdefault(
+        "model_family",
+        getattr(plan, "model_family", None)
+        or plan_metadata.get("model_family")
+        or plan_structure.get("model_family")
+        or plan_structure.get("system_type"),
+    )
     selected_stage = _target_stage(
         plan, str(target_id), str(selected_context.get("stage_id") or "") or None
     )
@@ -684,6 +702,18 @@ def prepare_calculation_input(
             code="INPUT_CONTEXT_PLAN_MISMATCH",
         )
     selected_context["expected_runtime_version"] = plan_version or supplied_version
+    # An explicitly selected ORCA dialect may live on the stage rather than in
+    # the global method block; preserve it for both generation and round-trip validation.
+    if backend_id == "orca":
+        orca_method = selected_context.get("method")
+        orca_method = orca_method if isinstance(orca_method, Mapping) else {}
+        selected_context.setdefault(
+            "orca_version_dialect",
+            selected_stage.get("orca_version_dialect")
+            or selected_stage.get("version_dialect")
+            or orca_method.get("orca_version_dialect")
+            or orca_method.get("version_dialect"),
+        )
 
     selected_format = format_id or selected_context.get("format_id")
     if not selected_format:

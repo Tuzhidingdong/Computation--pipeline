@@ -1,0 +1,14 @@
+                         Program Version 6.1.0
+                         ---------------------
+SCF CONVERGED AFTER 6 CYCLES
+VIBRATIONAL FREQUENCIES
+-----------------------
+  0:       -123.45 cm**-1
+  1:         45.67 cm**-1
+  2:        987.65 cm**-1
+NORMAL MODES
+THERMOCHEMISTRY
+Zero point energy                ...      0.123456 Eh
+Total enthalpy                  ...    -39.876500 Eh
+Final Gibbs free energy         ...    -39.912300 Eh
+ORCA TERMINATED NORMALLY
