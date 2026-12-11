@@ -534,6 +534,7 @@ def _invoke_parser_compatibly(
     *,
     run_type: str | None,
     parser_kwargs: Mapping[str, Any] | None,
+    engine_name: str = "CP2K",
 ) -> Any:
     """Call historical parser signatures once, after resolving the output path."""
     signature = inspect.signature(parser)
@@ -550,6 +551,8 @@ def _invoke_parser_compatibly(
             kwargs[key] = value
     if run_type is not None and (accepts_kwargs or "run_type" in parameters):
         kwargs["run_type"] = run_type
+    if accepts_kwargs or "engine_name" in parameters:
+        kwargs["engine_name"] = engine_name
 
     path_keyword = _parser_path_keyword(signature)
     args: list[Any] = []
@@ -683,6 +686,7 @@ def extract_standardized_cp2k_summary(
     run_type: str | None = None,
     parser_kwargs: Mapping[str, Any] | None = None,
     allowed_root: str | Path | None = None,
+    engine_name: str = "CP2K",
 ) -> dict[str, Any]:
     """Normalize parser, structured and textual CP2K evidence into one summary.
 
@@ -691,6 +695,12 @@ def extract_standardized_cp2k_summary(
     is resolved and checked before the parser is invoked. Missing/unsupported
     values remain "None" and are listed in "unreported_fields".
     """
+    selected_engine = str(engine_name or "").strip().upper()
+    if selected_engine != "CP2K":
+        raise CP2KSummaryError(
+            "extract_standardized_cp2k_summary only accepts engine_name='CP2K'; "
+            "route other engines through reporting_registry"
+        )
     resolved_output: Path | None = None
     text_value = output_text
     warnings: list[Any] = []
@@ -725,7 +735,8 @@ def extract_standardized_cp2k_summary(
                 parser_callable = _resolve_parser_callable(parser)
                 parser_name = f"{getattr(parser_callable, '__module__', type(parser_callable).__module__)}.{getattr(parser_callable, '__qualname__', type(parser_callable).__qualname__)}"
                 raw_parser_result = _invoke_parser_compatibly(
-                    parser_callable, resolved_output, run_type=run_type, parser_kwargs=parser_kwargs,
+                    parser_callable, resolved_output, run_type=run_type,
+                    parser_kwargs=parser_kwargs, engine_name=selected_engine,
                 )
                 parser_payload = _plain_mapping(raw_parser_result)
                 if parser_payload is None and isinstance(raw_parser_result, str):
@@ -753,6 +764,7 @@ def extract_standardized_cp2k_summary(
 
     result: dict[str, Any] = {
         "schema_version": SUMMARY_SCHEMA_VERSION,
+        "engine_name": selected_engine,
         "cp2k_version": None,
         "program_normal_termination": None,
         "scf_converged": None,
@@ -868,6 +880,7 @@ def extract_standardized_cp2k_artifact_summary(
     run_type: str | None = None,
     input_parameters: Mapping[str, Any] | None = None,
     structured_result: Mapping[str, Any] | Any | None = None,
+    engine_name: str = "CP2K",
 ) -> dict[str, Any]:
     """Read a registered CP2K Artifact, call the Provider parser compatibly, and normalize once.
 
@@ -931,6 +944,7 @@ def extract_standardized_cp2k_artifact_summary(
         input_parameters=input_parameters,
         run_type=run_type,
         allowed_root=allowed_root,
+        engine_name=engine_name,
     )
     try:
         output_sha_after = _sha256_file(output_path)
