@@ -379,6 +379,53 @@ def _resolve_artifact(api: Any, project_root: Path, artifact_id: str) -> tuple[P
     return resolved, record
 
 
+def _formula_counts(formula: str) -> dict[str, int]:
+    rendered = formula.strip()
+    tokens = list(re.finditer(r"([A-Z][a-z]?)([0-9]*)", rendered))
+    if not tokens or "".join(item.group(0) for item in tokens) != rendered:
+        raise DualAudienceDeliveryError(f"declared chemical formula is invalid: {formula!r}")
+    counts: dict[str, int] = {}
+    for token in tokens:
+        symbol = token.group(1)
+        count = int(token.group(2) or "1")
+        if count < 1:
+            raise DualAudienceDeliveryError(f"declared chemical formula has a non-positive count: {formula!r}")
+        counts[symbol] = counts.get(symbol, 0) + count
+    return counts
+
+
+def _academic_label(value: Any) -> str | None:
+    if not isinstance(value, str):
+        return _academic_value(value)
+    rendered = value.strip()
+    if not rendered or _contains_internal_or_path(rendered):
+        return None
+    rendered = re.sub(
+        r"(?i)\\b(?:job(?:id)?|artifact|project|sha(?:256)?)\\s*[-_:# ]*"
+        r"[A-Za-z0-9._-]+",
+        "",
+        rendered,
+    )
+    rendered = re.sub(r"[^A-Za-z0-9 .()+-]+", " ", rendered)
+    rendered = re.sub(r"\\s+", " ", rendered).strip(" ._-")
+    return rendered[:96] or None
+
+
+def _task_family(task: Mapping[str, Any]) -> str:
+    raw = _value_from_task(
+        task,
+        ("task_family", "calculation_family", "task_type", "calculation_type", "calculation"),
+    )
+    value = str(raw or "").strip().casefold().replace("-", "_").replace(" ", "_")
+    if value in {"geo_opt", "geometry_optimization", "geometry_opt", "optimization", "opt"}:
+        return "geo_opt"
+    if value in {"sp", "single_point", "singlepoint", "static_single_point"}:
+        return "single_point"
+    if value in {"electronic_properties", "cdd", "fukui", "pdos", "ldos"}:
+        return value
+    return value
+
+
 def _task_coordinate_frame(
     task: Mapping[str, Any],
     *,
@@ -388,13 +435,12 @@ def _task_coordinate_frame(
 ) -> tuple[str, str] | None:
     if not _trusted_task(task, known_ids):
         return None
+
     parsed = _parsed(task)
-    converged = _value_from_task(task, ("converged", "scf_converged", "geometry_optimization_converged", "optimization_converged"))
-    convergence_status = str(_value_from_task(task, ("convergence_status", "optimization_status", "geometry_optimization_status")) or "").upper()
-    optimization_complete = _value_from_task(task, ("geometry_optimization_completed", "optimization_completed", "optimized"))
-    is_converged = converged is True or optimization_complete is True or convergence_status in {"CONVERGED", "COMPLETED", "PASSED"}
-    if not is_converged:
-        return None
+    family = _task_family(task)
+    energy_role_value = _value_from_task(task, ("energy_role", "energy_provenance_role"))
+    energy_role = str(energy_role_value or "").strip().casefold()
+    baseline_role = energy_role == "geo_opt_baseline"
 
     coordinates = None
     for key in ("optimized_coordinates", "coordinates", "cartesian_coordinates", "xyz"):
@@ -410,8 +456,9 @@ def _task_coordinate_frame(
             except (DualAudienceDeliveryError, OSError):
                 continue
             format_id = str(record.get("format_id") or "").casefold()
-            original_name = str(record.get("original_name") or record.get("file_name") or "")
-            if source_path.suffix.casefold() not in {".xyz", ".extxyz"} and format_id not in {"xyz", "extxyz", "chemical_xyz", "optimized_structure_xyz"}:
+            if source_path.suffix.casefold() not in {".xyz", ".extxyz"} and format_id not in {
+                "xyz", "extxyz", "chemical_xyz", "optimized_structure_xyz",
+            }:
                 continue
             try:
                 coordinates = _parse_xyz_text(source_path.read_text(encoding="utf-8"))
@@ -422,23 +469,97 @@ def _task_coordinate_frame(
     if not coordinates:
         return None
 
+    generic_energy = _number(_value_from_task(
+        task, ("total_energy_ha", "total_energy_hartree", "energy_ha", "electronic_energy_ha")
+    ))
+    explicit_baseline_energy = _number(_value_from_task(
+        task, ("geo_opt_baseline_energy_ha", "geo_opt_energy_ha", "optimized_energy_ha")
+    ))
+    sp_energy = _number(_value_from_task(
+        task, ("sp_energy_ha", "single_point_energy_ha", "electronic_properties_energy_ha")
+    ))
+    if family and family != "geo_opt" and not baseline_role:
+        if generic_energy is not None or explicit_baseline_energy is not None or sp_energy is not None:
+            raise DualAudienceDeliveryError(
+                f"task {task.get('task_id') or '<unnamed>'!r} is {family!r}; "
+                "a non-geometry-optimization energy cannot populate Energy_Ha"
+            )
+        return None
+    if energy_role and energy_role != "geo_opt_baseline":
+        raise DualAudienceDeliveryError(
+            f"task {task.get('task_id') or '<unnamed>'!r} has energy_role={energy_role!r}; "
+            "only geo_opt_baseline may populate Energy_Ha"
+        )
+    if family != "geo_opt" and not baseline_role:
+        # A coordinate frame with no explicit geometry-optimization lineage is
+        # not silently promoted to the publication baseline.
+        if generic_energy is not None or sp_energy is not None:
+            raise DualAudienceDeliveryError(
+                "coordinate energy has no explicit geo_opt/geo_opt_baseline lineage"
+            )
+        return None
+
+    converged = _value_from_task(
+        task,
+        ("converged", "scf_converged", "geometry_optimization_converged", "optimization_converged"),
+    )
+    convergence_status = str(_value_from_task(
+        task, ("convergence_status", "optimization_status", "geometry_optimization_status")
+    ) or "").upper()
+    optimization_complete = _value_from_task(
+        task, ("geometry_optimization_completed", "optimization_completed", "optimized")
+    )
+    is_converged = (
+        converged is True
+        or optimization_complete is True
+        or convergence_status in {"CONVERGED", "COMPLETED", "PASSED"}
+    )
+    if not is_converged:
+        return None
+
     symbols, positions = coordinates
-    system = _academic_value(_system_name(task))
-    formula = _academic_value(_value_from_task(task, ("formula", "chemical_formula"))) or _formula_from_symbols(symbols)
+    computed_formula = _formula_from_symbols(symbols)
+    declared_formula = _value_from_task(task, ("formula", "chemical_formula"))
+    if declared_formula not in (None, ""):
+        declared_counts = _formula_counts(str(declared_formula))
+        actual_counts = _formula_counts(computed_formula)
+        if declared_counts != actual_counts:
+            raise DualAudienceDeliveryError(
+                f"declared formula {declared_formula!r} does not match coordinate composition "
+                f"{computed_formula!r}"
+            )
+    declared_atoms = _value_from_task(task, ("atom_count", "n_atoms", "natoms", "number_of_atoms"))
+    if declared_atoms is not None:
+        try:
+            atom_count = int(declared_atoms)
+        except (TypeError, ValueError) as exc:
+            raise DualAudienceDeliveryError("declared atom count is not an integer") from exc
+        if atom_count != len(symbols):
+            raise DualAudienceDeliveryError(
+                f"declared atom count {atom_count} does not match {len(symbols)} coordinate atoms"
+            )
+    if sum(_formula_counts(computed_formula).values()) != len(symbols):
+        raise DualAudienceDeliveryError("Hill formula atom total does not match the coordinate atom count")
+
+    system = _academic_label(_system_name(task))
+    label = _academic_label(_value_from_task(task, ("academic_label", "label", "display_name"))) or system
     charge = _value_from_task(task, ("charge", "total_charge"))
     multiplicity = _value_from_task(task, ("multiplicity", "spin_multiplicity"))
-    energy = _number(_value_from_task(task, ("total_energy_ha", "total_energy_hartree", "energy_ha", "electronic_energy_ha")))
-    if system is None or formula is None or charge is None or multiplicity is None or energy is None:
+    energy = explicit_baseline_energy if explicit_baseline_energy is not None else generic_energy
+    if system is None or charge is None or multiplicity is None or energy is None:
         return None
+
     comment = (
-        f"System={system} Formula={formula} Charge={charge} "
-        f"Multiplicity={multiplicity} E_Ha={format(energy, '.12g')}"
+        f"System={system} Label={label or system} Formula={computed_formula} "
+        f"Charge={charge} Multiplicity={multiplicity} Energy_Ha={energy:.6f}"
     )
-    atom_lines = "\n".join(
+    if sp_energy is not None:
+        comment += f" SP_Energy_Ha={sp_energy:.6f}"
+    atom_lines = "\\n".join(
         f"{symbol} {x:.10f} {y:.10f} {z:.10f}"
         for symbol, (x, y, z) in zip(symbols, positions)
     )
-    return f"{len(symbols)}\n{comment}\n{atom_lines}\n", str(system)
+    return f"{len(symbols)}\\n{comment}\\n{atom_lines}\\n", str(system)
 
 
 def _safe_stem(value: str, fallback: str) -> str:
