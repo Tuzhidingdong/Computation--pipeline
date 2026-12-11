@@ -587,7 +587,9 @@
       ],
       "capability_role": "task",
       "version": {
-        "documented_versions": [],
+        "documented_versions": [
+          "UNVERIFIED_WAVE_0_PROBE_PENDING"
+        ],
         "runtime_version_detected": false,
         "runtime_version_required": true
       },
@@ -630,7 +632,12 @@
         "Explicit charge and spin multiplicity",
         "Periodic slab and periodic bulk models are rejected"
       ],
-      "required_method_fields": [],
+      "required_method_fields": [
+        "electronic_method",
+        "basis_set",
+        "charge",
+        "multiplicity"
+      ],
       "expected_outputs": [
         "ORCA text output and normal-termination evidence",
         "Task-specific energy, optimized geometry and/or vibrational frequencies",
@@ -669,7 +676,9 @@
       ],
       "capability_role": "task",
       "version": {
-        "documented_versions": [],
+        "documented_versions": [
+          "UNVERIFIED_WAVE_0_PROBE_PENDING"
+        ],
         "runtime_version_detected": false,
         "runtime_version_required": true
       },
