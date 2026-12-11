@@ -830,7 +830,7 @@ def _validate_visual_qa_gate(
                     "figure_artifact_count": 0,
                     "figures": audit,
                     "failures": failures,
-                }, ensure_ascii=False, sort_keys=True, indent=2) + "\\n",
+                }, ensure_ascii=False, sort_keys=True, indent=2) + chr(10),
                 encoding="utf-8",
             )
         raise DualAudienceDeliveryError(
@@ -926,7 +926,7 @@ def _validate_visual_qa_gate(
     }
     if audit_path is not None:
         audit_path.write_text(
-            json.dumps(audit_payload, ensure_ascii=False, sort_keys=True, indent=2) + "\\n",
+            json.dumps(audit_payload, ensure_ascii=False, sort_keys=True, indent=2) + chr(10),
             encoding="utf-8",
         )
     if failures:
@@ -2025,7 +2025,7 @@ def _package_entry_description(relative: str, is_directory: bool) -> str:
     if name == "figure_captions.md":
         return "Publication-formatted figure captions and related source/SI references."
     if name == "SI_tables.xlsx":
-        return "Four Supporting Information tables covering energetics, states, electronic descriptors, and vibrational thermochemistry."
+        return "Five Supporting Information tables covering energetics, states, electronic descriptors, vibrational thermochemistry, and atom-resolved coordination/key bond lengths."
     if name == "SI_optimized_coordinates.xyz":
         return "Multi-frame XYZ archive of the converged optimized structures."
     if name == "computational_methods_manuscript.md":
@@ -2198,7 +2198,7 @@ def build_dual_audience_delivery(
     _copy_report_artifact("visualization_bundle", owner_dir / "visualization_bundle.json", report, data_analysis_api, root)
 
     known_ids = _known_receipt_artifact_ids(selected)
-    visual_qa_audit = _validate_visual_qa_gate(
+    _validate_visual_qa_gate(
         report,
         strict_visual_qa=strict_visual_qa,
         visual_qa_reports=visual_qa_reports,

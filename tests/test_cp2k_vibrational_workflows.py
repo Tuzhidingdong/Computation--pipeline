@@ -404,3 +404,65 @@ def test_gas_phase_requires_explicit_mass_and_rotational_inertia():
             atom_count=2,
             is_linear=True,
         )
+
+
+
+@pytest.mark.parametrize(
+    ("atom_count", "is_linear", "frequencies", "expected_modes"),
+    [
+        (2, True, [1000.0], 1),
+        (5, False, [180.0, 220.0, 300.0, 420.0, 510.0, 630.0, 720.0, 850.0, 980.0], 9),
+    ],
+)
+def test_gas_phase_accepts_cp2k_preprojected_pure_vibrational_modes(
+    atom_count, is_linear, frequencies, expected_modes,
+):
+    result = compute_harmonic_thermochemistry(
+        frequencies,
+        system_type="gas_phase",
+        atom_count=atom_count,
+        is_linear=is_linear,
+        molecular_mass_amu=2.0 if atom_count == 2 else 50.0,
+        principal_moments_amu_angstrom2=[0.0, 1.0, 1.0] if is_linear else [2.0, 3.0, 4.0],
+    )
+    assert result["cp2k_tr_modes_pre_projected"] is True
+    assert result["external_translation_rotation_frequencies_cm1"] == []
+    assert result["vibrational_mode_count"] == expected_modes
+    assert result["thermochemistry_status"] == "available"
+    assert result["thermochemistry"]["harmonic_untruncated"]["g_corr"]["ev"] is not None
+    assert result["thermochemistry"]["quasi_harmonic_cutoff"]["g_corr"]["ev"] is not None
+
+
+@pytest.mark.parametrize(
+    ("atom_count", "is_linear", "frequencies", "expected_modes"),
+    [
+        (2, True, [0.1, 0.2, -0.4, 1.0, 2.0, 1000.0], 1),
+        (5, False, [0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 180.0, 220.0, 300.0, 420.0, 510.0, 630.0, 720.0, 850.0, 980.0], 9),
+    ],
+)
+def test_gas_phase_full_3n_spectra_keep_external_mode_projection(
+    atom_count, is_linear, frequencies, expected_modes,
+):
+    result = compute_harmonic_thermochemistry(
+        frequencies,
+        system_type="gas_phase",
+        atom_count=atom_count,
+        is_linear=is_linear,
+        molecular_mass_amu=2.0 if atom_count == 2 else 50.0,
+        principal_moments_amu_angstrom2=[0.0, 1.0, 1.0] if is_linear else [2.0, 3.0, 4.0],
+    )
+    assert result["cp2k_tr_modes_pre_projected"] is False
+    assert result["vibrational_mode_count"] == expected_modes
+    assert result["thermochemistry_status"] == "available"
+
+
+def test_gas_phase_rejects_mode_counts_that_are_neither_full_nor_projected():
+    with pytest.raises(CP2KVibrationalWorkflowError, match="expected either 3\\*N=6 full modes or 3\\*N-5=1"):
+        compute_harmonic_thermochemistry(
+            [100.0, 200.0, 300.0],
+            system_type="gas_phase",
+            atom_count=2,
+            is_linear=True,
+            molecular_mass_amu=2.0,
+            principal_moments_amu_angstrom2=[0.0, 1.0, 1.0],
+        )
