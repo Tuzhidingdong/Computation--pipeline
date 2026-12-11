@@ -828,6 +828,11 @@ def _run_visualizations(
                         "verified_readback": True,
                         "readback": readback.to_receipt(),
                     }
+                    visual_qa_report = item.get("visual_qa_report") if isinstance(item, Mapping) else None
+                    if isinstance(visual_qa_report, Mapping):
+                        summary["visual_qa_report"] = dict(visual_qa_report)
+                        if item.get("visual_qa_report_artifact_id"):
+                            summary["visual_qa_report_artifact_id"] = str(item["visual_qa_report_artifact_id"])
                     if request.operation_id == "dft.pdos.plot" and request.parameters.get("plot_group"):
                         original_name = str(record.get("original_name") or "")
                         suffix = Path(original_name).suffix.lower()

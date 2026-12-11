@@ -884,6 +884,7 @@ def compute_harmonic_thermochemistry(
     significant = [value for value in imaginary if value <= threshold]
     external_indices: set[int] = set()
     gas_terms: dict[str, float] | None = None
+    cp2k_tr_modes_pre_projected = False
 
     if system == "adsorbate":
         if active_atom_count is not None:
@@ -896,14 +897,10 @@ def compute_harmonic_thermochemistry(
         if atom_count is None:
             if len(frequencies) % 3:
                 raise CP2KVibrationalWorkflowError(
-                    "gas_phase frequency count must be 3*N; provide a complete CP2K normal-mode list"
+                    "gas_phase atom_count is required when CP2K has already projected translation/rotation modes"
                 )
             atom_count = len(frequencies) // 3
         atom_count_value = _strict_integer(atom_count, "atom_count", minimum=2)
-        if len(frequencies) != 3 * atom_count_value:
-            raise CP2KVibrationalWorkflowError(
-                f"gas_phase mode count mismatch: expected {3 * atom_count_value}, received {len(frequencies)}"
-            )
         linear = is_linear
         if linear is None:
             if principal_moments_amu_angstrom2 is None or len(principal_moments_amu_angstrom2) != 3:
@@ -917,7 +914,20 @@ def compute_harmonic_thermochemistry(
         if not isinstance(linear, bool):
             raise CP2KVibrationalWorkflowError("is_linear must be a boolean when supplied")
         rigid_count = 5 if linear else 6
-        external_indices = set(sorted(range(len(frequencies)), key=lambda idx: abs(frequencies[idx]))[:rigid_count])
+        full_mode_count = 3 * atom_count_value
+        projected_mode_count = full_mode_count - rigid_count
+        if len(frequencies) == full_mode_count:
+            external_indices = set(
+                sorted(range(len(frequencies)), key=lambda idx: abs(frequencies[idx]))[:rigid_count]
+            )
+        elif len(frequencies) == projected_mode_count:
+            cp2k_tr_modes_pre_projected = True
+        else:
+            raise CP2KVibrationalWorkflowError(
+                "gas_phase mode count mismatch: expected either "
+                f"3*N={full_mode_count} full modes or 3*N-{rigid_count}="
+                f"{projected_mode_count} pre-projected vibrational modes, received {len(frequencies)}"
+            )
         gas_terms = _gas_phase_terms(
             temperature,
             pressure,
@@ -993,6 +1003,7 @@ def compute_harmonic_thermochemistry(
         "external_translation_rotation_frequencies_cm1": [
             frequencies[index] for index in sorted(external_indices)
         ],
+        "cp2k_tr_modes_pre_projected": cp2k_tr_modes_pre_projected,
         "vibrational_mode_count": len(included_indices),
         "thermochemistry_status": thermo_status,
         "low_frequency_modes_count": sum(
