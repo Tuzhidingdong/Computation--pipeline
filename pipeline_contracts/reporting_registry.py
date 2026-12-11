@@ -19,6 +19,7 @@ class CalculationParser(Protocol):
         output_text: str,
         input_text: str = "",
         *,
+        engine_name: str | None = None,
         envelope: ReportEnvelope | None = None,
         source_log_path: str | None = None,
         source_input_path: str | None = None,
