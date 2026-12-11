@@ -179,6 +179,9 @@ class VibrationalSection:
     delta_h: MetricValue = field(default_factory=MetricValue.not_printed)
     t_delta_s: MetricValue = field(default_factory=MetricValue.not_printed)
     g_corr: MetricValue = field(default_factory=MetricValue.not_printed)
+    # Explicit thermochemistry aliases used by engines that print absolute H/G.
+    enthalpy: MetricValue = field(default_factory=MetricValue.not_printed)
+    gibbs_free_energy: MetricValue = field(default_factory=MetricValue.not_printed)
 
 
 @dataclass
