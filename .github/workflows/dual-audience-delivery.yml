@@ -4,6 +4,8 @@ on:
   push:
     paths:
       - "pipeline_contracts/dual_audience_delivery.py"
+      - "pipeline_contracts/academic_methods_renderer.py"
+      - "tests/test_academic_methods_renderer.py"
       - "pipeline_contracts/final_project_report.py"
       - "pipeline_contracts/manuscript_and_viz_delivery.py"
       - "tests/test_dual_audience_delivery.py"
@@ -49,9 +51,10 @@ jobs:
         run: >-
           python -m pytest -q
           tests/test_dual_audience_delivery.py
+          tests/test_academic_methods_renderer.py
           tests/test_final_project_report.py
           tests/test_manuscript_and_viz_delivery.py
       - name: Compile pipeline contracts
         run: python -m compileall -q pipeline_contracts
       - name: Check undefined names in new implementation and tests
-        run: python -m ruff check pipeline_contracts/dual_audience_delivery.py tests/test_dual_audience_delivery.py --select F821
+        run: python -m ruff check pipeline_contracts/dual_audience_delivery.py pipeline_contracts/academic_methods_renderer.py tests/test_dual_audience_delivery.py tests/test_academic_methods_renderer.py --select F821
