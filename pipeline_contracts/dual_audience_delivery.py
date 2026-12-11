@@ -7,6 +7,9 @@ and visualization lineage. This module never creates missing scientific data.
 from __future__ import annotations
 
 from dataclasses import dataclass
+import csv
+import hashlib
+import io
 import json
 import math
 import re
@@ -20,6 +23,7 @@ from .final_project_report import (
     _PASS_STATES,
 )
 from .manuscript_and_viz_delivery import build_manuscript_grade_deliverables
+from .academic_methods_renderer import ComputationalMethodsSpec, MethodsValidationError, render_academic_methods
 
 HARTREE_TO_EV = 27.211386245988
 _FIGURE_SUFFIXES = {".png", ".tif", ".tiff", ".svg", ".pdf"}
@@ -215,30 +219,46 @@ def _academic_value(value: Any) -> str | None:
 
 
 def _build_methods_manuscript(request: FinalProjectReportRequest, known_ids: set[str]) -> tuple[str, list[str]]:
+    """Render only a complete, dimensionally explicit methods specification."""
     sources = _sources(request, known_ids)
-    declared: list[tuple[str, str]] = []
-    missing: list[str] = []
-    for label, _field, aliases in _METHOD_FIELDS:
-        value = _academic_value(_first_value(sources, aliases))
-        if value is None:
-            missing.append(label)
-        else:
-            declared.append((label, value))
-    lines = ["# Computational methods", ""]
-    if not declared:
-        lines.append("The computational protocol is described only to the extent supported by the declared calculation settings.")
+    merged: dict[str, Any] = {}
+    for source in sources:
+        for key, value in source.items():
+            merged.setdefault(str(key), value)
+
+    method = request.calculation_plan.get("method")
+    explicit_sources: tuple[Mapping[str, Any], ...] = (
+        request.calculation_plan,
+        method if isinstance(method, Mapping) else {},
+        merged,
+    )
+    explicit_spec = _first_value(
+        explicit_sources,
+        ("computational_methods_spec", "academic_methods_spec", "methods_spec"),
+    )
+    if isinstance(explicit_spec, (Mapping, ComputationalMethodsSpec)):
+        specification = (
+            explicit_spec
+            if isinstance(explicit_spec, ComputationalMethodsSpec)
+            else ComputationalMethodsSpec.from_mapping(explicit_spec)
+        )
     else:
-        grouped = {
-            "Electronic-structure method": ("Exchange-correlation functional", "Dispersion correction", "Orbital basis set", "Pseudopotential", "Software and version"),
-            "Numerical settings": ("Grid cutoff", "Relative grid cutoff", "Simulation cell or box dimensions", "Boundary conditions and Poisson solver"),
-            "Convergence criteria": ("SCF convergence threshold", "Geometry convergence threshold", "Frequency convergence threshold"),
-        }
-        values = dict(declared)
-        for heading, labels in grouped.items():
-            clauses = [f"{label.lower()} of {values[label]}" for label in labels if label in values]
-            if clauses:
-                lines.extend([f"## {heading}", "", "The calculations used " + "; ".join(clauses) + ".", ""])
-    return "\n".join(lines).rstrip() + "\n", missing
+        if isinstance(method, Mapping):
+            merged = {**dict(method), **merged}
+        # Frequency data in a trusted result is evidence that this workflow
+        # executed a vibrational stage; the settings must still be declared.
+        if not _first_value(sources, _VIBRATION_ALIASES):
+            modules = merged.get("workflow_modules") or merged.get("enabled_modules") or ()
+            if isinstance(modules, str):
+                modules = (modules,)
+            merged["workflow_modules"] = tuple(modules) if isinstance(modules, (list, tuple, set)) else ()
+        elif not merged.get("workflow_modules"):
+            merged["workflow_modules"] = ("vibrational_analysis", "thermochemistry")
+        specification = ComputationalMethodsSpec.from_mapping(merged)
+    try:
+        return render_academic_methods(specification), []
+    except MethodsValidationError:
+        raise
 
 
 def _value_from_task(task: Mapping[str, Any], aliases: Sequence[str]) -> Any:
@@ -371,6 +391,53 @@ def _resolve_artifact(api: Any, project_root: Path, artifact_id: str) -> tuple[P
     return resolved, record
 
 
+def _formula_counts(formula: str) -> dict[str, int]:
+    rendered = formula.strip()
+    tokens = list(re.finditer(r"([A-Z][a-z]?)([0-9]*)", rendered))
+    if not tokens or "".join(item.group(0) for item in tokens) != rendered:
+        raise DualAudienceDeliveryError(f"declared chemical formula is invalid: {formula!r}")
+    counts: dict[str, int] = {}
+    for token in tokens:
+        symbol = token.group(1)
+        count = int(token.group(2) or "1")
+        if count < 1:
+            raise DualAudienceDeliveryError(f"declared chemical formula has a non-positive count: {formula!r}")
+        counts[symbol] = counts.get(symbol, 0) + count
+    return counts
+
+
+def _academic_label(value: Any) -> str | None:
+    if not isinstance(value, str):
+        return _academic_value(value)
+    rendered = value.strip()
+    if not rendered or _contains_internal_or_path(rendered):
+        return None
+    rendered = re.sub(
+        r"(?i)\\b(?:job(?:id)?|artifact|project|sha(?:256)?)\\s*[-_:# ]*"
+        r"[A-Za-z0-9._-]+",
+        "",
+        rendered,
+    )
+    rendered = re.sub(r"[^A-Za-z0-9 .()+-]+", " ", rendered)
+    rendered = re.sub(r"\\s+", " ", rendered).strip(" ._-")
+    return rendered[:96] or None
+
+
+def _task_family(task: Mapping[str, Any]) -> str:
+    raw = _value_from_task(
+        task,
+        ("task_family", "calculation_family", "task_type", "calculation_type", "calculation"),
+    )
+    value = str(raw or "").strip().casefold().replace("-", "_").replace(" ", "_")
+    if value in {"geo_opt", "geometry_optimization", "geometry_opt", "optimization", "opt"}:
+        return "geo_opt"
+    if value in {"sp", "single_point", "singlepoint", "static_single_point"}:
+        return "single_point"
+    if value in {"electronic_properties", "cdd", "fukui", "pdos", "ldos"}:
+        return value
+    return value
+
+
 def _task_coordinate_frame(
     task: Mapping[str, Any],
     *,
@@ -380,13 +447,12 @@ def _task_coordinate_frame(
 ) -> tuple[str, str] | None:
     if not _trusted_task(task, known_ids):
         return None
+
     parsed = _parsed(task)
-    converged = _value_from_task(task, ("converged", "scf_converged", "geometry_optimization_converged", "optimization_converged"))
-    convergence_status = str(_value_from_task(task, ("convergence_status", "optimization_status", "geometry_optimization_status")) or "").upper()
-    optimization_complete = _value_from_task(task, ("geometry_optimization_completed", "optimization_completed", "optimized"))
-    is_converged = converged is True or optimization_complete is True or convergence_status in {"CONVERGED", "COMPLETED", "PASSED"}
-    if not is_converged:
-        return None
+    family = _task_family(task)
+    energy_role_value = _value_from_task(task, ("energy_role", "energy_provenance_role"))
+    energy_role = str(energy_role_value or "").strip().casefold()
+    baseline_role = energy_role == "geo_opt_baseline"
 
     coordinates = None
     for key in ("optimized_coordinates", "coordinates", "cartesian_coordinates", "xyz"):
@@ -402,8 +468,9 @@ def _task_coordinate_frame(
             except (DualAudienceDeliveryError, OSError):
                 continue
             format_id = str(record.get("format_id") or "").casefold()
-            original_name = str(record.get("original_name") or record.get("file_name") or "")
-            if source_path.suffix.casefold() not in {".xyz", ".extxyz"} and format_id not in {"xyz", "extxyz", "chemical_xyz", "optimized_structure_xyz"}:
+            if source_path.suffix.casefold() not in {".xyz", ".extxyz"} and format_id not in {
+                "xyz", "extxyz", "chemical_xyz", "optimized_structure_xyz",
+            }:
                 continue
             try:
                 coordinates = _parse_xyz_text(source_path.read_text(encoding="utf-8"))
@@ -414,18 +481,100 @@ def _task_coordinate_frame(
     if not coordinates:
         return None
 
+    generic_energy = _number(_value_from_task(
+        task, ("total_energy_ha", "total_energy_hartree", "energy_ha", "electronic_energy_ha")
+    ))
+    explicit_baseline_energy = _number(_value_from_task(
+        task, ("geo_opt_baseline_energy_ha", "geo_opt_energy_ha", "optimized_energy_ha")
+    ))
+    sp_energy = _number(_value_from_task(
+        task, ("sp_energy_ha", "single_point_energy_ha", "electronic_properties_energy_ha")
+    ))
+    if family and family != "geo_opt" and not baseline_role:
+        if generic_energy is not None or explicit_baseline_energy is not None or sp_energy is not None:
+            raise DualAudienceDeliveryError(
+                f"task {task.get('task_id') or '<unnamed>'!r} is {family!r}; "
+                "a non-geometry-optimization energy cannot populate Energy_Ha"
+            )
+        return None
+    if energy_role and energy_role != "geo_opt_baseline":
+        raise DualAudienceDeliveryError(
+            f"task {task.get('task_id') or '<unnamed>'!r} has energy_role={energy_role!r}; "
+            "only geo_opt_baseline may populate Energy_Ha"
+        )
+    if family != "geo_opt" and not baseline_role:
+        # A coordinate frame with no explicit geometry-optimization lineage is
+        # not silently promoted to the publication baseline.
+        if generic_energy is not None or sp_energy is not None:
+            raise DualAudienceDeliveryError(
+                "coordinate energy has no explicit geo_opt/geo_opt_baseline lineage"
+            )
+        return None
+
+    converged = _value_from_task(
+        task,
+        ("converged", "scf_converged", "geometry_optimization_converged", "optimization_converged"),
+    )
+    convergence_status = str(_value_from_task(
+        task, ("convergence_status", "optimization_status", "geometry_optimization_status")
+    ) or "").upper()
+    optimization_complete = _value_from_task(
+        task, ("geometry_optimization_completed", "optimization_completed", "optimized")
+    )
+    is_converged = (
+        converged is True
+        or optimization_complete is True
+        or convergence_status in {"CONVERGED", "COMPLETED", "PASSED"}
+    )
+    if not is_converged:
+        return None
+
     symbols, positions = coordinates
-    system = _academic_value(_system_name(task))
-    formula = _academic_value(_value_from_task(task, ("formula", "chemical_formula"))) or _formula_from_symbols(symbols)
+    computed_formula = _formula_from_symbols(symbols)
+    declared_formula = _value_from_task(task, ("formula", "chemical_formula"))
+    if declared_formula not in (None, ""):
+        declared_counts = _formula_counts(str(declared_formula))
+        actual_counts = _formula_counts(computed_formula)
+        if declared_counts != actual_counts:
+            raise DualAudienceDeliveryError(
+                f"declared formula {declared_formula!r} does not match coordinate composition "
+                f"{computed_formula!r}"
+            )
+    declared_atoms = _value_from_task(task, ("atom_count", "n_atoms", "natoms", "number_of_atoms"))
+    if declared_atoms is not None:
+        try:
+            atom_count = int(declared_atoms)
+        except (TypeError, ValueError) as exc:
+            raise DualAudienceDeliveryError("declared atom count is not an integer") from exc
+        if atom_count != len(symbols):
+            raise DualAudienceDeliveryError(
+                f"declared atom count {atom_count} does not match {len(symbols)} coordinate atoms"
+            )
+    if sum(_formula_counts(computed_formula).values()) != len(symbols):
+        raise DualAudienceDeliveryError("Hill formula atom total does not match the coordinate atom count")
+
+    system = _academic_label(_system_name(task))
+    label = _academic_label(_value_from_task(task, ("academic_label", "label", "display_name"))) or system
     charge = _value_from_task(task, ("charge", "total_charge"))
     multiplicity = _value_from_task(task, ("multiplicity", "spin_multiplicity"))
-    energy = _number(_value_from_task(task, ("total_energy_ha", "total_energy_hartree", "energy_ha", "electronic_energy_ha")))
-    if system is None or formula is None or charge is None or multiplicity is None or energy is None:
+    if type(charge) is not int:
+        raise DualAudienceDeliveryError(
+            f"converged structure {label or system or '<unnamed>'!r} requires Charge as an integer"
+        )
+    if type(multiplicity) is not int or multiplicity < 1:
+        raise DualAudienceDeliveryError(
+            f"converged structure {label or system or '<unnamed>'!r} requires Multiplicity as an integer >= 1"
+        )
+    energy = explicit_baseline_energy if explicit_baseline_energy is not None else generic_energy
+    if system is None or energy is None:
         return None
+
     comment = (
-        f"System={system} Formula={formula} Charge={charge} "
-        f"Multiplicity={multiplicity} E_Ha={format(energy, '.12g')}"
+        f"System={system} Label={label or system} Formula={computed_formula} "
+        f"Charge={charge} Multiplicity={multiplicity} Energy_Ha={energy:.6f}"
     )
+    if sp_energy is not None:
+        comment += f" SP_Energy_Ha={sp_energy:.6f}"
     atom_lines = "\n".join(
         f"{symbol} {x:.10f} {y:.10f} {z:.10f}"
         for symbol, (x, y, z) in zip(symbols, positions)
@@ -571,6 +720,151 @@ def _copy_report_artifact(
     return target
 
 
+def _visualization_figure_items(report_result: FinalProjectReportResult) -> list[Mapping[str, Any]]:
+    items = list(report_result.visualization_artifacts)
+    if not items:
+        items = list(report_result.visualization_bundle.get("registered_visualization_artifacts") or ())
+    return [item for item in items if isinstance(item, Mapping) and item.get("artifact_id")]
+
+
+def _qa_report_mapping(value: Any) -> dict[str, Mapping[str, Any]]:
+    reports: dict[str, Mapping[str, Any]] = {}
+    if isinstance(value, Mapping):
+        nested = value.get("reports")
+        if isinstance(nested, (list, tuple)):
+            value = nested
+        elif "schema_version" in value:
+            key = str(value.get("artifact_id") or value.get("file_name") or "*")
+            reports[key] = value
+            return reports
+        else:
+            for key, item in value.items():
+                if isinstance(item, Mapping):
+                    reports[str(key)] = item
+            return reports
+    if isinstance(value, (list, tuple)):
+        for index, item in enumerate(value):
+            if not isinstance(item, Mapping):
+                continue
+            report = item.get("report") if isinstance(item.get("report"), Mapping) else item
+            key = str(item.get("artifact_id") or item.get("file_name") or report.get("artifact_id") or report.get("file_name") or index)
+            reports[key] = report
+    return reports
+
+
+def _load_visual_qa_report(
+    item: Mapping[str, Any],
+    *,
+    supplied_reports: Mapping[str, Mapping[str, Any]],
+    api: Any,
+    project_root: Path,
+    known_ids: set[str],
+    allow_singleton_fallback: bool,
+) -> Mapping[str, Any] | None:
+    for key in ("visual_qa_report", "visual_qa", "qa_report"):
+        value = item.get(key)
+        if isinstance(value, Mapping):
+            return value
+    report_artifact_id = (
+        item.get("visual_qa_report_artifact_id")
+        or item.get("qa_report_artifact_id")
+    )
+    if report_artifact_id:
+        artifact_id = str(report_artifact_id)
+        if artifact_id not in known_ids:
+            return None
+        source_path, _record = _resolve_artifact(api, project_root, artifact_id)
+        try:
+            payload = json.loads(source_path.read_text(encoding="utf-8"))
+        except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
+            raise DualAudienceDeliveryError(
+                f"Visual QA report Artifact {artifact_id!r} is not valid UTF-8 JSON"
+            ) from exc
+        return payload if isinstance(payload, Mapping) else None
+    artifact_id = str(item.get("artifact_id") or "")
+    file_name = str(item.get("file_name") or item.get("original_name") or "")
+    matched = supplied_reports.get(artifact_id) or supplied_reports.get(file_name)
+    if matched is not None:
+        return matched
+    if allow_singleton_fallback and len(supplied_reports) == 1:
+        return next(iter(supplied_reports.values()))
+    return supplied_reports.get("*") if allow_singleton_fallback else None
+
+
+def _validate_visual_qa_gate(
+    report_result: FinalProjectReportResult,
+    *,
+    strict_visual_qa: bool,
+    visual_qa_reports: Mapping[str, Any] | Sequence[Mapping[str, Any]] | None,
+    api: Any,
+    project_root: Path,
+    known_ids: set[str],
+) -> list[dict[str, Any]]:
+    items = _visualization_figure_items(report_result)
+    if not strict_visual_qa or not items:
+        return []
+    supplied = _qa_report_mapping(visual_qa_reports)
+    bundle_reports = _qa_report_mapping(report_result.visualization_bundle.get("visual_qa_reports"))
+    supplied = {**bundle_reports, **supplied}
+    failures: list[str] = []
+    audit: list[dict[str, Any]] = []
+    for index, item in enumerate(items, start=1):
+        artifact_id = str(item.get("artifact_id") or f"figure-{index}")
+        try:
+            qa = _load_visual_qa_report(
+                item,
+                supplied_reports=supplied,
+                api=api,
+                project_root=project_root,
+                known_ids=known_ids,
+                allow_singleton_fallback=len(items) == 1,
+            )
+        except (DualAudienceDeliveryError, OSError) as exc:
+            failures.append(f"{artifact_id}: {exc}")
+            continue
+        if not isinstance(qa, Mapping):
+            failures.append(f"{artifact_id}: missing visual_qa_report.v1.0.0")
+            continue
+        issues: list[str] = []
+        if qa.get("schema_version") != "visual_qa_report.v1.0.0":
+            issues.append("schema_version must be visual_qa_report.v1.0.0")
+        if qa.get("passed") is not True:
+            issues.append("passed must be true")
+        for field_name in ("collision_count", "clipping_count"):
+            value = qa.get(field_name)
+            if type(value) is not int or value != 0:
+                issues.append(f"{field_name} must equal 0 (received {value!r})")
+        dpi = qa.get("dpi")
+        if isinstance(dpi, bool) or not isinstance(dpi, (int, float)) or not math.isfinite(float(dpi)) or float(dpi) < 300:
+            issues.append(f"dpi must be >= 300 (received {dpi!r})")
+        collisions = qa.get("collisions") or qa.get("collision_items") or ()
+        clipping = qa.get("clipping_items") or qa.get("clippings") or ()
+        if issues:
+            details = []
+            if collisions:
+                rendered_collisions = list(collisions) if isinstance(collisions, (list, tuple)) else [collisions]
+                details.append(f"collision_items={rendered_collisions!r}")
+            if clipping:
+                rendered_clipping = list(clipping) if isinstance(clipping, (list, tuple)) else [clipping]
+                details.append(f"clipping_items={rendered_clipping!r}")
+            suffix = "; " + "; ".join(details) if details else ""
+            failures.append(f"{artifact_id}: " + ", ".join(issues) + suffix)
+        audit.append({
+            "artifact_id": artifact_id,
+            "schema_version": qa.get("schema_version"),
+            "passed": qa.get("passed"),
+            "collision_count": qa.get("collision_count"),
+            "clipping_count": qa.get("clipping_count"),
+            "dpi": qa.get("dpi"),
+            "issues": issues,
+        })
+    if failures:
+        raise DualAudienceDeliveryError(
+            "publication figures blocked by strict Visual QA Gate: " + " | ".join(failures)
+        )
+    return audit
+
+
 def _copy_figures(
     result: FinalProjectReportResult,
     api: Any,
@@ -579,7 +873,7 @@ def _copy_figures(
     journal_dir: Path,
 ) -> list[dict[str, Any]]:
     owner_figures = owner_dir / "visualizations"
-    journal_figures = journal_dir / "figures_for_manuscript"
+    journal_figures = journal_dir / "figures"
     owner_figures.mkdir()
     journal_figures.mkdir()
     inventory: list[dict[str, Any]] = []
@@ -602,103 +896,212 @@ def _copy_figures(
             suffix = aliases.get(format_id, "")
         if suffix not in _FIGURE_SUFFIXES:
             continue
-        filename = f"figure_{index:03d}{suffix}"
+        label_stem = _academic_label(Path(original_name).stem)
+        safe_stem = _safe_stem(label_stem or "publication_figure", "publication_figure")
+        filename = f"fig{index}_{safe_stem}{suffix}"
         shutil.copyfile(source, owner_figures / filename)
         shutil.copyfile(source, journal_figures / filename)
         inventory.append({
+            "figure_number": index,
             "artifact_id": artifact_id,
             "file_name": filename,
             "format_id": format_id,
             "role": item.get("role") or record.get("role") or "figure",
             "sha256": item.get("sha256") or record.get("sha256"),
+            "parent_artifact_ids": list(item.get("parent_artifact_ids") or record.get("parent_artifact_ids") or ()),
+            "original_stem": Path(original_name).stem,
             "verified_readback": item.get("verified_readback") is True,
         })
     return inventory
+
+
+def _task_hill_formula(task: Mapping[str, Any]) -> str | None:
+    parsed = _parsed(task)
+    coordinates = None
+    for key in ("optimized_coordinates", "coordinates", "cartesian_coordinates", "xyz"):
+        coordinates = _coordinates_from_value(parsed.get(key))
+        if coordinates:
+            break
+    declared = _value_from_task(task, ("formula", "chemical_formula"))
+    if coordinates:
+        symbols, _positions = coordinates
+        formula = _formula_from_symbols(symbols)
+        if declared not in (None, "") and _formula_counts(str(declared)) != _formula_counts(formula):
+            raise DualAudienceDeliveryError(
+                f"declared formula {declared!r} does not match coordinate composition {formula!r}"
+            )
+        return formula
+    return _academic_value(declared)
+
+
+def _finite_frequencies(task: Mapping[str, Any]) -> list[float]:
+    raw = _value_from_task(task, _VIBRATION_ALIASES)
+    if not isinstance(raw, (list, tuple)):
+        return []
+    return [number for item in raw if (number := _number(item)) is not None]
+
+
+def _first_numeric(sources: Sequence[Mapping[str, Any]], aliases: Sequence[str]) -> float | None:
+    """Resolve aliases in declared priority order, independent of mapping insertion order."""
+    for alias in aliases:
+        value = _number(_first_value(sources, (alias,)))
+        if value is not None:
+            return value
+    return None
+
+
+def _style_si_workbook(workbook: Any) -> None:
+    from openpyxl.styles import Alignment, Border, Font, Side
+
+    top_bottom = Side(style="medium", color="000000")
+    header_rule = Side(style="thin", color="000000")
+    for sheet in workbook.worksheets:
+        sheet.freeze_panes = "A2"
+        sheet.sheet_view.showGridLines = False
+        sheet.auto_filter.ref = sheet.dimensions if sheet.max_row > 1 else None
+        for cell in sheet[1]:
+            cell.font = Font(bold=True)
+            cell.alignment = Alignment(horizontal="center", vertical="center", wrap_text=True)
+            cell.border = Border(top=top_bottom, bottom=header_rule)
+        if sheet.max_row > 1:
+            for cell in sheet[sheet.max_row]:
+                cell.border = Border(
+                    left=cell.border.left,
+                    right=cell.border.right,
+                    top=cell.border.top,
+                    bottom=top_bottom,
+                )
+        for column_cells in sheet.columns:
+            values = [str(cell.value) for cell in column_cells if cell.value is not None]
+            width = min(48, max(12, max((len(value) for value in values), default=8) + 2))
+            sheet.column_dimensions[column_cells[0].column_letter].width = width
+        sheet.row_dimensions[1].height = 32
+
+
+def _format_bond_lengths(value: Any) -> str | None:
+    """Render keyed bond distances with three decimal places and no internal labels."""
+    if not isinstance(value, Mapping):
+        number = _number(value)
+        return f"{number:.3f}" if number is not None else _academic_value(value)
+    rows: list[str] = []
+    for key, raw in value.items():
+        number = _number(raw)
+        label = _academic_label(str(key))
+        if number is not None and label:
+            rows.append(f"{label}: {number:.3f}")
+    return "; ".join(rows) if rows else None
 
 
 def _build_si_tables(path: Path, request: FinalProjectReportRequest, known_ids: set[str]) -> None:
     from openpyxl import Workbook
 
     workbook = Workbook()
-    energy = workbook.active
-    energy.title = "Energies_and_Thermodynamics"
-    energy_headers = [
-        "System", "Formula", "Charge", "Multiplicity", "Electronic_Energy_Ha",
-        "ZPE_eV", "G_corr_eV", "Total_Free_Energy_Ha", "Total_Free_Energy_eV",
-        "Relative_Energy_eV", "Reaction_Energy_eV",
-    ]
-    energy.append(energy_headers)
+    s1 = workbook.active
+    s1.title = "Table S1 Reaction Energetics"
+    s1.append([
+        "Reaction Step / Pathway", "System", "ΔE (eV)", "ΔE_ZPE (eV)",
+        "-TΔS (eV)", "ΔG (eV)", "Selectivity ΔΔG (eV)", "Desorption ΔG_des (eV)",
+    ])
 
-    vibration = workbook.create_sheet("Vibrational_Frequencies")
-    vibration.append(["System", "Real_Frequencies_cm-1", "Imaginary_Frequency_Count"])
-    structural = workbook.create_sheet("Electronic_and_Structural")
-    structural.append([
-        "System", "Key_Bond_Lengths_Angstrom", "Coordination_Numbers",
-        "Spin_Moments_mu_B", "Charge_Transfer_e",
+    s2 = workbook.create_sheet("Table S2 Converged States")
+    s2.append([
+        "Academic Label", "Standard Hill Formula", "Charge", "Multiplicity",
+        "E_elec (Ha)", "Max Force (Ha/Bohr)", "Imaginary Modes",
+    ])
+
+    s3 = workbook.create_sheet("Table S3 Electronic Descriptors")
+    s3.append([
+        "Academic Label", "d-band Center ε_d (eV)", "Charge Transfer Δq (e)",
+        "Condensed Fukui f_k+", "Condensed Fukui f_k-", "Key Bond Lengths (Å)", "Mayer/Fuzzy Bond Orders",
+    ])
+
+    # Spreadsheet applications enforce a 31-character worksheet-name limit.
+    s4 = workbook.create_sheet("Table S4 Vibrational Thermochem")
+    s4.append([
+        "Academic Label", "E_ZPE (eV)", "∫Cp dT (eV)", "TS (eV)", "G_corr (eV)",
+        "Lowest Real Freq (cm⁻¹)", "Imaginary Freqs (cm⁻¹)",
     ])
 
     for task in request.subtasks:
         if not _trusted_task(task, known_ids):
             continue
-        system = _academic_value(_system_name(task))
         parsed = _parsed(task)
-        base_sources = (task, parsed)
+        sources = (task, parsed)
+        system = _academic_label(_system_name(task))
+        label = _academic_label(_value_from_task(task, ("academic_label", "label", "display_name"))) or system
         if system is None:
             continue
-        values: dict[str, Any] = {}
-        for column, aliases in _ENERGY_FIELDS:
-            values[column] = _si_cell_value(_first_value(base_sources, aliases))
-        energy_ha = _number(_first_value(base_sources, _ENERGY_FIELDS[0][1]))
-        total_ha = _number(_first_value(base_sources, _ENERGY_FIELDS[3][1]))
-        total_ev = _number(_first_value(base_sources, _ENERGY_FIELDS[4][1]))
-        if total_ev is None and total_ha is not None:
-            total_ev = total_ha * HARTREE_TO_EV
-        if total_ha is None and total_ev is not None:
-            total_ha = total_ev / HARTREE_TO_EV
-        if energy_ha is not None:
-            values["Electronic_Energy_Ha"] = energy_ha
-        if total_ha is not None:
-            values["Total_Free_Energy_Ha"] = total_ha
-        if total_ev is not None:
-            values["Total_Free_Energy_eV"] = total_ev
-        energy.append([
-            system,
-            _academic_value(_first_value(base_sources, ("formula", "chemical_formula"))),
-            _academic_value(_first_value(base_sources, ("charge", "total_charge"))),
-            _academic_value(_first_value(base_sources, ("multiplicity", "spin_multiplicity"))),
-            values["Electronic_Energy_Ha"], values["ZPE_eV"], values["G_corr_eV"],
-            values["Total_Free_Energy_Ha"], values["Total_Free_Energy_eV"],
-            values["Relative_Energy_eV"], values["Reaction_Energy_eV"],
+        frequencies = _finite_frequencies(task)
+        real = [item for item in frequencies if item > 0]
+        imaginary = [item for item in frequencies if item < 0]
+        formula = _task_hill_formula(task)
+        charge = _si_cell_value(_first_value(sources, ("charge", "total_charge")))
+        multiplicity = _si_cell_value(_first_value(sources, ("multiplicity", "spin_multiplicity")))
+        family = _task_family(task)
+        energy_role = str(_value_from_task(task, ("energy_role", "energy_provenance_role")) or "").casefold()
+        electronic_energy = None
+        if family == "geo_opt" or energy_role == "geo_opt_baseline":
+            electronic_energy = _first_numeric(sources, (
+                "geo_opt_baseline_energy_ha", "geo_opt_energy_ha",
+                "total_energy_ha", "total_energy_hartree", "energy_ha", "electronic_energy_ha",
+            ))
+        max_force = _first_numeric(sources, (
+            "max_force_ha_bohr", "max_force", "maximum_force", "maximum_force_ha_bohr",
+        ))
+        s2.append([
+            label or system, formula, charge, multiplicity, electronic_energy,
+            max_force, len(imaginary) if frequencies else None,
         ])
 
-        frequencies = _first_value(base_sources, _VIBRATION_ALIASES)
-        numeric_frequencies: list[float] = []
-        if isinstance(frequencies, (list, tuple)):
-            numeric_frequencies = [float(item) for item in frequencies if _number(item) is not None]
-        real_frequencies = [item for item in numeric_frequencies if item > 0]
-        imaginary_count = sum(1 for item in numeric_frequencies if item < 0)
-        vibration.append([
+        reaction_step = _academic_label(_first_value(sources, (
+            "reaction_step", "pathway", "reaction", "step_label", "elementary_step",
+        ))) or label or system
+        s1.append([
+            reaction_step,
             system,
-            ", ".join(format(item, ".8g") for item in real_frequencies) if frequencies is not None else None,
-            imaginary_count if frequencies is not None else None,
+            _first_numeric(sources, ("delta_e_ev", "reaction_energy_ev", "delta_energy_ev", "relative_energy_ev")),
+            _first_numeric(sources, ("delta_e_zpe_ev", "reaction_energy_zpe_ev", "delta_energy_zpe_ev")),
+            _first_numeric(sources, ("minus_t_delta_s_ev", "minus_tds_ev", "minus_t_delta_s", "thermal_entropy_term_ev")),
+            _first_numeric(sources, ("delta_g_ev", "reaction_free_energy_ev", "delta_gibbs_ev")),
+            _first_numeric(sources, ("selectivity_delta_delta_g_ev", "selectivity_ddg_ev", "delta_delta_g_ev")),
+            _first_numeric(sources, ("desorption_delta_g_ev", "delta_g_des_ev", "desorption_free_energy_ev")),
         ])
 
-        structural_values = {
-            column: _academic_value(_first_value(base_sources, aliases))
-            for column, aliases in _STRUCTURE_FIELDS
-        }
-        structural.append([
-            system,
-            structural_values["Key_Bond_Lengths_Angstrom"],
-            structural_values["Coordination_Numbers"],
-            structural_values["Spin_Moments_mu_B"],
-            structural_values["Charge_Transfer_e"],
+        charge_transfer = _academic_value(_first_value(sources, (
+            "charge_transfer", "charge_transfers", "atomic_charges", "partial_charges", "bader_charges",
+        )))
+        s3.append([
+            label or system,
+            _first_numeric(sources, ("d_band_center_ev", "d_band_centre_ev", "epsilon_d_ev")),
+            charge_transfer,
+            _academic_value(_first_value(sources, ("fukui_plus", "fukui_f_plus", "condensed_fukui_plus", "fk_plus"))),
+            _academic_value(_first_value(sources, ("fukui_minus", "fukui_f_minus", "condensed_fukui_minus", "fk_minus"))),
+            _format_bond_lengths(_first_value(sources, ("key_bond_lengths", "bond_lengths", "selected_bond_lengths"))),
+            _academic_value(_first_value(sources, ("mayer_bond_orders", "fuzzy_bond_orders", "bond_orders", "mayer_orders"))),
         ])
 
-    for sheet in workbook.worksheets:
-        sheet.freeze_panes = "A2"
-        if sheet.max_row > 1:
-            sheet.auto_filter.ref = sheet.dimensions
+        s4.append([
+            label or system,
+            _first_numeric(sources, ("zpe_ev", "zero_point_energy_ev", "e_zpe_ev")),
+            _first_numeric(sources, ("integral_cp_dt_ev", "heat_capacity_integral_ev", "int_cp_dt_ev")),
+            _first_numeric(sources, ("ts_ev", "entropy_term_ts_ev", "temperature_entropy_ev")),
+            _first_numeric(sources, ("g_corr_ev", "g_correction_ev", "thermal_correction_gibbs_ev", "gibbs_correction_ev")),
+            min(real) if real else None,
+            ", ".join(f"{item:.1f}" for item in imaginary) if imaginary else None,
+        ])
+
+    for row in s1.iter_rows(min_row=2, min_col=3, max_col=8):
+        for cell in row:
+            cell.number_format = "0.000"
+    for row in s2.iter_rows(min_row=2):
+        row[4].number_format = "0.000000"
+        row[5].number_format = "0.00E+00"
+    for row in s3.iter_rows(min_row=2, min_col=2, max_col=2):
+        row[0].number_format = "0.000"
+    for row in s4.iter_rows(min_row=2, min_col=2, max_col=6):
+        for cell in row:
+            cell.number_format = "0.000"
+    _style_si_workbook(workbook)
     workbook.save(path)
     workbook.close()
 
@@ -709,19 +1112,801 @@ def _write_coordinates(
     api: Any,
     project_root: Path,
     known_ids: set[str],
+    *,
+    structures_dir: Path | None = None,
 ) -> tuple[int, list[str]]:
     frames: list[str] = []
     warnings: list[str] = []
-    for index, task in enumerate(request.subtasks, start=1):
+    index_rows: list[dict[str, Any]] = []
+    if structures_dir is not None:
+        structures_dir.mkdir(parents=True, exist_ok=False)
+    for task in request.subtasks:
         if not _trusted_task(task, known_ids):
             continue
         frame = _task_coordinate_frame(task, api=api, project_root=project_root, known_ids=known_ids)
         if frame is None:
-            warnings.append(f"task {task.get('task_id') or index}: no verified converged Cartesian coordinate frame with complete scientific metadata")
+            warnings.append("A task did not provide a verified converged Cartesian coordinate frame.")
             continue
-        frames.append(frame[0])
+        frame_number = len(frames) + 1
+        frame_text = frame[0]
+        lines = frame_text.splitlines()
+        atom_count = int(lines[0])
+        comment = lines[1]
+        label_match = re.search(r"\bLabel=(.*?) Formula=", comment)
+        formula_match = re.search(r"\bFormula=([^ ]+)", comment)
+        charge_match = re.search(r"\bCharge=(-?\d+)", comment)
+        multiplicity_match = re.search(r"\bMultiplicity=(\d+)", comment)
+        energy_match = re.search(r"\bEnergy_Ha=(-?(?:\d+(?:\.\d*)?|\.\d+)(?:[Ee][+-]?\d+)?)", comment)
+        if not all((label_match, formula_match, charge_match, multiplicity_match, energy_match)):
+            raise DualAudienceDeliveryError("coordinate frame is missing required academic index metadata")
+        label = label_match.group(1).strip()
+        safe_label = _safe_stem(label, "converged_state")
+        filename = f"{frame_number:02d}_{safe_label}.xyz"
+        if structures_dir is not None:
+            (structures_dir / filename).write_text(frame_text, encoding="utf-8", newline="\n")
+            index_rows.append({
+                "Frame": frame_number,
+                "Filename": filename,
+                "Academic_Label": label,
+                "Hill_Formula": formula_match.group(1),
+                "Atom_Count": atom_count,
+                "Charge": int(charge_match.group(1)),
+                "Multiplicity": int(multiplicity_match.group(1)),
+                "Energy_Ha": float(energy_match.group(1)),
+            })
+        frames.append(frame_text)
     path.write_text("".join(frames), encoding="utf-8", newline="\n")
+    if structures_dir is not None:
+        index_path = structures_dir / "INDEX.csv"
+        with index_path.open("w", encoding="utf-8", newline="") as stream:
+            writer = csv.DictWriter(
+                stream,
+                fieldnames=[
+                    "Frame", "Filename", "Academic_Label", "Hill_Formula",
+                    "Atom_Count", "Charge", "Multiplicity", "Energy_Ha",
+                ],
+            )
+            writer.writeheader()
+            for row in index_rows:
+                writer.writerow(row)
     return len(frames), warnings
+
+
+
+_TABLE_LABELS = {
+    "S1": "Table S1 Reaction Energetics",
+    "S2": "Table S2 Converged States",
+    "S3": "Table S3 Electronic Descriptors",
+    "S4": "Table S4 Vibrational Thermochemistry",
+}
+
+
+def _normalise_academic_typography(value: Any) -> str:
+    rendered = str(value or "")
+    rendered = rendered.replace("->", "→").replace("⇒", "→")
+    rendered = re.sub(r"\bDDG\b", "ΔΔG", rendered, flags=re.IGNORECASE)
+    rendered = re.sub(r"\bDelta\s*Delta\s*G\b", "ΔΔG", rendered, flags=re.IGNORECASE)
+    rendered = re.sub(r"\bDelta\s*G\b", "ΔG", rendered, flags=re.IGNORECASE)
+    rendered = re.sub(r"\bDelta\s*rho\s*\(z\)", "Δρ(z)", rendered, flags=re.IGNORECASE)
+    rendered = re.sub(r"\bepsilon\s*_?\s*d\b", "ε_d", rendered, flags=re.IGNORECASE)
+    rendered = re.sub(r"\bAngstroms?\b", "Å", rendered, flags=re.IGNORECASE)
+    return rendered
+
+
+def _validate_academic_typography(value: str, *, label: str) -> None:
+    if "->" in value or re.search(r"\bDDG\b", value, flags=re.IGNORECASE):
+        raise DualAudienceDeliveryError(
+            f"{label} contains unnormalised ASCII scientific notation (-> or DDG)"
+        )
+
+
+def _mapping_value(value: Any, key: str, default: Any = None) -> Any:
+    if isinstance(value, Mapping):
+        return value.get(key, default)
+    return getattr(value, key, default)
+
+
+def _visualization_records(result: FinalProjectReportResult) -> list[Mapping[str, Any]]:
+    records = result.visualization_bundle.get("requests") or ()
+    return [item for item in records if isinstance(item, Mapping)] if isinstance(records, (list, tuple)) else []
+
+
+def _record_for_figure(
+    figure: Mapping[str, Any],
+    records: Sequence[Mapping[str, Any]],
+) -> Mapping[str, Any]:
+    artifact_id = str(figure.get("artifact_id") or "")
+    matches = []
+    for record in records:
+        artifacts = record.get("artifacts") or ()
+        if any(
+            isinstance(item, Mapping) and str(item.get("artifact_id") or "") == artifact_id
+            for item in artifacts
+        ):
+            matches.append(record)
+    if len(matches) != 1:
+        raise DualAudienceDeliveryError(
+            f"publication figure {figure.get('file_name')!r} does not have one unambiguous visualization record"
+        )
+    return matches[0]
+
+
+def _parameters_for_visual_record(
+    record: Mapping[str, Any],
+    request: FinalProjectReportRequest,
+    figure: Mapping[str, Any],
+) -> dict[str, Any]:
+    parameters = dict(record.get("parameters") or {}) if isinstance(record.get("parameters"), Mapping) else {}
+    operation_id = str(record.get("operation_id") or "")
+    version = str(record.get("operation_version") or "")
+    parents = set(str(item) for item in (figure.get("parent_artifact_ids") or ()))
+    candidates = []
+    for request_item in request.requested_visualizations:
+        if str(_mapping_value(request_item, "operation_id", "")) != operation_id:
+            continue
+        if version and str(_mapping_value(request_item, "operation_version", "")) != version:
+            continue
+        inputs = set(str(item) for item in (_mapping_value(request_item, "input_artifact_ids", ()) or ()))
+        candidates.append((len(inputs.intersection(parents)), request_item))
+    if candidates:
+        candidates.sort(key=lambda item: item[0], reverse=True)
+        selected = candidates[0][1]
+        supplied = _mapping_value(selected, "parameters", {})
+        if isinstance(supplied, Mapping):
+            for key, value in supplied.items():
+                parameters.setdefault(str(key), value)
+    return parameters
+
+
+def _normalise_table_refs(value: Any) -> list[str]:
+    if isinstance(value, str):
+        values = [value]
+    elif isinstance(value, (list, tuple, set)):
+        values = list(value)
+    else:
+        return []
+    result: list[str] = []
+    for item in values:
+        rendered = str(item).strip()
+        match = re.search(r"(?i)\bS\s*([1-4])\b", rendered)
+        if not match:
+            match = re.search(r"(?i)\bTable\s+([1-4])\b", rendered)
+        if not match:
+            raise DualAudienceDeliveryError(f"unsupported SI table reference {rendered!r}")
+        code = f"S{match.group(1)}"
+        if code not in result:
+            result.append(code)
+    return result
+
+
+def _figure_family(operation_id: str, parameters: Mapping[str, Any], figure: Mapping[str, Any]) -> str:
+    supplied = str(
+        parameters.get("figure_family")
+        or parameters.get("descriptor_family")
+        or parameters.get("plot_type")
+        or ""
+    ).casefold()
+    tokens = " ".join((
+        operation_id,
+        supplied,
+        str(parameters.get("plot_group") or ""),
+        str(figure.get("original_stem") or ""),
+        str(parameters.get("figure_caption") or parameters.get("caption") or ""),
+    )).casefold()
+    if any(token in tokens for token in ("reaction", "pathway", "energetic", "barrier", "selectivity", "free_energy")):
+        return "reaction"
+    if any(token in tokens for token in ("fukui", "mayer", "fuzzy", "bond_order", "bonding", "local_reactivity")):
+        return "reactivity"
+    if any(token in tokens for token in ("cdd", "charge_density", "density_difference", "charge-redistribution")):
+        return "cdd"
+    if any(token in tokens for token in ("pdos", "ldos", "d_band", "density_of_states", "electronic")):
+        return "electronic"
+    if any(token in tokens for token in ("vibrat", "frequency", "thermochem", "hessian")):
+        return "vibrational"
+    if any(token in tokens for token in ("structure", "geometry", "coordinate", "xyz")):
+        return "structure"
+    return "general"
+
+
+def _task_has(task: Mapping[str, Any], names: Sequence[str]) -> bool:
+    return _first_value((task, _parsed(task)), names) not in (None, "", [], {})
+
+
+def _tables_for_figure(
+    operation_id: str,
+    parameters: Mapping[str, Any],
+    figure: Mapping[str, Any],
+    tasks: Sequence[Mapping[str, Any]],
+) -> list[str]:
+    explicit = _normalise_table_refs(
+        parameters.get("table_ids")
+        or parameters.get("si_tables")
+        or parameters.get("table_references")
+    )
+    if explicit:
+        return explicit
+    family = _figure_family(operation_id, parameters, figure)
+    if family == "reaction":
+        return ["S1"]
+    if family in {"electronic", "cdd"}:
+        return ["S3"]
+    if family == "vibrational":
+        return ["S4"]
+    if family == "reactivity":
+        refs = ["S3"]
+        if any(_task_has(task, _VIBRATION_ALIASES) for task in tasks):
+            refs.append("S4")
+        return refs
+    if family == "structure":
+        return ["S2"]
+    inferred: list[str] = []
+    if any(_task_has(task, (
+        "reaction_energy_ev", "delta_e_ev", "delta_g_ev",
+        "selectivity_delta_delta_g_ev", "desorption_delta_g_ev",
+    )) for task in tasks):
+        inferred.append("S1")
+    if any(_task_has(task, (
+        "d_band_center_ev", "charge_transfer", "charge_density_difference",
+        "fukui_plus", "fukui_minus", "mayer_bond_orders", "fuzzy_bond_orders",
+    )) for task in tasks):
+        inferred.append("S3")
+    if any(_task_has(task, _VIBRATION_ALIASES) for task in tasks):
+        inferred.append("S4")
+    if inferred:
+        return list(dict.fromkeys(inferred))
+    if tasks:
+        return ["S2"]
+    return []
+
+
+def _visual_source_data_entries(record: Mapping[str, Any]) -> list[Mapping[str, Any]]:
+    items = record.get("source_data_artifacts") or ()
+    if isinstance(items, (list, tuple)):
+        rows = [item for item in items if isinstance(item, Mapping)]
+    else:
+        rows = []
+    if not rows and record.get("source_data_artifact_id"):
+        rows = [{
+            "source_data_artifact_id": record.get("source_data_artifact_id"),
+            "source_data_sha256": record.get("source_data_sha256"),
+            "source_data_format": record.get("source_data_format"),
+            "verified_readback": True,
+        }]
+    return rows
+
+
+def _copy_source_data(
+    inventory: list[dict[str, Any]],
+    result: FinalProjectReportResult,
+    *,
+    api: Any,
+    project_root: Path,
+    journal_dir: Path,
+) -> None:
+    destination = journal_dir / "source_data"
+    destination.mkdir()
+    records = _visualization_records(result)
+    figures_by_record: dict[int, list[dict[str, Any]]] = {}
+    for figure in inventory:
+        record = _record_for_figure(figure, records)
+        figures_by_record.setdefault(id(record), []).append(figure)
+    for record in records:
+        figures = figures_by_record.get(id(record), [])
+        if not figures:
+            continue
+        sources = _visual_source_data_entries(record)
+        if not sources:
+            raise DualAudienceDeliveryError(
+                "publication figure(s) "
+                + ", ".join(str(item["file_name"]) for item in figures)
+                + " have no independently verified Source Data CSV"
+            )
+        resolved_sources: list[tuple[Mapping[str, Any], Path, Mapping[str, Any], str]] = []
+        for source_item in sources:
+            source_id = str(source_item.get("source_data_artifact_id") or source_item.get("artifact_id") or "")
+            if not source_id or source_item.get("verified_readback") is not True:
+                raise DualAudienceDeliveryError("a publication Source Data Artifact is missing verified read-back evidence")
+            source_path, source_record = _resolve_artifact(api, project_root, source_id)
+            source_format = str(source_item.get("source_data_format") or source_item.get("format_id") or source_record.get("format_id") or "").casefold()
+            if source_path.suffix.casefold() != ".csv" and "csv" not in source_format:
+                raise DualAudienceDeliveryError(
+                    f"Source Data Artifact for figure is not CSV: {source_record.get('original_name') or source_format!r}"
+                )
+            payload = source_path.read_bytes()
+            digest = hashlib.sha256(payload).hexdigest()
+            expected = str(source_item.get("source_data_sha256") or source_item.get("sha256") or source_record.get("sha256") or "")
+            if expected and digest.casefold() != expected.casefold():
+                raise DualAudienceDeliveryError("Source Data CSV bytes do not match the verified SHA-256 descriptor")
+            try:
+                decoded = payload.decode("utf-8-sig")
+                parsed_rows = list(csv.reader(io.StringIO(decoded)))
+            except (UnicodeDecodeError, csv.Error) as exc:
+                raise DualAudienceDeliveryError("Source Data Artifact is not a readable UTF-8 CSV") from exc
+            if not parsed_rows or not parsed_rows[0]:
+                raise DualAudienceDeliveryError("Source Data CSV is empty or has no header row")
+            resolved_sources.append((source_item, source_path, source_record, Path(str(source_record.get("original_name") or source_path.name)).stem))
+        assignments: dict[str, tuple[Mapping[str, Any], Path, Mapping[str, Any], str]] = {}
+        unassigned_figures = list(figures)
+        unused_sources = list(resolved_sources)
+        for source in list(unused_sources):
+            descriptor = source[0]
+            explicit_figure = str(
+                descriptor.get("figure_artifact_id")
+                or descriptor.get("figure_id")
+                or ""
+            )
+            explicit_name = str(descriptor.get("figure_file_name") or "")
+            matches = [
+                figure for figure in unassigned_figures
+                if (
+                    explicit_figure and str(figure["artifact_id"]) == explicit_figure
+                ) or (
+                    explicit_name and Path(str(figure["file_name"])).name.casefold() == Path(explicit_name).name.casefold()
+                ) or (
+                    not explicit_figure and not explicit_name
+                    and source[3].casefold() == Path(str(figure.get("original_stem") or "")).stem.casefold()
+                )
+            ]
+            if len(matches) == 1:
+                target = matches[0]
+                assignments[str(target["artifact_id"])] = source
+                unassigned_figures.remove(target)
+                unused_sources.remove(source)
+        if not assignments and len(resolved_sources) == 1 and figures:
+            # Multiple exports from one visualization operation may share the
+            # same independently verified input dataset; copy identical bytes
+            # beside each figure so every figure retains an explicit CSV link.
+            shared_source = resolved_sources[0]
+            for figure in unassigned_figures:
+                assignments[str(figure["artifact_id"])] = shared_source
+            unassigned_figures.clear()
+            unused_sources.clear()
+        if unassigned_figures or unused_sources:
+            raise DualAudienceDeliveryError(
+                "Source Data to figure mapping is ambiguous or incomplete; "
+                "each publication figure requires exactly one uniquely corresponding CSV"
+            )
+        for figure in figures:
+            assigned = assignments.get(str(figure["artifact_id"]))
+            if assigned is None:
+                raise DualAudienceDeliveryError(f"publication figure {figure['file_name']!r} has no unique Source Data CSV")
+            _source_item, source_path, _source_record, _source_stem = assigned
+            filename = Path(str(figure["file_name"])).stem + ".csv"
+            shutil.copyfile(source_path, destination / filename)
+            figure["source_data_file"] = f"source_data/{filename}"
+
+
+def _structure_rows_by_artifact(
+    request: FinalProjectReportRequest,
+    *,
+    api: Any,
+    project_root: Path,
+    known_ids: set[str],
+    structures_dir: Path,
+) -> tuple[list[dict[str, Any]], dict[str, dict[str, Any]]]:
+    index_path = structures_dir / "INDEX.csv"
+    with index_path.open("r", encoding="utf-8-sig", newline="") as stream:
+        rows = list(csv.DictReader(stream))
+    for row in rows:
+        row["Frame"] = int(row["Frame"])
+        row["Atom_Count"] = int(row["Atom_Count"])
+    by_artifact: dict[str, dict[str, Any]] = {}
+    cursor = 0
+    for task in request.subtasks:
+        if not _trusted_task(task, known_ids):
+            continue
+        frame = _task_coordinate_frame(task, api=api, project_root=project_root, known_ids=known_ids)
+        if frame is None:
+            continue
+        if cursor >= len(rows):
+            raise DualAudienceDeliveryError("structure INDEX.csv does not cover every exported coordinate frame")
+        row = rows[cursor]
+        cursor += 1
+        for artifact_id in _task_artifact_ids(task):
+            by_artifact[str(artifact_id)] = row
+    if cursor != len(rows):
+        raise DualAudienceDeliveryError("structure INDEX.csv contains frames without an identifiable source state")
+    return rows, by_artifact
+
+
+def _build_figure_contexts(
+    inventory: list[dict[str, Any]],
+    result: FinalProjectReportResult,
+    request: FinalProjectReportRequest,
+    *,
+    structure_by_artifact: Mapping[str, Mapping[str, Any]],
+) -> list[dict[str, Any]]:
+    records = _visualization_records(result)
+    contexts: list[dict[str, Any]] = []
+    for figure in inventory:
+        record = _record_for_figure(figure, records)
+        parameters = _parameters_for_visual_record(record, request, figure)
+        parent_ids = set(str(item) for item in (figure.get("parent_artifact_ids") or ()))
+        input_ids = set(str(item) for item in (_mapping_value(
+            next((item for item in request.requested_visualizations
+                  if str(_mapping_value(item, "operation_id", "")) == str(record.get("operation_id") or "")), {}),
+            "input_artifact_ids", (),
+        ) or ()))
+        relevant_ids = parent_ids | input_ids
+        structure_map: dict[tuple[int, str], dict[str, Any]] = {}
+        for artifact_id in relevant_ids:
+            row = structure_by_artifact.get(artifact_id)
+            if row is not None:
+                structure_map[(int(row["Frame"]), str(row["Filename"]))] = dict(row)
+        explicit_labels = parameters.get("structure_labels") or parameters.get("academic_labels")
+        if not structure_map and explicit_labels:
+            labels = {str(value).casefold() for value in (explicit_labels if isinstance(explicit_labels, (list, tuple)) else [explicit_labels])}
+            for row in structure_by_artifact.values():
+                if str(row.get("Academic_Label", "")).casefold() in labels:
+                    structure_map[(int(row["Frame"]), str(row["Filename"]))] = dict(row)
+        structures = sorted(structure_map.values(), key=lambda row: int(row["Frame"]))
+        if not structures:
+            raise DualAudienceDeliveryError(
+                f"publication figure {figure['file_name']!r} has no exact mapping to an exported optimized structure"
+            )
+        matched_tasks = [
+            task for task in request.subtasks
+            if relevant_ids.intersection(str(value) for value in _task_artifact_ids(task))
+        ]
+        operation_id = str(record.get("operation_id") or "")
+        table_ids = _tables_for_figure(operation_id, parameters, figure, matched_tasks)
+        if not table_ids:
+            raise DualAudienceDeliveryError(
+                f"publication figure {figure['file_name']!r} has no declared or inferable SI Table S1–S4 mapping"
+            )
+        family = _figure_family(operation_id, parameters, figure)
+        caption = (
+            parameters.get("figure_caption")
+            or parameters.get("caption")
+            or figure.get("caption")
+        )
+        if not caption:
+            caption_templates = {
+                "reaction": "Reaction energetics and pathway selectivity derived from the reported reaction-energy data.",
+                "electronic": "Projected electronic density-of-states descriptors for the corresponding converged structure.",
+                "cdd": "Interfacial charge redistribution for the corresponding frozen-geometry analysis.",
+                "reactivity": "Local reactivity and chemical-bonding descriptors for the corresponding converged state.",
+                "vibrational": "Vibrational frequencies and thermochemical descriptors for the corresponding converged state.",
+                "structure": "Optimized Cartesian structure for the corresponding converged state.",
+            }
+            caption = caption_templates.get(
+                family,
+                "Publication figure generated from verified computational results.",
+            )
+        caption = _normalise_academic_typography(caption).strip()
+        _validate_academic_typography(caption, label=f"caption for {figure['file_name']}")
+        if _contains_internal_or_path(caption):
+            raise DualAudienceDeliveryError(f"caption for {figure['file_name']!r} contains internal identifiers or paths")
+        contexts.append({
+            **figure,
+            "operation_id": operation_id,
+            "family": family,
+            "caption": caption,
+            "table_ids": table_ids,
+            "structures": structures,
+            "tasks": matched_tasks,
+            "visual_record": record,
+            "parameters": parameters,
+        })
+    return contexts
+
+
+
+
+def _numeric_task_value(task: Mapping[str, Any], aliases: Sequence[str]) -> float | None:
+    return _first_numeric((task, _parsed(task)), aliases)
+
+
+def _academic_task_label(task: Mapping[str, Any]) -> str:
+    label = _academic_label(_value_from_task(task, ("academic_label", "label", "display_name")))
+    if label:
+        return label
+    system = _academic_label(_system_name(task))
+    return system or "Converged state"
+
+
+def _format_descriptor_values(value: Any) -> str | None:
+    if isinstance(value, Mapping):
+        rendered = []
+        for key, item in value.items():
+            number = _number(item)
+            label = _academic_label(str(key))
+            if number is not None and label:
+                rendered.append(f"{label}: {number:.4f}")
+        return ", ".join(rendered) if rendered else None
+    number = _number(value)
+    return f"{number:.4f}" if number is not None else None
+
+
+def _figures_for_table(contexts: Sequence[Mapping[str, Any]], table_id: str) -> list[str]:
+    return [
+        f"Figure {item['figure_number']}"
+        for item in contexts
+        if table_id in item.get("table_ids", ())
+    ]
+
+
+def _citation_suffix(contexts: Sequence[Mapping[str, Any]], table_id: str) -> str:
+    figures = _figures_for_table(contexts, table_id)
+    parts = []
+    if figures:
+        parts.append(", ".join(figures))
+    parts.append(f"Table {table_id}")
+    return f" ({'; '.join(parts)})."
+
+
+def _build_figure_captions(contexts: Sequence[Mapping[str, Any]]) -> str:
+    lines = ["# Figure captions", ""]
+    for item in contexts:
+        figure = f"Figure {item['figure_number']}"
+        caption = _normalise_academic_typography(item["caption"]).strip()
+        _validate_academic_typography(caption, label=f"caption for {figure}")
+        lines.extend([
+            f"## {figure}",
+            "",
+            caption,
+            "",
+            f"Source data: {item['source_data_file']}.",
+            "Related Supporting Information: " + ", ".join(f"Table {code}" for code in item["table_ids"]) + ".",
+            "Associated optimized structures: " + ", ".join(
+                f"structures/{row['Filename']} (frame {row['Frame']})"
+                for row in item["structures"]
+            ) + ".",
+            "",
+        ])
+    rendered = _normalise_academic_typography("\n".join(lines))
+    _validate_academic_typography(rendered, label="figure_captions.md")
+    return rendered
+
+
+def _build_results_and_discussion(
+    request: FinalProjectReportRequest,
+    contexts: Sequence[Mapping[str, Any]],
+) -> str:
+    sections: list[str] = ["# Results and Discussion", ""]
+    tasks = [task for task in request.subtasks if isinstance(task, Mapping)]
+    reaction_rows = []
+    for task in tasks:
+        energy = _numeric_task_value(task, ("delta_e_ev", "reaction_energy_ev", "reaction_energy", "delta_energy_ev"))
+        gibbs = _numeric_task_value(task, ("delta_g_ev", "reaction_free_energy_ev", "delta_gibbs_ev"))
+        selectivity = _numeric_task_value(task, (
+            "selectivity_delta_delta_g_ev", "selectivity_ddg_ev", "delta_delta_g_ev",
+        ))
+        desorption = _numeric_task_value(task, ("desorption_delta_g_ev", "delta_g_des_ev"))
+        if any(value is not None for value in (energy, gibbs, selectivity, desorption)):
+            pieces = [f"**{_academic_task_label(task)}**"]
+            if energy is not None:
+                pieces.append(f"the reported reaction energy was ΔE = {energy:.3f} eV")
+            if gibbs is not None:
+                pieces.append(f"the reported Gibbs free-energy change was ΔG = {gibbs:.3f} eV")
+            if selectivity is not None:
+                pieces.append(f"the reported selectivity difference was ΔΔG = {selectivity:.3f} eV")
+            if desorption is not None:
+                pieces.append(f"the reported desorption free-energy change was ΔG_des = {desorption:.3f} eV")
+            reaction_rows.append("; ".join(pieces) + ".")
+    if reaction_rows:
+        figure_refs = _figures_for_table(contexts, "S1")
+        citation = ", ".join(figure_refs + ["Table S1"])
+        sections.extend([
+            "## Reaction Energetics & Pathway Selectivity",
+            "",
+            "The available reaction-energy records are summarised below. Values are reported as supplied by the verified calculation results; no missing corrections or pathway rankings have been inferred.",
+            "",
+            *[f"- {row}" for row in reaction_rows],
+            "",
+            f"The corresponding reaction energetics are tabulated and illustrated in {citation}.",
+            "",
+        ])
+
+    dband_rows = []
+    for task in tasks:
+        value = _numeric_task_value(task, ("d_band_center_ev", "d_band_centre_ev", "epsilon_d_ev"))
+        if value is not None:
+            dband_rows.append(f"- **{_academic_task_label(task)}**: ε_d = {value:.3f} eV.")
+    if dband_rows:
+        figure_refs = _figures_for_table(contexts, "S3")
+        citation = ", ".join(figure_refs + ["Table S3"])
+        sections.extend([
+            "## Electronic Structure & $d$-Band Center",
+            "",
+            "The reported $d$-band-centre values are listed without extrapolation:",
+            "",
+            *dband_rows,
+            "",
+            f"The electronic descriptors are summarised and illustrated in {citation}.",
+            "",
+        ])
+
+    cdd_rows = []
+    cdd_aliases = (
+        "charge_density_difference", "cdd", "delta_rho", "delta_rho_grid",
+        "planar_averaged_charge_density_difference", "planar_average_delta_rho",
+        "charge_redistribution",
+    )
+    for task in tasks:
+        value = _first_value((task, _parsed(task)), cdd_aliases)
+        if value not in (None, "", [], {}):
+            cdd_rows.append(_academic_task_label(task))
+    if cdd_rows:
+        cdd_labels = list(dict.fromkeys(cdd_rows))
+        figure_refs = _figures_for_table(contexts, "S3")
+        citation = ", ".join(figure_refs + ["Table S3"])
+        sections.extend([
+            "## Interfacial Charge Redistribution (CDD)",
+            "",
+            "Structured charge-density-difference output is present for "
+            + ", ".join(f"**{label}**" for label in cdd_labels)
+            + ". The corresponding spatial redistribution and any planar-averaged profile are retained with the associated source data; this draft does not infer a charge-transfer direction or magnitude where no numerical summary was supplied.",
+            "",
+            f"The electronic descriptors are reported and illustrated in {citation}.",
+            "",
+        ])
+
+    reactivity_rows = []
+    for task in tasks:
+        values = []
+        plus = _format_descriptor_values(_first_value((task, _parsed(task)), (
+            "fukui_plus", "fukui_f_plus", "condensed_fukui_plus", "fk_plus",
+        )))
+        minus = _format_descriptor_values(_first_value((task, _parsed(task)), (
+            "fukui_minus", "fukui_f_minus", "condensed_fukui_minus", "fk_minus",
+        )))
+        bonds = _format_descriptor_values(_first_value((task, _parsed(task)), (
+            "mayer_bond_orders", "fuzzy_bond_orders", "bond_orders", "mayer_orders",
+        )))
+        if plus is not None:
+            values.append(f"condensed $f_k^+$: {plus}")
+        if minus is not None:
+            values.append(f"condensed $f_k^-$: {minus}")
+        if bonds is not None:
+            values.append(f"reported bond orders: {bonds}")
+        if values:
+            reactivity_rows.append(f"- **{_academic_task_label(task)}**: " + "; ".join(values) + ".")
+    if reactivity_rows:
+        vib_present = any(_task_has(task, _VIBRATION_ALIASES) for task in tasks)
+        table_refs = ["Table S3"] + (["Table S4"] if vib_present else [])
+        figure_refs = list(dict.fromkeys(
+            figure
+            for code in (["S3", "S4"] if vib_present else ["S3"])
+            for figure in _figures_for_table(contexts, code)
+        ))
+        citation = ", ".join(figure_refs + table_refs)
+        sections.extend([
+            "## Local Reactivity (Condensed Fukui) & Chemical Bonding (Bond Orders)",
+            "",
+            "The available local-reactivity and bonding descriptors are reported as supplied:",
+            "",
+            *reactivity_rows,
+            "",
+            f"These quantities are collated in {citation}.",
+            "",
+        ])
+
+    if len(sections) == 2:
+        sections.extend([
+            "## Data availability",
+            "",
+            "No structured reaction-energy, electronic-descriptor, charge-density-difference, condensed-Fukui, or bond-order values were supplied for narrative interpretation. The Supporting Information tables and verified figure source files remain the authoritative record of the delivered data.",
+            "",
+        ])
+    rendered = _normalise_academic_typography("\n".join(sections))
+    _validate_academic_typography(rendered, label="Results_and_Discussion.md")
+    if _contains_internal_or_path(rendered):
+        raise DualAudienceDeliveryError("Results_and_Discussion.md contains internal identifiers or local paths")
+    return rendered
+
+
+def _build_delivery_index(contexts: Sequence[Mapping[str, Any]]) -> str:
+    lines = [
+        "# Delivery index",
+        "",
+        "| Figure | Figure file | Source Data CSV | Supporting Information tables | Optimized structure file(s) and frame(s) |",
+        "|---|---|---|---|---|",
+    ]
+    for item in contexts:
+        if not item.get("source_data_file") or not item.get("table_ids") or not item.get("structures"):
+            raise DualAudienceDeliveryError(
+                f"publication figure {item.get('file_name')!r} has an incomplete delivery mapping"
+            )
+        tables = "; ".join(f"Table {code}" for code in item["table_ids"])
+        structures = "; ".join(
+            f"structures/{row['Filename']} (frame {row['Frame']} in SI_optimized_coordinates.xyz)"
+            for row in item["structures"]
+        )
+        lines.append(
+            f"| Figure {item['figure_number']} | figures/{item['file_name']} | "
+            f"{item['source_data_file']} | {tables} | {structures} |"
+        )
+    if not contexts:
+        lines.append("| — | No publication figures were generated | — | — | — |")
+    return "\n".join(lines) + "\n"
+
+
+def _package_tree(root: Path) -> tuple[str, list[tuple[str, bool]]]:
+    entries: list[tuple[str, bool]] = []
+
+    def walk(directory: Path, prefix: str = "") -> list[str]:
+        children = sorted(
+            (item for item in directory.iterdir() if not item.is_symlink()),
+            key=lambda item: (not item.is_dir(), item.name.casefold(), item.name),
+        )
+        rendered: list[str] = []
+        for index, item in enumerate(children):
+            last = index == len(children) - 1
+            connector = "└── " if last else "├── "
+            relative = item.relative_to(root).as_posix()
+            entries.append((relative, item.is_dir()))
+            suffix = "/" if item.is_dir() else ""
+            rendered.append(prefix + connector + item.name + suffix)
+            if item.is_dir():
+                continuation = "    " if last else "│   "
+                rendered.extend(walk(item, prefix + continuation))
+        return rendered
+
+    lines = [root.name + "/", *walk(root)]
+    return "\n".join(lines), entries
+
+
+def _package_entry_description(relative: str, is_directory: bool) -> str:
+    name = Path(relative).name
+    if is_directory:
+        return {
+            "figures": "Publication-ready figure files.",
+            "source_data": "CSV files containing the numerical data behind each publication figure.",
+            "structures": "Individual optimized structures and their frame-to-file index.",
+        }.get(name, "Supporting publication materials.")
+    if name == "README.md":
+        return "Package guide and complete contents tree."
+    if name == "DELIVERY_INDEX.md":
+        return "Exact cross-reference between figures, source data, SI tables, and structure frames."
+    if name == "Results_and_Discussion.md":
+        return "Data-grounded academic English Results and Discussion draft."
+    if name == "figure_captions.md":
+        return "Publication-formatted figure captions and related source/SI references."
+    if name == "SI_tables.xlsx":
+        return "Four Supporting Information tables covering energetics, states, electronic descriptors, and vibrational thermochemistry."
+    if name == "SI_optimized_coordinates.xyz":
+        return "Multi-frame XYZ archive of the converged optimized structures."
+    if name == "computational_methods_manuscript.md":
+        return "Academic description of the computational methods used."
+    if name == "INDEX.csv":
+        return "Frame number, academic label, Hill formula, atom count, charge, multiplicity, and baseline energy for each structure."
+    if name.endswith(".xyz"):
+        return "Standalone Cartesian coordinates for one converged optimized structure."
+    if name.endswith(".csv"):
+        return "Numerical source data corresponding to the publication figure with the same file stem."
+    if name.endswith((".png", ".tif", ".tiff", ".svg", ".pdf")):
+        return "Publication figure."
+    return "Supporting publication material."
+
+
+def _build_package_readme(journal_dir: Path) -> str:
+    tree, entries = _package_tree(journal_dir)
+    lines = [
+        "# Publication package guide",
+        "",
+        "This directory contains the manuscript-facing figures, numerical source data, Supporting Information, and optimized structures. File names and cross-references are designed for direct editorial and peer-review use.",
+        "",
+        "## Complete contents",
+        "",
+        "~~~text",
+        tree,
+        "~~~",
+        "",
+        "| Item | Purpose |",
+        "|---|---|",
+    ]
+    for relative, is_directory in entries:
+        display = relative + ("/" if is_directory and not relative.endswith("/") else "")
+        lines.append(
+            f"| {display} | {_package_entry_description(relative, is_directory)} |"
+        )
+    lines.extend([
+        "",
+        "Use DELIVERY_INDEX.md to trace each figure to its CSV source data, Supporting Information tables, and optimized-structure frame. structures/INDEX.csv provides the complete structure-frame inventory.",
+        "",
+    ])
+    return "\n".join(lines)
 
 
 def _scan_for_leaks(journal_dir: Path) -> None:
@@ -747,6 +1932,11 @@ def _scan_for_leaks(journal_dir: Path) -> None:
             text = raw.decode("utf-8", errors="ignore")
             if _contains_internal_or_path(text):
                 failures.append(path.name)
+            if suffix == ".md":
+                try:
+                    _validate_academic_typography(text, label=path.name)
+                except DualAudienceDeliveryError:
+                    failures.append(f"{path.name}:academic-typography")
     if failures:
         raise DualAudienceDeliveryError(
             "journal package contains internal engineering metadata or local paths: "
@@ -771,6 +1961,8 @@ def build_dual_audience_delivery(
     visualization_executor: Any | None = None,
     data_analysis_source_root: str | Path | None = None,
     auto_discover_visualizations: bool = True,
+    strict_visual_qa: bool = True,
+    visual_qa_reports: Mapping[str, Any] | Sequence[Mapping[str, Any]] | None = None,
 ) -> DualAudienceDeliveryResult:
     """Build two isolated deliverables from the existing verified report contract."""
     selected = request if isinstance(request, FinalProjectReportRequest) else FinalProjectReportRequest.from_mapping(request)
@@ -807,7 +1999,20 @@ def build_dual_audience_delivery(
     _copy_report_artifact("visualization_bundle", owner_dir / "visualization_bundle.json", report, data_analysis_api, root)
 
     known_ids = _known_receipt_artifact_ids(selected)
+    visual_qa_audit = _validate_visual_qa_gate(
+        report,
+        strict_visual_qa=strict_visual_qa,
+        visual_qa_reports=visual_qa_reports,
+        api=data_analysis_api,
+        project_root=root,
+        known_ids=known_ids,
+    )
     inventory = _copy_figures(report, data_analysis_api, root, owner_dir, journal_dir)
+    if visual_qa_audit:
+        (owner_dir / "visual_qa_audit.json").write_text(
+            json.dumps(visual_qa_audit, ensure_ascii=False, sort_keys=True, indent=2) + "\\n",
+            encoding="utf-8",
+        )
     _owner_workbook(owner_dir / "owner_audit_summary.xlsx", selected, data_analysis_api, root, inventory, report)
     provenance = {
         "report_mode": report.report_mode,
@@ -845,13 +2050,43 @@ def build_dual_audience_delivery(
     methods, missing_methods = _build_methods_manuscript(selected, known_ids)
     (journal_dir / "computational_methods_manuscript.md").write_text(methods, encoding="utf-8")
     _build_si_tables(journal_dir / "SI_tables.xlsx", selected, known_ids)
+    structures_dir = journal_dir / "structures"
     coordinate_count, coordinate_warnings = _write_coordinates(
         journal_dir / "SI_optimized_coordinates.xyz",
         selected,
         data_analysis_api,
         root,
         known_ids,
+        structures_dir=structures_dir,
     )
+    _copy_source_data(
+        inventory,
+        report,
+        api=data_analysis_api,
+        project_root=root,
+        journal_dir=journal_dir,
+    )
+    _structure_rows, structure_by_artifact = _structure_rows_by_artifact(
+        selected,
+        api=data_analysis_api,
+        project_root=root,
+        known_ids=known_ids,
+        structures_dir=structures_dir,
+    )
+    figure_contexts = _build_figure_contexts(
+        inventory,
+        report,
+        selected,
+        structure_by_artifact=structure_by_artifact,
+    )
+    captions = _build_figure_captions(figure_contexts)
+    results_discussion = _build_results_and_discussion(selected, figure_contexts)
+    delivery_index = _build_delivery_index(figure_contexts)
+    (journal_dir / "figure_captions.md").write_text(captions, encoding="utf-8")
+    (journal_dir / "Results_and_Discussion.md").write_text(results_discussion, encoding="utf-8")
+    (journal_dir / "DELIVERY_INDEX.md").write_text(delivery_index, encoding="utf-8")
+    (journal_dir / "README.md").write_text("# Publication package guide" + chr(10), encoding="utf-8")
+    (journal_dir / "README.md").write_text(_build_package_readme(journal_dir), encoding="utf-8")
     warnings = [
         *(f"Method parameter not declared in verified scientific metadata: {item}" for item in missing_methods),
         *coordinate_warnings,

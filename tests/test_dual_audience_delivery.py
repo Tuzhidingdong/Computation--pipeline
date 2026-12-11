@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import csv
 import hashlib
 import json
 from contextlib import contextmanager
@@ -13,7 +14,10 @@ from openpyxl import load_workbook
 
 from pipeline_contracts.dual_audience_delivery import (
     DualAudienceDeliveryError,
+    _normalise_academic_typography,
     _scan_for_leaks,
+    _task_coordinate_frame,
+    _validate_academic_typography,
     build_dual_audience_delivery,
     collect_subtask_results_from_dirs,
 )
@@ -150,6 +154,9 @@ class SyntheticArtifactAPI:
 
 
 class SyntheticFigureRenderer:
+    def __init__(self, api: SyntheticArtifactAPI):
+        self.api = api
+
     def list_registered_operations(self):
         return [{
             "operation_id": "synthetic.figure.plot",
@@ -161,15 +168,41 @@ class SyntheticFigureRenderer:
     def execute(self, operation, *, input_paths, output_dir, parameters):
         assert operation["operation_id"] == "synthetic.figure.plot"
         assert input_paths
-        path = output_dir / "synthetic_plot.png"
+        path = output_dir / "pathway.png"
         path.write_bytes(b"\x89PNG\r\n\x1a\nsynthetic publication figure")
+        source_path = output_dir / "pathway.csv"
+        source_path.write_text(
+            "Energy (eV),Free energy (eV)\n0.250,0.180\n",
+            encoding="utf-8",
+        )
+        source = self.api.register_derived_artifact(
+            self.api.root,
+            source_path,
+            source_artifact_ids=list(parameters["source_artifact_ids"]),
+            format_id="csv",
+            role="source_data",
+        )
         return {
             "operation_id": operation["operation_id"],
             "operation_version": operation["operation_version"],
             "source_artifact_ids": list(parameters["source_artifact_ids"]),
             "outputs": [{"path": str(path), "format_id": "png", "role": "figure"}],
+            "source_data_artifacts": [{
+                "source_data_artifact_id": source["artifact_id"],
+                "source_data_sha256": source["sha256"],
+                "source_data_format": "csv",
+            }],
             "warnings": [],
         }
+
+
+class MissingSourceDataRenderer(SyntheticFigureRenderer):
+    def execute(self, operation, *, input_paths, output_dir, parameters):
+        result = dict(super().execute(
+            operation, input_paths=input_paths, output_dir=output_dir, parameters=parameters,
+        ))
+        result.pop("source_data_artifacts", None)
+        return result
 
 
 def _task(
@@ -191,6 +224,8 @@ def _task(
         "charge": 0,
         "multiplicity": 1,
         "calculation_type": "geometry_optimization",
+        "task_family": "geo_opt",
+        "energy_role": "geo_opt_baseline",
         "status": "COMPLETED",
         "slurm_terminal_state": "COMPLETED",
         "qc": {"status": "PASSED", "grade": "A"},
@@ -207,6 +242,13 @@ def _task(
             "coordination_numbers": {"A": 4},
             "spin_moments": {"A": 0.5},
             "charge_transfer": {"A": 0.1},
+            "delta_g_ev": 0.18,
+            "selectivity_delta_delta_g_ev": 0.07,
+            "d_band_center_ev": -1.25,
+            "charge_density_difference": [0.02, -0.01, 0.03],
+            "fukui_plus": {"C1": 0.22},
+            "fukui_minus": {"C1": 0.16},
+            "mayer_bond_orders": {"C1-H1": 0.84},
             "converged": True,
             "convergence_status": "CONVERGED",
             "optimized_coordinates": xyz,
@@ -297,6 +339,8 @@ def _fixture(tmp_path: Path):
             "schema_version": "1.0",
             "plan_id": "PLAN-SYNTHETIC",
             "method": {
+                "software": "CP2K",
+                "software_version": "2025.2",
                 "functional": "PBE",
                 "dispersion_correction": "D3(BJ)",
                 "basis_set": "GENERIC-BASIS",
@@ -304,10 +348,21 @@ def _fixture(tmp_path: Path):
                 "cutoff_ry": 500,
                 "rel_cutoff_ry": 60,
                 "cell": [20, 20, 20],
+                "cell_unit": "Å",
                 "poisson_solver": "MT",
                 "eps_scf": 1.0e-6,
+                "eps_scf_unit": "Ha",
                 "geometry_convergence_threshold": 0.001,
+                "geometry_convergence_threshold_unit": "Ha/Bohr",
                 "frequency_convergence_threshold": 1.0e-5,
+                "frequency_convergence_threshold_unit": "cm^-1",
+                "workflow_modules": ["vibrational_analysis", "thermochemistry"],
+                "hessian_scope": "full-atom",
+                "frozen_basis_strategy": "all atoms included in the Hessian",
+                "finite_displacement": {"value": 0.01, "unit": "Å"},
+                "temperature": {"value": 298.15, "unit": "K"},
+                "pressure": {"value": 101325, "unit": "Pa"},
+                "low_frequency_cutoff": {"value": 50, "unit": "cm^-1"},
             },
             "structure": {"periodicity": "NONE"},
             "metadata": {"frozen": True},
@@ -319,7 +374,11 @@ def _fixture(tmp_path: Path):
             "operation_id": "synthetic.figure.plot",
             "operation_version": "1.0.0",
             "input_artifact_ids": ["RESULT-001"],
-            "parameters": {},
+            "parameters": {
+                "figure_family": "reaction_energetics",
+                "table_ids": ["S1", "S2", "S3", "S4"],
+                "figure_caption": "Composite pathway: A -> B; selectivity DDG and electronic/vibrational descriptors.",
+            },
         }],
     }
     return root, api, request
@@ -358,7 +417,14 @@ def test_dual_package_separates_owner_lineage_from_clean_journal_si(tmp_path: Pa
         data_analysis_api=api,
         project_root=root,
         delivery_root=tmp_path / "delivery",
-        visualization_executor=SyntheticFigureRenderer(),
+        visualization_executor=SyntheticFigureRenderer(api),
+        visual_qa_reports=[{
+            "schema_version": "visual_qa_report.v1.0.0",
+            "passed": True,
+            "collision_count": 0,
+            "clipping_count": 0,
+            "dpi": 300,
+        }],
     )
 
     assert result.status == "COMPLETED"
@@ -371,6 +437,7 @@ def test_dual_package_separates_owner_lineage_from_clean_journal_si(tmp_path: Pa
     assert (owner / "provenance_manifest.json").is_file()
     assert (owner / "visualization_inventory.json").is_file()
     assert (owner / "visualization_manifest.json").is_file()
+    assert (owner / "visual_qa_audit.json").is_file()
 
     owner_book = load_workbook(owner / "owner_audit_summary.xlsx", data_only=True)
     assert owner_book.sheetnames == [
@@ -402,24 +469,92 @@ def test_dual_package_separates_owner_lineage_from_clean_journal_si(tmp_path: Pa
     method_text = methods.read_text(encoding="utf-8")
     assert "PBE" in method_text and "D3(BJ)" in method_text
     assert "[未在已验证输入中声明]" not in method_text
-    assert (journal / "figures_for_manuscript" / "figure_001.png").is_file()
+    assert (journal / "figures" / "fig1_pathway.png").is_file()
+
+    for required in (
+        "README.md",
+        "DELIVERY_INDEX.md",
+        "Results_and_Discussion.md",
+        "figure_captions.md",
+        "structures/INDEX.csv",
+        "structures/01_mol_a.xyz",
+        "structures/02_cat_1.xyz",
+        "source_data/fig1_pathway.csv",
+    ):
+        assert (journal / required).is_file(), required
+
+    with (journal / "structures" / "INDEX.csv").open(encoding="utf-8-sig", newline="") as stream:
+        structure_rows = list(csv.DictReader(stream))
+    assert [row["Frame"] for row in structure_rows] == ["1", "2"]
+    assert [row["Filename"] for row in structure_rows] == ["01_mol_a.xyz", "02_cat_1.xyz"]
+    assert [row["Hill_Formula"] for row in structure_rows] == ["CH2", "HHe"]
+    assert all(row["Charge"] == "0" and row["Multiplicity"] == "1" for row in structure_rows)
+    assert [row["Energy_Ha"] for row in structure_rows] == ["-10.0", "-20.0"]
+    for row in structure_rows:
+        standalone = ase_read(str(journal / "structures" / row["Filename"]))
+        assert len(standalone) == int(row["Atom_Count"])
+
+    source_csv = journal / "source_data" / "fig1_pathway.csv"
+    assert source_csv.read_text(encoding="utf-8").startswith("Energy (eV),Free energy (eV)")
+    assert source_csv.stem == Path("fig1_pathway.png").stem
+
+    delivery_index = (journal / "DELIVERY_INDEX.md").read_text(encoding="utf-8")
+    assert "Figure 1" in delivery_index
+    assert "figures/fig1_pathway.png" in delivery_index
+    assert "source_data/fig1_pathway.csv" in delivery_index
+    for table in ("Table S1", "Table S2", "Table S3", "Table S4"):
+        assert table in delivery_index
+    assert "structures/01_mol_a.xyz (frame 1" in delivery_index
+    assert "frame 1 in SI_optimized_coordinates.xyz" in delivery_index
+
+    results_text = (journal / "Results_and_Discussion.md").read_text(encoding="utf-8")
+    for section in (
+        "Reaction Energetics & Pathway Selectivity",
+        "Electronic Structure & $d$-Band Center",
+        "Interfacial Charge Redistribution (CDD)",
+        "Local Reactivity (Condensed Fukui) & Chemical Bonding (Bond Orders)",
+    ):
+        assert section in results_text
+    assert "ΔE = 0.250 eV" in results_text
+    assert "ΔG = 0.180 eV" in results_text
+    assert "ε_d = -1.250 eV" in results_text
+    assert "ΔΔG = 0.070 eV" in results_text
+    assert "Figure 1" in results_text and "Table S3" in results_text and "Table S4" in results_text
+    assert "->" not in results_text and "DDG" not in results_text
+
+    captions_text = (journal / "figure_captions.md").read_text(encoding="utf-8")
+    assert "A → B" in captions_text and "ΔΔG" in captions_text
+    assert "->" not in captions_text and "DDG" not in captions_text
+    readme_text = (journal / "README.md").read_text(encoding="utf-8")
+    for entry in ("figures/", "source_data/", "structures/", "DELIVERY_INDEX.md", "Results_and_Discussion.md"):
+        assert entry in readme_text
 
     si = load_workbook(si_tables, data_only=True)
     assert si.sheetnames == [
-        "Energies_and_Thermodynamics", "Vibrational_Frequencies", "Electronic_and_Structural",
+        "Table S1 Reaction Energetics",
+        "Table S2 Converged States",
+        "Table S3 Electronic Descriptors",
+        "Table S4 Vibrational Thermochem",
     ]
-    energy_headers = [cell.value for cell in si["Energies_and_Thermodynamics"][1]]
-    energy_row = dict(zip(energy_headers, [cell.value for cell in si["Energies_and_Thermodynamics"][2]]))
-    assert energy_row["System"] == "mol_a"
-    assert energy_row["Electronic_Energy_Ha"] == -10.0
-    assert energy_row["ZPE_eV"] == 0.12
-    vibration_headers = [cell.value for cell in si["Vibrational_Frequencies"][1]]
-    vibration_row = dict(zip(vibration_headers, [cell.value for cell in si["Vibrational_Frequencies"][2]]))
-    assert vibration_row["Imaginary_Frequency_Count"] == 1
-    assert vibration_row["Real_Frequencies_cm-1"] == "100, 200"
-    structure_headers = [cell.value for cell in si["Electronic_and_Structural"][1]]
-    structure_row = dict(zip(structure_headers, [cell.value for cell in si["Electronic_and_Structural"][2]]))
-    assert "A-B" in structure_row["Key_Bond_Lengths_Angstrom"]
+    s1_headers = [cell.value for cell in si["Table S1 Reaction Energetics"][1]]
+    s1_row = dict(zip(s1_headers, [cell.value for cell in si["Table S1 Reaction Energetics"][2]]))
+    assert s1_row["System"] == "mol a"
+    assert s1_row["ΔE (eV)"] == 0.25
+    s2_headers = [cell.value for cell in si["Table S2 Converged States"][1]]
+    s2_row = dict(zip(s2_headers, [cell.value for cell in si["Table S2 Converged States"][2]]))
+    assert s2_row["Standard Hill Formula"] == "CH2"
+    assert s2_row["E_elec (Ha)"] == -10.0
+    s3_headers = [cell.value for cell in si["Table S3 Electronic Descriptors"][1]]
+    s3_row = dict(zip(s3_headers, [cell.value for cell in si["Table S3 Electronic Descriptors"][2]]))
+    assert "A" in s3_row["Charge Transfer Δq (e)"]
+    assert "1.250" in s3_row["Key Bond Lengths (Å)"]
+    s4_headers = [cell.value for cell in si["Table S4 Vibrational Thermochem"][1]]
+    s4_row = dict(zip(s4_headers, [cell.value for cell in si["Table S4 Vibrational Thermochem"][2]]))
+    assert s4_row["E_ZPE (eV)"] == 0.12
+    assert s4_row["Imaginary Freqs (cm⁻¹)"] == "-35.0"
+    assert si["Table S1 Reaction Energetics"].freeze_panes == "A2"
+    assert si["Table S1 Reaction Energetics"]["A1"].font.bold is True
+    assert si["Table S1 Reaction Energetics"].column_dimensions["A"].width >= 12
     si.close()
 
     xyz_lines = coordinates.read_text(encoding="utf-8").splitlines()
@@ -431,12 +566,12 @@ def test_dual_package_separates_owner_lineage_from_clean_journal_si(tmp_path: Pa
         comment = xyz_lines[cursor + 1]
         assert comment.startswith("System=")
         assert "Formula=" in comment and "Charge=" in comment
-        assert "Multiplicity=" in comment and "E_Ha=" in comment
+        assert "Multiplicity=" in comment and "Energy_Ha=" in comment
         comments.append(comment)
         cursor += atom_count + 2
         frame_count += 1
     assert frame_count == 2
-    assert "mol_a" in comments[0] and "cat_1" in comments[1]
+    assert "mol a" in comments[0] and "cat 1" in comments[1]
     parsed_frames = ase_read(str(coordinates), index=":")
     assert len(parsed_frames) == 2
     assert parsed_frames[0].get_chemical_symbols() == ["C", "H", "H"]
@@ -475,12 +610,164 @@ def test_collector_reads_multiple_execution_directories_and_builds_request(tmp_p
         data_analysis_api=api,
         project_root=root,
         delivery_root=tmp_path / "collected_delivery",
-        visualization_executor=SyntheticFigureRenderer(),
+        visualization_executor=SyntheticFigureRenderer(api),
+        visual_qa_reports=[{
+            "schema_version": "visual_qa_report.v1.0.0",
+            "passed": True,
+            "collision_count": 0,
+            "clipping_count": 0,
+            "dpi": 300,
+        }],
     )
     assert result.status == "COMPLETED"
     assert (Path(result.owner_audit_directory) / "owner_audit_summary.xlsx").is_file()
     assert (Path(result.journal_submission_directory) / "SI_tables.xlsx").is_file()
 
+
+
+def test_coordinate_export_recomputes_hill_formula_and_rejects_88_vs_89(tmp_path: Path):
+    root, api, request = _fixture(tmp_path)
+    task = dict(request["subtasks"][0])
+    parsed = dict(task["parsed_results"])
+    xyz = "88\nsynthetic 88-atom frame\n" + "".join(
+        f"H {index * 0.1:.6f} 0.000000 0.000000\n" for index in range(88)
+    )
+    parsed["optimized_coordinates"] = xyz
+    task["parsed_results"] = parsed
+    task["formula"] = "H89"
+    task["atom_count"] = 89
+    known_ids = {"RESULT-001", "COORD-001"}
+    with pytest.raises(DualAudienceDeliveryError, match="does not match coordinate composition"):
+        _task_coordinate_frame(task, api=api, project_root=root, known_ids=known_ids)
+
+    task["formula"] = "H88"
+    with pytest.raises(DualAudienceDeliveryError, match="atom count 89"):
+        _task_coordinate_frame(task, api=api, project_root=root, known_ids=known_ids)
+
+
+def test_coordinate_export_uses_geometry_baseline_and_separates_single_point_energy(tmp_path: Path):
+    root, api, request = _fixture(tmp_path)
+    task = dict(request["subtasks"][0])
+    parsed = dict(task["parsed_results"])
+    parsed["geo_opt_baseline_energy_ha"] = -10.0
+    parsed["single_point_energy_ha"] = -9.5
+    task["parsed_results"] = parsed
+    frame = _task_coordinate_frame(
+        task,
+        api=api,
+        project_root=root,
+        known_ids={"RESULT-001", "COORD-001"},
+    )
+    assert frame is not None
+    comment = frame[0].splitlines()[1]
+    assert "Energy_Ha=-10.000000" in comment
+    assert "SP_Energy_Ha=-9.500000" in comment
+    assert "Formula=CH2" in comment
+
+    single_point = dict(task)
+    single_point["task_family"] = "single_point"
+    single_point["calculation_type"] = "single_point"
+    single_point["energy_role"] = "single_point"
+    with pytest.raises(DualAudienceDeliveryError, match="non-geometry-optimization energy"):
+        _task_coordinate_frame(
+            single_point,
+            api=api,
+            project_root=root,
+            known_ids={"RESULT-001", "COORD-001"},
+        )
+
+
+@pytest.mark.parametrize(
+    ("field", "invalid_value"),
+    [
+        ("charge", None),
+        ("charge", 0.0),
+        ("multiplicity", None),
+        ("multiplicity", 0),
+        ("multiplicity", 1.5),
+    ],
+)
+def test_coordinate_export_fails_closed_on_invalid_charge_or_multiplicity(
+    tmp_path: Path, field: str, invalid_value: Any,
+):
+    root, api, request = _fixture(tmp_path)
+    task = dict(request["subtasks"][0])
+    task[field] = invalid_value
+    with pytest.raises(DualAudienceDeliveryError, match=field.capitalize()):
+        _task_coordinate_frame(
+            task,
+            api=api,
+            project_root=root,
+            known_ids={"RESULT-001", "COORD-001"},
+        )
+
+
+def test_academic_text_normalizes_or_rejects_ascii_arrow_and_ddg(tmp_path: Path):
+    raw = "Path A -> Path B; DDG = 0.12 eV; Delta rho(z); epsilon_d; Angstrom."
+    normalised = _normalise_academic_typography(raw)
+    assert "A → Path B" in normalised
+    assert "ΔΔG = 0.12 eV" in normalised
+    assert "Δρ(z)" in normalised and "ε_d" in normalised and "Å" in normalised
+    assert "->" not in normalised and "DDG" not in normalised
+    with pytest.raises(DualAudienceDeliveryError, match="ASCII scientific notation"):
+        _validate_academic_typography(raw, label="synthetic caption")
+
+    journal = tmp_path / "journal"
+    journal.mkdir()
+    (journal / "figure_captions.md").write_text(raw, encoding="utf-8")
+    with pytest.raises(DualAudienceDeliveryError, match="academic-typography"):
+        _scan_for_leaks(journal)
+
+
+def test_visual_qa_failure_blocks_journal_figure_packaging(tmp_path: Path):
+    root, api, request = _fixture(tmp_path)
+    with pytest.raises(DualAudienceDeliveryError, match="collision_count"):
+        build_dual_audience_delivery(
+            request,
+            data_analysis_api=api,
+            project_root=root,
+            delivery_root=tmp_path / "blocked_delivery",
+            visualization_executor=SyntheticFigureRenderer(api),
+            visual_qa_reports=[{
+                "schema_version": "visual_qa_report.v1.0.0",
+                "passed": False,
+                "collision_count": 1,
+                "clipping_count": 0,
+                "dpi": 300,
+                "collisions": [{"type": "label_overlap"}],
+            }],
+        )
+
+
+def test_missing_source_data_mapping_blocks_publication_package(tmp_path: Path):
+    root, api, request = _fixture(tmp_path)
+    with pytest.raises(DualAudienceDeliveryError, match="no independently verified Source Data CSV"):
+        build_dual_audience_delivery(
+            request,
+            data_analysis_api=api,
+            project_root=root,
+            delivery_root=tmp_path / "missing_source_data_delivery",
+            visualization_executor=MissingSourceDataRenderer(api),
+            visual_qa_reports=[{
+                "schema_version": "visual_qa_report.v1.0.0",
+                "passed": True,
+                "collision_count": 0,
+                "clipping_count": 0,
+                "dpi": 300,
+            }],
+        )
+
+
+def test_visual_qa_missing_report_blocks_by_default(tmp_path: Path):
+    root, api, request = _fixture(tmp_path)
+    with pytest.raises(DualAudienceDeliveryError, match="missing visual_qa_report"):
+        build_dual_audience_delivery(
+            request,
+            data_analysis_api=api,
+            project_root=root,
+            delivery_root=tmp_path / "missing_qa_delivery",
+            visualization_executor=SyntheticFigureRenderer(api),
+        )
 
 
 def test_journal_leak_scanner_rejects_operational_markers_and_absolute_paths(tmp_path: Path):
