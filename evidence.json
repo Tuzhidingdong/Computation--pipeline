@@ -1,0 +1,410 @@
+{
+  "schema": "qa.local-lammps-orca-env-audit/1.0.0",
+  "audit_id": "qa/local-lammps-orca-env-audit-20261211",
+  "generated_at": "2026-12-11",
+  "mode": "tester-only-read-only",
+  "qa_branch": "qa/local-lammps-orca-env-audit-20261211",
+  "deliverable_base": {
+    "repository": "Computation--pipeline",
+    "head_sha": "43a100989ffe99b043fc7eb81dfd7262f2f4ee79",
+    "branch": "pr305head",
+    "expected_baseline": "b834b735",
+    "expected_baseline_present": false,
+    "status": "BASELINE_MISMATCH"
+  },
+  "path_redaction": {
+    "policy": "Absolute local path prefixes are replaced by aliases; repository labels are relative to the workspace root.",
+    "aliases": {
+      "WORKSPACE": "<workspace root>",
+      "ORCA_HOME": "<local ORCA installation root>",
+      "LAMMPS_HOME": "<local LAMMPS installation root>",
+      "MULTIWFN_HOME": "<local Multiwfn installation root>"
+    }
+  },
+  "repositories": [
+    {
+      "name": "Computation--pipeline",
+      "checkout_label": "primary checkout",
+      "head_sha": "43a100989ffe99b043fc7eb81dfd7262f2f4ee79",
+      "branch": "pr305head",
+      "detached_head": false,
+      "working_tree": {
+        "modified_tracked": [],
+        "untracked": ["test_output/", "test_state.db"]
+      }
+    },
+    {
+      "name": "Beilong_HPC",
+      "checkout_label": "primary checkout",
+      "head_sha": "4584061032d104f7c588481841981aba86a8f3f6",
+      "branch": null,
+      "detached_head": true,
+      "working_tree": {
+        "modified_tracked": [],
+        "untracked": ["route.txt"]
+      }
+    },
+    {
+      "name": "UCAS_hpc",
+      "checkout_label": "primary checkout",
+      "head_sha": "ebde5c1e76432d7e0d6728da804fb62dc5f84583",
+      "branch": "main",
+      "upstream": "origin/main",
+      "detached_head": false,
+      "working_tree": {
+        "modified_tracked": [".agents/skills/hpc-remote-workflow/scripts/hpc_job_record.py"],
+        "untracked_summary": "multiple smoke-test outputs and tests/H2O/ files"
+      }
+    },
+    {
+      "name": "Data_analysis",
+      "canonical_checkout_present": false,
+      "note": "Six local checkouts found; all detached HEAD and clean. Four distinct SHAs.",
+      "checkouts": [
+        {
+          "checkout_label": "outputs/audit_real_upstream_20261129/repos/data_analysis",
+          "head_sha": "489ac0da2999e002add50d8181d8cb92274c7d05",
+          "branch": null,
+          "detached_head": true
+        },
+        {
+          "checkout_label": "outputs/pipeline_pr9_artifact_chain_20261128/data_analysis",
+          "head_sha": "489ac0da2999e002add50d8181d8cb92274c7d05",
+          "branch": null,
+          "detached_head": true
+        },
+        {
+          "checkout_label": "outputs/pr10_real_da_acceptance_20261129/data_analysis",
+          "head_sha": "489ac0da2999e002add50d8181d8cb92274c7d05",
+          "branch": null,
+          "detached_head": true
+        },
+        {
+          "checkout_label": "outputs/wp3_v2_bench_20261211/repos/Data_analysis",
+          "head_sha": "805a9cb657d6ad222c1ada6926179aafc5f4987e",
+          "branch": null,
+          "detached_head": true
+        },
+        {
+          "checkout_label": "outputs/wp3_v3_bench_20261211/repos/Data_analysis",
+          "head_sha": "b1f6915e5478e1a6c8e3167a05d9ee268e4935b3",
+          "branch": null,
+          "detached_head": true
+        },
+        {
+          "checkout_label": "outputs/wp3_v4_bench_20261211/repos/Data_analysis",
+          "head_sha": "f5328cff18fc73aed1ce2d774ddd1aac79ede344",
+          "branch": null,
+          "detached_head": true,
+          "representative_for_audit": true
+        }
+      ]
+    }
+  ],
+  "local_runtime": {
+    "orca": {
+      "status": "AVAILABLE",
+      "root_alias": "ORCA_HOME",
+      "main_executable": "orca.exe",
+      "companion_executables": [
+        "orca_2mkl.exe",
+        "orca_2json.exe",
+        "orca_2aim.exe",
+        "orca_pltvib.exe",
+        "orca_plot.exe",
+        "many *_mpi.exe variants"
+      ],
+      "version": "5.0.4",
+      "version_source": "distribution archive filenames orca_5_0_4_win64_msmpi10_part1.zip/part2/part3, bundled orca_manual_5_0_4.pdf, Third_Party_Licenses_5.0.pdf",
+      "version_confidence": "high",
+      "runtime_version_probe": "NOT_PERFORMED",
+      "runtime_version_probe_reason": "would require running an actual ORCA input/calculation",
+      "no_argument_probe": "usage message only; no version banner",
+      "mpi_build": "MS-MPI 10 (msmpi10 archive naming; *_mpi.exe executables)",
+      "on_path": false
+    },
+    "mpi": {
+      "microsoft_mpi": {
+        "status": "AVAILABLE",
+        "mpiexec_version": "10.1.12498.18"
+      },
+      "openmpi_local": {
+        "status": "NOT_AVAILABLE",
+        "evidence": "mpirun not found; no OpenMPI installation detected in standard program locations"
+      }
+    },
+    "multiwfn": {
+      "status": "AVAILABLE",
+      "root_alias": "MULTIWFN_HOME",
+      "executable": "Multiwfn.exe",
+      "on_path": true,
+      "version_label": "3.8 dev",
+      "version_source": "installation directory label and bundled Multiwfn_3.8_dev.pdf / Multiwfn_manual_2026.11.3.pdf",
+      "runtime_version_probe": "NOT_PERFORMED",
+      "runtime_version_probe_reason": "GUI application not launched"
+    },
+    "orca_2mkl": {
+      "status": "AVAILABLE",
+      "executable": "orca_2mkl.exe",
+      "no_argument_probe": "usage printed with options -mkl, -molden, -emolden, -gbw, -cim"
+    },
+    "lammps": {
+      "status": "AVAILABLE",
+      "root_alias": "LAMMPS_HOME",
+      "binary": "bin/lmp.exe",
+      "binary_variants": {
+        "lmp": "AVAILABLE",
+        "lmp_mpi": "NOT_AVAILABLE",
+        "lmp_serial": "NOT_AVAILABLE"
+      },
+      "version": "4 Jul 2026",
+      "version_detail": "release / patch_4Jul2026-modified",
+      "mpi": "LAMMPS MPI STUBS (serial executable)",
+      "openmp": "OpenMP 5.2",
+      "accelerators": {
+        "kokkos": "OpenMP Serial, double precision, Kokkos 5.1.99",
+        "openmp_package": "AVAILABLE",
+        "gpu_package": "OpenCL, mixed precision; no compatible GPU present"
+      },
+      "fft": "FFTW3 double; KISS for KOKKOS",
+      "compiler": "MinGW-w64 64bit 13.0 / GNU C++ 16.1.1 20260501, C++20",
+      "installed_packages": [
+        "AMOEBA", "ASPHERE", "BOCS", "BODY", "BPM", "BROWNIAN", "CG-DNA", "CG-SPICA", "CLASS2", "COLLOID", "COLVARS",
+        "COMPRESS", "CORESHELL", "DIELECTRIC", "DIFFRACTION", "DIPOLE", "DPD-BASIC", "DPD-MESO", "DPD-REACT",
+        "DPD-SMOOTH", "DRUDE", "EFF", "ELECTRODE", "EXTRA-COMMAND", "EXTRA-COMPUTE", "EXTRA-DUMP",
+        "EXTRA-FIX", "EXTRA-MOLECULE", "EXTRA-PAIR", "FEP", "GPU", "GRANSURF", "GRANULAR", "GRAPHICS",
+        "INTERLAYER", "KOKKOS", "KSPACE", "LEPTON", "MACHDYN", "MANIFOLD", "MANYBODY", "MC", "MDI", "MEAM", "MESONT",
+        "MGPT", "MISC", "ML-HDNNP", "ML-IAP", "ML-POD", "ML-RANN", "ML-SNAP", "ML-UF3", "MOFFF", "MOLECULE", "MOLFILE",
+        "OPENMP", "OPT", "ORIENT", "PERI", "PHONON", "PLUGIN", "PTM", "QEQ", "QTB", "REACTION", "REAXFF", "REPLICA", "RHEO",
+        "RIGID", "SHOCK", "SMTBQ", "SPH", "SPIN", "SRD", "TALLY", "UEF", "VORONOI", "YAFF"
+      ],
+      "package_checks": {
+        "MOLECULE": "AVAILABLE",
+        "KSPACE": "AVAILABLE",
+        "REAXFF": "AVAILABLE",
+        "MANYBODY": "AVAILABLE",
+        "EXTRA-PAIR": "AVAILABLE",
+        "ML-IAP": "AVAILABLE",
+        "ML-MACE": "NOT_AVAILABLE"
+      },
+      "potentials_library": {
+        "status": "AVAILABLE",
+        "directory_type": "directory",
+        "total_files": 286,
+        "top_extensions": {
+          ".ldd": 23,
+          ".snap": 18,
+          ".snapparam": 18,
+          ".snapcoeff": 18,
+          ".table": 12,
+          ".tersoff": 11,
+          ".alloy": 10,
+          ".eam": 10,
+          ".fs": 10,
+          ".meam": 9,
+          ".model": 8,
+          ".cgdna": 8,
+          ".descriptor": 7,
+          ".ILP": 7,
+          ".mliap": 6,
+          ".agni": 6,
+          ".rann": 5
+        },
+        "representative_families": [
+          "EAM / EAM-alloy / FS",
+          "MEAM and MSMEAM",
+          "Tersoff",
+          "SNAP",
+          "ReaxFF (ffield.reax.*, ffield.ci-reax.CH, ci-reaxFF_ZBL.dat)",
+          "ML-IAP (*.mliap, *.mliap.model, *.mliap.descriptor)",
+          "POD",
+          "RANN",
+          "UF3"
+        ],
+        "mace_files_found": false
+      },
+      "plugin_directories": {
+        "status": "AVAILABLE",
+        "count": 2,
+        "files_each": 4,
+        "includes_plumed_plugin": true
+      }
+    }
+  },
+  "hpc_runtime_documented": {
+    "live_probe_performed": false,
+    "status_note": "Historical evidence checked into the local HPC repositories; not re-verified in this audit.",
+    "clusters": [
+      {
+        "cluster": "UCAS-HPC",
+        "software": "LAMMPS",
+        "version": "22Jul2025",
+        "module": "lammps/22Jul2025",
+        "executable": "lmp_mpi",
+        "mpi_modules_available": ["openmpi/4.1.8", "openmpi/5.0.9"],
+        "status": "AVAILABLE_DOCUMENTED",
+        "evidence": "smoke Job 172073 PASS"
+      },
+      {
+        "cluster": "UCAS-HPC",
+        "software": "ORCA",
+        "version": "6.1.0",
+        "module": "orca/6.1.0",
+        "mpi_modules_available": ["openmpi/4.1.8", "openmpi/5.0.9"],
+        "status": "AVAILABLE_DOCUMENTED",
+        "evidence": "H2 HF/def2-SVP smoke Job 172080 PASS"
+      },
+      {
+        "cluster": "BSCC-A",
+        "software": "ORCA",
+        "version": "5.0.1",
+        "module": "orca/5.0.1",
+        "mpi_documented": ["openmpi/4.1.5", "openmpi/5.0.6"],
+        "status": "AVAILABLE_DOCUMENTED",
+        "evidence": "H2 HF/STO-3G smoke Job 12476278 PASS"
+      },
+      {
+        "cluster": "BSCC-A",
+        "software": "LAMMPS",
+        "version": "VERSION_NOT_RECORDED",
+        "module": "newest loadable lammps module (historical smoke selection)",
+        "status": "AVAILABLE_DOCUMENTED",
+        "evidence": "256-atom LJ smoke Job 12476277 PASS"
+      }
+    ]
+  },
+  "upstream_capability_audit": {
+    "Data_analysis": {
+      "representative_head": "f5328cff18fc73aed1ce2d774ddd1aac79ede344",
+      "orca_parser": {
+        "status": "PLANNED_ONLY",
+        "implementation_found": false,
+        "registry_entries": [
+          {"path": "registries/formats.json", "line": 729, "id": "orca_output", "reader_candidates": ["cclib", "orca-parser"], "adapter_status": "planned"},
+          {"path": "registries/readers.json", "line": 533, "id": "orca-parser", "status": "planned"},
+          {"path": "registries/readers.json", "line": 95, "id": "cclib", "status": "candidate"}
+        ],
+        "function_entry_points": [
+          {"path": "src/data_analysis/dft_readers.py", "function": "list_dft_readers"},
+          {"path": "src/data_analysis/dft_readers.py", "function": "read_dft_file"}
+        ]
+      },
+      "lammps_parser": {
+        "status": "PLANNED_ONLY",
+        "implementation_found": false,
+        "registry_entries": [
+          {"path": "registries/formats.json", "line": 519, "id": "lammps_output", "reader_candidates": ["MDAnalysis", "ase"], "adapter_status": "planned"},
+          {"path": "registries/readers.json", "line": 324, "id": "MDAnalysis", "status": "candidate"},
+          {"path": "registries/readers.json", "line": 32, "id": "ase", "status": "candidate"}
+        ],
+        "function_entry_points": [
+          {"path": "src/data_analysis/md_readers.py", "function": "list_md_readers"},
+          {"path": "src/data_analysis/md_readers.py", "function": "md_reader_capabilities"},
+          {"path": "src/data_analysis/md_readers.py", "function": "read_cp2k_energy_artifact"},
+          {"path": "src/data_analysis/md_readers.py", "function": "iter_cp2k_xyz_frames"},
+          {"path": "src/data_analysis/md_readers.py", "function": "iter_cp2k_xyz_artifact_frames"}
+        ]
+      },
+      "schemas": {
+        "directory": "schemas/",
+        "count": 35,
+        "orca_specific": "NOT_FOUND",
+        "lammps_specific": "NOT_FOUND"
+      },
+      "slurm_templates": {
+        "status": "NOT_FOUND",
+        "mentions_only": [
+          "tests/test_pipeline_job_analysis_api.py",
+          "docs/DFT_REMEDIATION_PROGRESS.md",
+          "docs/DA_DEVELOPMENT_AND_CI_STATUS.md",
+          "docs/MD_POSTPROCESSING_ACCEPTANCE.md"
+        ]
+      },
+      "local_reader_dependencies": {
+        "ase": {"status": "AVAILABLE", "version": "3.29.0"},
+        "cclib": "NOT_AVAILABLE",
+        "MDAnalysis": "NOT_AVAILABLE",
+        "pymatgen": "NOT_AVAILABLE"
+      }
+    },
+    "Beilong_HPC": {
+      "orca_parser": {"status": "NOT_FOUND"},
+      "lammps_parser": {"status": "NOT_FOUND"},
+      "slurm_templates": [
+        ".agents/skills/bscc-a-hpc-workflow/templates/slurm/bscc-a-smoke.slurm",
+        ".agents/skills/bscc-a-hpc-workflow/templates/slurm-privacy-header.sbatch"
+      ],
+      "schemas": [
+        "schemas/pipeline-hpc-call-1.0.0.request.schema.json",
+        "schemas/pipeline-hpc-call-1.0.0.response.schema.json"
+      ],
+      "schema_scope": "generic HPC call contract; not LAMMPS/ORCA-specific",
+      "smoke_artifacts": [
+        "tests/batch/software-batch-v2/lammps/in.lj",
+        "tests/batch/software-batch-v2/lammps/sub.sh",
+        "tests/batch/software-batch-v2/orca-5.0.1/h2.inp",
+        "tests/batch/software-batch-v2/orca-5.0.1/sub.sh",
+        "tests/software-smoke/lammps/",
+        "tests/software-smoke/orca/"
+      ],
+      "function_entry_points": [
+        {"path": ".agents/skills/bscc-a-hpc-workflow/scripts/bscc_a_interface.py", "operations": ["capabilities", "preflight", "validate_input", "prepare", "submit", "status", "reconcile", "collect"]},
+        {"path": ".agents/skills/bscc-a-hpc-workflow/scripts/bscc_a_job_record.py", "role": "job record helper"},
+        {"path": ".agents/skills/bscc-a-hpc-workflow/scripts/bscc_a_resource_advisor.py", "role": "resource advisor"}
+      ]
+    },
+    "UCAS_hpc": {
+      "orca_parser": {"status": "NOT_FOUND"},
+      "lammps_parser": {"status": "NOT_FOUND"},
+      "slurm_templates": [
+        ".agents/skills/hpc-remote-workflow/templates/slurm/cp2k-2025.2-openmpi.slurm",
+        ".agents/skills/hpc-remote-workflow/templates/slurm/gpu-capability-probe.slurm",
+        "tests/software-smoke/lammps/job.slurm",
+        "tests/software-smoke/orca/job.slurm"
+      ],
+      "schemas": "NOT_AVAILABLE",
+      "function_entry_points": [
+        {"path": "scripts/software_module_inventory.sh", "function": "probe_module", "calls": ["probe_module lammps/22Jul2025 lmp_mpi lmp", "probe_module orca/6.1.0 orca"]},
+        {"path": ".agents/skills/hpc-remote-workflow/scripts/software_module_inventory.sh", "function": "probe_module", "calls": ["probe_module lammps/22Jul2025 lmp_mpi lmp", "probe_module orca/6.1.0 orca"]},
+        {"path": ".agents/skills/hpc-remote-workflow/scripts/hpc_gpu_build_probe.sh", "function": "probe", "calls": ["probe LAMMPS lammps/22Jul2025 lmp_mpi lammps"]},
+        {"path": ".agents/skills/hpc-remote-workflow/scripts/hpc_job_diagnose.sh", "role": "failure marker regex includes ORCA TERMINATED NORMALLY and Loop time of"}
+      ]
+    }
+  },
+  "version_compatibility_risk": {
+    "orca": {
+      "local": "5.0.4",
+      "ucas_hpc": "6.1.0",
+      "bscc_a": "5.0.1",
+      "risk": "ORCA 5.x and 6.x differ in keywords and output formatting; parsers and input templates must declare a target major version."
+    },
+    "lammps": {
+      "local": "4Jul2026",
+      "ucas_hpc": "22Jul2025",
+      "bscc_a": "VERSION_NOT_RECORDED",
+      "risk": "Package sets and force-field availability can differ between builds; local build is serial MPI STUBS."
+    }
+  },
+  "constraints_observed": [
+    "No calculation task was run.",
+    "No Slurm job was submitted.",
+    "No live SSH session was opened during this audit.",
+    "No source, configuration or test file in the audited repositories was modified.",
+    "Only REPORT.md and evidence.json are added on the QA branch."
+  ],
+  "limitations": [
+    "ORCA version is evidenced by distribution artifacts, not a runtime banner.",
+    "Multiwfn was not launched because it is a GUI application.",
+    "HPC statuses come from historical checked-in evidence, not fresh probes.",
+    "Computation--pipeline expected baseline b834b735 is absent from all local object databases; current HEAD 43a10098 was audited instead."
+  ],
+  "verdict": {
+    "local_orca": "PASS_PRESENCE_AND_VERSION_EVIDENCE",
+    "local_multiwfn": "PASS_PRESENCE",
+    "local_lammps": "PASS_WITH_CONSTRAINT_SERIAL_MPI_STUBS_AND_NO_ML_MACE",
+    "hpc_orca_lammps": "AVAILABLE_DOCUMENTED_NOT_LIVE_PROBED",
+    "upstream_lammps_orca_parsers": "NOT_FOUND",
+    "computation_pipeline_baseline": "BASELINE_MISMATCH",
+    "overall": "AUDIT_COMPLETE_WITH_GAPS"
+  }
+}
