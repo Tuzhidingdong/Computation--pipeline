@@ -37,6 +37,32 @@ The tests in `tests/test_electronic_handoff_integration.py` exercise this
 projection with synthetic paths, checksums and Artifact IDs only. They do not
 invoke CP2K, Multiwfn, a live Data_analysis checkout, or any scientific system.
 
+## Publication plotting operation contract
+
+The pinned Data_analysis release also exposes the four deterministic publication
+plot operations:
+
+- `dft.plot.reaction_pathway`
+- `dft.plot.group_comparison`
+- `dft.plot.pdos_dband`
+- `dft.plot.cdd_planar`
+
+Each operation returns a 300-DPI PNG, a vector PDF, its source-data CSV, and a
+`visual_qa_report.v1.0.0` report. The report envelope carries
+`schema`, `schema_version`, `passed`, `status`, `strict`, `thresholds`,
+`summary` and `checks`. Threshold metadata includes minimum DPI, minimum
+font size, canvas tolerance and text-overlap limits. Summary metadata records
+pass/warning/failure counts, collision/clipping counts and failure IDs. Each
+check carries an ID, status and explanatory message. Warnings remain distinct
+from hard failures; consumers must inspect the report's aggregate status and
+failure/collision/clipping fields rather than treating every warning as a failed
+figure.
+
+The lightweight assertions in `tests/test_electronic_handoff_integration.py`
+pin these four operation IDs and the report envelope alongside the electronic
+handoff mapping. The assertions use contract fixtures only; they do not claim a
+live 10-state WP3 calculation.
+
 ## Validation boundaries
 
 - CDD, PDOS, Bader and Fukui file inputs must be registered by Data_analysis;
