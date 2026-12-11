@@ -14,6 +14,7 @@ from openpyxl import load_workbook
 from pipeline_contracts.dual_audience_delivery import (
     DualAudienceDeliveryError,
     _scan_for_leaks,
+    _task_coordinate_frame,
     build_dual_audience_delivery,
     collect_subtask_results_from_dirs,
 )
@@ -191,6 +192,8 @@ def _task(
         "charge": 0,
         "multiplicity": 1,
         "calculation_type": "geometry_optimization",
+        "task_family": "geo_opt",
+        "energy_role": "geo_opt_baseline",
         "status": "COMPLETED",
         "slurm_terminal_state": "COMPLETED",
         "qc": {"status": "PASSED", "grade": "A"},
@@ -297,6 +300,8 @@ def _fixture(tmp_path: Path):
             "schema_version": "1.0",
             "plan_id": "PLAN-SYNTHETIC",
             "method": {
+                "software": "CP2K",
+                "software_version": "2025.2",
                 "functional": "PBE",
                 "dispersion_correction": "D3(BJ)",
                 "basis_set": "GENERIC-BASIS",
@@ -304,10 +309,21 @@ def _fixture(tmp_path: Path):
                 "cutoff_ry": 500,
                 "rel_cutoff_ry": 60,
                 "cell": [20, 20, 20],
+                "cell_unit": "Å",
                 "poisson_solver": "MT",
                 "eps_scf": 1.0e-6,
+                "eps_scf_unit": "Ha",
                 "geometry_convergence_threshold": 0.001,
+                "geometry_convergence_threshold_unit": "Ha/Bohr",
                 "frequency_convergence_threshold": 1.0e-5,
+                "frequency_convergence_threshold_unit": "cm^-1",
+                "workflow_modules": ["vibrational_analysis", "thermochemistry"],
+                "hessian_scope": "full-atom",
+                "frozen_basis_strategy": "all atoms included in the Hessian",
+                "finite_displacement": {"value": 0.01, "unit": "Å"},
+                "temperature": {"value": 298.15, "unit": "K"},
+                "pressure": {"value": 101325, "unit": "Pa"},
+                "low_frequency_cutoff": {"value": 50, "unit": "cm^-1"},
             },
             "structure": {"periodicity": "NONE"},
             "metadata": {"frozen": True},
@@ -359,6 +375,13 @@ def test_dual_package_separates_owner_lineage_from_clean_journal_si(tmp_path: Pa
         project_root=root,
         delivery_root=tmp_path / "delivery",
         visualization_executor=SyntheticFigureRenderer(),
+        visual_qa_reports=[{
+            "schema_version": "visual_qa_report.v1.0.0",
+            "passed": True,
+            "collision_count": 0,
+            "clipping_count": 0,
+            "dpi": 300,
+        }],
     )
 
     assert result.status == "COMPLETED"
@@ -371,6 +394,7 @@ def test_dual_package_separates_owner_lineage_from_clean_journal_si(tmp_path: Pa
     assert (owner / "provenance_manifest.json").is_file()
     assert (owner / "visualization_inventory.json").is_file()
     assert (owner / "visualization_manifest.json").is_file()
+    assert (owner / "visual_qa_audit.json").is_file()
 
     owner_book = load_workbook(owner / "owner_audit_summary.xlsx", data_only=True)
     assert owner_book.sheetnames == [
@@ -406,20 +430,29 @@ def test_dual_package_separates_owner_lineage_from_clean_journal_si(tmp_path: Pa
 
     si = load_workbook(si_tables, data_only=True)
     assert si.sheetnames == [
-        "Energies_and_Thermodynamics", "Vibrational_Frequencies", "Electronic_and_Structural",
+        "Table S1 Reaction Energetics",
+        "Table S2 Converged States",
+        "Table S3 Electronic Descriptors",
+        "Table S4 Vibrational Thermochem",
     ]
-    energy_headers = [cell.value for cell in si["Energies_and_Thermodynamics"][1]]
-    energy_row = dict(zip(energy_headers, [cell.value for cell in si["Energies_and_Thermodynamics"][2]]))
-    assert energy_row["System"] == "mol_a"
-    assert energy_row["Electronic_Energy_Ha"] == -10.0
-    assert energy_row["ZPE_eV"] == 0.12
-    vibration_headers = [cell.value for cell in si["Vibrational_Frequencies"][1]]
-    vibration_row = dict(zip(vibration_headers, [cell.value for cell in si["Vibrational_Frequencies"][2]]))
-    assert vibration_row["Imaginary_Frequency_Count"] == 1
-    assert vibration_row["Real_Frequencies_cm-1"] == "100, 200"
-    structure_headers = [cell.value for cell in si["Electronic_and_Structural"][1]]
-    structure_row = dict(zip(structure_headers, [cell.value for cell in si["Electronic_and_Structural"][2]]))
-    assert "A-B" in structure_row["Key_Bond_Lengths_Angstrom"]
+    s1_headers = [cell.value for cell in si["Table S1 Reaction Energetics"][1]]
+    s1_row = dict(zip(s1_headers, [cell.value for cell in si["Table S1 Reaction Energetics"][2]]))
+    assert s1_row["System"] == "mol a"
+    assert s1_row["ΔE (eV)"] == 0.25
+    s2_headers = [cell.value for cell in si["Table S2 Converged States"][1]]
+    s2_row = dict(zip(s2_headers, [cell.value for cell in si["Table S2 Converged States"][2]]))
+    assert s2_row["Standard Hill Formula"] == "CH2"
+    assert s2_row["E_elec (Ha)"] == -10.0
+    s3_headers = [cell.value for cell in si["Table S3 Electronic Descriptors"][1]]
+    s3_row = dict(zip(s3_headers, [cell.value for cell in si["Table S3 Electronic Descriptors"][2]]))
+    assert "A" in s3_row["Charge Transfer Δq (e)"]
+    s4_headers = [cell.value for cell in si["Table S4 Vibrational Thermochem"][1]]
+    s4_row = dict(zip(s4_headers, [cell.value for cell in si["Table S4 Vibrational Thermochem"][2]]))
+    assert s4_row["E_ZPE (eV)"] == 0.12
+    assert s4_row["Imaginary Freqs (cm⁻¹)"] == "-35.0"
+    assert si["Table S1 Reaction Energetics"].freeze_panes == "A2"
+    assert si["Table S1 Reaction Energetics"]["A1"].font.bold is True
+    assert si["Table S1 Reaction Energetics"].column_dimensions["A"].width >= 12
     si.close()
 
     xyz_lines = coordinates.read_text(encoding="utf-8").splitlines()
@@ -431,12 +464,12 @@ def test_dual_package_separates_owner_lineage_from_clean_journal_si(tmp_path: Pa
         comment = xyz_lines[cursor + 1]
         assert comment.startswith("System=")
         assert "Formula=" in comment and "Charge=" in comment
-        assert "Multiplicity=" in comment and "E_Ha=" in comment
+        assert "Multiplicity=" in comment and "Energy_Ha=" in comment
         comments.append(comment)
         cursor += atom_count + 2
         frame_count += 1
     assert frame_count == 2
-    assert "mol_a" in comments[0] and "cat_1" in comments[1]
+    assert "mol a" in comments[0] and "cat 1" in comments[1]
     parsed_frames = ase_read(str(coordinates), index=":")
     assert len(parsed_frames) == 2
     assert parsed_frames[0].get_chemical_symbols() == ["C", "H", "H"]
@@ -476,6 +509,13 @@ def test_collector_reads_multiple_execution_directories_and_builds_request(tmp_p
         project_root=root,
         delivery_root=tmp_path / "collected_delivery",
         visualization_executor=SyntheticFigureRenderer(),
+        visual_qa_reports=[{
+            "schema_version": "visual_qa_report.v1.0.0",
+            "passed": True,
+            "collision_count": 0,
+            "clipping_count": 0,
+            "dpi": 300,
+        }],
     )
     assert result.status == "COMPLETED"
     assert (Path(result.owner_audit_directory) / "owner_audit_summary.xlsx").is_file()
