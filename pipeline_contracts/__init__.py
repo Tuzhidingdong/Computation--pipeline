@@ -140,3 +140,19 @@ __all__ += [
     "parse_cp2k_vibrational_output",
     "compute_harmonic_thermochemistry",
 ]
+
+from .academic_methods_renderer import (
+    ComputationalMethodsSpec,
+    MethodsValidationError,
+    PhysicalQuantity,
+    render_academic_methods,
+    render_computational_methods,
+)
+
+__all__ += [
+    "ComputationalMethodsSpec",
+    "MethodsValidationError",
+    "PhysicalQuantity",
+    "render_academic_methods",
+    "render_computational_methods",
+]
