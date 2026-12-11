@@ -3,6 +3,9 @@ from __future__ import annotations
 import csv
 import hashlib
 import json
+import struct
+import zlib
+from types import SimpleNamespace
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, Iterator, Mapping
@@ -16,6 +19,11 @@ from pipeline_contracts.dual_audience_delivery import (
     DualAudienceDeliveryError,
     _normalise_academic_typography,
     _scan_for_leaks,
+    _copy_figures,
+    _build_figure_captions,
+    _build_delivery_index,
+    _format_descriptor_values,
+    _key_atom_indices,
     _task_coordinate_frame,
     _write_coordinates,
     _assert_journal_package_whitelist,
@@ -55,7 +63,7 @@ class SyntheticArtifactAPI:
         parents: tuple[str, ...] = (),
     ) -> dict[str, Any]:
         path = self.root / "data" / "original_received" / original_name
-        path.write_bytes(payload)
+        path.write_bytes(_synthetic_png_bytes(b"synthetic figure pixels"))
         record = {
             "schema_version": "1.0.0",
             "artifact_id": artifact_id,
@@ -174,7 +182,7 @@ class SyntheticFigureRenderer:
         assert operation["operation_id"] == "synthetic.figure.plot"
         assert input_paths
         path = output_dir / "pathway.png"
-        path.write_bytes(b"\x89PNG\r\n\x1a\nsynthetic publication figure")
+        path.write_bytes(_synthetic_png_bytes(b"synthetic figure pixels"))
         source_path = output_dir / "pathway.csv"
         source_path.write_text(
             "Energy (eV),Free energy (eV)\n0.250,0.180\n",
@@ -233,8 +241,8 @@ class PublicationPlotArtifactAPI(SyntheticArtifactAPI):
         pdf = output_dir / f"{stem}.pdf"
         source_data = output_dir / f"{stem}_source_data.csv"
         qa_path = output_dir / f"{stem}_visual_qa_report.json"
-        png.write_bytes(b"\\x89PNG\\r\\n\\x1a\\nsynthetic publication figure")
-        pdf.write_bytes(b"%PDF-1.7\\nsynthetic vector figure")
+        png.write_bytes(_synthetic_png_bytes(b"synthetic publication plot pixels"))
+        pdf.write_bytes(_synthetic_pdf_bytes(b"synthetic vector plot content"))
         source_data.write_text("x,y\\n0,1\\n", encoding="utf-8")
         qa = {
             "schema": "visual_qa_report.v1.0.0",
@@ -394,6 +402,7 @@ def _fixture(tmp_path: Path):
         task_id="task-a", job_id="J-001", system="mol_a", formula="CH2",
         energy=-10.0, result_id="RESULT-001", coordinate_id="COORD-001", xyz=xyz_a,
     )
+    task_a["key_atoms"] = [1]
     task_b = _task(
         task_id="task-b", job_id="J-002", system="cat_1", formula="HHe",
         energy=-20.0, result_id="RESULT-002", coordinate_id="COORD-002", xyz=xyz_b,
@@ -1032,3 +1041,219 @@ def test_collector_deduplicates_overlapping_parent_and_nested_directories(tmp_pa
     assert len(collected.subtasks) == 1
     assert collected.subtasks[0]["task_id"] == task["task_id"]
 
+
+
+
+def _png_chunk(kind: bytes, payload: bytes) -> bytes:
+    return (
+        struct.pack(">I", len(payload)) + kind + payload
+        + struct.pack(">I", zlib.crc32(kind + payload) & 0xFFFFFFFF)
+    )
+
+
+def _synthetic_png_bytes(pixel_payload: bytes, *, text_value: bytes | None = None) -> bytes:
+    """Build a valid 300-DPI RGB PNG whose pixel stream can contain arbitrary bytes."""
+    width = max(1, (len(pixel_payload) + 2) // 3)
+    pixels = pixel_payload.ljust(width * 3, b"\x40")
+    ihdr = struct.pack(">IIBBBBB", width, 1, 8, 2, 0, 0, 0)
+    chunks = [
+        _png_chunk(b"IHDR", ihdr),
+        _png_chunk(b"pHYs", struct.pack(">IIB", 11811, 11811, 1)),
+    ]
+    if text_value is not None:
+        chunks.append(_png_chunk(b"tEXt", b"Comment\x00" + text_value))
+    chunks.extend([
+        _png_chunk(b"IDAT", zlib.compress(b"\x00" + pixels, level=0)),
+        _png_chunk(b"IEND", b""),
+    ])
+    return b"\x89PNG\r\n\x1a\n" + b"".join(chunks)
+
+
+def _synthetic_pdf_bytes(content_payload: bytes, *, author: bytes = b"Synthetic author") -> bytes:
+    """Build a vector PDF with compressed page content and a standard Info dictionary."""
+    escaped_author = author.replace(b"\\", b"\\\\").replace(b"(", b"\\(").replace(b")", b"\\)")
+    page_stream = zlib.compress(
+        b"BT /F1 12 Tf 12 12 Td (" + content_payload + b") Tj ET",
+        level=0,
+    )
+    objects = [
+        b"<< /Type /Catalog /Pages 2 0 R >>",
+        b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+        b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << >> /Contents 4 0 R >>",
+        b"<< /Length " + str(len(page_stream)).encode("ascii") + b" /Filter /FlateDecode >>\nstream\n"
+        + page_stream + b"\nendstream",
+        b"<< /Title (Synthetic vector figure) /Author (" + escaped_author + b") /Creator (Synthetic test) >>",
+    ]
+    payload = bytearray(b"%PDF-1.5\n")
+    offsets = [0]
+    for index, obj in enumerate(objects, start=1):
+        offsets.append(len(payload))
+        payload.extend(str(index).encode("ascii") + b" 0 obj\n" + obj + b"\nendobj\n")
+    xref_offset = len(payload)
+    payload.extend(b"xref\n0 6\n0000000000 65535 f \n")
+    for offset in offsets[1:]:
+        payload.extend(f"{offset:010d} 00000 n \n".encode("ascii"))
+    payload.extend(
+        b"trailer\n<< /Size 6 /Root 1 0 R /Info 5 0 R >>\nstartxref\n"
+        + str(xref_offset).encode("ascii") + b"\n%%EOF\n"
+    )
+    return bytes(payload)
+
+
+def test_compressed_png_pdf_and_tiff_streams_are_not_raw_utf8_scanned(tmp_path: Path):
+    synthetic_path = b"C:\\synthetic\\private-output.txt"
+    journal = tmp_path / "safe-binary-package"
+    journal.mkdir()
+    (journal / "figure.png").write_bytes(_synthetic_png_bytes(synthetic_path))
+    (journal / "figure.pdf").write_bytes(_synthetic_pdf_bytes(synthetic_path))
+    (journal / "figure.tiff").write_bytes(b"TIFF-binary-container:" + synthetic_path)
+    _scan_for_leaks(journal)
+
+
+def test_png_text_and_pdf_info_metadata_leaks_are_rejected(tmp_path: Path):
+    synthetic_path = b"C:\\synthetic\\private-output.txt"
+    png_dir = tmp_path / "png-metadata"
+    png_dir.mkdir()
+    (png_dir / "figure.png").write_bytes(
+        _synthetic_png_bytes(b"clean pixels", text_value=synthetic_path)
+    )
+    with pytest.raises(DualAudienceDeliveryError, match="internal engineering metadata or local paths"):
+        _scan_for_leaks(png_dir)
+
+    pdf_dir = tmp_path / "pdf-metadata"
+    pdf_dir.mkdir()
+    (pdf_dir / "figure.pdf").write_bytes(
+        _synthetic_pdf_bytes(b"clean vector content", author=synthetic_path)
+    )
+    with pytest.raises(DualAudienceDeliveryError, match="internal engineering metadata or local paths"):
+        _scan_for_leaks(pdf_dir)
+
+
+def test_four_logical_figures_share_png_pdf_numbers_and_structure_mappings(tmp_path: Path):
+    root = tmp_path / "project"
+    root.mkdir()
+    api = SyntheticArtifactAPI(root)
+    figure_items = []
+    visual_records = []
+    qa = {"schema": "visual_qa_report.v1.0.0", "passed": True}
+    for figure_number in range(1, 5):
+        artifact_ids = []
+        for suffix, format_id, payload in (
+            (".png", "png", _synthetic_png_bytes(b"synthetic pixels")),
+            (".pdf", "pdf", _synthetic_pdf_bytes(b"synthetic vector content")),
+        ):
+            artifact_id = f"SYNTHETIC-FIGURE-{figure_number}-{format_id.upper()}"
+            api.add_artifact(
+                artifact_id, payload, format_id=format_id, role="figure",
+                original_name=f"plot_{figure_number}{suffix}",
+                parents=("SYNTHETIC-RESULT",),
+            )
+            artifact_ids.append(artifact_id)
+            figure_items.append({
+                "artifact_id": artifact_id,
+                "format_id": format_id,
+                "role": "figure",
+                "parent_artifact_ids": ["SYNTHETIC-RESULT"],
+                "visual_qa_report": qa,
+                "verified_readback": True,
+            })
+        visual_records.append({
+            "operation_id": f"synthetic.figure.operation.{figure_number}",
+            "operation_version": "1.0.0",
+            "artifacts": [{"artifact_id": artifact_id} for artifact_id in artifact_ids],
+        })
+    result = SimpleNamespace(
+        visualization_artifacts=figure_items,
+        visualization_bundle={
+            "requests": visual_records,
+            "registered_visualization_artifacts": [],
+        },
+    )
+    owner, journal = tmp_path / "owner", tmp_path / "journal"
+    owner.mkdir()
+    journal.mkdir()
+    inventory = _copy_figures(result, api, root, owner, journal)
+    assert [item["figure_number"] for item in inventory] == [1, 1, 2, 2, 3, 3, 4, 4]
+    names = {path.name for path in (journal / "figures").iterdir()}
+    for number in range(1, 5):
+        assert f"fig{number}_plot_{number}.png" in names
+        assert f"fig{number}_plot_{number}.pdf" in names
+
+    contexts = []
+    for number in range(1, 5):
+        for item in inventory:
+            if item["figure_number"] == number:
+                contexts.append({
+                    "figure_number": number,
+                    "file_name": item["file_name"],
+                    "caption": f"Synthetic comparison figure {number}.",
+                    "source_data_file": f"source_data/figure_{number}.csv",
+                    "visual_qa_report": qa,
+                    "table_ids": ["S1", "S3"],
+                    "structures": (
+                        [
+                            {"Filename": "structure_alpha.xyz", "Frame": 1},
+                            {"Filename": "structure_beta.xyz", "Frame": 2},
+                        ] if number == 1 else [
+                            {"Filename": f"structure_{number}.xyz", "Frame": number},
+                        ]
+                    ),
+                })
+    captions = _build_figure_captions(contexts)
+    delivery_index = _build_delivery_index(contexts)
+    assert captions.count("## Figure ") == 4
+    assert delivery_index.count("\n| Figure ") == 4
+    for number in range(1, 5):
+        row = next(line for line in delivery_index.splitlines() if line.startswith(f"| Figure {number} |"))
+        assert f"fig{number}_plot_{number}.png" in row
+        assert f"fig{number}_plot_{number}.pdf" in row
+        assert "PASS (visual_qa_report.v1.0.0)" in row
+    assert "structures/structure_alpha.xyz" in delivery_index
+    assert "structures/structure_beta.xyz" in delivery_index
+    assert captions.count("PASS (visual_qa_report.v1.0.0)") == 4
+
+
+def test_key_atom_selection_defaults_to_metal_centres_and_accepts_explicit_indices():
+    assert _key_atom_indices(({},), ["C", "Fe", "H"]) == [1]
+    assert _key_atom_indices(({"key_atoms": [3, 1]},), ["C", "Fe", "H"]) == [0, 2]
+
+
+def test_bond_order_summary_caps_large_mappings_at_twelve_pairs():
+    values = {f"synthetic pair {index:03d}": 1.0 / index for index in range(1, 101)}
+    summary = _format_descriptor_values(values, max_items=12, note_overflow=True)
+    assert summary is not None
+    assert summary.count("synthetic pair") == 12
+    assert "top 12 of 100 pairs shown" in summary
+    assert "synthetic pair 100" not in summary
+
+
+def test_large_bond_order_sets_are_summarised_in_results_and_table_s3(tmp_path: Path):
+    root, api, request = _fixture(tmp_path)
+    request["subtasks"][0]["parsed_results"]["mayer_bond_orders"] = {
+        f"synthetic pair {index:03d}": 1.0 / index
+        for index in range(1, 101)
+    }
+    result = build_dual_audience_delivery(
+        request,
+        data_analysis_api=api,
+        project_root=root,
+        delivery_root=tmp_path / "large-bond-order-delivery",
+        visualization_executor=SyntheticFigureRenderer(api),
+        visual_qa_reports=[{
+            "schema_version": "visual_qa_report.v1.0.0",
+            "passed": True,
+            "collision_count": 0,
+            "clipping_count": 0,
+            "dpi": 300,
+        }],
+    )
+    journal = Path(result.journal_submission_directory)
+    results_text = (journal / "Results_and_Discussion.md").read_text(encoding="utf-8")
+    workbook = load_workbook(journal / "SI_tables.xlsx", data_only=True)
+    bond_orders_cell = workbook["Table S3 Electronic Descriptors"].cell(row=2, column=7).value
+    workbook.close()
+    assert "top 12 of 100 pairs shown" in results_text
+    assert "top 12 of 100 pairs shown" in bond_orders_cell
+    assert bond_orders_cell.count("synthetic pair") == 12
+    assert "synthetic pair 013" not in results_text
+    assert "synthetic pair 013" not in bond_orders_cell

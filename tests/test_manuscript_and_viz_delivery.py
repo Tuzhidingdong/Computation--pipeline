@@ -12,8 +12,10 @@ from openpyxl import load_workbook
 
 from pipeline_contracts.manuscript_and_viz_delivery import (
     DefaultDataAnalysisVisualizationExecutor,
+    _strip_delivery_metadata,
     build_manuscript_grade_deliverables,
 )
+from pipeline_contracts.project_result_delivery import VisualizationRequest
 from pipeline_contracts.collection_and_parser_adapter import (
     extract_standardized_cp2k_summary,
     plan_output_collection,
@@ -1200,3 +1202,22 @@ def test_end_to_end_postprocess_recovery_reuse_visualization_and_four_deliverabl
     finally:
         store.close()
 
+
+
+
+def test_visualization_request_delivery_metadata_is_removed_before_dft_kwargs():
+    request = VisualizationRequest.from_mapping({
+        "operation_id": "dft.plot.group_comparison",
+        "operation_version": "1.0.0",
+        "input_artifact_ids": ["SYNTHETIC-SOURCE"],
+        "parameters": {
+            "chart_type": "grouped_bar",
+            "table_ids": ["S1", "S3"],
+            "figure_caption": "Synthetic comparison caption.",
+            "figure_number": 2,
+            "related_structures": ["synthetic-structure-label"],
+        },
+    })
+    forwarded = _strip_delivery_metadata(request.parameters)
+    assert forwarded == {"chart_type": "grouped_bar"}
+    assert not ({"table_ids", "figure_caption", "figure_number", "related_structures"} & set(forwarded))
