@@ -5,6 +5,7 @@ from __future__ import annotations
 from typing import Any, Mapping
 
 from .cp2k import CP2KCalculationInputBackend, CP2K_REQUIRED_METHOD
+from .lammps import LAMMPSCalculationInputBackend
 
 
 class DeclaredOnlyCalculationInputBackend:
@@ -80,16 +81,11 @@ ORCA_DECLARATION = DeclaredOnlyCalculationInputBackend(
     categories=("quantum_chemistry", "finite_system"),
 )
 
-LAMMPS_DECLARATION = DeclaredOnlyCalculationInputBackend(
-    "lammps",
-    input_format="lammps_input",
-    operations=("lammps.minimize", "lammps.nvt", "lammps.npt"),
-    engine_name="LAMMPS",
-    categories=("classical_md", "reactive_md", "mlip_md"),
-)
+LAMMPS_DECLARATION = LAMMPSCalculationInputBackend()
 
 __all__ = [
     "CP2KCalculationInputBackend",
+    "LAMMPSCalculationInputBackend",
     "CP2K_REQUIRED_METHOD",
     "DeclaredOnlyCalculationInputBackend",
     "ORCA_DECLARATION",

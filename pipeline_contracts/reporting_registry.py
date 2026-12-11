@@ -111,9 +111,11 @@ class Cp2kParser:
 
 
 def default_parser_registry() -> ParserRegistry:
-    """Return a fresh registry seeded with CP2K; callers may register more engines."""
+    """Return a fresh registry seeded with the implemented CP2K and LAMMPS parsers."""
     registry = ParserRegistry()
     registry.register("CP2K", Cp2kParser())
+    from .lammps_reporting import LammpsParser
+    registry.register("LAMMPS", LammpsParser())
     return registry
 
 
