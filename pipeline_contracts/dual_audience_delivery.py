@@ -1588,6 +1588,324 @@ def _build_figure_contexts(
     return contexts
 
 
+
+
+def _numeric_task_value(task: Mapping[str, Any], aliases: Sequence[str]) -> float | None:
+    return _first_numeric((task, _parsed(task)), aliases)
+
+
+def _academic_task_label(task: Mapping[str, Any]) -> str:
+    label = _academic_label(_value_from_task(task, ("academic_label", "label", "display_name")))
+    if label:
+        return label
+    system = _academic_label(_system_name(task))
+    return system or "Converged state"
+
+
+def _format_descriptor_values(value: Any) -> str | None:
+    if isinstance(value, Mapping):
+        rendered = []
+        for key, item in value.items():
+            number = _number(item)
+            label = _academic_label(str(key))
+            if number is not None and label:
+                rendered.append(f"{label}: {number:.4f}")
+        return ", ".join(rendered) if rendered else None
+    number = _number(value)
+    return f"{number:.4f}" if number is not None else None
+
+
+def _figures_for_table(contexts: Sequence[Mapping[str, Any]], table_id: str) -> list[str]:
+    return [
+        f"Figure {item['figure_number']}"
+        for item in contexts
+        if table_id in item.get("table_ids", ())
+    ]
+
+
+def _citation_suffix(contexts: Sequence[Mapping[str, Any]], table_id: str) -> str:
+    figures = _figures_for_table(contexts, table_id)
+    parts = []
+    if figures:
+        parts.append(", ".join(figures))
+    parts.append(f"Table {table_id}")
+    return f" ({'; '.join(parts)})."
+
+
+def _build_figure_captions(contexts: Sequence[Mapping[str, Any]]) -> str:
+    lines = ["# Figure captions", ""]
+    for item in contexts:
+        figure = f"Figure {item['figure_number']}"
+        caption = _normalise_academic_typography(item["caption"]).strip()
+        _validate_academic_typography(caption, label=f"caption for {figure}")
+        lines.extend([
+            f"## {figure}",
+            "",
+            caption,
+            "",
+            f"Source data: {item['source_data_file']}.",
+            "Related Supporting Information: " + ", ".join(f"Table {code}" for code in item["table_ids"]) + ".",
+            "Associated optimized structures: " + ", ".join(
+                f"structures/{row['Filename']} (frame {row['Frame']})"
+                for row in item["structures"]
+            ) + ".",
+            "",
+        ])
+    rendered = _normalise_academic_typography("\n".join(lines))
+    _validate_academic_typography(rendered, label="figure_captions.md")
+    return rendered
+
+
+def _build_results_and_discussion(
+    request: FinalProjectReportRequest,
+    contexts: Sequence[Mapping[str, Any]],
+) -> str:
+    sections: list[str] = ["# Results and Discussion", ""]
+    tasks = [task for task in request.subtasks if isinstance(task, Mapping)]
+    reaction_rows = []
+    for task in tasks:
+        energy = _numeric_task_value(task, ("delta_e_ev", "reaction_energy_ev", "reaction_energy", "delta_energy_ev"))
+        gibbs = _numeric_task_value(task, ("delta_g_ev", "reaction_free_energy_ev", "delta_gibbs_ev"))
+        selectivity = _numeric_task_value(task, (
+            "selectivity_delta_delta_g_ev", "selectivity_ddg_ev", "delta_delta_g_ev",
+        ))
+        desorption = _numeric_task_value(task, ("desorption_delta_g_ev", "delta_g_des_ev"))
+        if any(value is not None for value in (energy, gibbs, selectivity, desorption)):
+            pieces = [f"**{_academic_task_label(task)}**"]
+            if energy is not None:
+                pieces.append(f"the reported reaction energy was ΔE = {energy:.3f} eV")
+            if gibbs is not None:
+                pieces.append(f"the reported Gibbs free-energy change was ΔG = {gibbs:.3f} eV")
+            if selectivity is not None:
+                pieces.append(f"the reported selectivity difference was ΔΔG = {selectivity:.3f} eV")
+            if desorption is not None:
+                pieces.append(f"the reported desorption free-energy change was ΔG_des = {desorption:.3f} eV")
+            reaction_rows.append("; ".join(pieces) + ".")
+    if reaction_rows:
+        figure_refs = _figures_for_table(contexts, "S1")
+        citation = ", ".join(figure_refs + ["Table S1"])
+        sections.extend([
+            "## Reaction Energetics & Pathway Selectivity",
+            "",
+            "The available reaction-energy records are summarised below. Values are reported as supplied by the verified calculation results; no missing corrections or pathway rankings have been inferred.",
+            "",
+            *[f"- {row}" for row in reaction_rows],
+            "",
+            f"The corresponding reaction energetics are tabulated and illustrated in {citation}.",
+            "",
+        ])
+
+    dband_rows = []
+    for task in tasks:
+        value = _numeric_task_value(task, ("d_band_center_ev", "d_band_centre_ev", "epsilon_d_ev"))
+        if value is not None:
+            dband_rows.append(f"- **{_academic_task_label(task)}**: ε_d = {value:.3f} eV.")
+    if dband_rows:
+        figure_refs = _figures_for_table(contexts, "S3")
+        citation = ", ".join(figure_refs + ["Table S3"])
+        sections.extend([
+            "## Electronic Structure & $d$-Band Center",
+            "",
+            "The reported $d$-band-centre values are listed without extrapolation:",
+            "",
+            *dband_rows,
+            "",
+            f"The electronic descriptors are summarised and illustrated in {citation}.",
+            "",
+        ])
+
+    cdd_rows = []
+    cdd_aliases = (
+        "charge_density_difference", "cdd", "delta_rho", "delta_rho_grid",
+        "planar_averaged_charge_density_difference", "planar_average_delta_rho",
+        "charge_redistribution",
+    )
+    for task in tasks:
+        value = _first_value((task, _parsed(task)), cdd_aliases)
+        if value not in (None, "", [], {}):
+            cdd_rows.append(_academic_task_label(task))
+    if cdd_rows:
+        cdd_labels = list(dict.fromkeys(cdd_rows))
+        figure_refs = _figures_for_table(contexts, "S3")
+        citation = ", ".join(figure_refs + ["Table S3"])
+        sections.extend([
+            "## Interfacial Charge Redistribution (CDD)",
+            "",
+            "Structured charge-density-difference output is present for "
+            + ", ".join(f"**{label}**" for label in cdd_labels)
+            + ". The corresponding spatial redistribution and any planar-averaged profile are retained with the associated source data; this draft does not infer a charge-transfer direction or magnitude where no numerical summary was supplied.",
+            "",
+            f"The electronic descriptors are reported and illustrated in {citation}.",
+            "",
+        ])
+
+    reactivity_rows = []
+    for task in tasks:
+        values = []
+        plus = _format_descriptor_values(_first_value((task, _parsed(task)), (
+            "fukui_plus", "fukui_f_plus", "condensed_fukui_plus", "fk_plus",
+        )))
+        minus = _format_descriptor_values(_first_value((task, _parsed(task)), (
+            "fukui_minus", "fukui_f_minus", "condensed_fukui_minus", "fk_minus",
+        )))
+        bonds = _format_descriptor_values(_first_value((task, _parsed(task)), (
+            "mayer_bond_orders", "fuzzy_bond_orders", "bond_orders", "mayer_orders",
+        )))
+        if plus is not None:
+            values.append(f"condensed $f_k^+$: {plus}")
+        if minus is not None:
+            values.append(f"condensed $f_k^-$: {minus}")
+        if bonds is not None:
+            values.append(f"reported bond orders: {bonds}")
+        if values:
+            reactivity_rows.append(f"- **{_academic_task_label(task)}**: " + "; ".join(values) + ".")
+    if reactivity_rows:
+        vib_present = any(_task_has(task, _VIBRATION_ALIASES) for task in tasks)
+        table_refs = ["Table S3"] + (["Table S4"] if vib_present else [])
+        figure_refs = list(dict.fromkeys(
+            figure
+            for code in (["S3", "S4"] if vib_present else ["S3"])
+            for figure in _figures_for_table(contexts, code)
+        ))
+        citation = ", ".join(figure_refs + table_refs)
+        sections.extend([
+            "## Local Reactivity (Condensed Fukui) & Chemical Bonding (Bond Orders)",
+            "",
+            "The available local-reactivity and bonding descriptors are reported as supplied:",
+            "",
+            *reactivity_rows,
+            "",
+            f"These quantities are collated in {citation}.",
+            "",
+        ])
+
+    if len(sections) == 2:
+        sections.extend([
+            "## Data availability",
+            "",
+            "No structured reaction-energy, electronic-descriptor, charge-density-difference, condensed-Fukui, or bond-order values were supplied for narrative interpretation. The Supporting Information tables and verified figure source files remain the authoritative record of the delivered data.",
+            "",
+        ])
+    rendered = _normalise_academic_typography("\n".join(sections))
+    _validate_academic_typography(rendered, label="Results_and_Discussion.md")
+    if _contains_internal_or_path(rendered):
+        raise DualAudienceDeliveryError("Results_and_Discussion.md contains internal identifiers or local paths")
+    return rendered
+
+
+def _build_delivery_index(contexts: Sequence[Mapping[str, Any]]) -> str:
+    lines = [
+        "# Delivery index",
+        "",
+        "| Figure | Figure file | Source Data CSV | Supporting Information tables | Optimized structure file(s) and frame(s) |",
+        "|---|---|---|---|---|",
+    ]
+    for item in contexts:
+        if not item.get("source_data_file") or not item.get("table_ids") or not item.get("structures"):
+            raise DualAudienceDeliveryError(
+                f"publication figure {item.get('file_name')!r} has an incomplete delivery mapping"
+            )
+        tables = "; ".join(f"Table {code}" for code in item["table_ids"])
+        structures = "; ".join(
+            f"structures/{row['Filename']} (frame {row['Frame']} in SI_optimized_coordinates.xyz)"
+            for row in item["structures"]
+        )
+        lines.append(
+            f"| Figure {item['figure_number']} | figures/{item['file_name']} | "
+            f"{item['source_data_file']} | {tables} | {structures} |"
+        )
+    if not contexts:
+        lines.append("| — | No publication figures were generated | — | — | — |")
+    return "\n".join(lines) + "\n"
+
+
+def _package_tree(root: Path) -> tuple[str, list[tuple[str, bool]]]:
+    entries: list[tuple[str, bool]] = []
+
+    def walk(directory: Path, prefix: str = "") -> list[str]:
+        children = sorted(
+            (item for item in directory.iterdir() if not item.is_symlink()),
+            key=lambda item: (not item.is_dir(), item.name.casefold(), item.name),
+        )
+        rendered: list[str] = []
+        for index, item in enumerate(children):
+            last = index == len(children) - 1
+            connector = "└── " if last else "├── "
+            relative = item.relative_to(root).as_posix()
+            entries.append((relative, item.is_dir()))
+            suffix = "/" if item.is_dir() else ""
+            rendered.append(prefix + connector + item.name + suffix)
+            if item.is_dir():
+                continuation = "    " if last else "│   "
+                rendered.extend(walk(item, prefix + continuation))
+        return rendered
+
+    lines = [root.name + "/", *walk(root)]
+    return "\n".join(lines), entries
+
+
+def _package_entry_description(relative: str, is_directory: bool) -> str:
+    name = Path(relative).name
+    if is_directory:
+        return {
+            "figures": "Publication-ready figure files.",
+            "source_data": "CSV files containing the numerical data behind each publication figure.",
+            "structures": "Individual optimized structures and their frame-to-file index.",
+        }.get(name, "Supporting publication materials.")
+    if name == "README.md":
+        return "Package guide and complete contents tree."
+    if name == "DELIVERY_INDEX.md":
+        return "Exact cross-reference between figures, source data, SI tables, and structure frames."
+    if name == "Results_and_Discussion.md":
+        return "Data-grounded academic English Results and Discussion draft."
+    if name == "figure_captions.md":
+        return "Publication-formatted figure captions and related source/SI references."
+    if name == "SI_tables.xlsx":
+        return "Four Supporting Information tables covering energetics, states, electronic descriptors, and vibrational thermochemistry."
+    if name == "SI_optimized_coordinates.xyz":
+        return "Multi-frame XYZ archive of the converged optimized structures."
+    if name == "computational_methods_manuscript.md":
+        return "Academic description of the computational methods used."
+    if name == "INDEX.csv":
+        return "Frame number, academic label, Hill formula, atom count, charge, multiplicity, and baseline energy for each structure."
+    if name.endswith(".xyz"):
+        return "Standalone Cartesian coordinates for one converged optimized structure."
+    if name.endswith(".csv"):
+        return "Numerical source data corresponding to the publication figure with the same file stem."
+    if name.endswith((".png", ".tif", ".tiff", ".svg", ".pdf")):
+        return "Publication figure."
+    return "Supporting publication material."
+
+
+def _build_package_readme(journal_dir: Path) -> str:
+    tree, entries = _package_tree(journal_dir)
+    lines = [
+        "# Publication package guide",
+        "",
+        "This directory contains the manuscript-facing figures, numerical source data, Supporting Information, and optimized structures. File names and cross-references are designed for direct editorial and peer-review use.",
+        "",
+        "## Complete contents",
+        "",
+        "~~~text",
+        tree,
+        "~~~",
+        "",
+        "| Item | Purpose |",
+        "|---|---|",
+    ]
+    for relative, is_directory in entries:
+        display = relative + ("/" if is_directory and not relative.endswith("/") else "")
+        lines.append(
+            f"| {display} | {_package_entry_description(relative, is_directory)} |"
+        )
+    lines.extend([
+        "",
+        "Use DELIVERY_INDEX.md to trace each figure to its CSV source data, Supporting Information tables, and optimized-structure frame. structures/INDEX.csv provides the complete structure-frame inventory.",
+        "",
+    ])
+    return "\n".join(lines)
+
+
 def _scan_for_leaks(journal_dir: Path) -> None:
     failures: list[str] = []
     for path in sorted(journal_dir.rglob("*")):
