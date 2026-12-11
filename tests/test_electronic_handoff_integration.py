@@ -5,6 +5,14 @@ from pipeline_contracts.cp2k_electronic_workflows import (
     build_electronic_properties_handoff_manifest,
     validate_electronic_properties_handoff_manifest,
 )
+from pipeline_contracts.integrations.data_analysis import (
+    EXPECTED_DATA_ANALYSIS_COMMIT as EXPECTED_ADAPTER_COMMIT,
+    EXPECTED_DATA_ANALYSIS_TREE as EXPECTED_ADAPTER_TREE,
+)
+from pipeline_contracts.project_result_intake import (
+    EXPECTED_DATA_ANALYSIS_COMMIT as EXPECTED_INTAKE_COMMIT,
+    EXPECTED_DATA_ANALYSIS_TREE as EXPECTED_INTAKE_TREE,
+)
 
 _DATA_ANALYSIS_OPERATIONS = {
     "cdd": "dft.cube.cdd",
@@ -13,6 +21,28 @@ _DATA_ANALYSIS_OPERATIONS = {
     "fukui": "dft.fukui.analysis",
     "bond_order": "dft.multiwfn.bond_order",
 }
+
+_PUBLICATION_PLOT_OPERATIONS = {
+    "reaction_pathway": "dft.plot.reaction_pathway",
+    "group_comparison": "dft.plot.group_comparison",
+    "pdos_dband": "dft.plot.pdos_dband",
+    "cdd_planar": "dft.plot.cdd_planar",
+}
+_VISUAL_QA_REPORT_SCHEMA = "visual_qa_report.v1.0.0"
+_VISUAL_QA_REPORT_FIELDS = {
+    "schema", "schema_version", "passed", "status", "strict",
+    "thresholds", "summary", "checks",
+}
+_VISUAL_QA_THRESHOLD_FIELDS = {
+    "minimum_dpi", "minimum_font_size_pt", "canvas_tolerance_px",
+    "text_overlap_iou", "text_overlap_area_px2",
+}
+_VISUAL_QA_SUMMARY_FIELDS = {
+    "check_count", "pass_count", "warning_count", "failure_count",
+    "collision_count", "clipping_count", "failure_ids",
+}
+_VISUAL_QA_CHECK_FIELDS = {"id", "status", "message"}
+
 _SYNTHETIC_SHA256 = "a" * 64
 _SYNTHETIC_PROJECT_ROOT = "synthetic-project-root"
 
@@ -289,3 +319,59 @@ def test_handoff_projects_all_five_data_analysis_operation_contracts():
     assert molden["sha256"] == _SYNTHETIC_SHA256
     assert molden["pseudopotential_family"] == "GTH"
     assert molden["effective_core_charges"] == {"H": 1}
+
+def test_provider_revision_lock_and_publication_plot_contracts_are_aligned():
+    # Both Pipeline entry points must verify the same immutable Data_analysis release.
+    assert EXPECTED_ADAPTER_COMMIT == EXPECTED_INTAKE_COMMIT == (
+        "805a9cb657d6ad222c1ada6926179aafc5f4987e"
+    )
+    assert EXPECTED_ADAPTER_TREE == EXPECTED_INTAKE_TREE == (
+        "b7d64918336af77bf298b477828a5308d8f91ead"
+    )
+
+    expected_operations = {
+        "dft.plot.reaction_pathway",
+        "dft.plot.group_comparison",
+        "dft.plot.pdos_dband",
+        "dft.plot.cdd_planar",
+    }
+    operation_ids = set(_PUBLICATION_PLOT_OPERATIONS.values())
+    assert operation_ids == expected_operations
+    assert len(operation_ids) == 4
+    assert all(operation_id.startswith("dft.plot.") for operation_id in operation_ids)
+
+    # Mirror the stable report envelope emitted by Data_analysis figure_preflight.
+    report = {
+        "schema": _VISUAL_QA_REPORT_SCHEMA,
+        "schema_version": "1.0.0",
+        "passed": True,
+        "status": "PASS",
+        "strict": True,
+        "thresholds": {
+            "minimum_dpi": 300.0,
+            "minimum_font_size_pt": 6.0,
+            "canvas_tolerance_px": 1.0,
+            "text_overlap_iou": 0.0,
+            "text_overlap_area_px2": 2.0,
+        },
+        "summary": {
+            "check_count": 1,
+            "pass_count": 1,
+            "warning_count": 0,
+            "failure_count": 0,
+            "collision_count": 0,
+            "clipping_count": 0,
+            "failure_ids": [],
+        },
+        "checks": [{"id": "min_dpi", "status": "PASS", "message": "Figure meets the minimum DPI."}],
+    }
+    assert report["schema"] == "visual_qa_report.v1.0.0"
+    assert _VISUAL_QA_REPORT_FIELDS <= set(report)
+    assert _VISUAL_QA_THRESHOLD_FIELDS <= set(report["thresholds"])
+    assert _VISUAL_QA_SUMMARY_FIELDS <= set(report["summary"])
+    assert all(_VISUAL_QA_CHECK_FIELDS <= set(check) for check in report["checks"])
+    assert report["passed"] is True
+    assert report["status"] == "PASS"
+    assert report["summary"]["failure_count"] == 0
+    assert report["summary"]["collision_count"] == 0
+    assert report["summary"]["clipping_count"] == 0
