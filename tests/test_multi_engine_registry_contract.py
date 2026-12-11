@@ -51,6 +51,12 @@ def test_orca_finite_system_task_families_are_declared_but_not_executable() -> N
             "task_type": task_type,
             "model_family": "FINITE_CLUSTER",
             "execution_mode": "real",
+            "method": {
+                "electronic_method": "B3LYP",
+                "basis_set": "def2-SVP",
+                "charge": 0,
+                "multiplicity": 1,
+            },
         })
         assert result["integration_status"] == "PLANNABLE_ONLY"
         assert result["can_enter_real_preflight"] is False
