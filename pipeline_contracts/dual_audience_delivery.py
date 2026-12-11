@@ -23,7 +23,7 @@ from .final_project_report import (
     _PASS_STATES,
 )
 from .manuscript_and_viz_delivery import build_manuscript_grade_deliverables
-from .academic_methods_renderer import ComputationalMethodsSpec, MethodsValidationError, render_academic_methods
+from .academic_methods_renderer import ComputationalMethodsSpec, MethodsValidationError, render_computational_methods
 
 HARTREE_TO_EV = 27.211386245988
 _FIGURE_SUFFIXES = {".png", ".tif", ".tiff", ".svg", ".pdf"}
@@ -222,7 +222,8 @@ def _build_methods_manuscript(request: FinalProjectReportRequest, known_ids: set
     """Render only a complete, dimensionally explicit methods specification."""
     sources = _sources(request, known_ids)
     merged: dict[str, Any] = {}
-    for source in sources:
+    # Prefer parameters observed in trusted execution results over plan defaults.
+    for source in reversed(sources):
         for key, value in source.items():
             merged.setdefault(str(key), value)
 
@@ -256,7 +257,7 @@ def _build_methods_manuscript(request: FinalProjectReportRequest, known_ids: set
             merged["workflow_modules"] = ("vibrational_analysis", "thermochemistry")
         specification = ComputationalMethodsSpec.from_mapping(merged)
     try:
-        return render_academic_methods(specification), []
+        return render_computational_methods(specification), []
     except MethodsValidationError:
         raise
 
@@ -799,15 +800,48 @@ def _validate_visual_qa_gate(
     api: Any,
     project_root: Path,
     known_ids: set[str],
+    audit_path: Path | None = None,
 ) -> list[dict[str, Any]]:
     items = _visualization_figure_items(report_result)
-    if not strict_visual_qa or not items:
+    if not strict_visual_qa:
         return []
+    requests = report_result.visualization_bundle.get("requests") or ()
+    requested_count = len(requests) if isinstance(requests, (list, tuple)) else 0
+    failures: list[str] = []
+    audit: list[dict[str, Any]] = []
+    if requested_count and not items:
+        failures.append(
+            f"{requested_count} publication visualization(s) were requested but zero figure Artifacts were registered"
+        )
+        audit.append({
+            "artifact_id": None,
+            "passed": False,
+            "collision_count": None,
+            "clipping_count": None,
+            "dpi": None,
+            "issues": ["requested visualizations produced zero publication figure Artifacts"],
+        })
+        if audit_path is not None:
+            audit_path.write_text(
+                json.dumps({
+                    "schema_version": "visual_qa_audit.v1.0.0",
+                    "passed": False,
+                    "requested_visualization_count": requested_count,
+                    "figure_artifact_count": 0,
+                    "figures": audit,
+                    "failures": failures,
+                }, ensure_ascii=False, sort_keys=True, indent=2) + "\\n",
+                encoding="utf-8",
+            )
+        raise DualAudienceDeliveryError(
+            "publication figures blocked by strict Visual QA Gate: " + " | ".join(failures)
+        )
+    if not items:
+        return []
+
     supplied = _qa_report_mapping(visual_qa_reports)
     bundle_reports = _qa_report_mapping(report_result.visualization_bundle.get("visual_qa_reports"))
     supplied = {**bundle_reports, **supplied}
-    failures: list[str] = []
-    audit: list[dict[str, Any]] = []
     for index, item in enumerate(items, start=1):
         artifact_id = str(item.get("artifact_id") or f"figure-{index}")
         try:
@@ -821,24 +855,45 @@ def _validate_visual_qa_gate(
             )
         except (DualAudienceDeliveryError, OSError) as exc:
             failures.append(f"{artifact_id}: {exc}")
+            audit.append({"artifact_id": artifact_id, "passed": False, "issues": [str(exc)]})
             continue
         if not isinstance(qa, Mapping):
-            failures.append(f"{artifact_id}: missing visual_qa_report.v1.0.0")
+            message = "missing visual_qa_report.v1.0.0"
+            failures.append(f"{artifact_id}: {message}")
+            audit.append({"artifact_id": artifact_id, "passed": False, "issues": [message]})
             continue
+        summary = qa.get("summary") if isinstance(qa.get("summary"), Mapping) else {}
+        thresholds = qa.get("thresholds") if isinstance(qa.get("thresholds"), Mapping) else {}
         issues: list[str] = []
-        if qa.get("schema_version") != "visual_qa_report.v1.0.0":
-            issues.append("schema_version must be visual_qa_report.v1.0.0")
+        schema = qa.get("schema")
+        schema_version = qa.get("schema_version")
+        schema_valid = (
+            schema == "visual_qa_report.v1.0.0" and schema_version == "1.0.0"
+        ) or (
+            schema in (None, "visual_qa_report.v1.0.0")
+            and schema_version == "visual_qa_report.v1.0.0"
+        )
+        if not schema_valid:
+            issues.append("schema must be visual_qa_report.v1.0.0 with version 1.0.0")
         if qa.get("passed") is not True:
             issues.append("passed must be true")
-        for field_name in ("collision_count", "clipping_count"):
-            value = qa.get(field_name)
+        collision_count = qa.get("collision_count", summary.get("collision_count"))
+        clipping_count = qa.get("clipping_count", summary.get("clipping_count"))
+        for field_name, value in (("collision_count", collision_count), ("clipping_count", clipping_count)):
             if type(value) is not int or value != 0:
                 issues.append(f"{field_name} must equal 0 (received {value!r})")
-        dpi = qa.get("dpi")
+        dpi = qa.get("dpi", thresholds.get("minimum_dpi"))
         if isinstance(dpi, bool) or not isinstance(dpi, (int, float)) or not math.isfinite(float(dpi)) or float(dpi) < 300:
-            issues.append(f"dpi must be >= 300 (received {dpi!r})")
-        collisions = qa.get("collisions") or qa.get("collision_items") or ()
-        clipping = qa.get("clipping_items") or qa.get("clippings") or ()
+            issues.append(f"minimum_dpi must be >= 300 (received {dpi!r})")
+        checks = qa.get("checks") or ()
+        failed_checks = [
+            str(check.get("id") or "unnamed") for check in checks
+            if isinstance(check, Mapping) and str(check.get("status") or "").upper() == "FAIL"
+        ] if isinstance(checks, (list, tuple)) else []
+        if failed_checks:
+            issues.append("failed checks: " + ", ".join(failed_checks))
+        collisions = qa.get("collisions") or qa.get("collision_items") or summary.get("collision_items") or ()
+        clipping = qa.get("clipping_items") or qa.get("clippings") or summary.get("clipping_items") or ()
         if issues:
             details = []
             if collisions:
@@ -851,19 +906,34 @@ def _validate_visual_qa_gate(
             failures.append(f"{artifact_id}: " + ", ".join(issues) + suffix)
         audit.append({
             "artifact_id": artifact_id,
-            "schema_version": qa.get("schema_version"),
+            "schema": schema or "visual_qa_report.v1.0.0",
+            "schema_version": schema_version,
             "passed": qa.get("passed"),
-            "collision_count": qa.get("collision_count"),
-            "clipping_count": qa.get("clipping_count"),
-            "dpi": qa.get("dpi"),
+            "status": qa.get("status"),
+            "collision_count": collision_count,
+            "clipping_count": clipping_count,
+            "dpi": dpi,
+            "report": dict(qa),
             "issues": issues,
         })
+    audit_payload = {
+        "schema_version": "visual_qa_audit.v1.0.0",
+        "passed": not failures,
+        "requested_visualization_count": requested_count,
+        "figure_artifact_count": len(items),
+        "figures": audit,
+        "failures": failures,
+    }
+    if audit_path is not None:
+        audit_path.write_text(
+            json.dumps(audit_payload, ensure_ascii=False, sort_keys=True, indent=2) + "\\n",
+            encoding="utf-8",
+        )
     if failures:
         raise DualAudienceDeliveryError(
             "publication figures blocked by strict Visual QA Gate: " + " | ".join(failures)
         )
     return audit
-
 
 def _copy_figures(
     result: FinalProjectReportResult,
@@ -992,7 +1062,14 @@ def _format_bond_lengths(value: Any) -> str | None:
     return "; ".join(rows) if rows else None
 
 
-def _build_si_tables(path: Path, request: FinalProjectReportRequest, known_ids: set[str]) -> None:
+def _build_si_tables(
+    path: Path,
+    request: FinalProjectReportRequest,
+    known_ids: set[str],
+    *,
+    api: Any,
+    project_root: Path,
+) -> None:
     from openpyxl import Workbook
 
     workbook = Workbook()
@@ -1020,6 +1097,13 @@ def _build_si_tables(path: Path, request: FinalProjectReportRequest, known_ids: 
     s4.append([
         "Academic Label", "E_ZPE (eV)", "∫Cp dT (eV)", "TS (eV)", "G_corr (eV)",
         "Lowest Real Freq (cm⁻¹)", "Imaginary Freqs (cm⁻¹)",
+    ])
+
+    s5 = workbook.create_sheet("Table S5 Key_Bond_Lengths")
+    s5.append([
+        "Academic Label", "Atom Index (1-based)", "Element", "Coordination Number (CN)",
+        "Total Bond Count", "Bonded Atom Indices", "Key_Bond_Lengths (Å)",
+        "Experimental Reference (Å)",
     ])
 
     for task in request.subtasks:
@@ -1090,6 +1174,56 @@ def _build_si_tables(path: Path, request: FinalProjectReportRequest, known_ids: 
             ", ".join(f"{item:.1f}" for item in imaginary) if imaginary else None,
         ])
 
+        frame = _task_coordinate_frame(task, api=api, project_root=project_root, known_ids=known_ids)
+        if frame is not None:
+            parsed_xyz = _parse_xyz_text(frame[0])
+            if parsed_xyz is not None:
+                from ase.data import atomic_numbers, covalent_radii
+
+                symbols, positions = parsed_xyz
+                neighbours: dict[int, list[tuple[int, float]]] = {index: [] for index in range(len(symbols))}
+                bond_pairs: list[tuple[int, int, float]] = []
+                for left in range(len(symbols)):
+                    for right in range(left + 1, len(symbols)):
+                        left_radius = float(covalent_radii[atomic_numbers[symbols[left]]])
+                        right_radius = float(covalent_radii[atomic_numbers[symbols[right]]])
+                        if left_radius <= 0 or right_radius <= 0:
+                            continue
+                        distance = math.sqrt(sum(
+                            (positions[left][axis] - positions[right][axis]) ** 2 for axis in range(3)
+                        ))
+                        if 0.0 < distance <= 1.2 * (left_radius + right_radius):
+                            bond_pairs.append((left, right, distance))
+                            neighbours[left].append((right, distance))
+                            neighbours[right].append((left, distance))
+                experimental = _first_value(sources, (
+                    "experimental_bond_lengths", "experimental_bond_lengths_angstrom",
+                    "experimental_reference_bond_lengths",
+                ))
+                experimental = experimental if isinstance(experimental, Mapping) else {}
+                for atom_index, symbol in enumerate(symbols):
+                    bonded = neighbours[atom_index]
+                    pair_descriptions = [
+                        f"{atom_index + 1}-{other + 1}: {distance:.3f}"
+                        for other, distance in bonded
+                    ]
+                    experimental_values = []
+                    for other, _distance in bonded:
+                        pair_keys = (
+                            f"{min(atom_index, other) + 1}-{max(atom_index, other) + 1}",
+                            f"{symbols[atom_index]}{atom_index + 1}-{symbols[other]}{other + 1}",
+                            f"{symbols[other]}{other + 1}-{symbols[atom_index]}{atom_index + 1}",
+                        )
+                        reference = next((experimental[key] for key in pair_keys if key in experimental), None)
+                        if reference is not None:
+                            experimental_values.append(f"{atom_index + 1}-{other + 1}: {_academic_value(reference)}")
+                    s5.append([
+                        label or system, atom_index + 1, symbol, len(bonded), len(bond_pairs),
+                        ", ".join(str(other + 1) for other, _distance in bonded) or None,
+                        "; ".join(pair_descriptions) or None,
+                        "; ".join(experimental_values) or None,
+                    ])
+
     for row in s1.iter_rows(min_row=2, min_col=3, max_col=8):
         for cell in row:
             cell.number_format = "0.000"
@@ -1101,6 +1235,9 @@ def _build_si_tables(path: Path, request: FinalProjectReportRequest, known_ids: 
     for row in s4.iter_rows(min_row=2, min_col=2, max_col=6):
         for cell in row:
             cell.number_format = "0.000"
+    for row in s5.iter_rows(min_row=2, min_col=4, max_col=5):
+        for cell in row:
+            cell.number_format = "0"
     _style_si_workbook(workbook)
     workbook.save(path)
     workbook.close()
@@ -1120,6 +1257,7 @@ def _write_coordinates(
     index_rows: list[dict[str, Any]] = []
     if structures_dir is not None:
         structures_dir.mkdir(parents=True, exist_ok=False)
+    seen_structure_fingerprints: set[str] = set()
     for task in request.subtasks:
         if not _trusted_task(task, known_ids):
             continue
@@ -1127,6 +1265,25 @@ def _write_coordinates(
         if frame is None:
             warnings.append("A task did not provide a verified converged Cartesian coordinate frame.")
             continue
+        parsed_frame = _parse_xyz_text(frame[0])
+        if parsed_frame is None:
+            raise DualAudienceDeliveryError("verified coordinate frame could not be parsed for deduplication")
+        symbols_for_key, coordinates_for_key = parsed_frame
+        comment_for_key = frame[0].splitlines()[1]
+        label_for_key = re.search(r"\bLabel=(.*?) Formula=", comment_for_key)
+        energy_for_key = re.search(r"\bEnergy_Ha=(-?(?:\d+(?:\.\d*)?|\.\d+)(?:[Ee][+-]?\d+)?)", comment_for_key)
+        fingerprint_payload = {
+            "label": _normalise_key(label_for_key.group(1) if label_for_key else frame[1]),
+            "symbols": symbols_for_key,
+            "coordinates": [[round(value, 8) for value in xyz] for xyz in coordinates_for_key],
+            "energy_ha": round(float(energy_for_key.group(1)), 8) if energy_for_key else None,
+        }
+        fingerprint = hashlib.sha256(
+            json.dumps(fingerprint_payload, sort_keys=True, separators=(",", ":")).encode("utf-8")
+        ).hexdigest()
+        if fingerprint in seen_structure_fingerprints:
+            continue
+        seen_structure_fingerprints.add(fingerprint)
         frame_number = len(frames) + 1
         frame_text = frame[0]
         lines = frame_text.splitlines()
@@ -1178,6 +1335,7 @@ _TABLE_LABELS = {
     "S2": "Table S2 Converged States",
     "S3": "Table S3 Electronic Descriptors",
     "S4": "Table S4 Vibrational Thermochemistry",
+    "S5": "Table S5 Key_Bond_Lengths",
 }
 
 
@@ -1329,7 +1487,10 @@ def _tables_for_figure(
     if family == "reaction":
         return ["S1"]
     if family in {"electronic", "cdd"}:
-        return ["S3"]
+        refs = ["S3"]
+        if any(_task_has(task, ("key_bond_lengths", "bond_lengths", "selected_bond_lengths")) for task in tasks):
+            refs.append("S5")
+        return refs
     if family == "vibrational":
         return ["S4"]
     if family == "reactivity":
@@ -1338,7 +1499,7 @@ def _tables_for_figure(
             refs.append("S4")
         return refs
     if family == "structure":
-        return ["S2"]
+        return ["S2", "S5"]
     inferred: list[str] = []
     if any(_task_has(task, (
         "reaction_energy_ev", "delta_e_ev", "delta_g_ev",
@@ -1944,6 +2105,44 @@ def _scan_for_leaks(journal_dir: Path) -> None:
         )
 
 
+def _assert_journal_package_whitelist(journal_dir: Path) -> None:
+    """Reject stale, internal, or uncontracted files in the journal-facing package."""
+    allowed_files = {
+        "README.md", "computational_methods_manuscript.md", "SI_tables.xlsx",
+        "SI_optimized_coordinates.xyz", "figure_captions.md",
+        "Results_and_Discussion.md", "DELIVERY_INDEX.md",
+    }
+    allowed_directories = {"figures", "source_data", "structures"}
+    entries = {item.name for item in journal_dir.iterdir()}
+    unexpected = entries.difference(allowed_files | allowed_directories)
+    missing = allowed_files.difference(entries)
+    if unexpected or missing:
+        raise DualAudienceDeliveryError(
+            f"journal submission package violates its root whitelist; unexpected={sorted(unexpected)}, "
+            f"missing={sorted(missing)}"
+        )
+    for name in allowed_files:
+        path = journal_dir / name
+        if path.is_symlink() or not path.is_file():
+            raise DualAudienceDeliveryError(f"journal package entry is not a regular file: {name}")
+    suffixes = {
+        "figures": {".png", ".tif", ".tiff", ".svg", ".pdf"},
+        "source_data": {".csv", ".tsv"},
+        "structures": {".xyz", ".csv"},
+    }
+    for directory, permitted_suffixes in suffixes.items():
+        root = journal_dir / directory
+        if root.is_symlink() or not root.is_dir():
+            raise DualAudienceDeliveryError(f"journal package directory is missing or unsafe: {directory}")
+        for child in root.iterdir():
+            if child.is_symlink() or not child.is_file():
+                raise DualAudienceDeliveryError(f"journal package contains an unexpected nested entry: {child.relative_to(journal_dir)}")
+            if child.suffix.casefold() not in permitted_suffixes:
+                raise DualAudienceDeliveryError(f"journal package contains a non-whitelisted file: {child.relative_to(journal_dir)}")
+            if directory == "structures" and child.name != "INDEX.csv" and child.suffix.casefold() != ".xyz":
+                raise DualAudienceDeliveryError(f"journal structures contains an unexpected index/support file: {child.name}")
+
+
 def _prepare_package_directory(path: Path) -> None:
     if path.exists():
         if not path.is_dir() or any(path.iterdir()):
@@ -2006,13 +2205,9 @@ def build_dual_audience_delivery(
         api=data_analysis_api,
         project_root=root,
         known_ids=known_ids,
+        audit_path=owner_dir / "visual_qa_audit.json",
     )
     inventory = _copy_figures(report, data_analysis_api, root, owner_dir, journal_dir)
-    if visual_qa_audit:
-        (owner_dir / "visual_qa_audit.json").write_text(
-            json.dumps(visual_qa_audit, ensure_ascii=False, sort_keys=True, indent=2) + "\\n",
-            encoding="utf-8",
-        )
     _owner_workbook(owner_dir / "owner_audit_summary.xlsx", selected, data_analysis_api, root, inventory, report)
     provenance = {
         "report_mode": report.report_mode,
@@ -2049,7 +2244,10 @@ def build_dual_audience_delivery(
 
     methods, missing_methods = _build_methods_manuscript(selected, known_ids)
     (journal_dir / "computational_methods_manuscript.md").write_text(methods, encoding="utf-8")
-    _build_si_tables(journal_dir / "SI_tables.xlsx", selected, known_ids)
+    _build_si_tables(
+        journal_dir / "SI_tables.xlsx", selected, known_ids,
+        api=data_analysis_api, project_root=root,
+    )
     structures_dir = journal_dir / "structures"
     coordinate_count, coordinate_warnings = _write_coordinates(
         journal_dir / "SI_optimized_coordinates.xyz",
@@ -2096,6 +2294,7 @@ def build_dual_audience_delivery(
         encoding="utf-8",
     )
     _scan_for_leaks(journal_dir)
+    _assert_journal_package_whitelist(journal_dir)
     return DualAudienceDeliveryResult(
         status="COMPLETED" if report.status == "COMPLETED" else report.status,
         owner_audit_directory=str(owner_dir),
@@ -2139,6 +2338,40 @@ def _request_template_mapping(template: FinalProjectReportRequest | Mapping[str,
             "requested_visualizations": list(template.requested_visualizations),
         }
     return dict(template)
+
+
+def _task_result_dedup_key(task: Mapping[str, Any]) -> str:
+    parsed = _parsed(task)
+    label = _system_name(task) or _value_from_task(task, ("academic_label", "label", "display_name")) or ""
+    coordinates = None
+    for source in (parsed, task):
+        for key in ("optimized_coordinates", "coordinates", "cartesian_coordinates", "xyz"):
+            coordinates = _coordinates_from_value(source.get(key))
+            if coordinates is not None:
+                break
+        if coordinates is not None:
+            break
+    if coordinates is not None:
+        symbols, positions = coordinates
+        energy = _number(_first_value((task, parsed), (
+            "geo_opt_baseline_energy_ha", "geo_opt_energy_ha", "total_energy_ha",
+            "total_energy_hartree", "energy_ha", "electronic_energy_ha",
+        )))
+        identity = {
+            "label": _normalise_key(str(label)),
+            "symbols": symbols,
+            "coordinates": [[round(value, 8) for value in xyz] for xyz in positions],
+            "energy_ha": round(energy, 8) if energy is not None else None,
+        }
+        digest = hashlib.sha256(
+            json.dumps(identity, sort_keys=True, separators=(",", ":")).encode("utf-8")
+        ).hexdigest()
+        return "geometry:" + digest
+    artifact_ids = tuple(sorted(_task_artifact_ids(task)))
+    if artifact_ids:
+        return "artifacts:" + "|".join(artifact_ids)
+    task_id = _value_from_task(task, ("task_id", "subtask_id", "id"))
+    return "task:" + _normalise_key(str(task_id or label or json.dumps(task, sort_keys=True, default=str)))
 
 
 def collect_subtask_results_from_dirs(
@@ -2188,11 +2421,19 @@ def collect_subtask_results_from_dirs(
 
     if not tasks:
         raise DualAudienceDeliveryError("no task result records were collected")
+    unique_tasks: list[dict[str, Any]] = []
+    seen_task_keys: set[str] = set()
+    for task in tasks:
+        identity = _task_result_dedup_key(task)
+        if identity in seen_task_keys:
+            continue
+        seen_task_keys.add(identity)
+        unique_tasks.append(task)
     mapping = _request_template_mapping(request_template)
-    mapping["subtasks"] = tasks
-    mapping["all_tasks_completed"] = bool(tasks) and all(
+    mapping["subtasks"] = unique_tasks
+    mapping["all_tasks_completed"] = bool(unique_tasks) and all(
         _task_status(task) == "COMPLETED" and _qc_status(task) in _PASS_STATES
-        for task in tasks
+        for task in unique_tasks
     )
     return FinalProjectReportRequest.from_mapping(mapping)
 
