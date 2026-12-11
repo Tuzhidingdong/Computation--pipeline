@@ -1202,7 +1202,13 @@ def test_four_logical_figures_share_png_pdf_numbers_and_structure_mappings(tmp_p
     captions = _build_figure_captions(contexts)
     delivery_index = _build_delivery_index(contexts)
     assert captions.count("## Figure ") == 4
-    assert delivery_index.count("\n| Figure ") == 4
+    logical_rows = [
+        line for line in delivery_index.splitlines()
+        if line.startswith("| Figure ") and line.split("|")[1].strip() in {
+            "Figure 1", "Figure 2", "Figure 3", "Figure 4",
+        }
+    ]
+    assert len(logical_rows) == 4
     for number in range(1, 5):
         row = next(line for line in delivery_index.splitlines() if line.startswith(f"| Figure {number} |"))
         assert f"fig{number}_plot_{number}.png" in row

@@ -1459,6 +1459,7 @@ def _build_si_tables(
                 experimental = experimental if isinstance(experimental, Mapping) else {}
                 key_atom_indices = _key_atom_indices(sources, symbols)
                 for atom_index in key_atom_indices:
+                    symbol = symbols[atom_index]
                     bonded = neighbours[atom_index]
                     pair_descriptions = [
                         f"{atom_index + 1}-{other + 1}: {distance:.3f}"
