@@ -527,9 +527,8 @@ def test_coordinate_export_recomputes_hill_formula_and_rejects_88_vs_89(tmp_path
     root, api, request = _fixture(tmp_path)
     task = dict(request["subtasks"][0])
     parsed = dict(task["parsed_results"])
-    symbols = ["H"] * 88
-    xyz = "88\\nsynthetic 88-atom frame\\n" + "".join(
-        f"H {index * 0.1:.6f} 0.000000 0.000000\\n" for index in range(88)
+    xyz = "88\nsynthetic 88-atom frame\n" + "".join(
+        f"H {index * 0.1:.6f} 0.000000 0.000000\n" for index in range(88)
     )
     parsed["optimized_coordinates"] = xyz
     task["parsed_results"] = parsed
