@@ -648,7 +648,8 @@
         "electronic_method",
         "basis_set",
         "charge",
-        "multiplicity"
+        "multiplicity",
+        "solvent"
       ],
       "expected_outputs": [
         "ORCA text output and normal-termination evidence",
