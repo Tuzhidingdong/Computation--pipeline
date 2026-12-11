@@ -26,7 +26,7 @@ def test_builtin_input_registry_exposes_cp2k_orca_and_lammps_without_aliasing() 
         "lammps.minimize", "lammps.nvt", "lammps.npt"
     )
     assert "generate_input" in backends["cp2k"].capabilities
-    assert "generate_input" not in backends["orca"].capabilities
+    assert "generate_input" in backends["orca"].capabilities
     assert "generate_input" not in backends["lammps"].capabilities
 
 
@@ -52,7 +52,7 @@ def test_orca_finite_system_task_families_are_declared_but_not_executable() -> N
             "model_family": "FINITE_CLUSTER",
             "execution_mode": "real",
         })
-        assert result["integration_status"] == "NOT_INTEGRATED"
+        assert result["integration_status"] == "PLANNABLE_ONLY"
         assert result["can_enter_real_preflight"] is False
         assert result["status_code"] == "UNSUPPORTED_ENGINE_CAPABILITY"
 
@@ -80,10 +80,10 @@ def test_lammps_md_task_types_and_engine_categories_are_declared() -> None:
 def test_declared_orca_backend_never_falls_back_to_cp2k(tmp_path) -> None:
     class Plan:
         execution = {"input_backend_id": "orca"}
-        calculations = ({"id": "target-1", "operation": "orca.opt"},)
+        calculations = ({"id": "target-1", "operation": "cp2k.energy"},)
 
         def require_valid(self, *, include_backend_plan=True):
-            raise AssertionError("declared-only engine must block before generic plan validation")
+            raise AssertionError("foreign-engine operation must block before generic plan validation")
 
     with pytest.raises(CalculationInputError) as error:
         prepare_calculation_input(
