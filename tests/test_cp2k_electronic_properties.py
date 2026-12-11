@@ -100,6 +100,19 @@ def _section_count(deck: str, name: str) -> int:
     return len(re.findall(rf"(?im)^[ \t]*&{re.escape(name)}\b", deck))
 
 
+def _ldos_atom_lists(deck: str) -> list[list[int]]:
+    blocks = re.findall(
+        r"(?ims)^[ \t]*&LDOS\b[^\r\n]*\r?\n(.*?)^[ \t]*&END\s+LDOS\b",
+        deck,
+    )
+    atom_lists = []
+    for body in blocks:
+        values = re.findall(r"(?im)^[ \t]*LIST\s+([^!\r\n]+)", body)
+        assert len(values) == 1
+        atom_lists.append([int(value) for value in values[0].split()])
+    return atom_lists
+
+
 def test_energy_policy_preserves_absolute_geometry_and_never_centers():
     result = apply_cp2k_input_policy(
         SYNTHETIC_ENERGY_DECK,
@@ -142,13 +155,23 @@ def test_electronic_property_print_sections_are_complete_and_idempotent():
     deck = first["deck"]
 
     for name in (
-        "PDOS", "E_DENSITY_CUBE", "E_DENSITY_SPIN", "V_HARTREE_CUBE",
+        "PDOS", "E_DENSITY_CUBE", "V_HARTREE_CUBE",
         "MO_MOLDEN", "MO_CUBES",
     ):
         assert _section_count(deck, name) == 1
     assert _section_count(deck, "LDOS") == 2
     assert "COMPONENTS T" in deck
     assert "NLUMO 4" in deck
+    pdos_match = re.search(
+        r"(?ims)^[ \t]*&PDOS\b[^\r\n]*\r?\n(?P<body>.*?)^[ \t]*&END\s+PDOS\b",
+        deck,
+    )
+    assert pdos_match is not None
+    assert pdos_match.group("body").count("&LDOS") == 2
+    assert "LIST 1" in pdos_match.group("body")
+    assert "LIST 2" in pdos_match.group("body")
+    assert not re.search(r"(?im)^[ \t]*&E_DENSITY_SPIN\b", deck)
+    assert "E_DENSITY_SPIN" not in first["applied"]
     assert "NHOMO 2" in deck
     assert "NLUMO 3" in deck
     assert "STRIDE 1 1 1" in deck
@@ -160,6 +183,30 @@ def test_electronic_property_print_sections_are_complete_and_idempotent():
     assert second["deck"] == deck
     assert first["bader_input_section"] == "E_DENSITY_CUBE"
     assert first["bader_eligible_sections"] == ["E_DENSITY_CUBE"]
+
+
+def test_uks_spin_density_is_handed_off_from_e_density_cube_without_separate_section():
+    uks_deck = SYNTHETIC_ENERGY_DECK.replace(
+        "  &DFT\n", "  &DFT\n    UKS .TRUE.\n", 1
+    )
+    result = prepare_cdd_fragment_inputs(
+        uks_deck,
+        fragment_a_indices=[0],
+        fragment_b_indices=[1],
+        charge_a=0,
+        mult_a=2,
+        charge_b=0,
+        mult_b=2,
+        system_label="uks-system",
+        electronic_properties={"e_density_cube": True},
+    )
+    manifest = result["handoff_manifest"]
+    spin_density = manifest["artifacts"]["cubes"]["spin_density"]
+    assert spin_density["path"] == "uks-system.complex-ab.spin-density.cube"
+    assert all(
+        "&E_DENSITY_CUBE" in deck and "&E_DENSITY_SPIN" not in deck
+        for deck in result["inputs"].values()
+    )
 
 
 def test_electronic_property_policy_rejects_invalid_stride_and_atom_indices():
@@ -196,6 +243,13 @@ def test_cdd_fragment_workflow_builds_three_frozen_energy_decks_and_manifest():
     assert len(_coordinate_rows(decks["complex_ab"])) == 2
     assert len(_coordinate_rows(decks["fragment_a"])) == 1
     assert len(_coordinate_rows(decks["fragment_b"])) == 1
+    for role in ("fragment_a", "fragment_b"):
+        fragment_deck = decks[role]
+        assert _section_count(fragment_deck, "E_DENSITY_CUBE") == 1
+        for name in ("PDOS", "LDOS", "MO_MOLDEN", "V_HARTREE_CUBE", "MO_CUBES"):
+            assert _section_count(fragment_deck, name) == 0
+        assert _section_count(fragment_deck, "MULLIKEN") == 1
+        assert _section_count(fragment_deck, "HIRSHFELD") == 1
     for deck in decks.values():
         assert "RUN_TYPE ENERGY" in deck
         assert not re.search(r"(?im)^[ \t]*&CENTER_COORDINATES\b", deck)
@@ -217,6 +271,78 @@ def test_cdd_fragment_workflow_builds_three_frozen_energy_decks_and_manifest():
     assert manifest["artifacts"]["cubes"]["e_density"]["bader_eligible"] is True
     assert manifest["artifacts"]["molden"]["effective_core_charges"] == {"H": 1}
     assert "tot_density" not in manifest["artifacts"]["cubes"]
+
+
+def test_cdd_fragments_remap_explicit_ldos_and_strip_other_parent_print_sections():
+    four_atom_deck = SYNTHETIC_ENERGY_DECK.replace(
+        "      H 0.740000 0.000000 0.000000\n",
+        "      H 0.740000 0.000000 0.000000\n"
+        "      H 1.480000 0.000000 0.000000\n"
+        "      H 2.220000 0.000000 0.000000\n",
+        1,
+    )
+    properties = {
+        "pdos": True,
+        "ldos_groups": [
+            {"group_label": "odd-parent-atoms", "atom_indices_1based": [1, 3]},
+            {"group_label": "even-parent-atoms", "atom_indices_1based": [2, 4]},
+        ],
+        "e_density_cube": True,
+        "v_hartree_cube": True,
+        "molden": True,
+        "mo_cubes": True,
+    }
+    decorated_parent = apply_cp2k_electronic_properties_policy(
+        four_atom_deck, **properties
+    )["deck"]
+    result = prepare_cdd_fragment_inputs(
+        decorated_parent,
+        fragment_a_indices=[0, 2],
+        fragment_b_indices=[1, 3],
+        charge_a=0,
+        mult_a=1,
+        charge_b=0,
+        mult_b=1,
+        electronic_properties=properties,
+    )
+
+    assert _section_count(result["inputs"]["complex_ab"], "PDOS") == 1
+    assert _section_count(result["inputs"]["complex_ab"], "LDOS") == 2
+    for role in ("fragment_a", "fragment_b"):
+        deck = result["inputs"][role]
+        atom_count = len(_coordinate_rows(deck))
+        assert atom_count == 2
+        assert _section_count(deck, "E_DENSITY_CUBE") == 1
+        assert _section_count(deck, "PDOS") == 1
+        assert _section_count(deck, "LDOS") == 1
+        for name in ("MO_MOLDEN", "V_HARTREE_CUBE", "MO_CUBES"):
+            assert _section_count(deck, name) == 0
+        assert _section_count(deck, "MULLIKEN") == 1
+        assert _section_count(deck, "HIRSHFELD") == 1
+        atom_lists = _ldos_atom_lists(deck)
+        assert atom_lists == [[1, 2]]
+        assert all(1 <= index <= atom_count for values in atom_lists for index in values)
+
+    assert _ldos_atom_lists(result["inputs"]["fragment_a"]) == [[1, 2]]
+    assert _ldos_atom_lists(result["inputs"]["fragment_b"]) == [[1, 2]]
+
+
+def test_cdd_fragments_fail_closed_on_out_of_range_parent_ldos_indices():
+    with pytest.raises(CP2KElectronicWorkflowError, match="outside AB atom range"):
+        prepare_cdd_fragment_inputs(
+            SYNTHETIC_ENERGY_DECK,
+            fragment_a_indices=[0],
+            fragment_b_indices=[1],
+            charge_a=0,
+            mult_a=2,
+            charge_b=0,
+            mult_b=2,
+            electronic_properties={
+                "ldos_groups": [
+                    {"group_label": "invalid-parent-index", "atom_indices_1based": [1, 3]}
+                ]
+            },
+        )
 
 
 @pytest.mark.parametrize(

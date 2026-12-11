@@ -6,6 +6,7 @@ import io
 import json
 from pathlib import Path
 import tempfile
+import time
 import unittest
 
 from pipeline_contracts.cp2k_reporting import parse_cp2k_report
@@ -327,6 +328,79 @@ FARMING
         self.assertAlmostEqual(section.rms_force.value, 0.000123)
         self.assertEqual(section.rms_force_convergence_matrix[0]["step"], 4)
         self.assertIn("rms_force", render_markdown(report))
+
+    def test_cp2k_2025_2_opt_pipe_format_energy_dispersion_and_truncated_snapshot(self):
+        fixture_path = Path(__file__).parent / "fixtures" / "cp2k_2025_2_geo_opt.out"
+        source = fixture_path.read_text(encoding="utf-8")
+        replacements = {
+            "Informations at step = 19": "OPT| Step number 19",
+            "Max. gradient = 1.234000E-04": "OPT| Maximum gradient 1.234000E-04",
+            "RMS gradient = 5.678000E-05": "OPT| RMS gradient 5.678000E-05",
+            "Max. step size = 1.234000E-03": "OPT| Maximum step size 1.234000E-03",
+            "RMS step size = 5.678000E-04": "OPT| RMS step size 5.678000E-04",
+        }
+        for old, new in replacements.items():
+            self.assertIn(old, source)
+            source = source.replace(old, new)
+        decorations = "\n".join("*" * 80 for _ in range(20))
+        complete_log = decorations + "\n" + source
+        deck = (
+            "RUN_TYPE GEO_OPT\n&DFT\n &VDW_POTENTIAL\n"
+            "  &PAIR_POTENTIAL\n    TYPE DFTD3(BJ)\n"
+            "  &END PAIR_POTENTIAL\n &END VDW_POTENTIAL\n&END DFT\n"
+        )
+
+        report = parse_cp2k_report(complete_log, deck)
+        self.assertEqual(report.status, "COMPLETED_CONVERGED")
+        self.assertTrue(report.completion_marker_seen)
+        self.assertEqual(report.physics_core.total_energy.state, MetricState.MEASURED)
+        self.assertAlmostEqual(report.physics_core.total_energy.value, -123.4567890123)
+        self.assertEqual(report.physics_core.dispersion_energy.state, MetricState.MEASURED)
+        self.assertAlmostEqual(report.physics_core.dispersion_energy.value, -0.004321)
+        self.assertNotIn("D3_DISPERSION_ENERGY_NOT_PRINTED", {item.code for item in report.alerts})
+
+        optimization = next(item for item in report.sections if isinstance(item, OptimizationSection))
+        self.assertEqual(optimization.force_convergence_matrix[-1]["step"], 19)
+        self.assertAlmostEqual(optimization.force_convergence_matrix[-1]["max_force"].value, 1.234e-4)
+        self.assertEqual(optimization.rms_force_convergence_matrix[-1]["step"], 19)
+        self.assertAlmostEqual(optimization.rms_force.value, 5.678e-5)
+        self.assertAlmostEqual(optimization.displacement_convergence_matrix[-2]["max_displacement"].value, 1.234e-3)
+        self.assertAlmostEqual(optimization.displacement_convergence_matrix[-1]["rms_displacement"].value, 5.678e-4)
+        self.assertTrue(render_markdown(report).isascii())
+
+        # A tail-truncated snapshot retains measured values but is pending, not blocked.
+        truncated_log = complete_log.split("PROGRAM ENDED AT", 1)[0]
+        truncated = parse_cp2k_report(truncated_log, deck)
+        self.assertEqual(truncated.status, "INCOMPLETE")
+        self.assertEqual(truncated.envelope.gating_status, "PENDING")
+        self.assertEqual(truncated.physics_core.total_energy.state, MetricState.MEASURED)
+        self.assertEqual(truncated.physics_core.dispersion_energy.state, MetricState.MEASURED)
+        self.assertAlmostEqual(truncated.physics_core.total_energy.value, -123.4567890123)
+        self.assertAlmostEqual(truncated.physics_core.dispersion_energy.value, -0.004321)
+        self.assertNotIn("D3_DISPERSION_ENERGY_NOT_PRINTED", {item.code for item in truncated.alerts})
+
+        with tempfile.TemporaryDirectory() as temp:
+            artifacts = write_report_artifacts([report], temp)
+            markdown = Path(artifacts["report_markdown"]).read_text(encoding="utf-8")
+            self.assertTrue(markdown.isascii())
+            self.assertNotIn("—", markdown)
+            self.assertNotIn("–", markdown)
+
+    def test_cp2k_parser_handles_one_megabyte_star_decorated_log_in_under_half_second(self):
+        decoration_lines = ["*" * 80 for _ in range(20)]
+        simulated_lines = [
+            f"CP2K simulated output record {index:04d} " + ("x" * 500)
+            for index in range(2000)
+        ]
+        log = "\n".join(decoration_lines + simulated_lines + ["PROGRAM ENDED AT 2026-12-10"])
+        self.assertGreaterEqual(len(log.encode("ascii")), 1_000_000)
+
+        started = time.perf_counter()
+        report = parse_cp2k_report(log, "RUN_TYPE ENERGY")
+        elapsed = time.perf_counter() - started
+
+        self.assertTrue(report.completion_marker_seen)
+        self.assertLess(elapsed, 0.5, f"1 MB CP2K parse took {elapsed:.3f}s")
 
     def test_cp2k_2025_2_geo_opt_log_regression_fixture(self):
         fixture_path = Path(__file__).parent / "fixtures" / "cp2k_2025_2_geo_opt.out"

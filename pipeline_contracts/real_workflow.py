@@ -1104,6 +1104,21 @@ class RealCP2KWorkflowAdapter:
                 if log_role in accepted_roles:
                     log_ref = self._register_retrieved(log_role, accepted_roles[log_role], job.job_id)
                     outputs.append({"artifact_id": log_ref.artifact_id, "sha256": log_ref.sha256, "kind": log_role})
+            if "vibrational_analysis" in executor_spec["required_output_roles"]:
+                if "vibrational_analysis" not in accepted_roles:
+                    raise RealWorkflowUnavailable(
+                        "VIBRATIONAL_ANALYSIS completed without its required .vibLog output"
+                    )
+                vibration_ref = self._register_retrieved(
+                    "vibrational_analysis",
+                    accepted_roles["vibrational_analysis"],
+                    job.job_id,
+                )
+                outputs.append({
+                    "artifact_id": vibration_ref.artifact_id,
+                    "sha256": vibration_ref.sha256,
+                    "kind": "vibrational_analysis",
+                })
 
             # The stage-gated postprocess API can stop after bounded collection.
             # This path is used only by explicit collect-only requests; ordinary
@@ -1118,7 +1133,10 @@ class RealCP2KWorkflowAdapter:
                 # declared output, including optimized structures, PDOS and
                 # volumetric files. Do not leave any accepted role staged only
                 # in the backend workspace.
-                registered_roles = {"cp2k_output", "slurm_stdout", "slurm_stderr"}
+                registered_roles = {
+                    "cp2k_output", "slurm_stdout", "slurm_stderr",
+                    "vibrational_analysis",
+                }
                 for role, staged_ref in accepted_roles.items():
                     if role in registered_roles:
                         continue

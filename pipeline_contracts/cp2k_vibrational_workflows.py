@@ -109,6 +109,25 @@ def _replace_section_body(text: str, match: re.Match[str], body: str) -> str:
     return text[:match.start("body")] + body + text[match.end("body"):]
 
 
+def _remove_direct_keywords(
+    body: str, parent_indent: str, names: Sequence[str],
+) -> str:
+    """Remove only direct keywords, preserving same-named nested values."""
+    keyword_indent = parent_indent + "  "
+    selected = {str(name).upper() for name in names}
+    kept: list[str] = []
+    for line in body.splitlines(keepends=True):
+        match = re.match(r"^([ \t]*)([A-Za-z_][A-Za-z0-9_]*)\b", line)
+        if (
+            match
+            and match.group(1) == keyword_indent
+            and match.group(2).upper() in selected
+        ):
+            continue
+        kept.append(line)
+    return "".join(kept)
+
+
 def _remove_sections(text: str, name: str) -> str:
     pattern = re.compile(
         rf"(?ims)^[ \t]*&{re.escape(name)}\b[^\r\n]*(?:\r?\n)"
@@ -383,6 +402,9 @@ def build_cp2k_vibrational_input(
     atom mappings, (element, x, y, z) records, or bare coordinate triples.
     XYZ and bare coordinates are interpreted in Angstrom. Atom labels, when
     supplied, are checked against the optimized input's KIND/COORD ordering.
+    When parallel_strategy contains total_mpi_ranks (or the compatible
+    mpi_ranks field), NPROC_REP defaults to that full job allocation; it is
+    not divided by replica_groups. The explicit nproc_rep argument still wins.
     """
     if not isinstance(optimized_input, str) or not optimized_input.strip():
         raise CP2KVibrationalWorkflowError("optimized_input must be a non-empty CP2K input string")
@@ -397,10 +419,20 @@ def build_cp2k_vibrational_input(
     deck = _remove_sections(deck, "CENTER_COORDINATES")
     active, fixed, mode = _validate_active_indices(atom_count, active_atom_indices_0based)
 
-    # Preserve a tighter template setting; otherwise lock the requested value.
+    # EPS_SCF belongs to DFT/SCF, never directly to DFT. Migrate legacy
+    # DFT-level values if present and synchronize an existing OUTER_SCF.
     dft = _one_section(deck, "DFT")
     requested_eps = _positive_number(eps_scf, "eps_scf")
-    old_eps = _direct_value(dft.group("body"), dft.group("indent"), "EPS_SCF")
+    dft_body = dft.group("body")
+    scf_blocks = _child_sections(dft_body, dft.group("indent"), "SCF")
+    if len(scf_blocks) != 1:
+        raise CP2KVibrationalWorkflowError(
+            f"expected exactly one &DFT/&SCF section, found {len(scf_blocks)}"
+        )
+    scf = scf_blocks[0]
+    scf_old = _direct_value(scf.group("body"), scf.group("indent"), "EPS_SCF")
+    legacy_dft_old = _direct_value(dft_body, dft.group("indent"), "EPS_SCF")
+    old_eps = scf_old if scf_old is not None else legacy_dft_old
     if old_eps is not None:
         old_tokens = old_eps.split()
         try:
@@ -410,10 +442,26 @@ def build_cp2k_vibrational_input(
         selected_eps = min(old_value, requested_eps)
     else:
         selected_eps = requested_eps
-    dft_body = _set_direct_keywords(
-        dft.group("body"), dft.group("indent"),
+
+    scf_body = _set_direct_keywords(
+        scf.group("body"), scf.group("indent"),
         {"EPS_SCF": f"{selected_eps:.8g}"},
     )
+    outer_scf_blocks = _child_sections(scf_body, scf.group("indent"), "OUTER_SCF")
+    if len(outer_scf_blocks) > 1:
+        raise CP2KVibrationalWorkflowError(
+            "multiple &SCF/&OUTER_SCF sections are ambiguous"
+        )
+    if outer_scf_blocks:
+        outer_scf = outer_scf_blocks[0]
+        outer_body = _set_direct_keywords(
+            outer_scf.group("body"), outer_scf.group("indent"),
+            {"EPS_SCF": f"{selected_eps:.8g}"},
+        )
+        scf_body = _replace_section_body(scf_body, outer_scf, outer_body)
+
+    dft_body = _replace_section_body(dft_body, scf, scf_body)
+    dft_body = _remove_direct_keywords(dft_body, dft.group("indent"), ["EPS_SCF"])
     deck = _replace_section_body(deck, dft, dft_body)
 
     global_block = _one_section(deck, "GLOBAL")
@@ -435,29 +483,56 @@ def build_cp2k_vibrational_input(
             except CP2KVibrationalWorkflowError:
                 retained_nproc = None
     strategy_nproc: int | None = None
+    strategy_nproc_source: str | None = None
     if parallel_strategy is not None:
         if not isinstance(parallel_strategy, Mapping):
             raise CP2KVibrationalWorkflowError("parallel_strategy must be a mapping")
         raw_strategy_nproc = parallel_strategy.get("nproc_rep")
-        if raw_strategy_nproc is None:
-            ranks = parallel_strategy.get("mpi_ranks")
-            replica_groups = parallel_strategy.get("replica_groups")
-            if ranks is not None and replica_groups is not None:
-                ranks_value = _strict_integer(ranks, "parallel_strategy.mpi_ranks")
-                groups_value = _strict_integer(replica_groups, "parallel_strategy.replica_groups")
-                if ranks_value % groups_value:
-                    raise CP2KVibrationalWorkflowError(
-                        "parallel_strategy.mpi_ranks must be divisible by replica_groups"
-                    )
-                raw_strategy_nproc = ranks_value // groups_value
         if raw_strategy_nproc is not None:
-            strategy_nproc = _strict_integer(raw_strategy_nproc, "parallel_strategy.nproc_rep")
+            strategy_nproc = _strict_integer(
+                raw_strategy_nproc, "parallel_strategy.nproc_rep"
+            )
+            strategy_nproc_source = "parallel_strategy.nproc_rep"
+        else:
+            # NPROC_REP must follow the total MPI allocation for this job.
+            # Do not divide by replica_groups: that field describes the
+            # replica topology, not a smaller job-wide MPI allocation.
+            total_ranks = parallel_strategy.get("total_mpi_ranks")
+            mpi_ranks = parallel_strategy.get("mpi_ranks")
+            if total_ranks is not None and mpi_ranks is not None:
+                total_value = _strict_integer(
+                    total_ranks, "parallel_strategy.total_mpi_ranks"
+                )
+                mpi_value = _strict_integer(
+                    mpi_ranks, "parallel_strategy.mpi_ranks"
+                )
+                if total_value != mpi_value:
+                    raise CP2KVibrationalWorkflowError(
+                        "parallel_strategy.total_mpi_ranks and mpi_ranks disagree"
+                    )
+                strategy_nproc = total_value
+                strategy_nproc_source = "parallel_strategy.total_mpi_ranks"
+            elif total_ranks is not None:
+                strategy_nproc = _strict_integer(
+                    total_ranks, "parallel_strategy.total_mpi_ranks"
+                )
+                strategy_nproc_source = "parallel_strategy.total_mpi_ranks"
+            elif mpi_ranks is not None:
+                strategy_nproc = _strict_integer(
+                    mpi_ranks, "parallel_strategy.mpi_ranks"
+                )
+                strategy_nproc_source = "parallel_strategy.mpi_ranks"
+            replica_groups = parallel_strategy.get("replica_groups")
+            if replica_groups is not None:
+                _strict_integer(
+                    replica_groups, "parallel_strategy.replica_groups"
+                )
     if nproc_rep is not None:
         selected_nproc = _strict_integer(nproc_rep, "nproc_rep")
         nproc_source = "explicit"
     elif strategy_nproc is not None:
         selected_nproc = strategy_nproc
-        nproc_source = "parallel_strategy"
+        nproc_source = strategy_nproc_source or "parallel_strategy"
     elif retained_nproc is not None:
         selected_nproc = retained_nproc
         nproc_source = "template_vibrational_analysis"

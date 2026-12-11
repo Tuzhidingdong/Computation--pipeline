@@ -17,25 +17,27 @@ from .reporting import (
 
 _FLOAT = r"[-+]?(?:\d+(?:\.\d*)?|\.\d+)(?:[EeDd][-+]?\d+)?"
 _FLOAT_RE = re.compile(_FLOAT)
-_TERMINAL_RE = re.compile(r"(?im)^\s*(?:\*+\s*)*PROGRAM ENDED AT\b")
+_TASK_TOKEN_RE = re.compile(r"[A-Z][A-Z0-9_]*", re.I)
+_OPTIMIZER_DONE_RE = re.compile(r"(?i)(?:GEOMETRY OPTIMIZATION COMPLETED|CELL OPTIMIZATION COMPLETED|OPTIMIZATION CONVERGED)")
 _SCF_DONE_RE = re.compile(r"(?i)(?:SCF run converged|outer SCF loop converged)")
 _SCF_FAILED_RE = re.compile(r"(?i)(?:SCF run NOT converged|SCF run failed|outer SCF loop FAILED to converge)")
 _RUN_TYPE_RE = re.compile(r"(?im)^\s*RUN_TYPE\s+([A-Z_]+)")
 _STEP_RE = re.compile(r"(?i)(?:OPTIMIZATION\s+STEP|Informations\s+at\s+step|step\s+number)\s*[:=]?\s*(\d+)")
 _ENERGY_RE = re.compile(
-    rf"ENERGY\|\s*Total FORCE_EVAL.*?energy(?:\s*\([^)]*\)|\s*\[[^]]+\])?\s*[:=]\s*({_FLOAT})",
+    rf"^\s*ENERGY\|\s*Total\s+FORCE_EVAL\b[^\r\n]*?\benergy\b"
+    rf"(?:\s*(?:\([^()\r\n]*\)|\[[^\]\r\n]*\]))?\s*[:=]\s*({_FLOAT})",
     re.I,
 )
 _TOTAL_ENERGY_RE = re.compile(rf"^\s*Total energy\s*:\s*({_FLOAT})", re.I)
-_DISPERSION_RE = re.compile(rf"(?:dispersion(?: correction)? energy|vdw energy|d3 energy)\s*(?:\[[^]]+\])?\s*[:=]\s*({_FLOAT})", re.I)
-_SCF_RESIDUAL_RE = re.compile(rf"\bSCF\b.*?\b(?:residual|RMS error)\b\s*[:=]\s*({_FLOAT})", re.I)
-_OUTER_SCF_RESIDUAL_RE = re.compile(rf"\bouter\s+SCF\b.*?\b(?:Convergence|rms\s+gradient)\s*[:=]\s*({_FLOAT})", re.I)
+_DISPERSION_RE = re.compile(rf"^\s*(?:DISPERSION\|\s*)?(?:dispersion(?:\s+correction)?\s+energy|vdw\s+energy|d3\s+energy)\s*(?:\[[^\]\r\n]*\])?\s*[:=]\s*({_FLOAT})", re.I)
+_SCF_RESIDUAL_RE = re.compile(rf"\bSCF\b[^\r\n]*?\b(?:residual|RMS error)\b\s*[:=]\s*({_FLOAT})", re.I)
+_OUTER_SCF_RESIDUAL_RE = re.compile(rf"\bouter\s+SCF\b[^\r\n]*?\b(?:Convergence|rms\s+gradient)\b\s*[:=]\s*({_FLOAT})", re.I)
 _FORCE_RE = re.compile(rf"(?:Max(?:imum)?\.?\s+(?:force|gradient)|MAXIMUM FORCE)\s*[:=]\s*({_FLOAT})", re.I)
 _DISPLACEMENT_RE = re.compile(rf"(?:Max(?:imum)?\.?\s+(?:displacement|step)(?:\s+size)?)\s*[:=]\s*({_FLOAT})", re.I)
-_MAX_GRADIENT_RE = re.compile(rf"^\s*Max\.\s*gradient\s*=\s*({_FLOAT})", re.I)
-_MAX_STEP_RE = re.compile(rf"^\s*Max\.\s*step\s+size\s*=\s*({_FLOAT})", re.I)
-_RMS_STEP_RE = re.compile(rf"^\s*RMS\s+step\s+size\s*=\s*({_FLOAT})", re.I)
-_RMS_GRADIENT_RE = re.compile(rf"^\s*RMS\s+gradient\s*=\s*({_FLOAT})", re.I)
+_MAX_GRADIENT_RE = re.compile(rf"^\s*(?:OPT\|\s*)?Max(?:imum)?\.?\s+gradient\s*(?:[:=]\s*)?({_FLOAT})", re.I)
+_MAX_STEP_RE = re.compile(rf"^\s*(?:OPT\|\s*)?Max(?:imum)?\.?\s+step\s+size\s*(?:[:=]\s*)?({_FLOAT})", re.I)
+_RMS_STEP_RE = re.compile(rf"^\s*(?:OPT\|\s*)?RMS\s+step\s+size\s*(?:[:=]\s*)?({_FLOAT})", re.I)
+_RMS_GRADIENT_RE = re.compile(rf"^\s*(?:OPT\|\s*)?RMS\s+gradient\s*(?:[:=]\s*)?({_FLOAT})", re.I)
 _OPT_DISPLACEMENT_RE = re.compile(rf"^\s*Max(?:imum)?\.?\s+displacement\s*[:=]\s*({_FLOAT})", re.I)
 _SPIN_RE = re.compile(rf"^\s*(?:Integrated absolute spin density|Integrated spin density|Total magnetization|Total spin density|Spin density)\s*[:=]\s*({_FLOAT})", re.I)
 _S2_RE = re.compile(rf"(?:<\s*S\s*\^?\s*2\s*>|S\s*\^?\s*2|⟨S²⟩)\s*[:=]\s*({_FLOAT})", re.I)
@@ -45,9 +47,9 @@ _WARNING_BLOCK_RE = re.compile(r"(?i)(?:\*{3}\s*WARNING|DBCSR[^\n]*WARNING|WARNI
 _TEMPERATURE_RE = re.compile(rf"(?:temperature|temp(?:erature)?)\s*(?:\[K\])?\s*[:=]\s*({_FLOAT})", re.I)
 _PRESSURE_RE = re.compile(rf"pressure\s*(?:\[([^]]+)\])?\s*[:=]\s*({_FLOAT})", re.I)
 _PRESSURE_VALUE_RE = re.compile(rf"pressure\s*(?:\[[^]]+\])?\s*[:=]\s*({_FLOAT})", re.I)
-_FREQUENCY_RE = re.compile(r"(?:VIB\|\s*)?(?:frequency|freq)\s*(?:\([^)]*\)|\[[^]]+\])?\s*(?::|=)?\s*(.*)$", re.I)
+_FREQUENCY_RE = re.compile(r"(?:VIB\|\s*)?(?:frequency|freq)\s*(?:\([^)]*\)|\[[^\]\r\n]+\])?\s*(?::|=)?\s*([^\r\n]*)$", re.I)
 _CV_RE = re.compile(rf"(?:COLVAR|CV(?:\s+\d+)?)\s*[|:=]\s*({_FLOAT})", re.I)
-_IMAGE_ENERGY_RE = re.compile(rf"(?:image|replica)\s*#?\s*(\d+).*?(?:energy|E)\s*[:=]\s*({_FLOAT})", re.I)
+_IMAGE_ENERGY_RE = re.compile(rf"(?:image|replica)\s*#?\s*(\d+)[^\r\n]*?(?:energy|E)\s*[:=]\s*({_FLOAT})", re.I)
 _MD_CONSERVED_RE = re.compile(rf"^\s*(?:MD\|\s*)?(?:total energy|conserved quantity)\s*(?:\[[^]]+\])?\s*[:=]\s*({_FLOAT})", re.I)
 _TIME_STEP_RE = re.compile(rf"(?:TIMESTEP|TIME_STEP|dt)\s+({_FLOAT})", re.I)
 _NSTEPS_RE = re.compile(r"(?im)^\s*(?:STEPS|NSTEPS)\s+(\d+)")
@@ -59,6 +61,48 @@ def _number(token: str) -> float | None:
     except (TypeError, ValueError, OverflowError):
         return None
     return value if value == value and abs(value) != float("inf") else None
+
+
+def _has_terminal_marker(lines: Sequence[str]) -> bool:
+    """Recognize CP2K's footer without regex backtracking over decoration rows."""
+    return any("PROGRAM ENDED AT" in line.upper() for line in lines)
+
+
+def _optimizer_completed(lines: Sequence[str]) -> bool:
+    """Return whether an optimizer completion marker follows the last step record."""
+    last_step = -1
+    last_completion = -1
+    for index, line in enumerate(lines):
+        if _STEP_RE.search(line):
+            last_step = index
+        if _OPTIMIZER_DONE_RE.search(line):
+            last_completion = index
+    return last_completion >= 0 and last_completion > last_step
+
+
+def _named_block_contents(text: str, name: str) -> str | None:
+    """Extract a CP2K section with a linear, line-by-line nesting scan."""
+    collecting = False
+    depth = 0
+    contents: list[str] = []
+    directive = re.compile(r"^\s*&([A-Z_][A-Z0-9_]*)\b", re.I)
+    for line in text.splitlines():
+        match = directive.match(line)
+        if not collecting:
+            if match and match.group(1).upper() == name.upper():
+                collecting = True
+                depth = 1
+            continue
+        if match:
+            keyword = match.group(1).upper()
+            if keyword == "END":
+                depth -= 1
+                if depth == 0:
+                    return "\n".join(contents)
+            else:
+                depth += 1
+        contents.append(line)
+    return "\n".join(contents) if collecting else None
 
 
 def _last_match(lines: Sequence[str], pattern: re.Pattern[str], unit: str | None = None) -> MetricValue:
@@ -88,7 +132,7 @@ def _last_scf_residual(lines: Sequence[str]) -> MetricValue:
             continue
         # CP2K iteration rows contain: iteration, method, time, convergence,
         # total energy, change. The second numeric field is the SCF residual.
-        row = re.match(r"^\s*\d+\s+(.+)$", line)
+        row = re.match(r"^\s*\d+\s+([^\r\n]+)$", line)
         if not row:
             continue
         remainder = row.group(1)
@@ -152,7 +196,7 @@ def _metadyn_log_metrics(texts: Sequence[str]) -> tuple[list[tuple[float, int]],
             if not stripped:
                 continue
             if stripped.startswith("#!"):
-                match = re.search(r"FIELDS\s+(.+)$", stripped, re.I)
+                match = re.search(r"FIELDS\s+([^\r\n]+)$", stripped, re.I)
                 if match:
                     fields = match.group(1).split()
                 continue
@@ -207,24 +251,33 @@ def _task_types(log: str, deck: str) -> list[str]:
     # when no deck RUN_TYPE was provided.
     tasks = list(dict.fromkeys(deck_run_types or log_run_types))
     combined = deck + "\n" + log
-    explicit_md_execution = bool(re.search(r"(?im)^\s*MD\|", log))
-    md_block_in_deck = bool(re.search(r"(?im)^\s*&MD(?:\s|$)", deck))
+    tokens = set(_TASK_TOKEN_RE.findall(combined.upper()))
+    explicit_md_execution = any(line.lstrip().upper().startswith("MD|") for line in log.splitlines())
+    md_block_in_deck = any(
+        line.lstrip().upper() == "&MD" or line.lstrip().upper().startswith("&MD ")
+        for line in deck.splitlines()
+    )
     md_declared = "MD" in tasks or (not deck_run_types and (md_block_in_deck or explicit_md_execution))
     families = {
-        "BAND": bool(re.search(r"(?i)\b(?:BAND|NEB)\b", combined)),
-        "DIMER": bool(re.search(r"(?i)\bDIMER\b", combined)),
-        "IRC": bool(re.search(r"(?i)\bIRC\b", combined)),
-        "VIBRATIONAL_ANALYSIS": bool(re.search(r"(?i)VIBRATIONAL_ANALYSIS|VIBRATIONAL ANALYSIS|PARTIAL HESSIAN|PHONOPY", combined)),
+        "BAND": bool(tokens.intersection({"BAND", "NEB"})),
+        "DIMER": "DIMER" in tokens,
+        "IRC": "IRC" in tokens,
+        "VIBRATIONAL_ANALYSIS": (
+            "VIBRATIONAL_ANALYSIS" in tokens
+            or ("VIBRATIONAL" in tokens and "ANALYSIS" in tokens)
+            or ("PARTIAL" in tokens and "HESSIAN" in tokens)
+            or "PHONOPY" in tokens
+        ),
         # Never infer a task from the CP2K startup banner/cited prose.
         "MD": md_declared,
-        "METADYN": bool(re.search(r"(?i)\bMETADYN\b|METADYNAMICS|&FREE_ENERGY", combined)),
+        "METADYN": bool(tokens.intersection({"METADYN", "METADYNAMICS", "FREE_ENERGY"})),
     }
     for name, detected in families.items():
         if detected and name not in tasks:
             tasks.append(name)
     for name in ("TDDFPT", "LINEAR_RESPONSE", "NMR", "EPR", "XAS", "RT_PROPAGATION", "EHRENFEST_DYN",
                  "FARMING", "SWARM", "MC", "TMC", "PINT", "CELL_OPT", "GEO_OPT", "UMBRELLA", "SLOW_GROWTH", "TI"):
-        if re.search(rf"(?i)\b{name}\b", combined) and name not in tasks:
+        if name in tokens and name not in tasks:
             tasks.append(name)
     if "ENERGY_FORCE" in tasks and "ENERGY" in tasks:
         tasks.remove("ENERGY")
@@ -281,13 +334,13 @@ def _md_values(deck: str, lines: Sequence[str], section: MolecularDynamicsSectio
     if len(conserved_rows) >= 2:
         drift = conserved_rows[-1].value - conserved_rows[0].value
         section.conserved_quantity_drift = MetricValue.measured(drift, "hartree", source_line=conserved_rows[-1].source_line)
-    if re.search(r"(?i)(SCF extrapolation.*(?:good|excellent|stable)|EXTRAPOLATION.*OK)", "\n".join(lines)):
+    if any(re.search(r"(?i)(SCF extrapolation[^\r\n]*(?:good|excellent|stable)|EXTRAPOLATION[^\r\n]*OK)", line) for line in lines):
         section.scf_extrapolation_quality = MetricValue.measured("STABLE")
-    elif re.search(r"(?i)(SCF extrapolation.*(?:poor|failed)|EXTRAPOLATION.*(?:WARN|FAIL))", "\n".join(lines)):
+    elif any(re.search(r"(?i)(SCF extrapolation[^\r\n]*(?:poor|failed)|EXTRAPOLATION[^\r\n]*(?:WARN|FAIL))", line) for line in lines):
         section.scf_extrapolation_quality = MetricValue.measured("DEGRADED")
     if re.search(r"(?i)\b(?:NaN|Infinity|atom lost|broken molecule)\b", "\n".join(lines)):
         section.structure_integrity = MetricValue.measured("WARNING")
-    elif _TERMINAL_RE.search("\n".join(lines)):
+    elif _has_terminal_marker(lines):
         section.structure_integrity = MetricValue.measured("NO_FATAL_STRUCTURE_MARKER")
         
 
@@ -361,10 +414,7 @@ def _fill_sections(report: CalculationReport, tasks: Sequence[str], deck: str, l
                 section.cell_parameters = MetricValue.measured(cell.group(1).strip(), source_line="\n".join(lines)[:cell.start()].count("\n") + 1)
             section.volume_change = _last_match(lines, re.compile(rf"volume change\s*[:=]\s*({_FLOAT})", re.I), "angstrom^3")
             text = "\n".join(lines)
-            opt_matches = list(re.finditer(r"(?i)(GEOMETRY OPTIMIZATION COMPLETED|CELL OPTIMIZATION COMPLETED|OPTIMIZATION CONVERGED)", text))
-            step_matches = list(_STEP_RE.finditer(text))
-            opt_done = bool(opt_matches) and (not step_matches or opt_matches[-1].start() > step_matches[-1].start())
-            section.converged = opt_done and bool(_TERMINAL_RE.search(text))
+            section.converged = _optimizer_completed(lines) and _has_terminal_marker(lines)
         elif isinstance(section, TransitionStateSection):
             energies = []
             for idx, line in enumerate(lines):
@@ -380,13 +430,13 @@ def _fill_sections(report: CalculationReport, tasks: Sequence[str], deck: str, l
                 section.forward_barrier = MetricValue.measured(max(vals) - vals[0], "hartree")
                 section.reverse_barrier = MetricValue.measured(max(vals) - vals[-1], "hartree")
                 section.path_continuity = MetricValue.measured(len(energies) >= 3, note="At least three ordered image-energy records were detected.")
-            if re.search(r"(?i)(climbing image.*(?:active|activated|enabled)|CI-NEB.*active)", "\n".join(lines)):
+            if any(re.search(r"(?i)(climbing image[^\r\n]*(?:active|activated|enabled)|CI-NEB[^\r\n]*active)", line) for line in lines):
                 section.climbing_image_active = MetricValue.measured(True)
-            elif re.search(r"(?i)climbing image.*(?:inactive|disabled)", "\n".join(lines)):
+            elif any(re.search(r"(?i)climbing image[^\r\n]*(?:inactive|disabled)", line) for line in lines):
                 section.climbing_image_active = MetricValue.measured(False)
             section.dimer_min_curvature = _last_match(lines, re.compile(rf"(?:minimum curvature|lambda_min|lambda min)\s*[:=]\s*({_FLOAT})", re.I), "hartree/bohr^2")
-            rotation_done = re.search(r"(?i)dimer.*rotation.*(not converged|converged|failed)", "\n".join(lines))
-            translation_done = re.search(r"(?i)dimer.*translation.*(not converged|converged|failed)", "\n".join(lines))
+            rotation_done = next((match for line in lines if (match := re.search(r"(?i)dimer[^\r\n]*rotation[^\r\n]*(not converged|converged|failed)", line))), None)
+            translation_done = next((match for line in lines if (match := re.search(r"(?i)dimer[^\r\n]*translation[^\r\n]*(not converged|converged|failed)", line))), None)
             section.dimer_rotation_converged = (
                 MetricValue.measured(rotation_done.group(1).lower() == "converged")
                 if rotation_done else MetricValue.not_printed()
@@ -464,9 +514,9 @@ def _fill_sections(report: CalculationReport, tasks: Sequence[str], deck: str, l
                 section.recrossing_count = MetricValue.measured(recross, source_line=cv_values[-1][1])
             section.fes_drift = _last_match(lines, re.compile(rf"(?:FES drift|free energy surface drift)\s*[:=]\s*({_FLOAT})", re.I), "hartree")
             section.constraint_force_convergence = _last_match(lines, re.compile(rf"(?:constraint force residual|constraint force norm)\s*[:=]\s*({_FLOAT})", re.I), "a.u.")
-            cv_block = re.search(r"(?is)&COLVAR\b(.*?)(?:&END\s+COLVAR|&END)", deck)
-            if cv_block:
-                section.cv_definitions.append({"raw_declaration": cv_block.group(1).strip()[:1000]})
+            cv_block = _named_block_contents(deck, "COLVAR")
+            if cv_block is not None:
+                section.cv_definitions.append({"raw_declaration": cv_block.strip()[:1000]})
             walls = re.findall(r"(?im)^\s*(?:WALL|WALLS|LOWER_WALLS|UPPER_WALLS)\b.*$", deck)
             section.cv_walls = [{"declaration": value.strip()} for value in walls]
         elif isinstance(section, SpectroscopyResponseSection):
@@ -475,11 +525,11 @@ def _fill_sections(report: CalculationReport, tasks: Sequence[str], deck: str, l
                 section.state_count = MetricValue.measured(int(roots.group(1)), source_line=deck[:roots.start()].count("\n") + 1)
             excitations = []
             for idx, line in enumerate(lines):
-                match = re.search(rf"(?:Excitation|State)\s*(\d+).*?({_FLOAT})\s*(?:eV|a\.u\.)?.*?(?:oscillator strength|f)\s*[:=]?\s*({_FLOAT})?", line, re.I)
+                match = re.search(rf"(?:Excitation|State)\s*(\d+)[^\r\n]*?({_FLOAT})\s*(?:eV|a\.u\.)?[^\r\n]*?(?:oscillator strength|f)\s*[:=]?\s*({_FLOAT})?", line, re.I)
                 if match:
                     excitations.append({"state": int(match.group(1)), "energy": _number(match.group(2)), "oscillator_strength": _number(match.group(3)) if match.group(3) else None, "source_line": idx + 1})
             section.excitations = excitations
-            response_status = re.search(r"(?i)(response.*(?:converged|not converged|failed)|linear response (?:converged|failed))", "\n".join(lines))
+            response_status = next((match for line in lines if (match := re.search(r"(?i)(response[^\r\n]*(?:converged|not converged|failed)|linear response (?:converged|failed))", line))), None)
             if response_status:
                 section.response_converged = MetricValue.measured(not bool(re.search(r"(?i)(not converged|failed)", response_status.group(0))))
             section.norm_conservation = _last_match(lines, re.compile(rf"(?:norm drift|norm error)\s*[:=]\s*({_FLOAT})", re.I))
@@ -487,7 +537,7 @@ def _fill_sections(report: CalculationReport, tasks: Sequence[str], deck: str, l
         elif isinstance(section, MultiReplicaBatchSection):
             states: dict[str, str] = {}
             for idx, line in enumerate(lines):
-                match = re.search(r"(?i)(?:replica|walker|bead|task)\s*#?([\w.-]+).*?\b(complete|completed|failed|running|queued|accepted|rejected)\b", line)
+                match = re.search(r"(?i)(?:replica|walker|bead|task)\s*#?([\w.-]+)[^\r\n]*?\b(complete|completed|failed|running|queued|accepted|rejected)\b", line)
                 if match:
                     states[match.group(1)] = match.group(2).upper()
             section.subtask_status_matrix = [{"id": key, "status": value} for key, value in sorted(states.items())]
@@ -585,19 +635,15 @@ def parse_cp2k_report(
         match = re.search(marker, output_text)
         if match:
             report.add_alert(code, severity, message, source_line=output_text[:match.start()].count("\n") + 1, priority=priority)
-    report.completion_marker_seen = bool(_TERMINAL_RE.search(output_text))
-    scf_events = [
-        (match.start(), True) for match in _SCF_DONE_RE.finditer(output_text)
-    ] + [
-        (match.start(), False) for match in _SCF_FAILED_RE.finditer(output_text)
-    ]
-    scf_done = max(scf_events, key=lambda item: item[0])[1] if scf_events else False
+    report.completion_marker_seen = _has_terminal_marker(lines)
+    scf_done = False
+    for line in lines:
+        if _SCF_DONE_RE.search(line):
+            scf_done = True
+        if _SCF_FAILED_RE.search(line):
+            scf_done = False
     optimizer_expected = any(item in task_types for item in ("GEO_OPT", "CELL_OPT"))
-    optimizer_matches = list(re.finditer(r"(?i)(GEOMETRY OPTIMIZATION COMPLETED|CELL OPTIMIZATION COMPLETED|OPTIMIZATION CONVERGED)", output_text))
-    optimizer_steps = list(_STEP_RE.finditer(output_text))
-    optimizer_done = bool(optimizer_matches) and (
-        not optimizer_steps or optimizer_matches[-1].start() > optimizer_steps[-1].start()
-    )
+    optimizer_done = _optimizer_completed(lines)
     report.converged = report.completion_marker_seen and scf_done and (not optimizer_expected or optimizer_done)
     if not report.completion_marker_seen:
         report.status = "INCOMPLETE"

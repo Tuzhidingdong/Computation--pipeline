@@ -16,7 +16,8 @@ _CHARGE_RE = re.compile(
     rf"Total charge density on r-space grids\s*[:=]?\s*({_FLOAT})", re.IGNORECASE
 )
 _ENERGY_RE = re.compile(
-    rf"ENERGY\|\s*Total FORCE_EVAL.*?energy(?:\s*\([^)]*\)|\s*\[[^]]+\])?\s*[:=]\s*({_FLOAT})",
+    rf"^\s*ENERGY\|\s*Total\s+FORCE_EVAL\b[^\r\n]*?\benergy\b"
+    rf"(?:\s*(?:\([^()\r\n]*\)|\[[^\]\r\n]*\]))?\s*[:=]\s*({_FLOAT})",
     re.IGNORECASE,
 )
 _TOTAL_ENERGY_RE = re.compile(rf"^\s*Total energy\s*:\s*({_FLOAT})", re.IGNORECASE)
@@ -25,10 +26,10 @@ _STEP_RE = re.compile(
     re.IGNORECASE,
 )
 _FORCE_RE = re.compile(
-    rf"\bMax(?:imum)?\.?\s+(?:force|gradient)\s*[:=]\s*({_FLOAT})", re.IGNORECASE
+    rf"^\s*(?:OPT\|\s*)?Max(?:imum)?\.?\s+(?:force|gradient)\s*(?:[:=]\s*)?({_FLOAT})", re.IGNORECASE
 )
 _RMS_GRADIENT_RE = re.compile(
-    rf"\bRMS\s+gradient\s*[:=]\s*({_FLOAT})", re.IGNORECASE
+    rf"^\s*(?:OPT\|\s*)?RMS\s+gradient\s*(?:[:=]\s*)?({_FLOAT})", re.IGNORECASE
 )
 _SPIN_RE = re.compile(
     rf"^\s*(?:Total\s+magnetization|Integrated\s+spin\s+density|Total\s+spin\s+density)"
@@ -187,6 +188,25 @@ def inspect_cp2k_runtime_health(
         raise TypeError("has_bs must be a boolean")
 
     lines = output_text.splitlines()
+    # Most report-only CP2K excerpts contain no runtime-health signals. Avoid
+    # running the multi-pass watchdog heuristics on these large, metadata-light
+    # snapshots; preserve terminal/healthy classification directly.
+    upper_text = output_text.upper()
+    runtime_markers = (
+        "NAN", "INFINITY", "CHOLESKY", "ENERGY|", "TOTAL ENERGY",
+        "SCF", "CHARGE", "RMS GRADIENT", "MAXIMUM FORCE", "MAX FORCE", "MAX. FORCE",
+        "MAXIMUM GRADIENT", "MAX GRADIENT", "MAX. GRADIENT", "SPIN DENSITY",
+        "TOTAL MAGNETIZATION", "UKS", "UNRESTRICTED KOHN-SHAM",
+        "METHOD OT", "&OT", "DIIS", "PULAY", "BROY", "P_MIX", "ANDERSON",
+        "SLURM_JOB_ID", "SBATCH_JOB_ID", "JOB_ID", "WALLTIME",
+        "RUN TERMINATED", "EXCEEDED REQUESTED EXECUTION TIME",
+    )
+    if not any(marker in upper_text for marker in runtime_markers):
+        terminal = [i for i, line in enumerate(lines) if "PROGRAM ENDED AT" in line.upper()]
+        if terminal:
+            return _report("COMPLETED", None, "NO_ACTION", lines, terminal[-1:], {}, job_id)
+        return _report("HEALTHY", None, "CONTINUE_MONITORING", lines, [], {}, job_id)
+
     if job_id is None:
         for line in lines:
             match = _JOB_ID_RE.search(line)
@@ -445,7 +465,7 @@ def inspect_cp2k_runtime_health(
                 lines, [index], metrics, job_id,
             )
 
-    if re.search(r"(?im)^\s*PROGRAM ENDED AT\b", output_text):
+    if any("PROGRAM ENDED AT" in line.upper() for line in lines):
         terminal = [i for i, line in enumerate(lines) if "PROGRAM ENDED AT" in line.upper()]
         return _report("COMPLETED", None, "NO_ACTION", lines, terminal[-1:], metrics, job_id)
 
