@@ -1185,8 +1185,8 @@ def _normalise_academic_typography(value: Any) -> str:
     rendered = str(value or "")
     rendered = rendered.replace("->", "→").replace("⇒", "→")
     rendered = re.sub(r"\bDDG\b", "ΔΔG", rendered, flags=re.IGNORECASE)
-    rendered = re.sub(r"\bDelta\s*G\b", "ΔG", rendered, flags=re.IGNORECASE)
     rendered = re.sub(r"\bDelta\s*Delta\s*G\b", "ΔΔG", rendered, flags=re.IGNORECASE)
+    rendered = re.sub(r"\bDelta\s*G\b", "ΔG", rendered, flags=re.IGNORECASE)
     rendered = re.sub(r"\bDelta\s*rho\s*\(z\)", "Δρ(z)", rendered, flags=re.IGNORECASE)
     rendered = re.sub(r"\bepsilon\s*_?\s*d\b", "ε_d", rendered, flags=re.IGNORECASE)
     rendered = re.sub(r"\bAngstroms?\b", "Å", rendered, flags=re.IGNORECASE)
@@ -2082,7 +2082,7 @@ def build_dual_audience_delivery(
     (journal_dir / "figure_captions.md").write_text(captions, encoding="utf-8")
     (journal_dir / "Results_and_Discussion.md").write_text(results_discussion, encoding="utf-8")
     (journal_dir / "DELIVERY_INDEX.md").write_text(delivery_index, encoding="utf-8")
-    (journal_dir / "README.md").write_text("# Publication package guide\\n", encoding="utf-8")
+    (journal_dir / "README.md").write_text("# Publication package guide" + chr(10), encoding="utf-8")
     (journal_dir / "README.md").write_text(_build_package_readme(journal_dir), encoding="utf-8")
     warnings = [
         *(f"Method parameter not declared in verified scientific metadata: {item}" for item in missing_methods),
