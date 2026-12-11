@@ -95,10 +95,10 @@ def _text_token(value: Any, label: str) -> str:
 
 
 def _functional(method: Mapping[str, Any]) -> str:
-    value = method.get("functional", method.get("xc"))
+    value = method.get("functional", method.get("xc", method.get("electronic_method")))
     if isinstance(value, Mapping):
-        value = value.get("functional") or value.get("name")
-    return _text_token(value, "method.functional")
+        value = value.get("functional") or value.get("xc") or value.get("name")
+    return _text_token(value, "method.functional/electronic_method")
 
 
 def _basis(method: Mapping[str, Any]) -> str:
