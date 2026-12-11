@@ -7,6 +7,8 @@ and visualization lineage. This module never creates missing scientific data.
 from __future__ import annotations
 
 from dataclasses import dataclass
+import csv
+import hashlib
 import json
 import math
 import re
@@ -554,8 +556,16 @@ def _task_coordinate_frame(
     label = _academic_label(_value_from_task(task, ("academic_label", "label", "display_name"))) or system
     charge = _value_from_task(task, ("charge", "total_charge"))
     multiplicity = _value_from_task(task, ("multiplicity", "spin_multiplicity"))
+    if type(charge) is not int:
+        raise DualAudienceDeliveryError(
+            f"converged structure {label or system or '<unnamed>'!r} requires Charge as an integer"
+        )
+    if type(multiplicity) is not int or multiplicity < 1:
+        raise DualAudienceDeliveryError(
+            f"converged structure {label or system or '<unnamed>'!r} requires Multiplicity as an integer >= 1"
+        )
     energy = explicit_baseline_energy if explicit_baseline_energy is not None else generic_energy
-    if system is None or charge is None or multiplicity is None or energy is None:
+    if system is None or energy is None:
         return None
 
     comment = (
@@ -885,15 +895,20 @@ def _copy_figures(
             suffix = aliases.get(format_id, "")
         if suffix not in _FIGURE_SUFFIXES:
             continue
-        filename = f"figure_{index:03d}{suffix}"
+        label_stem = _academic_label(Path(original_name).stem)
+        safe_stem = _safe_stem(label_stem or "publication_figure", "publication_figure")
+        filename = f"fig{index}_{safe_stem}{suffix}"
         shutil.copyfile(source, owner_figures / filename)
         shutil.copyfile(source, journal_figures / filename)
         inventory.append({
+            "figure_number": index,
             "artifact_id": artifact_id,
             "file_name": filename,
             "format_id": format_id,
             "role": item.get("role") or record.get("role") or "figure",
             "sha256": item.get("sha256") or record.get("sha256"),
+            "parent_artifact_ids": list(item.get("parent_artifact_ids") or record.get("parent_artifact_ids") or ()),
+            "original_stem": Path(original_name).stem,
             "verified_readback": item.get("verified_readback") is True,
         })
     return inventory
@@ -1096,18 +1111,63 @@ def _write_coordinates(
     api: Any,
     project_root: Path,
     known_ids: set[str],
+    *,
+    structures_dir: Path | None = None,
 ) -> tuple[int, list[str]]:
     frames: list[str] = []
     warnings: list[str] = []
-    for index, task in enumerate(request.subtasks, start=1):
+    index_rows: list[dict[str, Any]] = []
+    if structures_dir is not None:
+        structures_dir.mkdir(parents=True, exist_ok=False)
+    for task in request.subtasks:
         if not _trusted_task(task, known_ids):
             continue
         frame = _task_coordinate_frame(task, api=api, project_root=project_root, known_ids=known_ids)
         if frame is None:
-            warnings.append(f"task {task.get('task_id') or index}: no verified converged Cartesian coordinate frame with complete scientific metadata")
+            warnings.append("A task did not provide a verified converged Cartesian coordinate frame.")
             continue
-        frames.append(frame[0])
-    path.write_text("".join(frames), encoding="utf-8", newline="\n")
+        frame_number = len(frames) + 1
+        frame_text = frame[0]
+        lines = frame_text.splitlines()
+        atom_count = int(lines[0])
+        comment = lines[1]
+        label_match = re.search(r"\\bLabel=(.*?) Formula=", comment)
+        formula_match = re.search(r"\\bFormula=([^ ]+)", comment)
+        charge_match = re.search(r"\\bCharge=(-?\\d+)", comment)
+        multiplicity_match = re.search(r"\\bMultiplicity=(\\d+)", comment)
+        energy_match = re.search(r"\\bEnergy_Ha=(-?(?:\\d+(?:\\.\\d*)?|\\.\\d+)(?:[Ee][+-]?\\d+)?)", comment)
+        if not all((label_match, formula_match, charge_match, multiplicity_match, energy_match)):
+            raise DualAudienceDeliveryError("coordinate frame is missing required academic index metadata")
+        label = label_match.group(1).strip()
+        safe_label = _safe_stem(label, "converged_state")
+        filename = f"{frame_number:02d}_{safe_label}.xyz"
+        if structures_dir is not None:
+            (structures_dir / filename).write_text(frame_text, encoding="utf-8", newline="\\n")
+            index_rows.append({
+                "Frame": frame_number,
+                "Filename": filename,
+                "Academic_Label": label,
+                "Hill_Formula": formula_match.group(1),
+                "Atom_Count": atom_count,
+                "Charge": int(charge_match.group(1)),
+                "Multiplicity": int(multiplicity_match.group(1)),
+                "Energy_Ha": float(energy_match.group(1)),
+            })
+        frames.append(frame_text)
+    path.write_text("".join(frames), encoding="utf-8", newline="\\n")
+    if structures_dir is not None:
+        index_path = structures_dir / "INDEX.csv"
+        with index_path.open("w", encoding="utf-8", newline="") as stream:
+            writer = csv.DictWriter(
+                stream,
+                fieldnames=[
+                    "Frame", "Filename", "Academic_Label", "Hill_Formula",
+                    "Atom_Count", "Charge", "Multiplicity", "Energy_Ha",
+                ],
+            )
+            writer.writeheader()
+            for row in index_rows:
+                writer.writerow(row)
     return len(frames), warnings
 
 
