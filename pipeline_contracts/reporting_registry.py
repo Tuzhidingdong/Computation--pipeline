@@ -111,12 +111,14 @@ class Cp2kParser:
 
 
 def default_parser_registry() -> ParserRegistry:
-    """Return a fresh registry seeded with the built-in CP2K and ORCA parsers."""
+    """Return a fresh registry seeded with the built-in CP2K, ORCA and LAMMPS parsers."""
     from .orca_reporting import OrcaParser
+    from .lammps_reporting import LammpsParser
 
     registry = ParserRegistry()
     registry.register("CP2K", Cp2kParser())
     registry.register("ORCA", OrcaParser())
+    registry.register("LAMMPS", LammpsParser())
     return registry
 
 

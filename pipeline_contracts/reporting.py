@@ -198,6 +198,7 @@ class MolecularDynamicsSection:
     conserved_quantity_drift: MetricValue = field(default_factory=MetricValue.not_printed)
     scf_extrapolation_quality: MetricValue = field(default_factory=MetricValue.not_printed)
     structure_integrity: MetricValue = field(default_factory=MetricValue.not_printed)
+    thermo_series: list[dict[str, Any]] = field(default_factory=list)
 
 
 @dataclass
@@ -271,6 +272,7 @@ class CalculationReport:
     source_engine: str = "UNKNOWN"
     source_log_path: str | None = None
     source_input_path: str | None = None
+    engine_version: str | None = None
 
     def __post_init__(self) -> None:
         if self.converged and not self.completion_marker_seen:
@@ -419,6 +421,7 @@ def report_json_schema() -> dict[str, Any]:
             "source_engine": {"type": "string"},
             "source_log_path": {"type": ["string", "null"]},
             "source_input_path": {"type": ["string", "null"]},
+            "engine_version": {"type": ["string", "null"]},
         },
         "required": ["schema_version", "envelope", "physics_core", "sections", "alerts",
                      "completion_marker_seen", "converged", "status", "source_engine"],

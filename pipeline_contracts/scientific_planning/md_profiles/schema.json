@@ -1,0 +1,335 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/Tuzhidingdong/Computation--pipeline/pipeline_contracts/scientific_planning/md_profiles/schema.json",
+  "title": "LAMMPS molecular-dynamics profile",
+  "description": "Explicit, fail-closed LAMMPS input contract. Scientific force-field and ensemble values are never defaulted.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "units",
+    "atom_style",
+    "boundary",
+    "atom_masses",
+    "force_field",
+    "ensemble"
+  ],
+  "properties": {
+    "units": {
+      "enum": [
+        "metal",
+        "real"
+      ]
+    },
+    "atom_style": {
+      "enum": [
+        "atomic",
+        "charge",
+        "full"
+      ]
+    },
+    "boundary": {
+      "type": "array",
+      "minItems": 3,
+      "maxItems": 3,
+      "items": {
+        "enum": [
+          "p",
+          "f",
+          "s",
+          "m"
+        ]
+      }
+    },
+    "atom_masses": {
+      "type": "object",
+      "minProperties": 1,
+      "additionalProperties": {
+        "type": "number",
+        "exclusiveMinimum": 0
+      }
+    },
+    "force_field": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "family",
+        "pair_style",
+        "pair_coeff",
+        "required_packages",
+        "files"
+      ],
+      "properties": {
+        "family": {
+          "enum": [
+            "eam",
+            "meam",
+            "tersoff",
+            "reaxff",
+            "molecular",
+            "mace"
+          ]
+        },
+        "pair_style": {
+          "type": "string",
+          "minLength": 1
+        },
+        "pair_coeff": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "required_packages": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "files": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "path",
+              "input_name",
+              "sha256"
+            ],
+            "properties": {
+              "path": {
+                "type": "string",
+                "minLength": 1
+              },
+              "input_name": {
+                "type": "string",
+                "minLength": 1
+              },
+              "sha256": {
+                "type": "string",
+                "pattern": "^[0-9a-fA-F]{64}$"
+              },
+              "role": {
+                "type": "string"
+              }
+            }
+          }
+        },
+        "kspace_style": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "family": {
+                "const": "molecular"
+              }
+            },
+            "required": [
+              "family"
+            ]
+          },
+          "then": {
+            "required": [
+              "kspace_style"
+            ]
+          }
+        }
+      ]
+    },
+    "ensemble": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "parameters"
+          ],
+          "properties": {
+            "kind": {
+              "const": "minimize"
+            },
+            "parameters": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "etol",
+                "ftol",
+                "maxiter",
+                "maxeval",
+                "thermo_every"
+              ],
+              "properties": {
+                "etol": {
+                  "type": "number",
+                  "minimum": 0
+                },
+                "ftol": {
+                  "type": "number",
+                  "minimum": 0
+                },
+                "maxiter": {
+                  "type": "integer",
+                  "minimum": 1
+                },
+                "maxeval": {
+                  "type": "integer",
+                  "minimum": 1
+                },
+                "thermo_every": {
+                  "type": "integer",
+                  "minimum": 1
+                }
+              }
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "parameters"
+          ],
+          "properties": {
+            "kind": {
+              "const": "nvt"
+            },
+            "parameters": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "temp_start",
+                "temp_stop",
+                "temp_damp",
+                "timestep",
+                "steps",
+                "velocity_seed",
+                "thermo_every"
+              ],
+              "properties": {
+                "temp_start": {
+                  "type": "number",
+                  "minimum": 0
+                },
+                "temp_stop": {
+                  "type": "number",
+                  "minimum": 0
+                },
+                "temp_damp": {
+                  "type": "number",
+                  "exclusiveMinimum": 0
+                },
+                "timestep": {
+                  "type": "number",
+                  "exclusiveMinimum": 0
+                },
+                "steps": {
+                  "type": "integer",
+                  "minimum": 1
+                },
+                "velocity_seed": {
+                  "type": "integer",
+                  "minimum": 1
+                },
+                "thermo_every": {
+                  "type": "integer",
+                  "minimum": 1
+                }
+              }
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "parameters"
+          ],
+          "properties": {
+            "kind": {
+              "const": "npt"
+            },
+            "parameters": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "temp_start",
+                "temp_stop",
+                "temp_damp",
+                "timestep",
+                "steps",
+                "velocity_seed",
+                "thermo_every",
+                "pressure_start",
+                "pressure_stop",
+                "pressure_damp",
+                "pressure_mode"
+              ],
+              "properties": {
+                "temp_start": {
+                  "type": "number",
+                  "minimum": 0
+                },
+                "temp_stop": {
+                  "type": "number",
+                  "minimum": 0
+                },
+                "temp_damp": {
+                  "type": "number",
+                  "exclusiveMinimum": 0
+                },
+                "timestep": {
+                  "type": "number",
+                  "exclusiveMinimum": 0
+                },
+                "steps": {
+                  "type": "integer",
+                  "minimum": 1
+                },
+                "velocity_seed": {
+                  "type": "integer",
+                  "minimum": 1
+                },
+                "thermo_every": {
+                  "type": "integer",
+                  "minimum": 1
+                },
+                "pressure_start": {
+                  "type": "number"
+                },
+                "pressure_stop": {
+                  "type": "number"
+                },
+                "pressure_damp": {
+                  "type": "number",
+                  "exclusiveMinimum": 0
+                },
+                "pressure_mode": {
+                  "enum": [
+                    "iso",
+                    "aniso",
+                    "tri"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      ]
+    },
+    "dry_run": {
+      "type": "boolean",
+      "default": false
+    }
+  }
+}
