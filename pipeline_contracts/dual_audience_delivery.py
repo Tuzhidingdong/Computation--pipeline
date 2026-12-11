@@ -1452,8 +1452,13 @@ def _copy_source_data(
                 assignments[str(target["artifact_id"])] = source
                 unassigned_figures.remove(target)
                 unused_sources.remove(source)
-        if not assignments and len(figures) == 1 and len(resolved_sources) == 1:
-            assignments[str(figures[0]["artifact_id"])] = resolved_sources[0]
+        if not assignments and len(resolved_sources) == 1 and figures:
+            # Multiple exports from one visualization operation may share the
+            # same independently verified input dataset; copy identical bytes
+            # beside each figure so every figure retains an explicit CSV link.
+            shared_source = resolved_sources[0]
+            for figure in unassigned_figures:
+                assignments[str(figure["artifact_id"])] = shared_source
             unassigned_figures.clear()
             unused_sources.clear()
         if unassigned_figures or unused_sources:
