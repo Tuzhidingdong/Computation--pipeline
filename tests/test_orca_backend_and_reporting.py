@@ -112,6 +112,26 @@ def test_orca_requires_explicit_version_dialect():
     assert error.value.code == "ORCA_VERSION_DIALECT_REQUIRED"
 
 
+def test_supplied_orca_deck_cannot_authorize_its_own_method_or_electronic_state(tmp_path):
+    backend = OrcaCalculationInputBackend()
+    plan = _plan()
+    deck = backend.generate_input(plan, plan.calculations[0], context={})
+    path = tmp_path / "supplied.inp"
+    path.write_text(deck, encoding="utf-8")
+    context = {
+        "orca_version_dialect": "orca_5",
+        "structure": plan.structure,
+        "model_family": "MOLECULE",
+        "operation": "orca.sp",
+    }
+    parsed = backend.parse_input(path, format_id="orca_input", context=context)
+    result = backend.validate_input(
+        path, format_id="orca_input", parsed=parsed, context=context
+    )
+    assert result["status"] == "BLOCKED"
+    assert "explicit CalculationPlan method fields" in result["reason"]
+
+
 def test_electron_count_multiplicity_parity_is_fail_closed():
     backend = OrcaCalculationInputBackend()
     plan = _plan(multiplicity=2)
