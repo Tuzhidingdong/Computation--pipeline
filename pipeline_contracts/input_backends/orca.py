@@ -1,0 +1,542 @@
+"""ORCA finite-system input backend for explicitly declared ORCA 5/6 dialects."""
+from __future__ import annotations
+
+import math
+import re
+from pathlib import Path
+from typing import Any, Mapping
+
+from ..calculation_input import BackendCapability, CalculationInputError
+
+_ELEMENTS = (
+    "H He Li Be B C N O F Ne Na Mg Al Si P S Cl Ar K Ca Sc Ti V Cr Mn Fe Co Ni Cu Zn "
+    "Ga Ge As Se Br Kr Rb Sr Y Zr Nb Mo Tc Ru Rh Pd Ag Cd In Sn Sb Te I Xe Cs Ba La Ce "
+    "Pr Nd Pm Sm Eu Gd Tb Dy Ho Er Tm Yb Lu Hf Ta W Re Os Ir Pt Au Hg Tl Pb Bi Po At "
+    "Rn Fr Ra Ac Th Pa U Np Pu Am Cm Bk Cf Es Fm Md No Lr Rf Db Sg Bh Hs Mt Ds Rg Cn "
+    "Nh Fl Mc Lv Ts Og"
+).split()
+_ATOMIC_NUMBER = {symbol.casefold(): index + 1 for index, symbol in enumerate(_ELEMENTS)}
+_TOKEN = re.compile(r"^[A-Za-z][A-Za-z0-9_()+./*-]*$")
+_NUMBER = r"[-+]?(?:\d+(?:\.\d*)?|\.\d+)(?:[EeDd][-+]?\d+)?"
+_COORD = re.compile(rf"^\s*([A-Z][a-z]?)\s+({_NUMBER})\s+({_NUMBER})\s+({_NUMBER})(?:\s+.*)?$")
+_BASIS = re.compile(
+    r"^(?:def2-[A-Za-z0-9()+/-]+|(?:aug-)?cc-p[A-Za-z0-9()+/-]+|"
+    r"(?:ma-)?def2-[A-Za-z0-9()+/-]+|[3-6]-\d{1,3}[A-Za-z0-9+,*/()-]*)$",
+    re.I,
+)
+_FUNCTIONAL = re.compile(
+    r"^(?:B3LYP|PBE0|PBE|BP86|BLYP|M06(?:-2X|-L)?|wB97X?(?:-D\d?)?|"
+    r"r2SCAN(?:-3c)?|SCAN|TPSS|TPSSh|revPBE|OLYP|CAM-B3LYP|"
+    r"HF|MP2|RI-MP2|DLPNO-CCSD(?:\(T\))?)$",
+    re.I,
+)
+_PERIODIC_MARKERS = re.compile(r"(?im)^\s*(?:PBC|PERIODIC|LATTICE|CELL_PERIODICITY)\b")
+
+
+def _error(message: str, code: str = "ORCA_INPUT_INVALID") -> CalculationInputError:
+    return CalculationInputError(message, code=code)
+
+
+def _mapping(value: Any) -> Mapping[str, Any]:
+    return value if isinstance(value, Mapping) else {}
+
+
+def _method_for(plan: Any, stage: Mapping[str, Any]) -> dict[str, Any]:
+    method = dict(_mapping(getattr(plan, "method", {})))
+    overrides = stage.get("method_overrides")
+    if overrides is None:
+        return method
+    if not isinstance(overrides, Mapping):
+        raise _error("ORCA stage method_overrides must be an object", "ORCA_METHOD_INVALID")
+    allowed = {
+        "functional", "xc", "basis_set", "basis", "charge", "multiplicity",
+        "solvent", "solvation_model", "orca_version_dialect", "version_dialect",
+        "maxcore_mb", "max_scf_iterations",
+    }
+    unknown = sorted(set(overrides) - allowed)
+    if unknown:
+        raise _error(
+            "ORCA stage has unsupported method override(s): " + ", ".join(unknown),
+            "ORCA_METHOD_INVALID",
+        )
+    method.update(dict(overrides))
+    return method
+
+
+def _version_dialect(
+    method: Mapping[str, Any],
+    stage: Mapping[str, Any] | None = None,
+    context: Mapping[str, Any] | None = None,
+) -> str | None:
+    """Read an explicit dialect tag; never infer it from a path or detected binary."""
+    stage = _mapping(stage)
+    context = _mapping(context)
+    candidates = (
+        context.get("orca_version_dialect"),
+        stage.get("orca_version_dialect"),
+        method.get("orca_version_dialect"),
+        context.get("version_dialect"),
+        stage.get("version_dialect"),
+        method.get("version_dialect"),
+        stage.get("tool_version"),
+        context.get("expected_runtime_version"),
+    )
+    for candidate in candidates:
+        token = str(candidate or "").strip().casefold()
+        if token in {"orca_5", "orca_6"}:
+            return token
+    return None
+
+
+def _text_token(value: Any, label: str) -> str:
+    if not isinstance(value, str) or value != value.strip() or not value or not _TOKEN.fullmatch(value):
+        raise _error(f"{label} must be an explicit safe ORCA keyword token", "ORCA_METHOD_INVALID")
+    return value
+
+
+def _functional(method: Mapping[str, Any]) -> str:
+    value = method.get("functional", method.get("xc"))
+    if isinstance(value, Mapping):
+        value = value.get("functional") or value.get("name")
+    return _text_token(value, "method.functional")
+
+
+def _basis(method: Mapping[str, Any]) -> str:
+    value = method.get("basis_set", method.get("basis"))
+    return _text_token(value, "method.basis_set")
+
+
+def _integer(value: Any, label: str, minimum: int) -> int:
+    if isinstance(value, bool) or not isinstance(value, int) or value < minimum:
+        raise _error(f"{label} must be an integer >= {minimum}", "ORCA_METHOD_INVALID")
+    return value
+
+
+def _charge_and_multiplicity(method: Mapping[str, Any]) -> tuple[int, int]:
+    charge = method.get("charge")
+    if isinstance(charge, bool) or not isinstance(charge, int):
+        raise _error("method.charge must be an explicit integer", "ORCA_CHARGE_MULTIPLICITY_INVALID")
+    multiplicity = _integer(method.get("multiplicity"), "method.multiplicity", 1)
+    return charge, multiplicity
+
+
+def _check_electron_parity(elements: list[str], charge: int, multiplicity: int) -> int:
+    unknown = sorted({element for element in elements if element.casefold() not in _ATOMIC_NUMBER})
+    if unknown:
+        raise _error(
+            "ORCA electron-count validation does not recognize element(s): " + ", ".join(unknown),
+            "ORCA_ELECTRON_COUNT_UNRESOLVED",
+        )
+    electrons = sum(_ATOMIC_NUMBER[element.casefold()] for element in elements) - charge
+    if electrons < 0 or multiplicity > electrons + 1 or (electrons - (multiplicity - 1)) % 2:
+        raise _error(
+            f"total electron count {electrons} is parity-inconsistent with spin multiplicity {multiplicity}",
+            "ORCA_CHARGE_MULTIPLICITY_PARITY",
+        )
+    return electrons
+
+
+def _model_family(plan: Any, structure: Mapping[str, Any]) -> str:
+    metadata = _mapping(getattr(plan, "metadata", {}))
+    model = (
+        getattr(plan, "model_family", None)
+        or structure.get("model_family")
+        or metadata.get("model_family")
+        or structure.get("system_type")
+    )
+    token = str(model or "").strip().upper()
+    if token not in {"MOLECULE", "FINITE_CLUSTER"}:
+        raise _error(
+            f"ORCA supports only explicit MOLECULE or FINITE_CLUSTER model families; got {token or 'UNDECLARED'}",
+            "UNSUPPORTED_ENGINE_CAPABILITY",
+        )
+    return token
+
+
+def _periodicity_issue(structure: Mapping[str, Any]) -> str | None:
+    for key in ("pbc", "periodic", "is_periodic"):
+        value = structure.get(key)
+        if value is True or (
+            isinstance(value, (list, tuple)) and any(bool(item) for item in value)
+        ):
+            return f"structure.{key} declares periodic coordinates"
+    for key in ("cell_periodicity", "boundary_conditions", "periodicity"):
+        value = structure.get(key)
+        if value is not None:
+            token = str(value).strip().upper()
+            if token not in {"NONE", "0", "FALSE", "NONPERIODIC", "NON-PERIODIC"}:
+                return f"structure.{key} must explicitly be NONE for an ORCA finite system"
+    return None
+
+
+def _coordinates(plan: Any, context: Mapping[str, Any]) -> tuple[dict[str, Any], list[tuple[str, float, float, float]]]:
+    root = _mapping(getattr(plan, "structure", {}))
+    candidates = (
+        _mapping(context.get("geometry")),
+        _mapping(context.get("structure")),
+        _mapping(root.get("geometry")),
+        root,
+    )
+    for structure in candidates:
+        raw_elements = structure.get("elements")
+        raw_positions = structure.get("positions", structure.get("coordinates"))
+        raw_atoms = structure.get("atoms")
+        atoms: list[tuple[str, float, float, float]] = []
+        if isinstance(raw_elements, (list, tuple)) and isinstance(raw_positions, (list, tuple)):
+            if len(raw_elements) != len(raw_positions) or not raw_elements:
+                continue
+            for element, position in zip(raw_elements, raw_positions):
+                if not isinstance(element, str) or not isinstance(position, (list, tuple)) or len(position) < 3:
+                    continue
+                values = tuple(float(item) for item in position[:3])
+                if not all(math.isfinite(value) for value in values):
+                    raise _error("ORCA coordinates must be finite numbers", "ORCA_COORDINATES_INVALID")
+                atoms.append((element, *values))
+        elif isinstance(raw_atoms, (list, tuple)) and raw_atoms:
+            for atom in raw_atoms:
+                if isinstance(atom, Mapping):
+                    element = atom.get("element") or atom.get("symbol")
+                    position = atom.get("position") or atom.get("coordinates")
+                    if position is None:
+                        position = [atom.get("x"), atom.get("y"), atom.get("z")]
+                elif isinstance(atom, (list, tuple)) and len(atom) >= 4:
+                    element, position = atom[0], atom[1:4]
+                else:
+                    continue
+                if not isinstance(element, str) or not isinstance(position, (list, tuple)) or len(position) < 3:
+                    continue
+                values = tuple(float(item) for item in position[:3])
+                if not all(math.isfinite(value) for value in values):
+                    raise _error("ORCA coordinates must be finite numbers", "ORCA_COORDINATES_INVALID")
+                atoms.append((element, *values))
+        if atoms:
+            return dict(structure), atoms
+    raise _error(
+        "ORCA input generation requires explicit finite coordinates (elements + positions or atoms)",
+        "ORCA_COORDINATES_MISSING",
+    )
+
+
+def _resources(plan: Any, context: Mapping[str, Any]) -> tuple[int, int | None]:
+    execution = _mapping(getattr(plan, "execution", {}))
+    resources = _mapping(context.get("resources")) or _mapping(execution.get("resources"))
+    raw_nprocs = next((resources[key] for key in ("nprocs", "cores", "cpu_count", "cpus") if resources.get(key) is not None), None)
+    nprocs = _integer(raw_nprocs, "execution.resources.nprocs", 1)
+    maxcore_raw = resources.get("maxcore_mb", resources.get("maxcore"))
+    maxcore = _integer(maxcore_raw, "execution.resources.maxcore_mb", 1) if maxcore_raw is not None else None
+    return nprocs, maxcore
+
+
+def _solvent_clause(method: Mapping[str, Any]) -> str | None:
+    supplied = method.get("solvent")
+    if supplied is None or supplied == "":
+        return None
+    if isinstance(supplied, Mapping):
+        name = supplied.get("name") or supplied.get("solvent")
+        model = supplied.get("model") or method.get("solvation_model")
+    else:
+        name = supplied
+        model = method.get("solvation_model")
+    if str(model or "").strip().upper() != "CPCM":
+        raise _error(
+            "an explicit solvent requires method.solvation_model='CPCM' (no implicit solvation model)",
+            "ORCA_SOLVENT_CONFIGURATION_INVALID",
+        )
+    name = _text_token(name, "method.solvent")
+    return f"CPCM({name})"
+
+
+def _task_keyword(operation: str) -> str:
+    mapping = {"orca.sp": "SP", "orca.opt": "Opt", "orca.freq": "Freq"}
+    try:
+        return mapping[operation.casefold()]
+    except KeyError as exc:
+        raise _error(f"unsupported ORCA operation {operation!r}", "UNSUPPORTED_ENGINE_CAPABILITY") from exc
+
+
+def _parse_orca_text(text: str) -> dict[str, Any]:
+    routes = [line.strip()[1:].strip() for line in text.splitlines() if re.match(r"^\s*!", line)]
+    route = " ".join(routes)
+    coordinates: list[tuple[str, float, float, float]] = []
+    charge = multiplicity = None
+    in_xyz = False
+    xyz_started = False
+    for line in text.splitlines():
+        stripped = line.strip()
+        if not xyz_started and re.match(r"^\*\s*xyz\s+", stripped, re.I):
+            parts = stripped.split()
+            if len(parts) != 4:
+                return {"status": "FAIL", "reason": "ORCA * xyz header must provide explicit charge and multiplicity"}
+            try:
+                charge, multiplicity = int(parts[2]), int(parts[3])
+            except ValueError:
+                return {"status": "FAIL", "reason": "ORCA * xyz charge and multiplicity must be integers"}
+            xyz_started = in_xyz = True
+            continue
+        if in_xyz:
+            if stripped == "*":
+                in_xyz = False
+                break
+            match = _COORD.match(line)
+            if not match:
+                return {"status": "FAIL", "reason": f"invalid ORCA Cartesian coordinate row: {stripped!r}"}
+            values = tuple(float(match.group(index).replace("D", "E").replace("d", "e")) for index in (2, 3, 4))
+            if not all(math.isfinite(value) for value in values):
+                return {"status": "FAIL", "reason": "ORCA coordinates must be finite"}
+            coordinates.append((match.group(1), *values))
+    if not route:
+        return {"status": "FAIL", "reason": "ORCA input is missing an explicit ! route line"}
+    if not xyz_started or in_xyz or not coordinates:
+        return {"status": "FAIL", "reason": "ORCA input requires one complete non-empty * xyz coordinate block"}
+    nprocs_match = re.search(r"(?im)^\s*nprocs\s+(\d+)\b", text)
+    if not re.search(r"(?im)^\s*%pal\b", text) or not nprocs_match:
+        return {"status": "FAIL", "reason": "ORCA input requires an explicit %pal nprocs resource block"}
+    tokens = route.split()
+    basis = next((token for token in tokens if _BASIS.fullmatch(token)), None)
+    functional = next((token for token in tokens if _FUNCTIONAL.fullmatch(token)), None)
+    route_upper = route.upper()
+    operation = "orca.freq" if re.search(r"\bFREQ\b", route_upper) else (
+        "orca.opt" if re.search(r"\bOPT\b", route_upper) else (
+            "orca.sp" if re.search(r"\bSP\b", route_upper) else None
+        )
+    )
+    if functional is None or basis is None:
+        return {"status": "FAIL", "reason": "ORCA ! route must explicitly declare a recognized functional and basis set"}
+    if operation is None:
+        return {"status": "FAIL", "reason": "ORCA ! route must explicitly declare SP, Opt or Freq"}
+    if _PERIODIC_MARKERS.search(text) or re.search(r"(?im)^\s*\*\s*xyzfile\b", text):
+        return {"status": "FAIL", "reason": "ORCA input contains unsupported periodic or external-coordinate syntax"}
+    return {
+        "status": "PASS",
+        "format_id": "orca_input",
+        "route": route,
+        "functional": functional,
+        "basis_set": basis,
+        "operation": operation,
+        "charge": charge,
+        "multiplicity": multiplicity,
+        "elements": [atom[0] for atom in coordinates],
+        "coordinates": [list(atom[1:]) for atom in coordinates],
+        "nprocs": int(nprocs_match.group(1)),
+        "cpcm": bool(re.search(r"\bCPCM(?:\s*\(|\b)", route, re.I) or re.search(r"(?im)^\s*%cpcm\b", text)),
+    }
+
+
+_CAPABILITY = BackendCapability(
+    backend_id="orca",
+    backend_version="1.0.0",
+    input_formats=("orca_input",),
+    operations=("orca.sp", "orca.opt", "orca.freq"),
+    capabilities=(
+        "parse_input", "validate_input", "generate_input",
+        "optional_orca_2mkl_output", "optional_gbw_output",
+    ),
+    executable_names=("orca", "orca_2mkl"),
+    version_policy="explicit orca_version_dialect is required: orca_5 or orca_6",
+    metadata={
+        "engine_name": "ORCA",
+        "engine_categories": ["quantum_chemistry", "finite_system"],
+        "implementation_status": "IMPLEMENTED",
+        "model_families": ["MOLECULE", "FINITE_CLUSTER"],
+        "rejected_model_families": ["PERIODIC_SLAB", "PERIODIC_BULK"],
+        "version_dialects": {
+            "orca_5": ["5.0.4", "5.0.1"],
+            "orca_6": ["6.1.0"],
+        },
+        "optional_outputs": {
+            "gbw": {"suffix": ".gbw", "optional": True},
+            "orca_2mkl": {"tool": "orca_2mkl", "optional": True},
+        },
+    },
+)
+
+
+class OrcaCalculationInputBackend:
+    """ORCA 5/6 input parser, validator and deterministic finite-system generator."""
+
+    capability = _CAPABILITY
+
+    def validate_plan(self, plan: Any) -> list[str]:
+        issues: list[str] = []
+        calculations = tuple(getattr(plan, "calculations", ()) or ())
+        if not calculations:
+            return ["ORCA plan must declare at least one calculation stage"]
+        try:
+            structure, _atoms = _coordinates(plan, {})
+            _model_family(plan, structure)
+            periodicity = _periodicity_issue(structure)
+            if periodicity:
+                issues.append(periodicity)
+        except CalculationInputError as exc:
+            issues.append(f"{exc.code}: {exc}")
+        for stage in calculations:
+            if not isinstance(stage, Mapping):
+                issues.append("ORCA calculation stages must be objects")
+                continue
+            operation = str(stage.get("operation") or "").casefold()
+            if operation not in self.capability.operations:
+                issues.append(f"unsupported ORCA operation {operation!r}")
+                continue
+            method = _method_for(plan, stage)
+            if _version_dialect(method, stage) is None:
+                issues.append(f"{stage.get('id') or operation}: explicit orca_version_dialect (orca_5/orca_6) is required")
+            try:
+                _functional(method)
+                _basis(method)
+                charge, multiplicity = _charge_and_multiplicity(method)
+                _resources(plan, {})
+                structure, atoms = _coordinates(plan, {})
+                _check_electron_parity([atom[0] for atom in atoms], charge, multiplicity)
+                _solvent_clause(method)
+                _model_family(plan, structure)
+                periodicity = _periodicity_issue(structure)
+                if periodicity:
+                    issues.append(periodicity)
+            except CalculationInputError as exc:
+                issues.append(f"{stage.get('id') or operation}: {exc.code}: {exc}")
+        return issues
+
+    def parse_input(
+        self, input_path: Path, *, format_id: str, context: Mapping[str, Any]
+    ) -> Mapping[str, Any]:
+        if format_id != "orca_input":
+            return {"status": "BLOCKED", "reason": f"ORCA backend does not parse format {format_id!r}"}
+        try:
+            text = Path(input_path).read_text(encoding="utf-8")
+        except (OSError, UnicodeError) as exc:
+            return {"status": "BLOCKED", "reason": f"ORCA input cannot be read as UTF-8: {exc}"}
+        parsed = _parse_orca_text(text)
+        if parsed.get("status") != "PASS":
+            return parsed
+        method = _mapping(context.get("method"))
+        dialect = _version_dialect(method, context=context)
+        if dialect is None:
+            return {"status": "BLOCKED", "reason": "explicit orca_version_dialect is required; runtime/path guessing is disabled"}
+        parsed["version_dialect"] = dialect
+        parsed["input_path"] = str(input_path)
+        return parsed
+
+    def validate_input(
+        self, input_path: Path, *, format_id: str,
+        parsed: Mapping[str, Any], context: Mapping[str, Any]
+    ) -> Mapping[str, Any]:
+        if format_id != "orca_input":
+            return {"status": "BLOCKED", "reason": f"ORCA validator does not support format {format_id!r}"}
+        if str(parsed.get("status", "")).upper() != "PASS":
+            return {"status": "FAIL", "reason": "ORCA parser did not pass"}
+        method = _mapping(context.get("method"))
+        dialect = _version_dialect(method, context=context)
+        if dialect is None or parsed.get("version_dialect") != dialect:
+            return {"status": "BLOCKED", "reason": "ORCA version dialect must be explicitly declared as orca_5 or orca_6"}
+        structure = _mapping(context.get("structure")) or _mapping(context.get("geometry"))
+        model_family = str(
+            context.get("model_family") or structure.get("model_family") or structure.get("system_type") or ""
+        ).strip().upper()
+        if model_family not in {"MOLECULE", "FINITE_CLUSTER"}:
+            return {"status": "BLOCKED", "reason": "ORCA requires an explicit MOLECULE or FINITE_CLUSTER model family"}
+        periodicity = _periodicity_issue(structure)
+        if periodicity:
+            return {"status": "FAIL", "reason": periodicity}
+        try:
+            charge, multiplicity = _charge_and_multiplicity(method) if method else (
+                parsed.get("charge"), parsed.get("multiplicity")
+            )
+            if isinstance(charge, bool) or not isinstance(charge, int) or isinstance(multiplicity, bool) or not isinstance(multiplicity, int):
+                return {"status": "BLOCKED", "reason": "explicit total charge and spin multiplicity are required for electron-parity validation"}
+            _check_electron_parity(list(parsed.get("elements") or []), charge, multiplicity)
+            if parsed.get("charge") != charge or parsed.get("multiplicity") != multiplicity:
+                return {"status": "FAIL", "reason": "ORCA deck charge/multiplicity does not match the explicit CalculationPlan method"}
+            if method:
+                if _functional(method).casefold() != str(parsed.get("functional") or "").casefold():
+                    return {"status": "FAIL", "reason": "ORCA deck functional does not match the explicit CalculationPlan method"}
+                if _basis(method).casefold() != str(parsed.get("basis_set") or "").casefold():
+                    return {"status": "FAIL", "reason": "ORCA deck basis set does not match the explicit CalculationPlan method"}
+                solvent_clause = _solvent_clause(method)
+                if solvent_clause and not parsed.get("cpcm"):
+                    return {"status": "FAIL", "reason": "explicit CPCM solvent is missing from the ORCA input route"}
+            expected_operation = str(context.get("operation") or "").casefold()
+            if expected_operation and parsed.get("operation") != expected_operation:
+                return {"status": "FAIL", "reason": f"ORCA route {parsed.get('operation')!r} does not match plan operation {expected_operation!r}"}
+            if parsed.get("nprocs", 0) < 1:
+                return {"status": "FAIL", "reason": "ORCA %pal nprocs must be positive"}
+            resources = _mapping(context.get("resources"))
+            declared_nprocs = next((resources[key] for key in ("nprocs", "cores", "cpu_count", "cpus") if resources.get(key) is not None), None)
+            if declared_nprocs is not None and parsed["nprocs"] != declared_nprocs:
+                return {"status": "FAIL", "reason": "ORCA %pal nprocs does not match explicit CalculationPlan resources"}
+            if parsed.get("cpcm") and not method.get("solvent"):
+                return {"status": "FAIL", "reason": "ORCA deck declares CPCM but no explicit solvent is present in CalculationPlan method"}
+        except CalculationInputError as exc:
+            return {"status": "FAIL", "reason": f"{exc.code}: {exc}"}
+        return {
+            "status": "PASS",
+            "version_dialect": dialect,
+            "electron_count": sum(_ATOMIC_NUMBER[item.casefold()] for item in parsed["elements"]) - charge,
+            "nonperiodic_coordinates": True,
+            "resources": {"nprocs": parsed["nprocs"]},
+        }
+
+    def generate_input(
+        self, plan: Any, stage: Mapping[str, Any], *, context: Mapping[str, Any]
+    ) -> str:
+        method = _method_for(plan, stage)
+        dialect = _version_dialect(method, stage, context)
+        if dialect is None:
+            raise _error("ORCA generation requires explicit orca_version_dialect='orca_5' or 'orca_6'", "ORCA_VERSION_DIALECT_REQUIRED")
+        structure, atoms = _coordinates(plan, context)
+        model_family = _model_family(plan, structure)
+        periodicity = _periodicity_issue(structure)
+        if periodicity:
+            raise _error(periodicity, "ORCA_PERIODIC_COORDINATES_UNSUPPORTED")
+        functional, basis = _functional(method), _basis(method)
+        charge, multiplicity = _charge_and_multiplicity(method)
+        electrons = _check_electron_parity([atom[0] for atom in atoms], charge, multiplicity)
+        nprocs, maxcore = _resources(plan, context)
+        operation = str(stage.get("operation") or "").casefold()
+        keyword = _task_keyword(operation)
+        solvent = _solvent_clause(method)
+        lines = [
+            f"# pipeline_orca_version_dialect={dialect}",
+            f"! {functional} {basis} {keyword} TightSCF" + (f" {solvent}" if solvent else ""),
+            "%pal",
+            f"  nprocs {nprocs}",
+            "end",
+        ]
+        if maxcore is not None:
+            lines.append(f"%maxcore {maxcore}")
+        max_scf = method.get("max_scf_iterations")
+        if max_scf is not None:
+            lines.extend(("%scf", f"  MaxIter {_integer(max_scf, 'method.max_scf_iterations', 1)}", "end"))
+        lines.extend((f"* xyz {charge} {multiplicity}",))
+        lines.extend(f"{element:<3s} {x: .12f} {y: .12f} {z: .12f}" for element, x, y, z in atoms)
+        lines.append("*")
+        output = "\n".join(lines) + "\n"
+        # Round-trip through the same parser before returning a generated deck.
+        parsed = _parse_orca_text(output)
+        if parsed.get("status") != "PASS":
+            raise _error(
+                f"generated ORCA input failed its own parser: {parsed.get('reason')}",
+                "ORCA_GENERATED_INPUT_INVALID",
+            )
+        return output
+
+    def optional_output_declarations(
+        self, stage: Mapping[str, Any], *, context: Mapping[str, Any] | None = None
+    ) -> list[dict[str, Any]]:
+        """Declare optional post-run files without invoking ORCA or orca_2mkl."""
+        requested = set(stage.get("optional_outputs") or ())
+        requested.update(_mapping(context).get("optional_outputs") or ())
+        declarations: list[dict[str, Any]] = []
+        if "gbw" in requested:
+            declarations.append({"role": "orca_gbw", "pattern": "{basename}.gbw", "optional": True})
+        if "orca_2mkl" in requested:
+            declarations.append({
+                "role": "orca_2mkl_molden", "tool": "orca_2mkl",
+                "input_pattern": "{basename}.gbw", "arguments": ["{basename}", "-molden"],
+                "optional": True,
+            })
+        return declarations
+
+
+ORCA_BACKEND = OrcaCalculationInputBackend()
+
+__all__ = ["OrcaCalculationInputBackend", "ORCA_BACKEND"]
