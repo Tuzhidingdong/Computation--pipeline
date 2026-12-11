@@ -9,6 +9,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 import csv
 import hashlib
+import io
 import json
 import math
 import re
@@ -1169,6 +1170,422 @@ def _write_coordinates(
             for row in index_rows:
                 writer.writerow(row)
     return len(frames), warnings
+
+
+
+_TABLE_LABELS = {
+    "S1": "Table S1 Reaction Energetics",
+    "S2": "Table S2 Converged States",
+    "S3": "Table S3 Electronic Descriptors",
+    "S4": "Table S4 Vibrational Thermochemistry",
+}
+
+
+def _normalise_academic_typography(value: Any) -> str:
+    rendered = str(value or "")
+    rendered = rendered.replace("->", "→").replace("⇒", "→")
+    rendered = re.sub(r"\bDDG\b", "ΔΔG", rendered, flags=re.IGNORECASE)
+    rendered = re.sub(r"\bDelta\s*G\b", "ΔG", rendered, flags=re.IGNORECASE)
+    rendered = re.sub(r"\bDelta\s*Delta\s*G\b", "ΔΔG", rendered, flags=re.IGNORECASE)
+    rendered = re.sub(r"\bDelta\s*rho\s*\(z\)", "Δρ(z)", rendered, flags=re.IGNORECASE)
+    rendered = re.sub(r"\bepsilon\s*_?\s*d\b", "ε_d", rendered, flags=re.IGNORECASE)
+    rendered = re.sub(r"\bAngstroms?\b", "Å", rendered, flags=re.IGNORECASE)
+    return rendered
+
+
+def _validate_academic_typography(value: str, *, label: str) -> None:
+    if "->" in value or re.search(r"\bDDG\b", value, flags=re.IGNORECASE):
+        raise DualAudienceDeliveryError(
+            f"{label} contains unnormalised ASCII scientific notation (-> or DDG)"
+        )
+
+
+def _mapping_value(value: Any, key: str, default: Any = None) -> Any:
+    if isinstance(value, Mapping):
+        return value.get(key, default)
+    return getattr(value, key, default)
+
+
+def _visualization_records(result: FinalProjectReportResult) -> list[Mapping[str, Any]]:
+    records = result.visualization_bundle.get("requests") or ()
+    return [item for item in records if isinstance(item, Mapping)] if isinstance(records, (list, tuple)) else []
+
+
+def _record_for_figure(
+    figure: Mapping[str, Any],
+    records: Sequence[Mapping[str, Any]],
+) -> Mapping[str, Any]:
+    artifact_id = str(figure.get("artifact_id") or "")
+    matches = []
+    for record in records:
+        artifacts = record.get("artifacts") or ()
+        if any(
+            isinstance(item, Mapping) and str(item.get("artifact_id") or "") == artifact_id
+            for item in artifacts
+        ):
+            matches.append(record)
+    if len(matches) != 1:
+        raise DualAudienceDeliveryError(
+            f"publication figure {figure.get('file_name')!r} does not have one unambiguous visualization record"
+        )
+    return matches[0]
+
+
+def _parameters_for_visual_record(
+    record: Mapping[str, Any],
+    request: FinalProjectReportRequest,
+    figure: Mapping[str, Any],
+) -> dict[str, Any]:
+    parameters = dict(record.get("parameters") or {}) if isinstance(record.get("parameters"), Mapping) else {}
+    operation_id = str(record.get("operation_id") or "")
+    version = str(record.get("operation_version") or "")
+    parents = set(str(item) for item in (figure.get("parent_artifact_ids") or ()))
+    candidates = []
+    for request_item in request.requested_visualizations:
+        if str(_mapping_value(request_item, "operation_id", "")) != operation_id:
+            continue
+        if version and str(_mapping_value(request_item, "operation_version", "")) != version:
+            continue
+        inputs = set(str(item) for item in (_mapping_value(request_item, "input_artifact_ids", ()) or ()))
+        candidates.append((len(inputs.intersection(parents)), request_item))
+    if candidates:
+        candidates.sort(key=lambda item: item[0], reverse=True)
+        selected = candidates[0][1]
+        supplied = _mapping_value(selected, "parameters", {})
+        if isinstance(supplied, Mapping):
+            for key, value in supplied.items():
+                parameters.setdefault(str(key), value)
+    return parameters
+
+
+def _normalise_table_refs(value: Any) -> list[str]:
+    if isinstance(value, str):
+        values = [value]
+    elif isinstance(value, (list, tuple, set)):
+        values = list(value)
+    else:
+        return []
+    result: list[str] = []
+    for item in values:
+        rendered = str(item).strip()
+        match = re.search(r"(?i)\bS\s*([1-4])\b", rendered)
+        if not match:
+            match = re.search(r"(?i)\bTable\s+([1-4])\b", rendered)
+        if not match:
+            raise DualAudienceDeliveryError(f"unsupported SI table reference {rendered!r}")
+        code = f"S{match.group(1)}"
+        if code not in result:
+            result.append(code)
+    return result
+
+
+def _figure_family(operation_id: str, parameters: Mapping[str, Any], figure: Mapping[str, Any]) -> str:
+    supplied = str(
+        parameters.get("figure_family")
+        or parameters.get("descriptor_family")
+        or parameters.get("plot_type")
+        or ""
+    ).casefold()
+    tokens = " ".join((
+        operation_id,
+        supplied,
+        str(parameters.get("plot_group") or ""),
+        str(figure.get("original_stem") or ""),
+        str(parameters.get("figure_caption") or parameters.get("caption") or ""),
+    )).casefold()
+    if any(token in tokens for token in ("reaction", "pathway", "energetic", "barrier", "selectivity", "free_energy")):
+        return "reaction"
+    if any(token in tokens for token in ("fukui", "mayer", "fuzzy", "bond_order", "bonding", "local_reactivity")):
+        return "reactivity"
+    if any(token in tokens for token in ("cdd", "charge_density", "density_difference", "charge-redistribution")):
+        return "cdd"
+    if any(token in tokens for token in ("pdos", "ldos", "d_band", "density_of_states", "electronic")):
+        return "electronic"
+    if any(token in tokens for token in ("vibrat", "frequency", "thermochem", "hessian")):
+        return "vibrational"
+    if any(token in tokens for token in ("structure", "geometry", "coordinate", "xyz")):
+        return "structure"
+    return "general"
+
+
+def _task_has(task: Mapping[str, Any], names: Sequence[str]) -> bool:
+    return _first_value((task, _parsed(task)), names) not in (None, "", [], {})
+
+
+def _tables_for_figure(
+    operation_id: str,
+    parameters: Mapping[str, Any],
+    figure: Mapping[str, Any],
+    tasks: Sequence[Mapping[str, Any]],
+) -> list[str]:
+    explicit = _normalise_table_refs(
+        parameters.get("table_ids")
+        or parameters.get("si_tables")
+        or parameters.get("table_references")
+    )
+    if explicit:
+        return explicit
+    family = _figure_family(operation_id, parameters, figure)
+    if family == "reaction":
+        return ["S1"]
+    if family in {"electronic", "cdd"}:
+        return ["S3"]
+    if family == "vibrational":
+        return ["S4"]
+    if family == "reactivity":
+        refs = ["S3"]
+        if any(_task_has(task, _VIBRATION_ALIASES) for task in tasks):
+            refs.append("S4")
+        return refs
+    if family == "structure":
+        return ["S2"]
+    inferred: list[str] = []
+    if any(_task_has(task, (
+        "reaction_energy_ev", "delta_e_ev", "delta_g_ev",
+        "selectivity_delta_delta_g_ev", "desorption_delta_g_ev",
+    )) for task in tasks):
+        inferred.append("S1")
+    if any(_task_has(task, (
+        "d_band_center_ev", "charge_transfer", "charge_density_difference",
+        "fukui_plus", "fukui_minus", "mayer_bond_orders", "fuzzy_bond_orders",
+    )) for task in tasks):
+        inferred.append("S3")
+    if any(_task_has(task, _VIBRATION_ALIASES) for task in tasks):
+        inferred.append("S4")
+    if inferred:
+        return list(dict.fromkeys(inferred))
+    if tasks:
+        return ["S2"]
+    return []
+
+
+def _visual_source_data_entries(record: Mapping[str, Any]) -> list[Mapping[str, Any]]:
+    items = record.get("source_data_artifacts") or ()
+    if isinstance(items, (list, tuple)):
+        rows = [item for item in items if isinstance(item, Mapping)]
+    else:
+        rows = []
+    if not rows and record.get("source_data_artifact_id"):
+        rows = [{
+            "source_data_artifact_id": record.get("source_data_artifact_id"),
+            "source_data_sha256": record.get("source_data_sha256"),
+            "source_data_format": record.get("source_data_format"),
+            "verified_readback": True,
+        }]
+    return rows
+
+
+def _copy_source_data(
+    inventory: list[dict[str, Any]],
+    result: FinalProjectReportResult,
+    *,
+    api: Any,
+    project_root: Path,
+    journal_dir: Path,
+) -> None:
+    destination = journal_dir / "source_data"
+    destination.mkdir()
+    records = _visualization_records(result)
+    figures_by_record: dict[int, list[dict[str, Any]]] = {}
+    record_by_figure: dict[str, Mapping[str, Any]] = {}
+    for figure in inventory:
+        record = _record_for_figure(figure, records)
+        record_by_figure[str(figure["artifact_id"])] = record
+        figures_by_record.setdefault(id(record), []).append(figure)
+    for record in records:
+        figures = figures_by_record.get(id(record), [])
+        if not figures:
+            continue
+        sources = _visual_source_data_entries(record)
+        if not sources:
+            raise DualAudienceDeliveryError(
+                "publication figure(s) "
+                + ", ".join(str(item["file_name"]) for item in figures)
+                + " have no independently verified Source Data CSV"
+            )
+        resolved_sources: list[tuple[Mapping[str, Any], Path, Mapping[str, Any], str]] = []
+        for source_item in sources:
+            source_id = str(source_item.get("source_data_artifact_id") or source_item.get("artifact_id") or "")
+            if not source_id or source_item.get("verified_readback") is not True:
+                raise DualAudienceDeliveryError("a publication Source Data Artifact is missing verified read-back evidence")
+            source_path, source_record = _resolve_artifact(api, project_root, source_id)
+            source_format = str(source_item.get("source_data_format") or source_item.get("format_id") or source_record.get("format_id") or "").casefold()
+            if source_path.suffix.casefold() != ".csv" and "csv" not in source_format:
+                raise DualAudienceDeliveryError(
+                    f"Source Data Artifact for figure is not CSV: {source_record.get('original_name') or source_format!r}"
+                )
+            payload = source_path.read_bytes()
+            digest = hashlib.sha256(payload).hexdigest()
+            expected = str(source_item.get("source_data_sha256") or source_item.get("sha256") or source_record.get("sha256") or "")
+            if expected and digest.casefold() != expected.casefold():
+                raise DualAudienceDeliveryError("Source Data CSV bytes do not match the verified SHA-256 descriptor")
+            try:
+                decoded = payload.decode("utf-8-sig")
+                parsed_rows = list(csv.reader(io.StringIO(decoded)))
+            except (UnicodeDecodeError, csv.Error) as exc:
+                raise DualAudienceDeliveryError("Source Data Artifact is not a readable UTF-8 CSV") from exc
+            if not parsed_rows or not parsed_rows[0]:
+                raise DualAudienceDeliveryError("Source Data CSV is empty or has no header row")
+            resolved_sources.append((source_item, source_path, source_record, Path(str(source_record.get("original_name") or source_path.name)).stem))
+        assignments: dict[str, tuple[Mapping[str, Any], Path, Mapping[str, Any], str]] = {}
+        unassigned_figures = list(figures)
+        unused_sources = list(resolved_sources)
+        for source in list(unused_sources):
+            descriptor = source[0]
+            explicit_figure = str(
+                descriptor.get("figure_artifact_id")
+                or descriptor.get("figure_id")
+                or ""
+            )
+            explicit_name = str(descriptor.get("figure_file_name") or "")
+            matches = [
+                figure for figure in unassigned_figures
+                if (
+                    explicit_figure and str(figure["artifact_id"]) == explicit_figure
+                ) or (
+                    explicit_name and Path(str(figure["file_name"])).name.casefold() == Path(explicit_name).name.casefold()
+                ) or (
+                    not explicit_figure and not explicit_name
+                    and source[3].casefold() == Path(str(figure.get("original_stem") or "")).stem.casefold()
+                )
+            ]
+            if len(matches) == 1:
+                target = matches[0]
+                assignments[str(target["artifact_id"])] = source
+                unassigned_figures.remove(target)
+                unused_sources.remove(source)
+        if not assignments and len(figures) == 1 and len(resolved_sources) == 1:
+            assignments[str(figures[0]["artifact_id"])] = resolved_sources[0]
+            unassigned_figures.clear()
+            unused_sources.clear()
+        if unassigned_figures or unused_sources:
+            raise DualAudienceDeliveryError(
+                "Source Data to figure mapping is ambiguous or incomplete; "
+                "each publication figure requires exactly one uniquely corresponding CSV"
+            )
+        for figure in figures:
+            assigned = assignments.get(str(figure["artifact_id"]))
+            if assigned is None:
+                raise DualAudienceDeliveryError(f"publication figure {figure['file_name']!r} has no unique Source Data CSV")
+            _source_item, source_path, _source_record, _source_stem = assigned
+            filename = Path(str(figure["file_name"])).stem + ".csv"
+            shutil.copyfile(source_path, destination / filename)
+            figure["source_data_file"] = f"source_data/{filename}"
+
+
+def _structure_rows_by_artifact(
+    request: FinalProjectReportRequest,
+    *,
+    api: Any,
+    project_root: Path,
+    known_ids: set[str],
+    structures_dir: Path,
+) -> tuple[list[dict[str, Any]], dict[str, dict[str, Any]]]:
+    index_path = structures_dir / "INDEX.csv"
+    with index_path.open("r", encoding="utf-8-sig", newline="") as stream:
+        rows = list(csv.DictReader(stream))
+    for row in rows:
+        row["Frame"] = int(row["Frame"])
+        row["Atom_Count"] = int(row["Atom_Count"])
+    by_artifact: dict[str, dict[str, Any]] = {}
+    cursor = 0
+    for task in request.subtasks:
+        if not _trusted_task(task, known_ids):
+            continue
+        frame = _task_coordinate_frame(task, api=api, project_root=project_root, known_ids=known_ids)
+        if frame is None:
+            continue
+        if cursor >= len(rows):
+            raise DualAudienceDeliveryError("structure INDEX.csv does not cover every exported coordinate frame")
+        row = rows[cursor]
+        cursor += 1
+        for artifact_id in _task_artifact_ids(task):
+            by_artifact[str(artifact_id)] = row
+    if cursor != len(rows):
+        raise DualAudienceDeliveryError("structure INDEX.csv contains frames without an identifiable source state")
+    return rows, by_artifact
+
+
+def _build_figure_contexts(
+    inventory: list[dict[str, Any]],
+    result: FinalProjectReportResult,
+    request: FinalProjectReportRequest,
+    *,
+    structure_by_artifact: Mapping[str, Mapping[str, Any]],
+) -> list[dict[str, Any]]:
+    records = _visualization_records(result)
+    contexts: list[dict[str, Any]] = []
+    for figure in inventory:
+        record = _record_for_figure(figure, records)
+        parameters = _parameters_for_visual_record(record, request, figure)
+        parent_ids = set(str(item) for item in (figure.get("parent_artifact_ids") or ()))
+        input_ids = set(str(item) for item in (_mapping_value(
+            next((item for item in request.requested_visualizations
+                  if str(_mapping_value(item, "operation_id", "")) == str(record.get("operation_id") or "")), {}),
+            "input_artifact_ids", (),
+        ) or ()))
+        relevant_ids = parent_ids | input_ids
+        structure_map: dict[tuple[int, str], dict[str, Any]] = {}
+        for artifact_id in relevant_ids:
+            row = structure_by_artifact.get(artifact_id)
+            if row is not None:
+                structure_map[(int(row["Frame"]), str(row["Filename"]))] = dict(row)
+        explicit_labels = parameters.get("structure_labels") or parameters.get("academic_labels")
+        if not structure_map and explicit_labels:
+            labels = {str(value).casefold() for value in (explicit_labels if isinstance(explicit_labels, (list, tuple)) else [explicit_labels])}
+            for row in structure_by_artifact.values():
+                if str(row.get("Academic_Label", "")).casefold() in labels:
+                    structure_map[(int(row["Frame"]), str(row["Filename"]))] = dict(row)
+        structures = sorted(structure_map.values(), key=lambda row: int(row["Frame"]))
+        if not structures:
+            raise DualAudienceDeliveryError(
+                f"publication figure {figure['file_name']!r} has no exact mapping to an exported optimized structure"
+            )
+        matched_tasks = [
+            task for task in request.subtasks
+            if relevant_ids.intersection(str(value) for value in _task_artifact_ids(task))
+        ]
+        operation_id = str(record.get("operation_id") or "")
+        table_ids = _tables_for_figure(operation_id, parameters, figure, matched_tasks)
+        if not table_ids:
+            raise DualAudienceDeliveryError(
+                f"publication figure {figure['file_name']!r} has no declared or inferable SI Table S1–S4 mapping"
+            )
+        family = _figure_family(operation_id, parameters, figure)
+        caption = (
+            parameters.get("figure_caption")
+            or parameters.get("caption")
+            or figure.get("caption")
+        )
+        if not caption:
+            caption_templates = {
+                "reaction": "Reaction energetics and pathway selectivity derived from the reported reaction-energy data.",
+                "electronic": "Projected electronic density-of-states descriptors for the corresponding converged structure.",
+                "cdd": "Interfacial charge redistribution for the corresponding frozen-geometry analysis.",
+                "reactivity": "Local reactivity and chemical-bonding descriptors for the corresponding converged state.",
+                "vibrational": "Vibrational frequencies and thermochemical descriptors for the corresponding converged state.",
+                "structure": "Optimized Cartesian structure for the corresponding converged state.",
+            }
+            caption = caption_templates.get(
+                family,
+                "Publication figure generated from verified computational results.",
+            )
+        caption = _normalise_academic_typography(caption).strip()
+        _validate_academic_typography(caption, label=f"caption for {figure['file_name']}")
+        if _contains_internal_or_path(caption):
+            raise DualAudienceDeliveryError(f"caption for {figure['file_name']!r} contains internal identifiers or paths")
+        contexts.append({
+            **figure,
+            "operation_id": operation_id,
+            "family": family,
+            "caption": caption,
+            "table_ids": table_ids,
+            "structures": structures,
+            "tasks": matched_tasks,
+            "visual_record": record,
+            "parameters": parameters,
+        })
+    return contexts
 
 
 def _scan_for_leaks(journal_dir: Path) -> None:
