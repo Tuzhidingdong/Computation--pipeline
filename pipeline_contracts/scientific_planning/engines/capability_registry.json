@@ -588,10 +588,22 @@
       "capability_role": "task",
       "version": {
         "documented_versions": [
-          "UNVERIFIED_WAVE_0_PROBE_PENDING"
+          "5.0.4",
+          "5.0.1",
+          "6.1.0"
         ],
         "runtime_version_detected": false,
-        "runtime_version_required": true
+        "runtime_version_required": true,
+        "dialects": {
+          "orca_5": [
+            "5.0.4",
+            "5.0.1"
+          ],
+          "orca_6": [
+            "6.1.0"
+          ]
+        },
+        "explicit_dialect_required": true
       },
       "supported_task_types": [
         "orca.sp",
@@ -654,15 +666,18 @@
         }
       ],
       "license": "Use is subject to ORCA license and institutional terms; verify locally.",
-      "integration_status": "NOT_INTEGRATED",
-      "pipeline_adapter": null,
-      "parser_qc_plugins": [],
+      "integration_status": "PLANNABLE_ONLY",
+      "pipeline_adapter": "pipeline_contracts.input_backends.orca.OrcaCalculationInputBackend",
+      "parser_qc_plugins": [
+        "pipeline_contracts.orca_reporting.OrcaParser",
+        "pipeline_contracts.orca_runtime_watchdog.inspect_orca_runtime_health"
+      ],
       "allows_real_execution_plan": false,
       "runtime_verified": false,
       "limitations": [
-        "Declaration only; no ORCA input parser, validator, generator, output parser or engine-specific HPC adapter is implemented.",
-        "PERIODIC_SLAB and PERIODIC_BULK fail closed; no other-engine fallback is permitted.",
-        "Do not infer ORCA versions or input syntax before the Wave 0 local probe."
+        "ORCA input generation, parsing and universal output reporting are integrated; no native Pipeline/HPC execution adapter or live runtime preflight is included in this vertical slice.",
+        "An explicit orca_5 or orca_6 version dialect is mandatory; never infer it from an executable path, host or output log.",
+        "PERIODIC_SLAB and PERIODIC_BULK are rejected; no other-engine fallback is permitted."
       ],
       "enforce_required_method_fields": true
     },
