@@ -63,7 +63,7 @@ class SyntheticArtifactAPI:
         parents: tuple[str, ...] = (),
     ) -> dict[str, Any]:
         path = self.root / "data" / "original_received" / original_name
-        path.write_bytes(_synthetic_png_bytes(b"synthetic figure pixels"))
+        path.write_bytes(payload)
         record = {
             "schema_version": "1.0.0",
             "artifact_id": artifact_id,
