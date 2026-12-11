@@ -361,6 +361,7 @@ def test_provider_revision_lock_and_publication_plot_contracts_are_aligned():
     assert operation_ids.issubset(descriptors)
     assert all(descriptors[item]["status"] == "implemented" for item in operation_ids)
     assert all(callable(executor._runner_for(item)) for item in operation_ids)
+    assert executor.build_default_requests({}, requested_plots=sorted(operation_ids)) == ()
 
     # Mirror the stable report envelope emitted by Data_analysis figure_preflight.
     report = {

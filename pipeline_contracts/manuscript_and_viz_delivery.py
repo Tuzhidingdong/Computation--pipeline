@@ -321,12 +321,23 @@ class DefaultDataAnalysisVisualizationExecutor:
             "scf": "dft.scf.convergence.plot",
             "pdos": "dft.pdos.plot",
             "cube": "dft.cube.slice.plot",
+            "reaction_pathway": "dft.plot.reaction_pathway",
+            "pdos_dband": "dft.plot.pdos_dband",
+            "cdd_planar": "dft.plot.cdd_planar",
+            "group_comparison": "dft.plot.group_comparison",
             "dft.scf.convergence.plot": "dft.scf.convergence.plot",
             "dft.pdos.plot": "dft.pdos.plot",
             "dft.cube.slice.plot": "dft.cube.slice.plot",
+            "dft.plot.reaction_pathway": "dft.plot.reaction_pathway",
+            "dft.plot.pdos_dband": "dft.plot.pdos_dband",
+            "dft.plot.cdd_planar": "dft.plot.cdd_planar",
+            "dft.plot.group_comparison": "dft.plot.group_comparison",
+        }
+        default_operations = {
+            "dft.scf.convergence.plot", "dft.pdos.plot", "dft.cube.slice.plot",
         }
         selected = (
-            set(plot_aliases.values())
+            default_operations
             if requested_plots is None
             else {plot_aliases[item] for item in requested_plots if item in plot_aliases}
         )
@@ -529,7 +540,6 @@ class DefaultDataAnalysisVisualizationExecutor:
                 str(project_root), str(path),
                 source_artifact_ids=list(source_ids),
                 format_id=format_id,
-                role=role,
                 provenance={
                     "operation_id": operation_id,
                     "operation_version": str(operation.get("operation_version") or "1.0.0"),
