@@ -702,6 +702,18 @@ def prepare_calculation_input(
             code="INPUT_CONTEXT_PLAN_MISMATCH",
         )
     selected_context["expected_runtime_version"] = plan_version or supplied_version
+    # An explicitly selected ORCA dialect may live on the stage rather than in
+    # the global method block; preserve it for both generation and round-trip validation.
+    if backend_id == "orca":
+        orca_method = selected_context.get("method")
+        orca_method = orca_method if isinstance(orca_method, Mapping) else {}
+        selected_context.setdefault(
+            "orca_version_dialect",
+            selected_stage.get("orca_version_dialect")
+            or selected_stage.get("version_dialect")
+            or orca_method.get("orca_version_dialect")
+            or orca_method.get("version_dialect"),
+        )
 
     selected_format = format_id or selected_context.get("format_id")
     if not selected_format:
