@@ -21,9 +21,9 @@ _ENERGY_RE = re.compile(rf"(?i)^\s*FINAL\s+SINGLE\s+POINT\s+ENERGY\s+({_FLOAT})\
 _SCF_OK_RE = re.compile(r"(?i)(?:SCF\s+CONVERGED(?:\s+AFTER\b|\b)|THE\s+SCF\s+CONVERGED)")
 _OPT_OK_RE = re.compile(r"(?i)(?:THE\s+OPTIMIZATION\s+HAS\s+CONVERGED|GEOMETRY\s+OPTIMIZATION\s+CONVERGED|OPTIMIZATION\s+CONVERGED)")
 _FREQ_RE = re.compile(rf"(?i)^\s*\d+\s*:\s*({_FLOAT})\s*cm(?:\*\*|\^)?-1\b")
-_ZPE_RE = re.compile(rf"(?i)zero\s+point\s+energy[^\r\n]*?({_FLOAT})\s*(?:Eh|a\.u\.|hartree)?\b")
-_ENTHALPY_RE = re.compile(rf"(?i)(?:total\s+enthalpy|final\s+enthalpy|enthalpy)\s*[:=]?\s*({_FLOAT})\s*(?:Eh|a\.u\.|hartree)?\b")
-_GIBBS_RE = re.compile(rf"(?i)(?:final\s+gibbs\s+free\s+energy|gibbs\s+free\s+energy|final\s+free\s+energy)\s*[:=]?\s*({_FLOAT})\s*(?:Eh|a\.u\.|hartree)?\b")
+_ZPE_RE = re.compile(rf"(?i)^\s*zero\s+point\s+energy\b[^\r\n]*?({_FLOAT})\s*(?:Eh|a\.u\.|hartree)?\b")
+_ENTHALPY_RE = re.compile(rf"(?i)^\s*(?:total\s+enthalpy|final\s+enthalpy|enthalpy)\b[^\r\n]*?({_FLOAT})\s*(?:Eh|a\.u\.|hartree)?\b")
+_GIBBS_RE = re.compile(rf"(?i)^\s*(?:final\s+gibbs\s+free\s+energy|gibbs\s+free\s+energy|final\s+free\s+energy)\b[^\r\n]*?({_FLOAT})\s*(?:Eh|a\.u\.|hartree)?\b")
 
 
 def _number(token: str) -> float | None:
