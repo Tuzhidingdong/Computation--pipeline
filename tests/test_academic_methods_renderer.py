@@ -1,0 +1,100 @@
+from __future__ import annotations
+
+import pytest
+
+from pipeline_contracts.academic_methods_renderer import (
+    ComputationalMethodsSpec,
+    MethodsValidationError,
+    PhysicalQuantity,
+    render_academic_methods,
+)
+
+
+def _complete_spec() -> dict:
+    return {
+        "software": "CP2K",
+        "software_version": "2025.2",
+        "functional": "PBE",
+        "dispersion_correction": "D3(BJ)",
+        "basis_set": "DZVP-MOLOPT",
+        "pseudopotential": "GTH",
+        "cutoff": PhysicalQuantity(500, "Ry"),
+        "rel_cutoff": PhysicalQuantity(60, "Ry"),
+        "box_dimensions": PhysicalQuantity([20, 20, 20], "Å"),
+        "poisson_solver": "MT",
+        "spin_polarized": True,
+        "ot_solver": "orbital transformation",
+        "ot_preconditioner": "FULL_ALL",
+        "ot_line_search": "2PNT",
+        "outer_scf": "10 cycles",
+        "scf_tolerance": PhysicalQuantity(1.0e-6, "Ha"),
+        "max_force": PhysicalQuantity(0.001, "Ha/Bohr"),
+        "workflow_modules": [
+            "vibrational_analysis", "thermochemistry", "pdos",
+            "cdd", "fukui", "mayer",
+        ],
+        "hessian_scope": "local Sub-Hessian",
+        "frozen_basis_strategy": "freeze spectator atoms",
+        "finite_displacement": PhysicalQuantity(0.01, "Å"),
+        "temperature": PhysicalQuantity(298.15, "K"),
+        "pressure": PhysicalQuantity(1.0, "atm"),
+        "low_frequency_cutoff": PhysicalQuantity(50, "cm^-1"),
+        "descriptors": {"pdos": True, "cdd": True, "fukui": True, "mayer": True},
+    }
+
+
+def test_physical_quantity_requires_dimensionally_valid_units():
+    with pytest.raises(MethodsValidationError, match="unit"):
+        PhysicalQuantity(500, "").validate("cutoff")
+    with pytest.raises(MethodsValidationError, match="invalid unit"):
+        PhysicalQuantity(500, "eV").validate("cutoff")
+    with pytest.raises(MethodsValidationError, match="numeric"):
+        PhysicalQuantity("high", "Ry").validate("cutoff")
+
+
+def test_missing_unit_on_declared_physical_parameter_fails_closed():
+    spec = _complete_spec()
+    spec["cutoff"] = {"value": 500}
+    with pytest.raises(MethodsValidationError, match="unit is missing"):
+        ComputationalMethodsSpec.from_mapping(spec)
+
+
+def test_core_electronic_structure_fields_are_mandatory():
+    with pytest.raises(MethodsValidationError, match="software"):
+        render_academic_methods({"functional": "PBE"})
+
+
+def test_vibrational_modules_require_their_own_physical_settings():
+    spec = _complete_spec()
+    spec.pop("finite_displacement")
+    with pytest.raises(MethodsValidationError, match="finite_displacement"):
+        render_academic_methods(spec)
+
+
+def test_full_methods_renderer_builds_dynamic_publication_paragraphs():
+    rendered = render_academic_methods(_complete_spec())
+
+    for token in (
+        "CP2K 2025.2", "PBE", "D3(BJ)", "DZVP-MOLOPT", "GTH",
+        "500 Ry", "60 Ry", "20, 20, 20 Å", "MT Poisson solver",
+        "UKS", "FULL_ALL", "2PNT", "10 cycles", "1e-06 Ha",
+        "0.001 Ha/Bohr", "local Sub-Hessian", "0.01 Å",
+        "298.15 K", "1 atm", "50 cm⁻¹", r"$G = E_{\\text{elec}}",
+        r"\\varepsilon_d", r"\\rho_d(E)", r"\\Delta\\rho",
+        "N+1", "N-1", "Mayer and Fuzzy bond orders", "GTH-corrected",
+    ):
+        assert token in rendered
+    assert rendered.count("\n\n") >= 3
+
+
+def test_disabled_descriptor_paragraphs_are_not_invented():
+    spec = _complete_spec()
+    spec["workflow_modules"] = ["geometry_optimization"]
+    spec["descriptors"] = {}
+    for key in ("finite_displacement", "temperature", "pressure", "low_frequency_cutoff",
+                "hessian_scope", "frozen_basis_strategy"):
+        spec.pop(key)
+    rendered = render_academic_methods(spec)
+    assert "PDOS/LDOS" not in rendered
+    assert "Fukui" not in rendered
+    assert "charge-density differences" not in rendered
