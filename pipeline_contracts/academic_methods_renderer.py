@@ -11,10 +11,10 @@ import re
 from typing import Any, Mapping, Sequence
 
 _INTERNAL_TEXT = re.compile(
-    r"sha[-_ ]?256|\\b(?:jobid|artifact[_ ]?id|project-[A-Za-z0-9_-]+|wf-[A-Za-z0-9_-]+)\\b",
+    r"sha[-_ ]?256|\b(?:jobid|artifact[_ ]?id|project-[A-Za-z0-9_-]+|wf-[A-Za-z0-9_-]+)\b",
     re.IGNORECASE,
 )
-_WINDOWS_PATH = re.compile(r"\\b[A-Za-z]:[\\\\/][^\\s<>\\\"']*")
+_WINDOWS_PATH = re.compile(r"\b[A-Za-z]:[\\/][^\s<>\"']*")
 _POSIX_PATH = re.compile(r"(?<![:/A-Za-z0-9])/(?:[A-Za-z0-9_.@+~-]+/)+[A-Za-z0-9_.@+~-]+")
 
 
