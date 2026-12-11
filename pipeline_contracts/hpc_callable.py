@@ -265,6 +265,7 @@ class BackendCallableClient:
         prepared_reference: str | None = None,
         backend_job_reference: Mapping[str, Any] | None = None,
         resource_overrides: Mapping[str, Any] | None = None,
+        engine_name: str | None = None,
     ) -> BackendResponse:
         operation = str(operation)
         if operation not in OPERATIONS:
@@ -290,6 +291,15 @@ class BackendCallableClient:
             "prepared_reference": prepared_reference,
             "backend_job_reference": dict(backend_job_reference) if backend_job_reference is not None else None,
         }
+        selected_engine_name = (
+            engine_name
+            or (package_payload or {}).get("engine_name")
+            or pipeline_reference.get("engine_name")
+        )
+        if selected_engine_name is not None:
+            if not isinstance(selected_engine_name, str) or not selected_engine_name.strip():
+                raise BackendCallableError("engine_name must be a non-empty string when supplied")
+            body["engine_name"] = selected_engine_name.strip().casefold()
         if operation in {"prepare", "submit"}:
             source = authorization_source
             if source is None and isinstance(authorization, Mapping):
@@ -651,9 +661,35 @@ class BackendCallableHpcAdapter:
                 inputs.append(dependencies.pop(0))
             package.setdefault("inputs", inputs)
             package.setdefault("dependencies", dependencies)
-            package.setdefault("calculation_operation", payload.get("calculation_operation") or payload.get("run_type") or "cp2k")
+            raw_operation = payload.get("calculation_operation") or payload.get("run_type")
+            if not package.get("calculation_operation") and payload.get("engine_name") and not raw_operation:
+                raise BackendCallableError(
+                    "an explicit engine_name requires an explicit calculation_operation; "
+                    "the adapter will not infer a CP2K operation"
+                )
+            package.setdefault("calculation_operation", raw_operation or "cp2k")
             package.setdefault("resource_profile", payload.get("resource_profile") or "")
             package.setdefault("requested_outputs", payload.get("requested_outputs") or list((payload.get("output_files") or {}).keys()))
+        calculation_operation = str(package.get("calculation_operation") or "")
+        operation_engine = (
+            calculation_operation.split(".", 1)[0].strip().casefold()
+            if "." in calculation_operation
+            else calculation_operation.strip().casefold()
+            if calculation_operation.strip().casefold() in {"cp2k", "orca", "lammps"}
+            else None
+        )
+        declared_engine = payload.get("engine_name") or package.get("engine_name")
+        if declared_engine is not None and (
+            not isinstance(declared_engine, str) or not declared_engine.strip()
+        ):
+            raise BackendCallableError("engine_name must be a non-empty string")
+        selected_engine = str(declared_engine).strip().casefold() if declared_engine else (operation_engine or "cp2k")
+        if operation_engine and selected_engine != operation_engine:
+            raise BackendCallableError(
+                f"engine_name {selected_engine!r} does not match calculation_operation "
+                f"{calculation_operation!r}"
+            )
+        package["engine_name"] = selected_engine
         package_id, digest = package_identity(package)
         package.setdefault("package_id", package_id)
         package.setdefault("package_sha256", digest)
@@ -755,6 +791,7 @@ class BackendCallableHpcAdapter:
             pipeline_reference=pipeline_reference,
             package=package,
             package_sha256=package_sha,
+            engine_name="cp2k",
         )
         if response.state != "VALIDATED":
             raise BackendCallableBlocked(
@@ -798,6 +835,7 @@ class BackendCallableHpcAdapter:
             package_sha256=package["package_sha256"],
             resource_overrides=payload.get("resource_overrides"),
             authorization_source=_authorization_source_from_payload(payload, package),
+            engine_name=package.get("engine_name"),
         )
         if response.state == "BLOCKED":
             raise BackendCallableBlocked(f"{self.backend_id} prepare was blocked: {response.diagnostics}")
@@ -811,6 +849,7 @@ class BackendCallableHpcAdapter:
             "manifest": task_manifest, "invocation_id": invocation_id,
             "idempotency_key": idempotency, "pipeline_reference": pipeline_ref,
             "package": package, "prepared_reference": response.prepared_reference,
+            "engine_name": package.get("engine_name"),
         }
         return HpcStageResult(task_id, tuple(task_manifest.input_artifacts), response.prepared_reference)
 
@@ -839,6 +878,7 @@ class BackendCallableHpcAdapter:
             raise BackendCallableBlocked("authorization operation does not match the prepared package")
         details = {
             "backend_id": self.backend_id,
+            "engine_name": context.get("engine_name"),
             "backend_interface_version": (context.get("backend_interface_version") or ""),
             "invocation_id": context["invocation_id"],
             "idempotency_key": context["idempotency_key"],
@@ -855,6 +895,7 @@ class BackendCallableHpcAdapter:
             prepared_reference=context["prepared_reference"],
             resource_overrides=resource_overrides,
             authorization_source=_authorization_source_from_payload(payload, package),
+            engine_name=context.get("engine_name"),
         )
         if response.state == "SUBMISSION_UNKNOWN":
             raise BackendSubmissionUnknown(
@@ -891,6 +932,7 @@ class BackendCallableHpcAdapter:
             "idempotency_key": idempotency_key,
             "pipeline_reference": pipeline_reference,
             "package_sha256": package_sha256,
+            "engine_name": context.get("engine_name") or pipeline_reference.get("engine_name"),
             "prepared_reference": context.get("prepared_reference"),
             "backend_job_reference": backend_reference,
         }
@@ -927,6 +969,7 @@ class BackendCallableHpcAdapter:
             "idempotency_key": context["idempotency_key"],
             "pipeline_reference": context["pipeline_reference"],
             "package_sha256": context["package"]["package_sha256"],
+            "engine_name": context.get("engine_name"),
             "backend_job_reference": context.get("job_reference") or {"opaque_id": job_reference.job_id},
         }
         if self.backend_id == "ucas":
@@ -994,6 +1037,7 @@ class BackendCallableHpcAdapter:
             "idempotency_key": context["idempotency_key"],
             "pipeline_reference": context["pipeline_reference"],
             "package_sha256": context["package"]["package_sha256"],
+            "engine_name": context.get("engine_name"),
             "backend_job_reference": context.get("job_reference") or {"opaque_id": job_reference.job_id},
         }
         if self.backend_id == "ucas":
@@ -1091,7 +1135,7 @@ class BackendCallableHpcAdapter:
             key: context[key]
             for key in (
                 "backend_id", "invocation_id", "idempotency_key",
-                "pipeline_reference", "prepared_reference",
+                "pipeline_reference", "prepared_reference", "engine_name",
                 "job_reference", "backend_interface_version",
                 "backend_workflow_revision",
             )
