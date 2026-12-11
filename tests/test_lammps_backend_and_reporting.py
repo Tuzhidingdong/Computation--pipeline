@@ -14,6 +14,7 @@ from pipeline_contracts.calculation_input import (
 from pipeline_contracts.reporting import MetricState
 from pipeline_contracts.reporting_registry import default_parser_registry
 from pipeline_contracts.lammps_reporting import parse_lammps_report
+from pipeline_contracts.input_backends.lammps import LAMMPSCalculationInputBackend
 
 
 def _potential(tmp_path: Path, name: str, payload: str = "LAMMPS potential fixture\n") -> dict:
@@ -344,3 +345,23 @@ def test_default_parser_registry_registers_lammps():
         "LAMMPS", "LAMMPS (22 Jul 2025)\nTotal wall time: 0:00:01\n"
     )
     assert report.source_engine == "LAMMPS"
+
+
+def test_runtime_probe_accepts_ucas_lammps_help_banner(monkeypatch):
+    monkeypatch.setattr(
+        "pipeline_contracts.input_backends.lammps.shutil.which",
+        lambda name: "lmp" if name == "lmp" else None,
+    )
+    monkeypatch.setattr(
+        "pipeline_contracts.input_backends.lammps.subprocess.run",
+        lambda *args, **kwargs: SimpleNamespace(
+            stdout="Large-scale Atomic/Molecular Massively Parallel Simulator - 22 Jul 2025\\n",
+            stderr="",
+            returncode=0,
+        ),
+    )
+
+    result = LAMMPSCalculationInputBackend().probe_version({})
+
+    assert result["status"] == "PASS"
+    assert result["version"] == "22 Jul 2025"

@@ -806,7 +806,11 @@ class LAMMPSCalculationInputBackend:
         except (OSError, subprocess.SubprocessError) as exc:
             return {"status": "BLOCKED", "reason": f"LAMMPS version probe failed: {type(exc).__name__}: {exc}"}
         output = (completed.stdout or "") + "\n" + (completed.stderr or "")
-        match = re.search(r"LAMMPS\s*\(\s*(\d{1,2}\s+[A-Za-z]{3}\s+20\d{2})", output, re.I)
+        match = re.search(
+            r"(?:LAMMPS\s*\(\s*|Large-scale\s+Atomic/Molecular\s+Massively\s+Parallel\s+Simulator\s*-\s*)(\d{1,2}\s+[A-Za-z]{3}\s+20\d{2})",
+            output,
+            re.I,
+        )
         if not match:
             return {"status": "BLOCKED", "reason": "LAMMPS -h output did not contain a recognizable version header"}
         version = re.sub(r"\s+", " ", match.group(1)).strip()
