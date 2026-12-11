@@ -450,22 +450,19 @@ class OrcaCalculationInputBackend:
         if periodicity:
             return {"status": "FAIL", "reason": periodicity}
         try:
-            charge, multiplicity = _charge_and_multiplicity(method) if method else (
-                parsed.get("charge"), parsed.get("multiplicity")
-            )
-            if isinstance(charge, bool) or not isinstance(charge, int) or isinstance(multiplicity, bool) or not isinstance(multiplicity, int):
-                return {"status": "BLOCKED", "reason": "explicit total charge and spin multiplicity are required for electron-parity validation"}
+            if not method:
+                return {"status": "BLOCKED", "reason": "explicit CalculationPlan method fields are required; the ORCA deck cannot authorize its own chemistry"}
+            charge, multiplicity = _charge_and_multiplicity(method)
             _check_electron_parity(list(parsed.get("elements") or []), charge, multiplicity)
             if parsed.get("charge") != charge or parsed.get("multiplicity") != multiplicity:
                 return {"status": "FAIL", "reason": "ORCA deck charge/multiplicity does not match the explicit CalculationPlan method"}
-            if method:
-                if _functional(method).casefold() != str(parsed.get("functional") or "").casefold():
-                    return {"status": "FAIL", "reason": "ORCA deck functional does not match the explicit CalculationPlan method"}
-                if _basis(method).casefold() != str(parsed.get("basis_set") or "").casefold():
-                    return {"status": "FAIL", "reason": "ORCA deck basis set does not match the explicit CalculationPlan method"}
-                solvent_clause = _solvent_clause(method)
-                if solvent_clause and not parsed.get("cpcm"):
-                    return {"status": "FAIL", "reason": "explicit CPCM solvent is missing from the ORCA input route"}
+            if _functional(method).casefold() != str(parsed.get("functional") or "").casefold():
+                return {"status": "FAIL", "reason": "ORCA deck functional does not match the explicit CalculationPlan method"}
+            if _basis(method).casefold() != str(parsed.get("basis_set") or "").casefold():
+                return {"status": "FAIL", "reason": "ORCA deck basis set does not match the explicit CalculationPlan method"}
+            solvent_clause = _solvent_clause(method)
+            if solvent_clause and not parsed.get("cpcm"):
+                return {"status": "FAIL", "reason": "explicit CPCM solvent is missing from the ORCA input route"}
             expected_operation = str(context.get("operation") or "").casefold()
             if expected_operation and parsed.get("operation") != expected_operation:
                 return {"status": "FAIL", "reason": f"ORCA route {parsed.get('operation')!r} does not match plan operation {expected_operation!r}"}
