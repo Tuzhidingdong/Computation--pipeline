@@ -1128,3 +1128,39 @@ class BackendCallableContractTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+    def test_engine_name_is_forwarded_separately_from_hpc_backend_id(self):
+        runner = RecordingRunner(state="PREPARED")
+        client = BackendCallableClient("ucas", {"command": ["ucas-hpc"]}, runner=runner)
+        package = base_package()
+        package["calculation_operation"] = "orca.opt"
+        digest = package_identity(package)[1]
+        client.invoke(
+            "prepare",
+            invocation_id="inv-orca-engine",
+            idempotency_key="idem-orca-engine",
+            pipeline_reference={"task_id": "task-orca-engine"},
+            package=package,
+            package_sha256=digest,
+            engine_name="ORCA",
+        )
+        self.assertEqual(runner.request_payload["backend_id"], "ucas")
+        self.assertEqual(runner.request_payload["engine_name"], "orca")
+
+    def test_hpc_client_rejects_engine_name_operation_mismatch(self):
+        runner = RecordingRunner(state="PREPARED")
+        client = BackendCallableClient("ucas", {"command": ["ucas-hpc"]}, runner=runner)
+        package = base_package()
+        digest = package_identity(package)[1]
+        with self.assertRaisesRegex(BackendCallableError, "does not match calculation_operation"):
+            client.invoke(
+                "prepare",
+                invocation_id="inv-mismatch-engine",
+                idempotency_key="idem-mismatch-engine",
+                pipeline_reference={"task_id": "task-mismatch-engine"},
+                package=package,
+                package_sha256=digest,
+                engine_name="orca",
+            )
+        self.assertEqual(runner.calls, [])
