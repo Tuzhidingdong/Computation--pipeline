@@ -1,0 +1,396 @@
+"""Structured, unit-safe rendering of publication-ready computational methods.
+
+The renderer deliberately fails closed: methods prose is never emitted from
+incomplete or dimensionally ambiguous physical settings.
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+import math
+from typing import Any, Mapping, Sequence
+
+
+class MethodsValidationError(ValueError):
+    """Raised when a computational-methods specification is incomplete or invalid."""
+
+
+_UNIT_ALIASES = {
+    "å": "Å", "angstrom": "Å", "angstroms": "Å",
+    "ry": "Ry", "rydberg": "Ry", "rydbergs": "Ry",
+    "ha": "Ha", "hartree": "Ha", "hartrees": "Ha",
+    "ha/bohr": "Ha/Bohr", "hartree/bohr": "Ha/Bohr",
+    "bohr": "Bohr", "a0": "Bohr",
+    "a.u.": "a.u.", "au": "a.u.", "atomic_units": "a.u.",
+    "k": "K", "pa": "Pa", "atm": "atm",
+    "cm^-1": "cm⁻¹", "cm⁻¹": "cm⁻¹", "1/cm": "cm⁻¹",
+    "ev": "eV",
+}
+_ALLOWED_UNITS = {
+    "cutoff": {"Ry"},
+    "rel_cutoff": {"Ry"},
+    "box_dimensions": {"Å"},
+    "scf_tolerance": {"Ha", "a.u."},
+    "max_force": {"Ha/Bohr"},
+    "frequency_tolerance": {"Ha", "cm⁻¹"},
+    "finite_displacement": {"Bohr", "Å"},
+    "temperature": {"K"},
+    "pressure": {"Pa", "atm"},
+    "low_frequency_cutoff": {"cm⁻¹"},
+}
+
+
+def _normalise_unit(unit: Any) -> str:
+    if not isinstance(unit, str) or not unit.strip():
+        raise MethodsValidationError("a declared physical quantity is missing its unit")
+    key = unit.strip().casefold().replace(" ", "")
+    return _UNIT_ALIASES.get(key, unit.strip())
+
+
+def _validate_numeric_value(value: Any, field_name: str) -> tuple[float, ...]:
+    values = value if isinstance(value, (list, tuple)) else (value,)
+    if not values:
+        raise MethodsValidationError(f"{field_name} must contain at least one numeric value")
+    parsed: list[float] = []
+    for item in values:
+        if isinstance(item, bool) or not isinstance(item, (int, float)):
+            raise MethodsValidationError(f"{field_name} must contain only numeric values")
+        number = float(item)
+        if not math.isfinite(number):
+            raise MethodsValidationError(f"{field_name} contains a non-finite value")
+        parsed.append(number)
+    return tuple(parsed)
+
+
+@dataclass(frozen=True)
+class PhysicalQuantity:
+    """A scalar or vector physical quantity with an explicit unit."""
+
+    value: float | int | Sequence[float | int]
+    unit: str
+
+    def validate(self, field_name: str) -> "PhysicalQuantity":
+        unit = _normalise_unit(self.unit)
+        allowed = _ALLOWED_UNITS.get(field_name)
+        if allowed is None:
+            raise MethodsValidationError(f"unknown physical parameter {field_name!r}")
+        if unit not in allowed:
+            raise MethodsValidationError(
+                f"{field_name} has invalid unit {unit!r}; expected one of {sorted(allowed)}"
+            )
+        values = _validate_numeric_value(self.value, field_name)
+        if field_name == "box_dimensions" and len(values) not in {3, 6, 9}:
+            raise MethodsValidationError("box_dimensions must contain 3, 6, or 9 Cartesian cell values")
+        if field_name == "box_dimensions" and any(item <= 0 for item in values):
+            raise MethodsValidationError("box_dimensions values must be positive")
+        if field_name in {"cutoff", "rel_cutoff", "finite_displacement", "temperature", "pressure"}:
+            if any(item <= 0 for item in values):
+                raise MethodsValidationError(f"{field_name} values must be positive")
+        if field_name in {"max_force", "scf_tolerance", "frequency_tolerance", "low_frequency_cutoff"}:
+            if any(item < 0 for item in values):
+                raise MethodsValidationError(f"{field_name} values must be non-negative")
+        return PhysicalQuantity(self.value, unit)
+
+    def render(self, field_name: str, *, precision: int = 6) -> str:
+        validated = self.validate(field_name)
+        values = _validate_numeric_value(validated.value, field_name)
+        rendered = ", ".join(f"{item:.{precision}g}" for item in values)
+        return f"{rendered} {validated.unit}"
+
+
+def _quantity(raw: Any, field_name: str, mapping: Mapping[str, Any] | None = None) -> PhysicalQuantity | None:
+    if raw is None:
+        return None
+    if isinstance(raw, PhysicalQuantity):
+        return raw.validate(field_name)
+    if not isinstance(raw, Mapping):
+        raise MethodsValidationError(
+            f"{field_name} must be supplied as PhysicalQuantity or an object containing value and unit"
+        )
+    unit = raw.get("unit")
+    if unit is None and mapping is not None:
+        unit = mapping.get(f"{field_name}_unit")
+    if unit is None:
+        raise MethodsValidationError(f"{field_name} is declared but its unit is missing")
+    if "value" not in raw:
+        raise MethodsValidationError(f"{field_name} is declared but its numeric value is missing")
+    return PhysicalQuantity(raw["value"], str(unit)).validate(field_name)
+
+
+def _first(mapping: Mapping[str, Any], *keys: str) -> Any:
+    for key in keys:
+        value = mapping.get(key)
+        if value is not None and value != "":
+            return value
+    return None
+
+
+def _text(value: Any, field_name: str, *, required: bool = False) -> str | None:
+    if value is None or value == "":
+        if required:
+            raise MethodsValidationError(f"core methods field {field_name!r} is required")
+        return None
+    if isinstance(value, (list, tuple)):
+        rendered = ", ".join(str(item).strip() for item in value if str(item).strip())
+    else:
+        rendered = str(value).strip()
+    if not rendered and required:
+        raise MethodsValidationError(f"core methods field {field_name!r} is required")
+    return rendered or None
+
+
+@dataclass(frozen=True)
+class ComputationalMethodsSpec:
+    """Validated methods metadata assembled from the actual executed workflow."""
+
+    software: str | None = None
+    software_version: str | None = None
+    functional: str | None = None
+    dispersion_correction: str | None = None
+    basis_set: str | None = None
+    pseudopotential: str | None = None
+    cutoff: PhysicalQuantity | None = None
+    rel_cutoff: PhysicalQuantity | None = None
+    box_dimensions: PhysicalQuantity | None = None
+    poisson_solver: str | None = None
+    spin_polarized: bool | None = None
+    ot_solver: str | None = None
+    ot_preconditioner: str | None = None
+    ot_line_search: str | None = None
+    outer_scf: str | None = None
+    scf_tolerance: PhysicalQuantity | None = None
+    max_force: PhysicalQuantity | None = None
+    frequency_tolerance: PhysicalQuantity | None = None
+    workflow_modules: tuple[str, ...] = ()
+    hessian_scope: str | None = None
+    frozen_basis_strategy: str | None = None
+    finite_displacement: PhysicalQuantity | None = None
+    temperature: PhysicalQuantity | None = None
+    pressure: PhysicalQuantity | None = None
+    low_frequency_cutoff: PhysicalQuantity | None = None
+    descriptors: Mapping[str, Any] = field(default_factory=dict)
+
+    @classmethod
+    def from_mapping(cls, values: Mapping[str, Any]) -> "ComputationalMethodsSpec":
+        if not isinstance(values, Mapping):
+            raise MethodsValidationError("computational methods specification must be an object")
+        source = dict(values)
+        quantities = source.get("physical_quantities")
+        if isinstance(quantities, Mapping):
+            source.update(quantities)
+        vibrational = source.get("vibrational")
+        vibrational = vibrational if isinstance(vibrational, Mapping) else {}
+        source.update({key: value for key, value in vibrational.items() if key not in source})
+        descriptors = source.get("descriptors")
+        descriptors = dict(descriptors) if isinstance(descriptors, Mapping) else {}
+        modules = source.get("workflow_modules") or source.get("enabled_modules") or ()
+        if isinstance(modules, str):
+            modules = (modules,)
+        if not isinstance(modules, (list, tuple, set)):
+            raise MethodsValidationError("workflow_modules must be a sequence of module identifiers")
+        module_names = tuple(str(item).strip().casefold() for item in modules if str(item).strip())
+
+        def q(name: str, *aliases: str) -> PhysicalQuantity | None:
+            raw = _first(source, name, *aliases)
+            if raw is None:
+                return None
+            if isinstance(raw, Mapping) and "unit" not in raw:
+                unit = _first(source, f"{name}_unit", *(f"{item}_unit" for item in aliases))
+                if unit is not None:
+                    raw = {**dict(raw), "unit": unit}
+            return _quantity(raw, name, source)
+
+        cutoff_raw = _first(source, "cutoff", "cutoff_ry", "plane_wave_cutoff", "mgrid_cutoff")
+        if cutoff_raw is not None and not isinstance(cutoff_raw, Mapping) and "cutoff_ry" in source:
+            cutoff_raw = {"value": cutoff_raw, "unit": "Ry"}
+        rel_raw = _first(source, "rel_cutoff", "rel_cutoff_ry", "relative_cutoff")
+        if rel_raw is not None and not isinstance(rel_raw, Mapping) and "rel_cutoff_ry" in source:
+            rel_raw = {"value": rel_raw, "unit": "Ry"}
+        box_raw = _first(source, "box_dimensions", "box_dimensions_angstrom", "cell", "cell_lengths", "cell_parameters")
+        if box_raw is not None and not isinstance(box_raw, Mapping):
+            box_unit = _first(source, "box_dimensions_unit", "cell_unit")
+            if box_unit is not None:
+                box_raw = {"value": box_raw, "unit": box_unit}
+        scf_raw = _first(source, "scf_tolerance", "eps_scf", "scf_threshold")
+        if scf_raw is not None and not isinstance(scf_raw, Mapping):
+            scf_unit = _first(source, "scf_tolerance_unit", "eps_scf_unit", "scf_threshold_unit")
+            if scf_unit is not None:
+                scf_raw = {"value": scf_raw, "unit": scf_unit}
+        force_raw = _first(source, "max_force", "geometry_convergence_threshold", "maximum_force", "force_tolerance")
+        if force_raw is not None and not isinstance(force_raw, Mapping):
+            force_unit = _first(source, "max_force_unit", "geometry_convergence_threshold_unit", "force_tolerance_unit")
+            if force_unit is not None:
+                force_raw = {"value": force_raw, "unit": force_unit}
+
+        return cls(
+            software=_text(_first(source, "software", "software_name", "program", "program_name"), "software"),
+            software_version=_text(_first(source, "software_version", "program_version", "version", "cp2k_version"), "software_version"),
+            functional=_text(_first(source, "functional", "xc_functional", "exchange_correlation", "xc"), "functional"),
+            dispersion_correction=_text(_first(source, "dispersion_correction", "dispersion", "dispersion_model", "vdw_method"), "dispersion_correction"),
+            basis_set=_text(_first(source, "basis_set", "basis_sets", "orbital_basis", "basis"), "basis_set"),
+            pseudopotential=_text(_first(source, "pseudopotential", "pseudo_potential", "potential"), "pseudopotential"),
+            cutoff=_quantity(cutoff_raw, "cutoff", source),
+            rel_cutoff=_quantity(rel_raw, "rel_cutoff", source),
+            box_dimensions=_quantity(box_raw, "box_dimensions", source),
+            poisson_solver=_text(_first(source, "poisson_solver", "poisson"), "poisson_solver"),
+            spin_polarized=_first(source, "spin_polarized", "uks", "uks_enabled"),
+            ot_solver=_text(_first(source, "ot_solver", "orbital_transformation_solver"), "ot_solver"),
+            ot_preconditioner=_text(_first(source, "ot_preconditioner", "preconditioner"), "ot_preconditioner"),
+            ot_line_search=_text(_first(source, "ot_line_search", "line_search"), "ot_line_search"),
+            outer_scf=_text(_first(source, "outer_scf", "outer_scf_settings"), "outer_scf"),
+            scf_tolerance=_quantity(scf_raw, "scf_tolerance", source),
+            max_force=_quantity(force_raw, "max_force", source),
+            frequency_tolerance=q("frequency_tolerance", "frequency_convergence_threshold", "eps_vib"),
+            workflow_modules=module_names,
+            hessian_scope=_text(_first(source, "hessian_scope", "hessian_type"), "hessian_scope"),
+            frozen_basis_strategy=_text(_first(source, "frozen_basis_strategy", "frozen_atoms_strategy", "sub_hessian_frozen_basis"), "frozen_basis_strategy"),
+            finite_displacement=q("finite_displacement", "finite_difference_step"),
+            temperature=q("temperature", "thermochemistry_temperature"),
+            pressure=q("pressure", "thermochemistry_pressure"),
+            low_frequency_cutoff=q("low_frequency_cutoff", "quasi_harmonic_cutoff"),
+            descriptors=descriptors,
+        )
+
+    def validate(self) -> "ComputationalMethodsSpec":
+        for name in ("software", "software_version", "functional", "basis_set", "pseudopotential"):
+            if not getattr(self, name):
+                raise MethodsValidationError(f"core electronic-structure field {name!r} is required")
+        if self.cutoff is None:
+            raise MethodsValidationError("core electronic-structure field 'cutoff' is required")
+        if self.scf_tolerance is None or self.max_force is None:
+            raise MethodsValidationError("core convergence fields 'scf_tolerance' and 'max_force' are required")
+        for name in (
+            "cutoff", "rel_cutoff", "box_dimensions", "scf_tolerance", "max_force",
+            "frequency_tolerance", "finite_displacement", "temperature", "pressure",
+            "low_frequency_cutoff",
+        ):
+            quantity = getattr(self, name)
+            if quantity is not None:
+                quantity.validate(name)
+        modules = set(self.workflow_modules)
+        has_vibrations = bool(modules.intersection({"vibrational_analysis", "vibrations", "frequency", "thermochemistry"}))
+        if has_vibrations:
+            for name in ("finite_displacement", "temperature", "pressure", "low_frequency_cutoff"):
+                if getattr(self, name) is None:
+                    raise MethodsValidationError(f"vibrational workflow requires {name!r} with an explicit unit")
+            if not self.hessian_scope:
+                raise MethodsValidationError("vibrational workflow requires hessian_scope")
+            if not self.frozen_basis_strategy:
+                raise MethodsValidationError("vibrational workflow requires frozen_basis_strategy")
+        if self.spin_polarized is not None and type(self.spin_polarized) is not bool:
+            raise MethodsValidationError("spin_polarized must be a boolean when declared")
+        return self
+
+
+def _format_q(quantity: PhysicalQuantity | None, field_name: str) -> str | None:
+    return quantity.render(field_name) if quantity is not None else None
+
+
+def render_academic_methods(spec: ComputationalMethodsSpec | Mapping[str, Any]) -> str:
+    """Render verified workflow settings as connected academic English paragraphs."""
+    selected = spec if isinstance(spec, ComputationalMethodsSpec) else ComputationalMethodsSpec.from_mapping(spec)
+    selected.validate()
+
+    p1 = (
+        f"Calculations were performed using {selected.software} {selected.software_version} "
+        f"within density functional theory, employing the {selected.functional} exchange–correlation functional"
+    )
+    if selected.dispersion_correction:
+        p1 += f" together with the {selected.dispersion_correction} dispersion correction"
+    p1 += (
+        f". The valence states were described using the {selected.basis_set} basis set and "
+        f"{selected.pseudopotential} pseudopotentials. The plane-wave/grid cutoff was "
+        f"{_format_q(selected.cutoff, 'cutoff')}"
+    )
+    if selected.rel_cutoff is not None:
+        p1 += f", with a relative cutoff of {_format_q(selected.rel_cutoff, 'rel_cutoff')}"
+    p1 += "."
+    if selected.box_dimensions is not None:
+        p1 += (
+            f" Non-periodic boundary conditions were represented by a simulation box of "
+            f"{_format_q(selected.box_dimensions, 'box_dimensions')}"
+        )
+        if selected.poisson_solver:
+            p1 += f", using the {selected.poisson_solver} Poisson solver"
+        p1 += "."
+    if selected.spin_polarized:
+        p1 += " Spin-polarized unrestricted Kohn–Sham (UKS) calculations were enabled."
+    if selected.ot_solver or selected.ot_preconditioner or selected.ot_line_search or selected.outer_scf:
+        pieces = []
+        if selected.ot_solver:
+            pieces.append(f"the {selected.ot_solver} OT solver")
+        if selected.ot_preconditioner:
+            pieces.append(f"{selected.ot_preconditioner} preconditioning")
+        if selected.ot_line_search:
+            pieces.append(f"{selected.ot_line_search} line search")
+        if selected.outer_scf:
+            pieces.append(f"outer-SCF settings of {selected.outer_scf}")
+        p1 += " The self-consistent-field optimization used " + ", ".join(pieces) + "."
+    p1 += (
+        f" The SCF convergence threshold was {_format_q(selected.scf_tolerance, 'scf_tolerance')}, "
+        f"and geometry optimization was converged to a maximum force of "
+        f"{_format_q(selected.max_force, 'max_force')}."
+    )
+
+    paragraphs = [p1]
+    modules = set(selected.workflow_modules)
+    if modules.intersection({"vibrational_analysis", "vibrations", "frequency", "thermochemistry"}):
+        hessian = selected.hessian_scope or "full-atom"
+        p2 = (
+            f"Vibrational analysis was carried out using a {hessian} Hessian; "
+            f"the frozen-coordinate/basis strategy was {selected.frozen_basis_strategy}. "
+            f"Finite displacements of {_format_q(selected.finite_displacement, 'finite_displacement')} "
+            f"were used. Thermochemical corrections were evaluated at "
+            f"{_format_q(selected.temperature, 'temperature')} and "
+            f"{_format_q(selected.pressure, 'pressure')} using the harmonic-oscillator treatment "
+            f"with a quasi-harmonic low-frequency cutoff of "
+            f"{_format_q(selected.low_frequency_cutoff, 'low_frequency_cutoff')}. "
+            r"The Gibbs free energy was assembled as "
+            r"$G = E_{\text{elec}} + E_{\text{ZPE}} + \int C_p\,\mathrm{d}T - TS$."
+        )
+        paragraphs.append(p2)
+
+    flags = {str(key).casefold(): value for key, value in selected.descriptors.items()}
+    enabled = {
+        name for name, value in flags.items()
+        if value is True or (isinstance(value, Mapping) and value.get("enabled") is True)
+    }
+    enabled.update(modules)
+    p3_parts: list[str] = []
+    if enabled.intersection({"pdos", "ldos", "d_band", "d_band_center", "electronic_descriptors"}):
+        p3_parts.append(
+            r"Frozen-geometry wavefunctions were reused for static single-point electronic-structure calculations; "
+            r"PDOS/LDOS projections were analysed, and the d-band centre was evaluated as "
+            r"$\varepsilon_d = \frac{\int E\,\rho_d(E)\,\mathrm{d}E}{\int \rho_d(E)\,\mathrm{d}E}$."
+        )
+    if enabled.intersection({"cdd", "charge_density_difference", "charge_density"}):
+        p3_parts.append(
+            r"Frozen-fragment charge-density differences were evaluated as "
+            r"$\Delta\rho = \rho_{\mathrm{AB}} - \rho_{\mathrm{A}} - \rho_{\mathrm{B}}$, "
+            r"including planar-averaged profiles."
+        )
+    if enabled.intersection({"fukui", "hirshfeld_fukui", "condensed_fukui"}):
+        p3_parts.append(
+            r"Condensed Fukui functions ($f_k^+$ and $f_k^-$) were obtained from Hirshfeld charges "
+            r"of frozen-geometry $N+1$ and $N-1$ electron calculations."
+        )
+    if enabled.intersection({"mayer", "fuzzy", "bond_order", "bond_orders"}):
+        p3_parts.append(
+            "Mayer and Fuzzy bond orders were evaluated from GTH-corrected Molden wavefunction files."
+        )
+    if p3_parts:
+        paragraphs.append(" ".join(p3_parts))
+    return "# Computational methods\n\n" + "\n\n".join(paragraphs) + "\n"
+
+
+def render_computational_methods(spec: ComputationalMethodsSpec | Mapping[str, Any]) -> str:
+    """Compatibility alias for :func:`render_academic_methods`."""
+    return render_academic_methods(spec)
+
+
+__all__ = [
+    "ComputationalMethodsSpec",
+    "MethodsValidationError",
+    "PhysicalQuantity",
+    "render_academic_methods",
+    "render_computational_methods",
+]
