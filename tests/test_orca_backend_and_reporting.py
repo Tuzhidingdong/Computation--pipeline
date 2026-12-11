@@ -51,7 +51,7 @@ def test_orca_5_0_4_synthetic_output_and_registry_fixture():
     assert report.physics_core.total_energy.value == pytest.approx(-1.123456789012)
     assert report.completion_marker_seen is True
     assert report.converged is True
-    assert report.status == "COMPLETED"
+    assert report.status == "COMPLETED_CONVERGED"
 
 
 def test_orca_6_1_0_synthetic_frequency_and_thermochemistry_fixture():
