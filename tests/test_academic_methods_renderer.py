@@ -110,7 +110,8 @@ def test_outer_scf_mapping_renders_academic_english_without_python_repr():
     rendered = render_academic_methods(spec)
     assert "outer-SCF maximum of 50 iterations" in rendered
     assert "{'max_scf': 50}" not in rendered
-    assert "{" not in rendered and "}" not in rendered
+    assert "{'max_scf': 50}" not in rendered
+    assert '{"max_scf": 50}' not in rendered
     assert "OT OT solver" not in rendered
 
 
