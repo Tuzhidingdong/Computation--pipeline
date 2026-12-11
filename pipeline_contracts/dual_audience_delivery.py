@@ -223,14 +223,23 @@ def _build_methods_manuscript(request: FinalProjectReportRequest, known_ids: set
         for key, value in source.items():
             merged.setdefault(str(key), value)
 
+    method = request.calculation_plan.get("method")
+    explicit_sources: tuple[Mapping[str, Any], ...] = (
+        request.calculation_plan,
+        method if isinstance(method, Mapping) else {},
+        merged,
+    )
     explicit_spec = _first_value(
-        (request.calculation_plan, merged),
+        explicit_sources,
         ("computational_methods_spec", "academic_methods_spec", "methods_spec"),
     )
-    if isinstance(explicit_spec, Mapping):
-        specification = ComputationalMethodsSpec.from_mapping(explicit_spec)
+    if isinstance(explicit_spec, (Mapping, ComputationalMethodsSpec)):
+        specification = (
+            explicit_spec
+            if isinstance(explicit_spec, ComputationalMethodsSpec)
+            else ComputationalMethodsSpec.from_mapping(explicit_spec)
+        )
     else:
-        method = request.calculation_plan.get("method")
         if isinstance(method, Mapping):
             merged = {**dict(method), **merged}
         # Frequency data in a trusted result is evidence that this workflow
