@@ -153,7 +153,8 @@ class OrcaParser:
             sections.append(StaticSinglePointSection(task_types=["SP"]))
 
         completion = bool(normal)
-        converged = completion and scf_converged and not scf_failed
+        terminal_failure = watchdog.get("status") == "FAILED_TERMINAL"
+        converged = completion and scf_converged and not terminal_failure
         if task == "orca.opt":
             converged = converged and opt_converged
         if watchdog.get("status") == "FAILED_TERMINAL":
