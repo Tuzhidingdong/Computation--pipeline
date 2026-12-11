@@ -193,10 +193,12 @@ class ComputationalMethodsSpec:
             raw = _first(source, name, *aliases)
             if raw is None:
                 return None
-            if isinstance(raw, Mapping) and "unit" not in raw:
-                unit = _first(source, f"{name}_unit", *(f"{item}_unit" for item in aliases))
-                if unit is not None:
+            unit = _first(source, f"{name}_unit", *(f"{item}_unit" for item in aliases))
+            if isinstance(raw, Mapping):
+                if "unit" not in raw and unit is not None:
                     raw = {**dict(raw), "unit": unit}
+            elif unit is not None:
+                raw = {"value": raw, "unit": unit}
             return _quantity(raw, name, source)
 
         cutoff_raw = _first(source, "cutoff", "cutoff_ry", "plane_wave_cutoff", "mgrid_cutoff")
