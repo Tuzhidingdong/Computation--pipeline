@@ -5,6 +5,7 @@ from __future__ import annotations
 from typing import Any, Mapping
 
 from .cp2k import CP2KCalculationInputBackend, CP2K_REQUIRED_METHOD
+from .orca import ORCA_BACKEND, OrcaCalculationInputBackend
 
 
 class DeclaredOnlyCalculationInputBackend:
@@ -72,13 +73,8 @@ class DeclaredOnlyCalculationInputBackend:
         self._unsupported("input validation")
 
 
-ORCA_DECLARATION = DeclaredOnlyCalculationInputBackend(
-    "orca",
-    input_format="orca_input",
-    operations=("orca.sp", "orca.opt", "orca.freq"),
-    engine_name="ORCA",
-    categories=("quantum_chemistry", "finite_system"),
-)
+# Backward-compatible exported name; ORCA is now a real input backend.
+ORCA_DECLARATION = ORCA_BACKEND
 
 LAMMPS_DECLARATION = DeclaredOnlyCalculationInputBackend(
     "lammps",
@@ -91,6 +87,8 @@ LAMMPS_DECLARATION = DeclaredOnlyCalculationInputBackend(
 __all__ = [
     "CP2KCalculationInputBackend",
     "CP2K_REQUIRED_METHOD",
+    "OrcaCalculationInputBackend",
+    "ORCA_BACKEND",
     "DeclaredOnlyCalculationInputBackend",
     "ORCA_DECLARATION",
     "LAMMPS_DECLARATION",
