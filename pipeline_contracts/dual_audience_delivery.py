@@ -20,6 +20,7 @@ from .final_project_report import (
     _PASS_STATES,
 )
 from .manuscript_and_viz_delivery import build_manuscript_grade_deliverables
+from .academic_methods_renderer import ComputationalMethodsSpec, MethodsValidationError, render_academic_methods
 
 HARTREE_TO_EV = 27.211386245988
 _FIGURE_SUFFIXES = {".png", ".tif", ".tiff", ".svg", ".pdf"}
@@ -215,30 +216,37 @@ def _academic_value(value: Any) -> str | None:
 
 
 def _build_methods_manuscript(request: FinalProjectReportRequest, known_ids: set[str]) -> tuple[str, list[str]]:
+    """Render only a complete, dimensionally explicit methods specification."""
     sources = _sources(request, known_ids)
-    declared: list[tuple[str, str]] = []
-    missing: list[str] = []
-    for label, _field, aliases in _METHOD_FIELDS:
-        value = _academic_value(_first_value(sources, aliases))
-        if value is None:
-            missing.append(label)
-        else:
-            declared.append((label, value))
-    lines = ["# Computational methods", ""]
-    if not declared:
-        lines.append("The computational protocol is described only to the extent supported by the declared calculation settings.")
+    merged: dict[str, Any] = {}
+    for source in sources:
+        for key, value in source.items():
+            merged.setdefault(str(key), value)
+
+    explicit_spec = _first_value(
+        (request.calculation_plan, merged),
+        ("computational_methods_spec", "academic_methods_spec", "methods_spec"),
+    )
+    if isinstance(explicit_spec, Mapping):
+        specification = ComputationalMethodsSpec.from_mapping(explicit_spec)
     else:
-        grouped = {
-            "Electronic-structure method": ("Exchange-correlation functional", "Dispersion correction", "Orbital basis set", "Pseudopotential", "Software and version"),
-            "Numerical settings": ("Grid cutoff", "Relative grid cutoff", "Simulation cell or box dimensions", "Boundary conditions and Poisson solver"),
-            "Convergence criteria": ("SCF convergence threshold", "Geometry convergence threshold", "Frequency convergence threshold"),
-        }
-        values = dict(declared)
-        for heading, labels in grouped.items():
-            clauses = [f"{label.lower()} of {values[label]}" for label in labels if label in values]
-            if clauses:
-                lines.extend([f"## {heading}", "", "The calculations used " + "; ".join(clauses) + ".", ""])
-    return "\n".join(lines).rstrip() + "\n", missing
+        method = request.calculation_plan.get("method")
+        if isinstance(method, Mapping):
+            merged = {**dict(method), **merged}
+        # Frequency data in a trusted result is evidence that this workflow
+        # executed a vibrational stage; the settings must still be declared.
+        if not _first_value(sources, _VIBRATION_ALIASES):
+            modules = merged.get("workflow_modules") or merged.get("enabled_modules") or ()
+            if isinstance(modules, str):
+                modules = (modules,)
+            merged["workflow_modules"] = tuple(modules) if isinstance(modules, (list, tuple, set)) else ()
+        elif not merged.get("workflow_modules"):
+            merged["workflow_modules"] = ("vibrational_analysis", "thermochemistry")
+        specification = ComputationalMethodsSpec.from_mapping(merged)
+    try:
+        return render_academic_methods(specification), []
+    except MethodsValidationError:
+        raise
 
 
 def _value_from_task(task: Mapping[str, Any], aliases: Sequence[str]) -> Any:
