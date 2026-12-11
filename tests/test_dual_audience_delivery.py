@@ -17,11 +17,16 @@ from pipeline_contracts.dual_audience_delivery import (
     _normalise_academic_typography,
     _scan_for_leaks,
     _task_coordinate_frame,
+    _write_coordinates,
+    _assert_journal_package_whitelist,
     _validate_academic_typography,
     build_dual_audience_delivery,
     collect_subtask_results_from_dirs,
 )
 from pipeline_contracts.project_result_delivery import VisualizationRequest
+from pipeline_contracts.final_project_report import FinalProjectReportRequest
+from pipeline_contracts.manuscript_and_viz_delivery import DefaultDataAnalysisVisualizationExecutor
+from pipeline_contracts.academic_methods_renderer import ComputationalMethodsSpec, render_computational_methods
 
 
 class SyntheticArtifactAPI:
@@ -192,6 +197,87 @@ class SyntheticFigureRenderer:
                 "source_data_sha256": source["sha256"],
                 "source_data_format": "csv",
             }],
+            "warnings": [],
+        }
+
+
+class PublicationPlotArtifactAPI(SyntheticArtifactAPI):
+    PLOT_OPERATIONS = (
+        "dft.plot.reaction_pathway",
+        "dft.plot.pdos_dband",
+        "dft.plot.cdd_planar",
+        "dft.plot.group_comparison",
+    )
+
+    def __init__(self, root: Path):
+        super().__init__(root)
+        self.plot_calls: list[tuple[str, dict[str, Any]]] = []
+
+    def list_dft_operations(self):
+        return [
+            {
+                "operation_id": operation_id,
+                "operation_version": "1.0.0",
+                "status": "implemented",
+                "outputs": ["png", "pdf", "source_data_csv", "visual_qa_report"],
+            }
+            for operation_id in self.PLOT_OPERATIONS
+        ]
+
+    def run_dft_operation(self, operation_id: str, **parameters):
+        assert operation_id in self.PLOT_OPERATIONS
+        self.plot_calls.append((operation_id, dict(parameters)))
+        output_dir = Path(parameters["output_dir"])
+        stem = operation_id.rsplit(".", 1)[-1]
+        png = output_dir / f"{stem}.png"
+        pdf = output_dir / f"{stem}.pdf"
+        source_data = output_dir / f"{stem}_source_data.csv"
+        qa_path = output_dir / f"{stem}_visual_qa_report.json"
+        png.write_bytes(b"\\x89PNG\\r\\n\\x1a\\nsynthetic publication figure")
+        pdf.write_bytes(b"%PDF-1.7\\nsynthetic vector figure")
+        source_data.write_text("x,y\\n0,1\\n", encoding="utf-8")
+        qa = {
+            "schema": "visual_qa_report.v1.0.0",
+            "schema_version": "1.0.0",
+            "passed": True,
+            "status": "PASS",
+            "strict": True,
+            "thresholds": {
+                "minimum_dpi": 300.0,
+                "minimum_font_size_pt": 7.0,
+                "canvas_tolerance_px": 1.0,
+                "text_overlap_iou": 0.0,
+                "text_overlap_area_px2": 2.0,
+            },
+            "summary": {
+                "check_count": 1, "pass_count": 1, "warning_count": 0,
+                "failure_count": 0, "collision_count": 0, "clipping_count": 0,
+                "failure_ids": [],
+            },
+            "checks": [{"id": "min_dpi", "status": "PASS", "message": "300 DPI verified"}],
+        }
+        qa_path.write_text(json.dumps(qa, sort_keys=True), encoding="utf-8")
+        return {
+            "status": "completed",
+            "operation_id": operation_id,
+            "operation_version": "1.0.0",
+            "outputs": {
+                "png": str(png), "pdf": str(pdf),
+                "source_data_csv": str(source_data), "visual_qa_report": str(qa_path),
+            },
+            "visual_qa_report": qa,
+            "warnings": [],
+        }
+
+
+class EmptyFigureRenderer(SyntheticFigureRenderer):
+    def execute(self, operation, *, input_paths, output_dir, parameters):
+        assert input_paths
+        return {
+            "operation_id": operation["operation_id"],
+            "operation_version": operation["operation_version"],
+            "source_artifact_ids": list(parameters["source_artifact_ids"]),
+            "registered_artifacts": [],
             "warnings": [],
         }
 
@@ -412,6 +498,7 @@ def _assert_journal_has_no_internal_leaks(directory: Path):
 
 def test_dual_package_separates_owner_lineage_from_clean_journal_si(tmp_path: Path):
     root, api, request = _fixture(tmp_path)
+    request["subtasks"][0]["parsed_results"]["geometry_convergence_threshold"] = 0.00045
     result = build_dual_audience_delivery(
         request,
         data_analysis_api=api,
@@ -469,6 +556,25 @@ def test_dual_package_separates_owner_lineage_from_clean_journal_si(tmp_path: Pa
     method_text = methods.read_text(encoding="utf-8")
     assert "PBE" in method_text and "D3(BJ)" in method_text
     assert "[未在已验证输入中声明]" not in method_text
+    expected_method_values = dict(request["calculation_plan"]["method"])
+    expected_method_values["geometry_convergence_threshold"] = 0.00045
+    expected_methods = render_computational_methods(ComputationalMethodsSpec.from_mapping(expected_method_values))
+    assert method_text == expected_methods
+    assert "0.00045 Ha/Bohr" in method_text
+    assert _assert_journal_package_whitelist(journal) is None
+
+    si_book = load_workbook(si_tables, data_only=True)
+    assert "Table S5 Key_Bond_Lengths" in si_book.sheetnames
+    s5 = si_book["Table S5 Key_Bond_Lengths"]
+    s5_headers = [cell.value for cell in s5[1]]
+    assert "Coordination Number (CN)" in s5_headers
+    assert "Total Bond Count" in s5_headers
+    assert s5_headers.index("Coordination Number (CN)") != s5_headers.index("Total Bond Count")
+    s5_rows = [dict(zip(s5_headers, row)) for row in s5.iter_rows(min_row=2, values_only=True)]
+    mol_a_carbon = next(row for row in s5_rows if row["Academic Label"] == "mol a" and row["Element"] == "C")
+    assert mol_a_carbon["Coordination Number (CN)"] == 2
+    assert mol_a_carbon["Total Bond Count"] == 2
+    si_book.close()
     assert (journal / "figures" / "fig1_pathway.png").is_file()
 
     for required in (
@@ -535,6 +641,7 @@ def test_dual_package_separates_owner_lineage_from_clean_journal_si(tmp_path: Pa
         "Table S2 Converged States",
         "Table S3 Electronic Descriptors",
         "Table S4 Vibrational Thermochem",
+        "Table S5 Key_Bond_Lengths",
     ]
     s1_headers = [cell.value for cell in si["Table S1 Reaction Energetics"][1]]
     s1_row = dict(zip(s1_headers, [cell.value for cell in si["Table S1 Reaction Energetics"][2]]))
@@ -788,3 +895,140 @@ def test_journal_leak_scanner_rejects_operational_markers_and_absolute_paths(tmp
         (package / "notes.md").write_text(payload, encoding="utf-8")
         with pytest.raises(DualAudienceDeliveryError):
             _scan_for_leaks(package)
+
+
+def test_four_publication_plot_operations_execute_and_enter_full_journal_package(tmp_path: Path):
+    root, api, request = _fixture(tmp_path)
+    api.__class__ = PublicationPlotArtifactAPI
+    api.plot_calls = []
+    visual_specs = {
+        "dft.plot.reaction_pathway": {
+            "series": [{
+                "system": "system-a",
+                "nodes": [
+                    {"id": "A", "label": "Initial state", "step_x": 0.0, "energy_ev": 0.0},
+                    {"id": "B", "label": "Final state", "step_x": 1.0, "energy_ev": 0.25},
+                ],
+                "edges": [{"source": "A", "target": "B", "branch_style": "solid"}],
+            }],
+        },
+        "dft.plot.pdos_dband": {
+            "series": [{
+                "system": "system-a", "fermi_energy_ev": 0.0,
+                "energy_ev": [-1.0, 0.0, 1.0], "alpha": [0.0, 1.0, 0.0],
+                "beta": [0.0, 0.5, 0.0],
+                "d_band_centers": {"total": -0.2, "alpha": -0.1, "beta": -0.3},
+            }],
+        },
+        "dft.plot.cdd_planar": {
+            "series": [{
+                "system": "system-a", "axis_unit": "angstrom", "interface_z_ref": 0.0,
+                "flip_axis": False, "z": [-1.0, 0.0, 1.0],
+                "delta_rho": [0.0, 0.0, 0.2], "delta_q": [0.0, 0.0, 0.1],
+            }],
+        },
+        "dft.plot.group_comparison": {
+            "records": [{"system": "system-a", "category": "metric-a", "value": 0.25}],
+            "expected_systems": ["system-a"], "expected_categories": ["metric-a"],
+        },
+    }
+    request["requested_visualizations"] = [
+        {
+            "operation_id": operation_id,
+            "operation_version": "1.0.0",
+            "input_artifact_ids": ["RESULT-001"],
+            "parameters": {
+                **parameters,
+                "table_ids": ["S1", "S2", "S3", "S4", "S5"],
+                "figure_caption": "Synthetic publication plot execution and source-data validation.",
+            },
+        }
+        for operation_id, parameters in visual_specs.items()
+    ]
+    executor = DefaultDataAnalysisVisualizationExecutor(api)
+    registered = {item["operation_id"] for item in executor.list_registered_operations()}
+    assert set(visual_specs).issubset(registered)
+    result = build_dual_audience_delivery(
+        request,
+        data_analysis_api=api,
+        project_root=root,
+        delivery_root=tmp_path / "publication_plot_delivery",
+        visualization_executor=executor,
+    )
+    assert result.status == "COMPLETED"
+    assert {operation_id for operation_id, _parameters in api.plot_calls} == set(visual_specs)
+    plot_output_dirs = {parameters["output_dir"] for _operation_id, parameters in api.plot_calls}
+    assert len(plot_output_dirs) == len(visual_specs)
+    assert all((Path(directory) / f"{operation_id.rsplit('.', 1)[-1]}_visual_qa_report.json").is_file()
+               for operation_id, parameters in api.plot_calls
+               for directory in [parameters["output_dir"]])
+    journal = Path(result.journal_submission_directory)
+    owner = Path(result.owner_audit_directory)
+    assert len(list((journal / "figures").glob("*.png"))) == 4
+    assert len(list((journal / "figures").glob("*.pdf"))) == 4
+    assert len(list((journal / "source_data").glob("*.csv"))) == 8
+    audit = json.loads((owner / "visual_qa_audit.json").read_text(encoding="utf-8"))
+    assert audit["schema_version"] == "visual_qa_audit.v1.0.0"
+    assert audit["passed"] is True
+    assert audit["figure_artifact_count"] == 8
+    assert (journal / "figure_captions.md").read_text(encoding="utf-8").count("Figure") >= 4
+    assert "source_data/" in (journal / "DELIVERY_INDEX.md").read_text(encoding="utf-8")
+    assert "visual_qa_report.v1.0.0" in (journal / "figure_captions.md").read_text(encoding="utf-8")
+    assert "PASS (visual_qa_report.v1.0.0)" in (journal / "DELIVERY_INDEX.md").read_text(encoding="utf-8")
+    _assert_journal_package_whitelist(journal)
+
+
+def test_strict_visual_qa_fails_closed_and_persists_audit_for_zero_figure_outputs(tmp_path: Path):
+    root, api, request = _fixture(tmp_path)
+    with pytest.raises(DualAudienceDeliveryError, match="zero figure Artifacts"):
+        build_dual_audience_delivery(
+            request,
+            data_analysis_api=api,
+            project_root=root,
+            delivery_root=tmp_path / "zero_figure_delivery",
+            visualization_executor=EmptyFigureRenderer(api),
+            strict_visual_qa=True,
+        )
+    audit_path = tmp_path / "zero_figure_delivery" / "owner_audit_bundle" / "visual_qa_audit.json"
+    audit = json.loads(audit_path.read_text(encoding="utf-8"))
+    assert audit["passed"] is False
+    assert audit["requested_visualization_count"] == 1
+    assert audit["figure_artifact_count"] == 0
+
+
+def test_structure_export_deduplicates_identical_verified_xyz_frames(tmp_path: Path):
+    root, api, request = _fixture(tmp_path)
+    duplicate = dict(request["subtasks"][0])
+    duplicate["task_id"] = "task-a-duplicate-from-overlapping-directory"
+    mapping = dict(request)
+    mapping["subtasks"] = [*request["subtasks"], duplicate]
+    selected = FinalProjectReportRequest.from_mapping(mapping)
+    known_ids = {"SOURCE-001", "RESULT-001", "RESULT-002", "COORD-001", "COORD-002"}
+    structures = tmp_path / "deduplicated_structures"
+    count, warnings = _write_coordinates(
+        tmp_path / "deduplicated.xyz", selected, api, root, known_ids, structures_dir=structures,
+    )
+    assert count == 2
+    assert len(list(structures.glob("*.xyz"))) == 2
+    with (structures / "INDEX.csv").open(encoding="utf-8", newline="") as stream:
+        assert len(list(csv.DictReader(stream))) == 2
+    assert not warnings
+
+
+def test_collector_deduplicates_overlapping_parent_and_nested_directories(tmp_path: Path):
+    _root, _api, request = _fixture(tmp_path)
+    task = request["subtasks"][0]
+    parent = tmp_path / "overlapping_source"
+    nested = parent / "nested"
+    nested.mkdir(parents=True)
+    (parent / "result.json").write_text(json.dumps({"task": task}), encoding="utf-8")
+    (nested / "duplicate_result.json").write_text(json.dumps({"task": task}), encoding="utf-8")
+    template = dict(request)
+    template["subtasks"] = []
+    template["all_tasks_completed"] = False
+    collected = collect_subtask_results_from_dirs(
+        [("parent", parent), ("nested", nested)], request_template=template,
+    )
+    assert len(collected.subtasks) == 1
+    assert collected.subtasks[0]["task_id"] == task["task_id"]
+

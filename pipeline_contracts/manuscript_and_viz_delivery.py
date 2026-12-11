@@ -34,6 +34,12 @@ _AVAILABLE_CAPABILITY_STATUSES = {
     "vendor_verified",
 }
 _VISUALIZATION_SUFFIXES = {".plot"}
+_DFT_PUBLICATION_PLOT_OPERATIONS = frozenset({
+    "dft.plot.reaction_pathway",
+    "dft.plot.pdos_dband",
+    "dft.plot.cdd_planar",
+    "dft.plot.group_comparison",
+})
 _VISUALIZATION_OUTPUT_TOKENS = ("figure", "plot", "visual", "chart", "nyquist", "bode")
 _EIS_PLOT_ARGUMENTS = {
     "export_mode",
@@ -47,6 +53,8 @@ _EIS_PLOT_ARGUMENTS = {
 
 def _is_visualization_operation(operation: Mapping[str, Any]) -> bool:
     operation_id = str(operation.get("operation_id") or "")
+    if operation_id in _DFT_PUBLICATION_PLOT_OPERATIONS:
+        return True
     if operation_id.endswith(tuple(_VISUALIZATION_SUFFIXES)):
         return True
     # Figure preflight validates existing assets; it does not render them.
@@ -313,12 +321,23 @@ class DefaultDataAnalysisVisualizationExecutor:
             "scf": "dft.scf.convergence.plot",
             "pdos": "dft.pdos.plot",
             "cube": "dft.cube.slice.plot",
+            "reaction_pathway": "dft.plot.reaction_pathway",
+            "pdos_dband": "dft.plot.pdos_dband",
+            "cdd_planar": "dft.plot.cdd_planar",
+            "group_comparison": "dft.plot.group_comparison",
             "dft.scf.convergence.plot": "dft.scf.convergence.plot",
             "dft.pdos.plot": "dft.pdos.plot",
             "dft.cube.slice.plot": "dft.cube.slice.plot",
+            "dft.plot.reaction_pathway": "dft.plot.reaction_pathway",
+            "dft.plot.pdos_dband": "dft.plot.pdos_dband",
+            "dft.plot.cdd_planar": "dft.plot.cdd_planar",
+            "dft.plot.group_comparison": "dft.plot.group_comparison",
+        }
+        default_operations = {
+            "dft.scf.convergence.plot", "dft.pdos.plot", "dft.cube.slice.plot",
         }
         selected = (
-            set(plot_aliases.values())
+            default_operations
             if requested_plots is None
             else {plot_aliases[item] for item in requested_plots if item in plot_aliases}
         )
@@ -418,6 +437,7 @@ class DefaultDataAnalysisVisualizationExecutor:
             "dft.cube.slice.plot": {"completed", "completed_with_warnings"},
             "dft.pdos.plot": {"completed"},
             "dft.scf.convergence.plot": {"completed"},
+            **{operation_id: {"completed"} for operation_id in _DFT_PUBLICATION_PLOT_OPERATIONS},
         }.get(operation_id, {"completed", "parsed"})
         if status not in success:
             raise RuntimeError(
@@ -450,6 +470,136 @@ class DefaultDataAnalysisVisualizationExecutor:
             or suffix in {".png", ".svg", ".tif", ".tiff", ".jpg", ".jpeg", ".pdf"}
         )
 
+    def _execute_publication_plot(
+        self,
+        operation: Mapping[str, Any],
+        *,
+        output_dir: Path,
+        project_root: Path,
+        source_ids: Sequence[str],
+        parameters: Mapping[str, Any],
+    ) -> Mapping[str, Any]:
+        """Run a pinned Data_analysis publication plot and register every deliverable."""
+        operation_id = str(operation.get("operation_id") or "")
+        api_runner = getattr(self.data_analysis_api, "run_dft_operation", None)
+        registrar = getattr(self.data_analysis_api, "register_derived_artifact", None)
+        if not callable(api_runner) or not callable(registrar):
+            raise RuntimeError("Data_analysis public DFT dispatcher and derived-Artifact registrar are required")
+        # Each invocation owns a unique subdirectory: upstream exports a fixed
+        # visual_qa_report.json name that must never be overwritten by another plot.
+        safe_operation = re.sub(r"[^A-Za-z0-9_.-]+", "_", operation_id)
+        operation_output_dir = output_dir / safe_operation / uuid.uuid4().hex[:12]
+        operation_output_dir.mkdir(parents=True, exist_ok=False)
+        execution_parameters = {
+            key: value for key, value in parameters.items()
+            if key not in {"source_artifact_ids", "_project_root", "project_root", "output_dir"}
+        }
+        execution_parameters.update({
+            "project_root": str(project_root),
+            "output_dir": str(operation_output_dir),
+        })
+        response = self._successful_operation(
+            api_runner(operation_id, **execution_parameters), operation_id,
+        )
+        raw_outputs = response.get("outputs")
+        if not isinstance(raw_outputs, Mapping):
+            raise RuntimeError(f"Data_analysis {operation_id} did not return its publication output map")
+        qa = response.get("visual_qa_report")
+        if not isinstance(qa, Mapping):
+            qa_path_value = raw_outputs.get("visual_qa_report")
+            if not qa_path_value:
+                raise RuntimeError(f"Data_analysis {operation_id} did not return visual_qa_report.v1.0.0")
+            qa_path = self._safe_output_path(qa_path_value, operation_output_dir)
+            try:
+                qa = json.loads(qa_path.read_text(encoding="utf-8"))
+            except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
+                raise RuntimeError(f"Data_analysis {operation_id} Visual QA report is unreadable") from exc
+        if not isinstance(qa, Mapping):
+            raise RuntimeError(f"Data_analysis {operation_id} Visual QA report is not an object")
+        qa = dict(qa)
+        if qa.get("schema") != "visual_qa_report.v1.0.0" or qa.get("schema_version") != "1.0.0":
+            raise RuntimeError(f"Data_analysis {operation_id} returned an incompatible Visual QA schema")
+        if qa.get("passed") is not True:
+            raise RuntimeError(f"Data_analysis {operation_id} failed its Visual QA gate")
+
+        required = ("png", "pdf", "source_data_csv", "visual_qa_report")
+        missing = [name for name in required if not raw_outputs.get(name)]
+        if missing:
+            raise RuntimeError(f"Data_analysis {operation_id} omitted required publication outputs: {missing}")
+        output_specs = (
+            ("png", "png", "figure"),
+            ("pdf", "pdf", "figure"),
+            ("source_data_csv", "csv", "source_data"),
+            ("visual_qa_report", "json", "visual_qa_report"),
+        )
+        registered_figures: list[dict[str, Any]] = []
+        source_data_artifacts: list[dict[str, Any]] = []
+        qa_artifact_id: str | None = None
+        from .data_analysis_artifact_readback import read_data_analysis_artifact
+        for output_key, format_id, role in output_specs:
+            path = self._safe_output_path(raw_outputs[output_key], operation_output_dir)
+            expected_suffix = {"png": {".png"}, "pdf": {".pdf"}, "csv": {".csv"}, "json": {".json"}}[format_id]
+            if path.suffix.casefold() not in expected_suffix or path.stat().st_size <= 0:
+                raise RuntimeError(f"Data_analysis {operation_id} {role} output has an invalid format or is empty")
+            descriptor = registrar(
+                str(project_root), str(path),
+                source_artifact_ids=list(source_ids),
+                format_id=format_id,
+                provenance={
+                    "operation_id": operation_id,
+                    "operation_version": str(operation.get("operation_version") or "1.0.0"),
+                    "output_role": role,
+                    **({"visual_qa_report": qa} if role in {"figure", "visual_qa_report"} else {}),
+                },
+                quality_status="passed" if role in {"figure", "visual_qa_report"} else "not_assessed",
+            )
+            if not isinstance(descriptor, Mapping) or not descriptor.get("artifact_id"):
+                raise RuntimeError(f"Data_analysis failed to register the {role} output for {operation_id}")
+            artifact_id = str(descriptor["artifact_id"])
+            expected_sha = str(descriptor.get("sha256") or "") or None
+            readback = read_data_analysis_artifact(
+                artifact_id,
+                project_root=project_root,
+                api=self.data_analysis_api,
+                expected_sha256=expected_sha,
+                expected_format_id=format_id,
+                expected_source_class="computational_output",
+            )
+            if not readback.verified or not set(source_ids).issubset(set(readback.parent_artifact_ids)):
+                raise RuntimeError(f"Registered {role} Artifact {artifact_id} failed independent SHA/lineage read-back")
+            if role == "figure":
+                registered_figures.append({
+                    "artifact_id": readback.artifact_id,
+                    "sha256": readback.sha256,
+                    "format_id": readback.format_id,
+                    "role": "figure",
+                    "visual_qa_report": qa,
+                    "visual_qa_report_artifact_id": None,
+                })
+            elif role == "source_data":
+                source_data_artifacts.append({
+                    "source_data_artifact_id": readback.artifact_id,
+                    "source_data_sha256": readback.sha256,
+                    "source_data_format": readback.format_id,
+                    "verified_readback": True,
+                    "readback": readback.to_receipt(),
+                })
+            else:
+                qa_artifact_id = readback.artifact_id
+        if not registered_figures or not source_data_artifacts or not qa_artifact_id:
+            raise RuntimeError(f"Data_analysis {operation_id} did not register a complete publication output set")
+        for item in registered_figures:
+            item["visual_qa_report_artifact_id"] = qa_artifact_id
+        return {
+            "registered_artifacts": registered_figures,
+            "source_artifact_ids": list(source_ids),
+            "source_data_artifacts": source_data_artifacts,
+            "visual_qa_report": qa,
+            "visual_qa_report_artifact_id": qa_artifact_id,
+            "warnings": [str(item) for item in (response.get("warnings") or ())],
+            "operation_response_status": "completed",
+        }
+
     def _execute_dft_plot(
         self,
         operation: Mapping[str, Any],
@@ -475,6 +625,14 @@ class DefaultDataAnalysisVisualizationExecutor:
 
         warnings: list[Any] = []
         image_ids: list[str] = []
+        if operation_id in _DFT_PUBLICATION_PLOT_OPERATIONS:
+            return self._execute_publication_plot(
+                operation,
+                output_dir=output_dir,
+                project_root=project_root,
+                source_ids=source_ids,
+                parameters=parameters,
+            )
         if operation_id == "dft.scf.convergence.plot":
             kwargs: dict[str, Any] = {
                 "project_root": str(project_root),

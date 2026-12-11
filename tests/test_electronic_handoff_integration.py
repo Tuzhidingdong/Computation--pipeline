@@ -13,6 +13,7 @@ from pipeline_contracts.project_result_intake import (
     EXPECTED_DATA_ANALYSIS_COMMIT as EXPECTED_INTAKE_COMMIT,
     EXPECTED_DATA_ANALYSIS_TREE as EXPECTED_INTAKE_TREE,
 )
+from pipeline_contracts.manuscript_and_viz_delivery import DefaultDataAnalysisVisualizationExecutor
 
 _DATA_ANALYSIS_OPERATIONS = {
     "cdd": "dft.cube.cdd",
@@ -339,6 +340,28 @@ def test_provider_revision_lock_and_publication_plot_contracts_are_aligned():
     assert operation_ids == expected_operations
     assert len(operation_ids) == 4
     assert all(operation_id.startswith("dft.plot.") for operation_id in operation_ids)
+
+    class CatalogOnlyDataAnalysisAPI:
+        def list_dft_operations(self):
+            return [
+                {
+                    "operation_id": operation_id,
+                    "operation_version": "1.0.0",
+                    "status": "implemented",
+                    "outputs": ["png", "pdf", "source_data_csv", "visual_qa_report"],
+                }
+                for operation_id in sorted(operation_ids)
+            ]
+
+        def run_dft_operation(self, operation_id, **parameters):
+            raise AssertionError("catalog discovery must not execute publication plotting")
+
+    executor = DefaultDataAnalysisVisualizationExecutor(CatalogOnlyDataAnalysisAPI())
+    descriptors = {item["operation_id"]: item for item in executor.list_registered_operations()}
+    assert operation_ids.issubset(descriptors)
+    assert all(descriptors[item]["status"] == "implemented" for item in operation_ids)
+    assert all(callable(executor._runner_for(item)) for item in operation_ids)
+    assert executor.build_default_requests({}, requested_plots=sorted(operation_ids)) == ()
 
     # Mirror the stable report envelope emitted by Data_analysis figure_preflight.
     report = {
