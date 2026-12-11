@@ -240,15 +240,22 @@ def _resources(plan: Any, context: Mapping[str, Any]) -> tuple[int, int | None]:
 
 
 def _solvent_clause(method: Mapping[str, Any]) -> str | None:
+    if "solvent" not in method and "solvation_model" not in method:
+        raise _error(
+            "method.solvent must be explicitly declared (use 'none' for gas phase or a solvent with CPCM)",
+            "ORCA_SOLVENT_CONFIGURATION_REQUIRED",
+        )
     supplied = method.get("solvent")
-    if supplied is None or supplied == "":
-        return None
+    model = method.get("solvation_model")
     if isinstance(supplied, Mapping):
         name = supplied.get("name") or supplied.get("solvent")
-        model = supplied.get("model") or method.get("solvation_model")
+        model = supplied.get("model") or model
     else:
         name = supplied
-        model = method.get("solvation_model")
+    if supplied is None or (isinstance(supplied, str) and supplied.strip().casefold() in {"none", "gas", "gas_phase"}):
+        if model is not None and str(model).strip().upper() not in {"NONE", "GAS", "GAS_PHASE"}:
+            raise _error("a solvent model was declared without a solvent name", "ORCA_SOLVENT_CONFIGURATION_INVALID")
+        return None
     if str(model or "").strip().upper() != "CPCM":
         raise _error(
             "an explicit solvent requires method.solvation_model='CPCM' (no implicit solvation model)",
