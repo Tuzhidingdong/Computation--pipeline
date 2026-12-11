@@ -529,6 +529,7 @@ class DefaultDataAnalysisVisualizationExecutor:
                 str(project_root), str(path),
                 source_artifact_ids=list(source_ids),
                 format_id=format_id,
+                role=role,
                 provenance={
                     "operation_id": operation_id,
                     "operation_version": str(operation.get("operation_version") or "1.0.0"),

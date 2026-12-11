@@ -902,10 +902,35 @@ def test_four_publication_plot_operations_execute_and_enter_full_journal_package
     api.__class__ = PublicationPlotArtifactAPI
     api.plot_calls = []
     visual_specs = {
-        "dft.plot.reaction_pathway": {"series": [{"system": "system-a", "nodes": [], "edges": []}]},
-        "dft.plot.pdos_dband": {"series": [{"system": "system-a", "energy_ev": [], "alpha": [], "beta": []}]},
-        "dft.plot.cdd_planar": {"series": [{"system": "system-a", "z": [], "delta_rho": [], "delta_q": []}]},
-        "dft.plot.group_comparison": {"records": [], "expected_systems": ["system-a"], "expected_categories": ["metric-a"]},
+        "dft.plot.reaction_pathway": {
+            "series": [{
+                "system": "system-a",
+                "nodes": [
+                    {"id": "A", "label": "Initial state", "step_x": 0.0, "energy_ev": 0.0},
+                    {"id": "B", "label": "Final state", "step_x": 1.0, "energy_ev": 0.25},
+                ],
+                "edges": [{"source": "A", "target": "B", "branch_style": "solid"}],
+            }],
+        },
+        "dft.plot.pdos_dband": {
+            "series": [{
+                "system": "system-a", "fermi_energy_ev": 0.0,
+                "energy_ev": [-1.0, 0.0, 1.0], "alpha": [0.0, 1.0, 0.0],
+                "beta": [0.0, 0.5, 0.0],
+                "d_band_centers": {"total": -0.2, "alpha": -0.1, "beta": -0.3},
+            }],
+        },
+        "dft.plot.cdd_planar": {
+            "series": [{
+                "system": "system-a", "axis_unit": "angstrom", "interface_z_ref": 0.0,
+                "flip_axis": False, "z": [-1.0, 0.0, 1.0],
+                "delta_rho": [0.0, 0.0, 0.2], "delta_q": [0.0, 0.0, 0.1],
+            }],
+        },
+        "dft.plot.group_comparison": {
+            "records": [{"system": "system-a", "category": "metric-a", "value": 0.25}],
+            "expected_systems": ["system-a"], "expected_categories": ["metric-a"],
+        },
     }
     request["requested_visualizations"] = [
         {
