@@ -700,6 +700,146 @@ def _copy_report_artifact(
     return target
 
 
+def _visualization_figure_items(report_result: FinalProjectReportResult) -> list[Mapping[str, Any]]:
+    items = list(report_result.visualization_artifacts)
+    if not items:
+        items = list(report_result.visualization_bundle.get("registered_visualization_artifacts") or ())
+    return [item for item in items if isinstance(item, Mapping) and item.get("artifact_id")]
+
+
+def _qa_report_mapping(value: Any) -> dict[str, Mapping[str, Any]]:
+    reports: dict[str, Mapping[str, Any]] = {}
+    if isinstance(value, Mapping):
+        nested = value.get("reports")
+        if isinstance(nested, (list, tuple)):
+            value = nested
+        elif "schema_version" in value:
+            key = str(value.get("artifact_id") or value.get("file_name") or "*")
+            reports[key] = value
+            return reports
+        else:
+            for key, item in value.items():
+                if isinstance(item, Mapping):
+                    reports[str(key)] = item
+            return reports
+    if isinstance(value, (list, tuple)):
+        for index, item in enumerate(value):
+            if not isinstance(item, Mapping):
+                continue
+            report = item.get("report") if isinstance(item.get("report"), Mapping) else item
+            key = str(item.get("artifact_id") or item.get("file_name") or report.get("artifact_id") or report.get("file_name") or index)
+            reports[key] = report
+    return reports
+
+
+def _load_visual_qa_report(
+    item: Mapping[str, Any],
+    *,
+    supplied_reports: Mapping[str, Mapping[str, Any]],
+    api: Any,
+    project_root: Path,
+    known_ids: set[str],
+) -> Mapping[str, Any] | None:
+    for key in ("visual_qa_report", "visual_qa", "qa_report"):
+        value = item.get(key)
+        if isinstance(value, Mapping):
+            return value
+    report_artifact_id = (
+        item.get("visual_qa_report_artifact_id")
+        or item.get("qa_report_artifact_id")
+    )
+    if report_artifact_id:
+        artifact_id = str(report_artifact_id)
+        if artifact_id not in known_ids:
+            return None
+        source_path, _record = _resolve_artifact(api, project_root, artifact_id)
+        try:
+            payload = json.loads(source_path.read_text(encoding="utf-8"))
+        except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
+            raise DualAudienceDeliveryError(
+                f"Visual QA report Artifact {artifact_id!r} is not valid UTF-8 JSON"
+            ) from exc
+        return payload if isinstance(payload, Mapping) else None
+    artifact_id = str(item.get("artifact_id") or "")
+    file_name = str(item.get("file_name") or item.get("original_name") or "")
+    return (
+        supplied_reports.get(artifact_id)
+        or supplied_reports.get(file_name)
+        or supplied_reports.get("*")
+    )
+
+
+def _validate_visual_qa_gate(
+    report_result: FinalProjectReportResult,
+    *,
+    strict_visual_qa: bool,
+    visual_qa_reports: Mapping[str, Any] | Sequence[Mapping[str, Any]] | None,
+    api: Any,
+    project_root: Path,
+    known_ids: set[str],
+) -> list[dict[str, Any]]:
+    items = _visualization_figure_items(report_result)
+    if not strict_visual_qa or not items:
+        return []
+    supplied = _qa_report_mapping(visual_qa_reports)
+    bundle_reports = _qa_report_mapping(report_result.visualization_bundle.get("visual_qa_reports"))
+    supplied = {**bundle_reports, **supplied}
+    failures: list[str] = []
+    audit: list[dict[str, Any]] = []
+    for index, item in enumerate(items, start=1):
+        artifact_id = str(item.get("artifact_id") or f"figure-{index}")
+        try:
+            qa = _load_visual_qa_report(
+                item,
+                supplied_reports=supplied,
+                api=api,
+                project_root=project_root,
+                known_ids=known_ids,
+            )
+        except (DualAudienceDeliveryError, OSError) as exc:
+            failures.append(f"{artifact_id}: {exc}")
+            continue
+        if not isinstance(qa, Mapping):
+            failures.append(f"{artifact_id}: missing visual_qa_report.v1.0.0")
+            continue
+        issues: list[str] = []
+        if qa.get("schema_version") != "visual_qa_report.v1.0.0":
+            issues.append("schema_version must be visual_qa_report.v1.0.0")
+        if qa.get("passed") is not True:
+            issues.append("passed must be true")
+        for field_name in ("collision_count", "clipping_count"):
+            value = qa.get(field_name)
+            if type(value) is not int or value != 0:
+                issues.append(f"{field_name} must equal 0 (received {value!r})")
+        dpi = qa.get("dpi")
+        if isinstance(dpi, bool) or not isinstance(dpi, (int, float)) or not math.isfinite(float(dpi)) or float(dpi) < 300:
+            issues.append(f"dpi must be >= 300 (received {dpi!r})")
+        collisions = qa.get("collisions") or qa.get("collision_items") or ()
+        clipping = qa.get("clipping_items") or qa.get("clippings") or ()
+        if issues:
+            details = []
+            if collisions:
+                details.append(f"collision_items={list(collisions)!r}")
+            if clipping:
+                details.append(f"clipping_items={list(clipping)!r}")
+            suffix = "; " + "; ".join(details) if details else ""
+            failures.append(f"{artifact_id}: " + ", ".join(issues) + suffix)
+        audit.append({
+            "artifact_id": artifact_id,
+            "schema_version": qa.get("schema_version"),
+            "passed": qa.get("passed"),
+            "collision_count": qa.get("collision_count"),
+            "clipping_count": qa.get("clipping_count"),
+            "dpi": qa.get("dpi"),
+            "issues": issues,
+        })
+    if failures:
+        raise DualAudienceDeliveryError(
+            "publication figures blocked by strict Visual QA Gate: " + " | ".join(failures)
+        )
+    return audit
+
+
 def _copy_figures(
     result: FinalProjectReportResult,
     api: Any,
@@ -980,6 +1120,8 @@ def build_dual_audience_delivery(
     visualization_executor: Any | None = None,
     data_analysis_source_root: str | Path | None = None,
     auto_discover_visualizations: bool = True,
+    strict_visual_qa: bool = True,
+    visual_qa_reports: Mapping[str, Any] | Sequence[Mapping[str, Any]] | None = None,
 ) -> DualAudienceDeliveryResult:
     """Build two isolated deliverables from the existing verified report contract."""
     selected = request if isinstance(request, FinalProjectReportRequest) else FinalProjectReportRequest.from_mapping(request)
@@ -1016,7 +1158,20 @@ def build_dual_audience_delivery(
     _copy_report_artifact("visualization_bundle", owner_dir / "visualization_bundle.json", report, data_analysis_api, root)
 
     known_ids = _known_receipt_artifact_ids(selected)
+    visual_qa_audit = _validate_visual_qa_gate(
+        report,
+        strict_visual_qa=strict_visual_qa,
+        visual_qa_reports=visual_qa_reports,
+        api=data_analysis_api,
+        project_root=root,
+        known_ids=known_ids,
+    )
     inventory = _copy_figures(report, data_analysis_api, root, owner_dir, journal_dir)
+    if visual_qa_audit:
+        (owner_dir / "visual_qa_audit.json").write_text(
+            json.dumps(visual_qa_audit, ensure_ascii=False, sort_keys=True, indent=2) + "\\n",
+            encoding="utf-8",
+        )
     _owner_workbook(owner_dir / "owner_audit_summary.xlsx", selected, data_analysis_api, root, inventory, report)
     provenance = {
         "report_mode": report.report_mode,
