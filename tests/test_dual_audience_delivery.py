@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import csv
 import hashlib
 import json
 from contextlib import contextmanager
@@ -13,8 +14,10 @@ from openpyxl import load_workbook
 
 from pipeline_contracts.dual_audience_delivery import (
     DualAudienceDeliveryError,
+    _normalise_academic_typography,
     _scan_for_leaks,
     _task_coordinate_frame,
+    _validate_academic_typography,
     build_dual_audience_delivery,
     collect_subtask_results_from_dirs,
 )
@@ -459,6 +462,64 @@ def test_dual_package_separates_owner_lineage_from_clean_journal_si(tmp_path: Pa
     assert "[未在已验证输入中声明]" not in method_text
     assert (journal / "figures" / "fig1_pathway.png").is_file()
 
+    for required in (
+        "README.md",
+        "DELIVERY_INDEX.md",
+        "Results_and_Discussion.md",
+        "figure_captions.md",
+        "structures/INDEX.csv",
+        "structures/01_mol_a.xyz",
+        "structures/02_cat_1.xyz",
+        "source_data/fig1_pathway.csv",
+    ):
+        assert (journal / required).is_file(), required
+
+    with (journal / "structures" / "INDEX.csv").open(encoding="utf-8-sig", newline="") as stream:
+        structure_rows = list(csv.DictReader(stream))
+    assert [row["Frame"] for row in structure_rows] == ["1", "2"]
+    assert [row["Filename"] for row in structure_rows] == ["01_mol_a.xyz", "02_cat_1.xyz"]
+    assert [row["Hill_Formula"] for row in structure_rows] == ["CH2", "HHe"]
+    assert all(row["Charge"] == "0" and row["Multiplicity"] == "1" for row in structure_rows)
+    assert [row["Energy_Ha"] for row in structure_rows] == ["-10.0", "-20.0"]
+    for row in structure_rows:
+        standalone = ase_read(str(journal / "structures" / row["Filename"]))
+        assert len(standalone) == int(row["Atom_Count"])
+
+    source_csv = journal / "source_data" / "fig1_pathway.csv"
+    assert source_csv.read_text(encoding="utf-8").startswith("Energy (eV),Free energy (eV)")
+    assert source_csv.stem == Path("fig1_pathway.png").stem
+
+    delivery_index = (journal / "DELIVERY_INDEX.md").read_text(encoding="utf-8")
+    assert "Figure 1" in delivery_index
+    assert "figures/fig1_pathway.png" in delivery_index
+    assert "source_data/fig1_pathway.csv" in delivery_index
+    for table in ("Table S1", "Table S2", "Table S3", "Table S4"):
+        assert table in delivery_index
+    assert "structures/01_mol_a.xyz (frame 1" in delivery_index
+    assert "frame 1 in SI_optimized_coordinates.xyz" in delivery_index
+
+    results_text = (journal / "Results_and_Discussion.md").read_text(encoding="utf-8")
+    for section in (
+        "Reaction Energetics & Pathway Selectivity",
+        "Electronic Structure & $d$-Band Center",
+        "Interfacial Charge Redistribution (CDD)",
+        "Local Reactivity (Condensed Fukui) & Chemical Bonding (Bond Orders)",
+    ):
+        assert section in results_text
+    assert "ΔE = 0.250 eV" in results_text
+    assert "ΔG = 0.180 eV" in results_text
+    assert "ε_d = -1.250 eV" in results_text
+    assert "ΔΔG = 0.070 eV" in results_text
+    assert "Figure 1" in results_text and "Table S3" in results_text and "Table S4" in results_text
+    assert "->" not in results_text and "DDG" not in results_text
+
+    captions_text = (journal / "figure_captions.md").read_text(encoding="utf-8")
+    assert "A → B" in captions_text and "ΔΔG" in captions_text
+    assert "->" not in captions_text and "DDG" not in captions_text
+    readme_text = (journal / "README.md").read_text(encoding="utf-8")
+    for entry in ("figures/", "source_data/", "structures/", "DELIVERY_INDEX.md", "Results_and_Discussion.md"):
+        assert entry in readme_text
+
     si = load_workbook(si_tables, data_only=True)
     assert si.sheetnames == [
         "Table S1 Reaction Energetics",
@@ -605,6 +666,48 @@ def test_coordinate_export_uses_geometry_baseline_and_separates_single_point_ene
             project_root=root,
             known_ids={"RESULT-001", "COORD-001"},
         )
+
+
+@pytest.mark.parametrize(
+    ("field", "invalid_value"),
+    [
+        ("charge", None),
+        ("charge", 0.0),
+        ("multiplicity", None),
+        ("multiplicity", 0),
+        ("multiplicity", 1.5),
+    ],
+)
+def test_coordinate_export_fails_closed_on_invalid_charge_or_multiplicity(
+    tmp_path: Path, field: str, invalid_value: Any,
+):
+    root, api, request = _fixture(tmp_path)
+    task = dict(request["subtasks"][0])
+    task[field] = invalid_value
+    with pytest.raises(DualAudienceDeliveryError, match=field.capitalize()):
+        _task_coordinate_frame(
+            task,
+            api=api,
+            project_root=root,
+            known_ids={"RESULT-001", "COORD-001"},
+        )
+
+
+def test_academic_text_normalizes_or_rejects_ascii_arrow_and_ddg(tmp_path: Path):
+    raw = "Path A -> Path B; DDG = 0.12 eV; Delta rho(z); epsilon_d; Angstrom."
+    normalised = _normalise_academic_typography(raw)
+    assert "A → Path B" in normalised
+    assert "ΔΔG = 0.12 eV" in normalised
+    assert "Δρ(z)" in normalised and "ε_d" in normalised and "Å" in normalised
+    assert "->" not in normalised and "DDG" not in normalised
+    with pytest.raises(DualAudienceDeliveryError, match="ASCII scientific notation"):
+        _validate_academic_typography(raw, label="synthetic caption")
+
+    journal = tmp_path / "journal"
+    journal.mkdir()
+    (journal / "figure_captions.md").write_text(raw, encoding="utf-8")
+    with pytest.raises(DualAudienceDeliveryError, match="academic-typography"):
+        _scan_for_leaks(journal)
 
 
 def test_visual_qa_failure_blocks_journal_figure_packaging(tmp_path: Path):
