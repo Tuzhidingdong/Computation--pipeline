@@ -71,13 +71,14 @@ def test_orca_6_1_0_synthetic_frequency_and_thermochemistry_fixture():
     assert report.converged is True
 
 
-def test_orca_input_generation_parse_and_validation_for_explicit_v5_dialect(tmp_path):
+@pytest.mark.parametrize("dialect", ["orca_5", "orca_6"])
+def test_orca_input_generation_parse_and_validation_for_explicit_dialect(tmp_path, dialect):
     backend = OrcaCalculationInputBackend()
-    plan = _plan()
+    plan = _plan(dialect=dialect)
     stage = plan.calculations[0]
     deck = backend.generate_input(plan, stage, context={})
 
-    assert "# pipeline_orca_version_dialect=orca_5" in deck
+    assert f"# pipeline_orca_version_dialect={dialect}" in deck
     assert "! B3LYP def2-SVP SP TightSCF" in deck
     assert "%pal" in deck and "nprocs 2" in deck
     assert "%maxcore 1200" in deck
@@ -86,7 +87,7 @@ def test_orca_input_generation_parse_and_validation_for_explicit_v5_dialect(tmp_
     path = tmp_path / "orca.inp"
     path.write_text(deck, encoding="utf-8")
     context = {
-        "orca_version_dialect": "orca_5",
+        "orca_version_dialect": dialect,
         "method": plan.method,
         "structure": plan.structure,
         "model_family": "MOLECULE",
