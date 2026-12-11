@@ -440,17 +440,26 @@ def _load_builtin_backends() -> None:
             return
         # Keep lazy import under the re-entrant lock so concurrent first-time
         # lookups cannot observe a half-initialized built-in registry.
-        from .input_backends.cp2k import CP2KCalculationInputBackend
+        from .input_backends import (
+            CP2KCalculationInputBackend,
+            LAMMPS_DECLARATION,
+            ORCA_DECLARATION,
+        )
 
-        if "cp2k" not in _REGISTRY:
-            _REGISTRY["cp2k"] = CP2KCalculationInputBackend()
+        builtins = {
+            "cp2k": CP2KCalculationInputBackend(),
+            "orca": ORCA_DECLARATION,
+            "lammps": LAMMPS_DECLARATION,
+        }
+        for backend_id, backend in builtins.items():
+            _REGISTRY.setdefault(backend_id, backend)
         _BUILTIN_LOAD_ATTEMPTED = True
 
 
 def get_calculation_input_backend(backend_id: str) -> CalculationInputBackend:
     _load_builtin_backends()
     with _REGISTRY_LOCK:
-        backend = _REGISTRY.get(str(backend_id))
+        backend = _REGISTRY.get(str(backend_id).strip().casefold())
     if backend is None:
         raise CalculationInputError(
             f"calculation-input backend {backend_id!r} is not registered",
@@ -606,10 +615,14 @@ def prepare_calculation_input(
     """
     if not callable(getattr(plan, "require_valid", None)):
         raise CalculationInputError("plan must expose require_valid()")
-    plan.require_valid(include_backend_plan=existing_input_path is None)
     backend_id = resolve_plan_backend_id(plan)
     backend = get_calculation_input_backend(backend_id)
     capability = backend.capability
+    if capability.metadata.get("implementation_status") == "DECLARED_ONLY":
+        # These IDs are reserved but intentionally have no executable backend.
+        # Block before generic/engine-specific validation can choose a fallback.
+        backend.validate_plan(plan)
+    plan.require_valid(include_backend_plan=existing_input_path is None)
     selected_context = dict(context or {})
     selected_stage = _target_stage(
         plan, str(target_id), str(selected_context.get("stage_id") or "") or None
