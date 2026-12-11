@@ -1131,18 +1131,18 @@ def _write_coordinates(
         lines = frame_text.splitlines()
         atom_count = int(lines[0])
         comment = lines[1]
-        label_match = re.search(r"\\bLabel=(.*?) Formula=", comment)
-        formula_match = re.search(r"\\bFormula=([^ ]+)", comment)
-        charge_match = re.search(r"\\bCharge=(-?\\d+)", comment)
-        multiplicity_match = re.search(r"\\bMultiplicity=(\\d+)", comment)
-        energy_match = re.search(r"\\bEnergy_Ha=(-?(?:\\d+(?:\\.\\d*)?|\\.\\d+)(?:[Ee][+-]?\\d+)?)", comment)
+        label_match = re.search(r"\bLabel=(.*?) Formula=", comment)
+        formula_match = re.search(r"\bFormula=([^ ]+)", comment)
+        charge_match = re.search(r"\bCharge=(-?\d+)", comment)
+        multiplicity_match = re.search(r"\bMultiplicity=(\d+)", comment)
+        energy_match = re.search(r"\bEnergy_Ha=(-?(?:\d+(?:\.\d*)?|\.\d+)(?:[Ee][+-]?\d+)?)", comment)
         if not all((label_match, formula_match, charge_match, multiplicity_match, energy_match)):
             raise DualAudienceDeliveryError("coordinate frame is missing required academic index metadata")
         label = label_match.group(1).strip()
         safe_label = _safe_stem(label, "converged_state")
         filename = f"{frame_number:02d}_{safe_label}.xyz"
         if structures_dir is not None:
-            (structures_dir / filename).write_text(frame_text, encoding="utf-8", newline="\\n")
+            (structures_dir / filename).write_text(frame_text, encoding="utf-8", newline="\n")
             index_rows.append({
                 "Frame": frame_number,
                 "Filename": filename,
@@ -1154,7 +1154,7 @@ def _write_coordinates(
                 "Energy_Ha": float(energy_match.group(1)),
             })
         frames.append(frame_text)
-    path.write_text("".join(frames), encoding="utf-8", newline="\\n")
+    path.write_text("".join(frames), encoding="utf-8", newline="\n")
     if structures_dir is not None:
         index_path = structures_dir / "INDEX.csv"
         with index_path.open("w", encoding="utf-8", newline="") as stream:
