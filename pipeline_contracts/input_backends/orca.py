@@ -193,7 +193,7 @@ def _coordinates(plan: Any, context: Mapping[str, Any]) -> tuple[dict[str, Any],
                 continue
             for element, position in zip(raw_elements, raw_positions):
                 if not isinstance(element, str) or not isinstance(position, (list, tuple)) or len(position) < 3:
-                    continue
+                    raise _error("every ORCA atom must have an element and three Cartesian coordinates", "ORCA_COORDINATES_INVALID")
                 try:
                     values = tuple(float(item) for item in position[:3])
                 except (TypeError, ValueError, OverflowError) as exc:
@@ -211,9 +211,9 @@ def _coordinates(plan: Any, context: Mapping[str, Any]) -> tuple[dict[str, Any],
                 elif isinstance(atom, (list, tuple)) and len(atom) >= 4:
                     element, position = atom[0], atom[1:4]
                 else:
-                    continue
+                    raise _error("every ORCA atom must be an element plus three Cartesian coordinates", "ORCA_COORDINATES_INVALID")
                 if not isinstance(element, str) or not isinstance(position, (list, tuple)) or len(position) < 3:
-                    continue
+                    raise _error("every ORCA atom must have an element and three Cartesian coordinates", "ORCA_COORDINATES_INVALID")
                 try:
                     values = tuple(float(item) for item in position[:3])
                 except (TypeError, ValueError, OverflowError) as exc:
