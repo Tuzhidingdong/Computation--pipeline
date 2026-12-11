@@ -159,9 +159,9 @@ class OrcaParser:
         if watchdog.get("status") == "FAILED_TERMINAL":
             status = "FAILED"
         elif converged:
-            status = "COMPLETED"
+            status = "COMPLETED_CONVERGED"
         elif completion:
-            status = "NOT_CONVERGED"
+            status = "COMPLETED_NOT_CONVERGED"
         else:
             status = "INCOMPLETE"
         report = CalculationReport(
@@ -189,6 +189,18 @@ class OrcaParser:
                 "ORCA output did not contain a recognizable program version line.",
                 priority=80,
             )
+        if watchdog.get("status") == "FAILED_TERMINAL":
+            report.envelope.gating_status = "BLOCKED"
+            report.envelope.current_action = "BLOCK_DOWNSTREAM_AND_INSPECT"
+        elif not completion:
+            report.envelope.gating_status = "PENDING"
+            report.envelope.current_action = "CONTINUE_MONITORING"
+        elif converged:
+            report.envelope.gating_status = "PASS_WITH_WARNINGS" if report.alerts else "PASS"
+            report.envelope.current_action = "REVIEW_AND_ARCHIVE"
+        else:
+            report.envelope.gating_status = "BLOCKED"
+            report.envelope.current_action = "BLOCK_DOWNSTREAM_AND_INSPECT"
         return report
 
 
