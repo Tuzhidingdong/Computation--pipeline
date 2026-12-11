@@ -991,7 +991,10 @@ def write_prepared_calculation_input_handoff(
         "poscar": ".poscar",
     }
     suffix = suffix_by_format.get(contract.format_id, ".input")
-    input_filename = "calculation_input" + suffix
+    input_filename = (
+        "in.lammps" if contract.format_id == "lammps_input"
+        else "calculation_input" + suffix
+    )
 
     root = Path(output_dir).expanduser()
     if root.exists() or root.is_symlink():

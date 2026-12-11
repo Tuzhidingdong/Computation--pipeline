@@ -9,6 +9,7 @@ import pytest
 from pipeline_contracts.calculation_input import (
     CalculationInputError,
     prepare_calculation_input,
+    write_prepared_calculation_input_handoff,
 )
 from pipeline_contracts.reporting import MetricState
 from pipeline_contracts.reporting_registry import default_parser_registry
@@ -123,6 +124,22 @@ def test_eam_minimize_generates_data_deck_and_sha_bound_potential(tmp_path):
     assert (Path(result["input_path"]).parent / "structure.data").is_file()
     assert (Path(result["input_path"]).parent / "Cu.eam.alloy").is_file()
     assert {item["role"] for item in result["generated_artifacts"]} == {"structure_data", "potential"}
+
+    handoff_dir = tmp_path / "eam-handoff"
+    handoff = write_prepared_calculation_input_handoff(
+        result,
+        handoff_dir,
+        project_id="project-lammps",
+        plan_id="plan-lammps",
+        plan_sha256="b" * 64,
+    )
+    assert handoff["status"] == "PREPARED_NOT_REGISTERED"
+    assert (handoff_dir / "in.lammps").is_file()
+    assert (handoff_dir / "structure.data").is_file()
+    assert (handoff_dir / "Cu.eam.alloy").is_file()
+    assert {item["path"] for item in handoff["manifest"]["generated_artifacts"]} == {
+        "structure.data", "Cu.eam.alloy"
+    }
 
 
 def test_reaxff_nvt_requires_reaxff_package_and_explicit_charges(tmp_path):
