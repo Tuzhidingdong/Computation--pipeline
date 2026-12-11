@@ -641,6 +641,7 @@ def test_dual_package_separates_owner_lineage_from_clean_journal_si(tmp_path: Pa
         "Table S2 Converged States",
         "Table S3 Electronic Descriptors",
         "Table S4 Vibrational Thermochem",
+        "Table S5 Key_Bond_Lengths",
     ]
     s1_headers = [cell.value for cell in si["Table S1 Reaction Energetics"][1]]
     s1_row = dict(zip(s1_headers, [cell.value for cell in si["Table S1 Reaction Energetics"][2]]))
@@ -897,8 +898,9 @@ def test_journal_leak_scanner_rejects_operational_markers_and_absolute_paths(tmp
 
 
 def test_four_publication_plot_operations_execute_and_enter_full_journal_package(tmp_path: Path):
-    root, _api, request = _fixture(tmp_path)
-    api = PublicationPlotArtifactAPI(root)
+    root, api, request = _fixture(tmp_path)
+    api.__class__ = PublicationPlotArtifactAPI
+    api.plot_calls = []
     visual_specs = {
         "dft.plot.reaction_pathway": {"series": [{"system": "system-a", "nodes": [], "edges": []}]},
         "dft.plot.pdos_dband": {"series": [{"system": "system-a", "energy_ev": [], "alpha": [], "beta": []}]},
