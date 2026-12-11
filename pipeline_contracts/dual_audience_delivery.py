@@ -745,89 +745,169 @@ def _copy_figures(
     return inventory
 
 
+def _task_hill_formula(task: Mapping[str, Any]) -> str | None:
+    parsed = _parsed(task)
+    coordinates = None
+    for key in ("optimized_coordinates", "coordinates", "cartesian_coordinates", "xyz"):
+        coordinates = _coordinates_from_value(parsed.get(key))
+        if coordinates:
+            break
+    declared = _value_from_task(task, ("formula", "chemical_formula"))
+    if coordinates:
+        symbols, _positions = coordinates
+        formula = _formula_from_symbols(symbols)
+        if declared not in (None, "") and _formula_counts(str(declared)) != _formula_counts(formula):
+            raise DualAudienceDeliveryError(
+                f"declared formula {declared!r} does not match coordinate composition {formula!r}"
+            )
+        return formula
+    return _academic_value(declared)
+
+
+def _finite_frequencies(task: Mapping[str, Any]) -> list[float]:
+    raw = _value_from_task(task, _VIBRATION_ALIASES)
+    if not isinstance(raw, (list, tuple)):
+        return []
+    return [number for item in raw if (number := _number(item)) is not None]
+
+
+def _first_numeric(sources: Sequence[Mapping[str, Any]], aliases: Sequence[str]) -> float | None:
+    return _number(_first_value(sources, aliases))
+
+
+def _style_si_workbook(workbook: Any) -> None:
+    from openpyxl.styles import Alignment, Border, Font, Side
+
+    top_bottom = Side(style="medium", color="000000")
+    header_rule = Side(style="thin", color="000000")
+    for sheet in workbook.worksheets:
+        sheet.freeze_panes = "A2"
+        sheet.sheet_view.showGridLines = False
+        sheet.auto_filter.ref = sheet.dimensions if sheet.max_row > 1 else None
+        for cell in sheet[1]:
+            cell.font = Font(bold=True)
+            cell.alignment = Alignment(horizontal="center", vertical="center", wrap_text=True)
+            cell.border = Border(top=top_bottom, bottom=header_rule)
+        if sheet.max_row > 1:
+            for cell in sheet[sheet.max_row]:
+                cell.border = Border(
+                    left=cell.border.left,
+                    right=cell.border.right,
+                    top=cell.border.top,
+                    bottom=top_bottom,
+                )
+        for column_cells in sheet.columns:
+            values = [str(cell.value) for cell in column_cells if cell.value is not None]
+            width = min(48, max(12, max((len(value) for value in values), default=8) + 2))
+            sheet.column_dimensions[column_cells[0].column_letter].width = width
+        sheet.row_dimensions[1].height = 32
+
+
 def _build_si_tables(path: Path, request: FinalProjectReportRequest, known_ids: set[str]) -> None:
     from openpyxl import Workbook
 
     workbook = Workbook()
-    energy = workbook.active
-    energy.title = "Energies_and_Thermodynamics"
-    energy_headers = [
-        "System", "Formula", "Charge", "Multiplicity", "Electronic_Energy_Ha",
-        "ZPE_eV", "G_corr_eV", "Total_Free_Energy_Ha", "Total_Free_Energy_eV",
-        "Relative_Energy_eV", "Reaction_Energy_eV",
-    ]
-    energy.append(energy_headers)
+    s1 = workbook.active
+    s1.title = "Table S1 Reaction Energetics"
+    s1.append([
+        "Reaction Step / Pathway", "System", "ΔE (eV)", "ΔE_ZPE (eV)",
+        "-TΔS (eV)", "ΔG (eV)", "Selectivity ΔΔG (eV)", "Desorption ΔG_des (eV)",
+    ])
 
-    vibration = workbook.create_sheet("Vibrational_Frequencies")
-    vibration.append(["System", "Real_Frequencies_cm-1", "Imaginary_Frequency_Count"])
-    structural = workbook.create_sheet("Electronic_and_Structural")
-    structural.append([
-        "System", "Key_Bond_Lengths_Angstrom", "Coordination_Numbers",
-        "Spin_Moments_mu_B", "Charge_Transfer_e",
+    s2 = workbook.create_sheet("Table S2 Converged States")
+    s2.append([
+        "Academic Label", "Standard Hill Formula", "Charge", "Multiplicity",
+        "E_elec (Ha)", "Max Force (Ha/Bohr)", "Imaginary Modes",
+    ])
+
+    s3 = workbook.create_sheet("Table S3 Electronic Descriptors")
+    s3.append([
+        "Academic Label", "d-band Center ε_d (eV)", "Charge Transfer Δq (e)",
+        "Condensed Fukui f_k+", "Condensed Fukui f_k-", "Mayer/Fuzzy Bond Orders",
+    ])
+
+    # Spreadsheet applications enforce a 31-character worksheet-name limit.
+    s4 = workbook.create_sheet("Table S4 Vibrational Thermochem")
+    s4.append([
+        "Academic Label", "E_ZPE (eV)", "∫Cp dT (eV)", "TS (eV)", "G_corr (eV)",
+        "Lowest Real Freq (cm⁻¹)", "Imaginary Freqs (cm⁻¹)",
     ])
 
     for task in request.subtasks:
         if not _trusted_task(task, known_ids):
             continue
-        system = _academic_value(_system_name(task))
         parsed = _parsed(task)
-        base_sources = (task, parsed)
+        sources = (task, parsed)
+        system = _academic_label(_system_name(task))
+        label = _academic_label(_value_from_task(task, ("academic_label", "label", "display_name"))) or system
         if system is None:
             continue
-        values: dict[str, Any] = {}
-        for column, aliases in _ENERGY_FIELDS:
-            values[column] = _si_cell_value(_first_value(base_sources, aliases))
-        energy_ha = _number(_first_value(base_sources, _ENERGY_FIELDS[0][1]))
-        total_ha = _number(_first_value(base_sources, _ENERGY_FIELDS[3][1]))
-        total_ev = _number(_first_value(base_sources, _ENERGY_FIELDS[4][1]))
-        if total_ev is None and total_ha is not None:
-            total_ev = total_ha * HARTREE_TO_EV
-        if total_ha is None and total_ev is not None:
-            total_ha = total_ev / HARTREE_TO_EV
-        if energy_ha is not None:
-            values["Electronic_Energy_Ha"] = energy_ha
-        if total_ha is not None:
-            values["Total_Free_Energy_Ha"] = total_ha
-        if total_ev is not None:
-            values["Total_Free_Energy_eV"] = total_ev
-        energy.append([
-            system,
-            _academic_value(_first_value(base_sources, ("formula", "chemical_formula"))),
-            _academic_value(_first_value(base_sources, ("charge", "total_charge"))),
-            _academic_value(_first_value(base_sources, ("multiplicity", "spin_multiplicity"))),
-            values["Electronic_Energy_Ha"], values["ZPE_eV"], values["G_corr_eV"],
-            values["Total_Free_Energy_Ha"], values["Total_Free_Energy_eV"],
-            values["Relative_Energy_eV"], values["Reaction_Energy_eV"],
+        frequencies = _finite_frequencies(task)
+        real = [item for item in frequencies if item > 0]
+        imaginary = [item for item in frequencies if item < 0]
+        formula = _task_hill_formula(task)
+        charge = _si_cell_value(_first_value(sources, ("charge", "total_charge")))
+        multiplicity = _si_cell_value(_first_value(sources, ("multiplicity", "spin_multiplicity")))
+        electronic_energy = _first_numeric(sources, (
+            "geo_opt_baseline_energy_ha", "geo_opt_energy_ha",
+            "total_energy_ha", "total_energy_hartree", "energy_ha", "electronic_energy_ha",
+        ))
+        max_force = _first_numeric(sources, (
+            "max_force_ha_bohr", "max_force", "maximum_force", "maximum_force_ha_bohr",
+        ))
+        s2.append([
+            label or system, formula, charge, multiplicity, electronic_energy,
+            max_force, len(imaginary) if frequencies else None,
         ])
 
-        frequencies = _first_value(base_sources, _VIBRATION_ALIASES)
-        numeric_frequencies: list[float] = []
-        if isinstance(frequencies, (list, tuple)):
-            numeric_frequencies = [float(item) for item in frequencies if _number(item) is not None]
-        real_frequencies = [item for item in numeric_frequencies if item > 0]
-        imaginary_count = sum(1 for item in numeric_frequencies if item < 0)
-        vibration.append([
+        reaction_step = _academic_label(_first_value(sources, (
+            "reaction_step", "pathway", "reaction", "step_label", "elementary_step",
+        ))) or label or system
+        s1.append([
+            reaction_step,
             system,
-            ", ".join(format(item, ".8g") for item in real_frequencies) if frequencies is not None else None,
-            imaginary_count if frequencies is not None else None,
+            _first_numeric(sources, ("delta_e_ev", "reaction_energy_ev", "delta_energy_ev", "relative_energy_ev")),
+            _first_numeric(sources, ("delta_e_zpe_ev", "reaction_energy_zpe_ev", "delta_energy_zpe_ev")),
+            _first_numeric(sources, ("minus_t_delta_s_ev", "minus_tds_ev", "minus_t_delta_s", "thermal_entropy_term_ev")),
+            _first_numeric(sources, ("delta_g_ev", "reaction_free_energy_ev", "delta_gibbs_ev")),
+            _first_numeric(sources, ("selectivity_delta_delta_g_ev", "selectivity_ddg_ev", "delta_delta_g_ev")),
+            _first_numeric(sources, ("desorption_delta_g_ev", "delta_g_des_ev", "desorption_free_energy_ev")),
         ])
 
-        structural_values = {
-            column: _academic_value(_first_value(base_sources, aliases))
-            for column, aliases in _STRUCTURE_FIELDS
-        }
-        structural.append([
-            system,
-            structural_values["Key_Bond_Lengths_Angstrom"],
-            structural_values["Coordination_Numbers"],
-            structural_values["Spin_Moments_mu_B"],
-            structural_values["Charge_Transfer_e"],
+        charge_transfer = _academic_value(_first_value(sources, (
+            "charge_transfer", "charge_transfers", "atomic_charges", "partial_charges", "bader_charges",
+        )))
+        s3.append([
+            label or system,
+            _first_numeric(sources, ("d_band_center_ev", "d_band_centre_ev", "epsilon_d_ev")),
+            charge_transfer,
+            _academic_value(_first_value(sources, ("fukui_plus", "fukui_f_plus", "condensed_fukui_plus", "fk_plus"))),
+            _academic_value(_first_value(sources, ("fukui_minus", "fukui_f_minus", "condensed_fukui_minus", "fk_minus"))),
+            _academic_value(_first_value(sources, ("mayer_bond_orders", "fuzzy_bond_orders", "bond_orders", "mayer_orders"))),
         ])
 
-    for sheet in workbook.worksheets:
-        sheet.freeze_panes = "A2"
-        if sheet.max_row > 1:
-            sheet.auto_filter.ref = sheet.dimensions
+        s4.append([
+            label or system,
+            _first_numeric(sources, ("zpe_ev", "zero_point_energy_ev", "e_zpe_ev")),
+            _first_numeric(sources, ("integral_cp_dt_ev", "heat_capacity_integral_ev", "int_cp_dt_ev")),
+            _first_numeric(sources, ("ts_ev", "entropy_term_ts_ev", "temperature_entropy_ev")),
+            _first_numeric(sources, ("g_corr_ev", "g_correction_ev", "thermal_correction_gibbs_ev", "gibbs_correction_ev")),
+            min(real) if real else None,
+            ", ".join(f"{item:.1f}" for item in imaginary) if imaginary else None,
+        ])
+
+    for row in s1.iter_rows(min_row=2, min_col=3, max_col=8):
+        for cell in row:
+            cell.number_format = "0.000"
+    for row in s2.iter_rows(min_row=2):
+        row[4].number_format = "0.000000"
+        row[5].number_format = "0.00E+00"
+    for row in s3.iter_rows(min_row=2, min_col=2, max_col=2):
+        row[0].number_format = "0.000"
+    for row in s4.iter_rows(min_row=2, min_col=2, max_col=6):
+        for cell in row:
+            cell.number_format = "0.000"
+    _style_si_workbook(workbook)
     workbook.save(path)
     workbook.close()
 
