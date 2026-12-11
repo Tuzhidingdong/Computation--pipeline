@@ -446,6 +446,7 @@ def test_dual_package_separates_owner_lineage_from_clean_journal_si(tmp_path: Pa
     s3_headers = [cell.value for cell in si["Table S3 Electronic Descriptors"][1]]
     s3_row = dict(zip(s3_headers, [cell.value for cell in si["Table S3 Electronic Descriptors"][2]]))
     assert "A" in s3_row["Charge Transfer Δq (e)"]
+    assert "1.250" in s3_row["Key Bond Lengths (Å)"]
     s4_headers = [cell.value for cell in si["Table S4 Vibrational Thermochem"][1]]
     s4_row = dict(zip(s4_headers, [cell.value for cell in si["Table S4 Vibrational Thermochem"][2]]))
     assert s4_row["E_ZPE (eV)"] == 0.12
