@@ -975,7 +975,8 @@ def test_four_publication_plot_operations_execute_and_enter_full_journal_package
     owner = Path(result.owner_audit_directory)
     assert len(list((journal / "figures").glob("*.png"))) == 4
     assert len(list((journal / "figures").glob("*.pdf"))) == 4
-    assert len(list((journal / "source_data").glob("*.csv"))) == 8
+    # PNG and PDF exports share one verified source-data CSV per logical figure.
+    assert len(list((journal / "source_data").glob("*.csv"))) == 4
     audit = json.loads((owner / "visual_qa_audit.json").read_text(encoding="utf-8"))
     assert audit["schema_version"] == "visual_qa_audit.v1.0.0"
     assert audit["passed"] is True
