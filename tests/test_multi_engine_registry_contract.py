@@ -132,3 +132,25 @@ def test_reporting_registry_passes_authoritative_engine_name_to_parser() -> None
     assert observed == {"engine_name": "ORCA", "output_text": "ORCA OUTPUT"}
     with pytest.raises(ValueError, match="cannot override"):
         registry.parse("ORCA", "ORCA OUTPUT", engine_name="CP2K")
+
+
+def test_mixed_orca_and_cp2k_operations_fail_closed_without_backend_ambiguity(tmp_path) -> None:
+    class Plan:
+        execution = {}
+        calculations = (
+            {"id": "target-orca", "operation": "orca.opt"},
+            {"id": "target-cp2k", "operation": "cp2k.energy"},
+        )
+
+        def require_valid(self, *, include_backend_plan=True):
+            raise AssertionError("mixed engine operation routes must fail before generic validation")
+
+    with pytest.raises(CalculationInputError) as error:
+        prepare_calculation_input(
+            Plan(),
+            run_id="run-mixed",
+            target_id="target-orca",
+            structure_ref={"artifact_id": "structure", "sha256": "a" * 64},
+            existing_input_path=tmp_path / "not-created.inp",
+        )
+    assert error.value.code == "UNSUPPORTED_ENGINE_CAPABILITY"
