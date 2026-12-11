@@ -38,7 +38,7 @@ jobs:
         env:
           PIPELINE_DATA_ANALYSIS_SOURCE_ROOT: ""
         run: |
-          echo "::notice::Real Data_analysis Artifact custody acceptance requires a local, clean checkout at 6a970132ae2c64e5d939970b5bd49bfb1af5480d. Hosted Actions cannot access the Data_analysis repository in this workflow context; this test is intentionally skipped here, not replaced by Mock."
+          echo "::notice::Real Data_analysis Artifact custody acceptance requires a local, clean checkout at 805a9cb657d6ad222c1ada6926179aafc5f4987e. Hosted Actions cannot access the Data_analysis repository in this workflow context; this test is intentionally skipped here, not replaced by Mock."
           python -m pytest -q tests/integration/test_data_analysis_pr11_artifact_chain.py
       - name: Run Scientific Planning E2E and export the generated Planning Bundle
         env:
