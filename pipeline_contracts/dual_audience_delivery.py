@@ -1387,10 +1387,8 @@ def _copy_source_data(
     destination.mkdir()
     records = _visualization_records(result)
     figures_by_record: dict[int, list[dict[str, Any]]] = {}
-    record_by_figure: dict[str, Mapping[str, Any]] = {}
     for figure in inventory:
         record = _record_for_figure(figure, records)
-        record_by_figure[str(figure["artifact_id"])] = record
         figures_by_record.setdefault(id(record), []).append(figure)
     for record in records:
         figures = figures_by_record.get(id(record), [])
@@ -2063,7 +2061,7 @@ def build_dual_audience_delivery(
         project_root=root,
         journal_dir=journal_dir,
     )
-    structure_rows, structure_by_artifact = _structure_rows_by_artifact(
+    _structure_rows, structure_by_artifact = _structure_rows_by_artifact(
         selected,
         api=data_analysis_api,
         project_root=root,
