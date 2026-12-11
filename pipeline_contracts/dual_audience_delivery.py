@@ -981,6 +981,7 @@ def _copy_figures(
             "parent_artifact_ids": list(item.get("parent_artifact_ids") or record.get("parent_artifact_ids") or ()),
             "original_stem": Path(original_name).stem,
             "verified_readback": item.get("verified_readback") is True,
+            "visual_qa_report": dict(item["visual_qa_report"]) if isinstance(item.get("visual_qa_report"), Mapping) else None,
         })
     return inventory
 
@@ -1808,6 +1809,12 @@ def _build_figure_captions(contexts: Sequence[Mapping[str, Any]]) -> str:
             caption,
             "",
             f"Source data: {item['source_data_file']}.",
+            "Visual QA: " + (
+                f"passed ({item['visual_qa_report'].get('schema') or 'visual_qa_report.v1.0.0'})."
+                if isinstance(item.get("visual_qa_report"), Mapping)
+                and item["visual_qa_report"].get("passed") is True
+                else "not recorded."
+            ),
             "Related Supporting Information: " + ", ".join(f"Table {code}" for code in item["table_ids"]) + ".",
             "Associated optimized structures: " + ", ".join(
                 f"structures/{row['Filename']} (frame {row['Frame']})"
@@ -1961,8 +1968,8 @@ def _build_delivery_index(contexts: Sequence[Mapping[str, Any]]) -> str:
     lines = [
         "# Delivery index",
         "",
-        "| Figure | Figure file | Source Data CSV | Supporting Information tables | Optimized structure file(s) and frame(s) |",
-        "|---|---|---|---|---|",
+        "| Figure | Figure file | Source Data CSV | Visual QA | Supporting Information tables | Optimized structure file(s) and frame(s) |",
+        "|---|---|---|---|---|---|",
     ]
     for item in contexts:
         if not item.get("source_data_file") or not item.get("table_ids") or not item.get("structures"):
@@ -1974,12 +1981,18 @@ def _build_delivery_index(contexts: Sequence[Mapping[str, Any]]) -> str:
             f"structures/{row['Filename']} (frame {row['Frame']} in SI_optimized_coordinates.xyz)"
             for row in item["structures"]
         )
+        qa = item.get("visual_qa_report")
+        qa_label = (
+            f"PASS ({qa.get('schema') or 'visual_qa_report.v1.0.0'})"
+            if isinstance(qa, Mapping) and qa.get("passed") is True
+            else "Not recorded"
+        )
         lines.append(
             f"| Figure {item['figure_number']} | figures/{item['file_name']} | "
-            f"{item['source_data_file']} | {tables} | {structures} |"
+            f"{item['source_data_file']} | {qa_label} | {tables} | {structures} |"
         )
     if not contexts:
-        lines.append("| — | No publication figures were generated | — | — | — |")
+        lines.append("| — | No publication figures were generated | — | — | — | — |")
     return "\n".join(lines) + "\n"
 
 

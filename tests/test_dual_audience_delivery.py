@@ -973,6 +973,8 @@ def test_four_publication_plot_operations_execute_and_enter_full_journal_package
     assert audit["figure_artifact_count"] == 8
     assert (journal / "figure_captions.md").read_text(encoding="utf-8").count("Figure") >= 4
     assert "source_data/" in (journal / "DELIVERY_INDEX.md").read_text(encoding="utf-8")
+    assert "visual_qa_report.v1.0.0" in (journal / "figure_captions.md").read_text(encoding="utf-8")
+    assert "PASS (visual_qa_report.v1.0.0)" in (journal / "DELIVERY_INDEX.md").read_text(encoding="utf-8")
     _assert_journal_package_whitelist(journal)
 
 
