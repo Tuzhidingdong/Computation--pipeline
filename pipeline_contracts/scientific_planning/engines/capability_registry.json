@@ -663,7 +663,8 @@
         "Declaration only; no ORCA input parser, validator, generator, output parser or engine-specific HPC adapter is implemented.",
         "PERIODIC_SLAB and PERIODIC_BULK fail closed; no other-engine fallback is permitted.",
         "Do not infer ORCA versions or input syntax before the Wave 0 local probe."
-      ]
+      ],
+      "enforce_required_method_fields": true
     },
     {
       "capability_id": "lammps.classical_md",
@@ -747,7 +748,8 @@
         "Declaration only; no LAMMPS input parser, force-field validator, script generator, output parser or engine-specific HPC adapter is implemented.",
         "Missing force-field declaration or unresolved potential/model files must block; no guessed force field and no CP2K fallback.",
         "Do not infer LAMMPS versions or input syntax before the Wave 0 local probe."
-      ]
+      ],
+      "enforce_required_method_fields": true
     }
   ],
   "research_inputs": [
