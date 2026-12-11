@@ -79,8 +79,8 @@ def test_full_methods_renderer_builds_dynamic_publication_paragraphs():
         "500 Ry", "60 Ry", "20, 20, 20 Å", "MT Poisson solver",
         "UKS", "FULL_ALL", "2PNT", "10 cycles", "1e-06 Ha",
         "0.001 Ha/Bohr", "local Sub-Hessian", "0.01 Å",
-        "298.15 K", "1 atm", "50 cm⁻¹", r"$G = E_{\\text{elec}}",
-        r"\\varepsilon_d", r"\\rho_d(E)", r"\\Delta\\rho",
+        "298.15 K", "1 atm", "50 cm⁻¹", r"$G = E_{\text{elec}}",
+        r"\varepsilon_d", r"\rho_d(E)", r"\Delta\rho",
         "N+1", "N-1", "Mayer and Fuzzy bond orders", "GTH-corrected",
     ):
         assert token in rendered
