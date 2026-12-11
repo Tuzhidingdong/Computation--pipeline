@@ -196,6 +196,15 @@ class SyntheticFigureRenderer:
         }
 
 
+class MissingSourceDataRenderer(SyntheticFigureRenderer):
+    def execute(self, operation, *, input_paths, output_dir, parameters):
+        result = dict(super().execute(
+            operation, input_paths=input_paths, output_dir=output_dir, parameters=parameters,
+        ))
+        result.pop("source_data_artifacts", None)
+        return result
+
+
 def _task(
     *,
     task_id: str,
@@ -601,7 +610,7 @@ def test_collector_reads_multiple_execution_directories_and_builds_request(tmp_p
         data_analysis_api=api,
         project_root=root,
         delivery_root=tmp_path / "collected_delivery",
-        visualization_executor=SyntheticFigureRenderer(),
+        visualization_executor=SyntheticFigureRenderer(api),
         visual_qa_reports=[{
             "schema_version": "visual_qa_report.v1.0.0",
             "passed": True,
@@ -718,7 +727,7 @@ def test_visual_qa_failure_blocks_journal_figure_packaging(tmp_path: Path):
             data_analysis_api=api,
             project_root=root,
             delivery_root=tmp_path / "blocked_delivery",
-            visualization_executor=SyntheticFigureRenderer(),
+            visualization_executor=SyntheticFigureRenderer(api),
             visual_qa_reports=[{
                 "schema_version": "visual_qa_report.v1.0.0",
                 "passed": False,
@@ -726,6 +735,25 @@ def test_visual_qa_failure_blocks_journal_figure_packaging(tmp_path: Path):
                 "clipping_count": 0,
                 "dpi": 300,
                 "collisions": [{"type": "label_overlap"}],
+            }],
+        )
+
+
+def test_missing_source_data_mapping_blocks_publication_package(tmp_path: Path):
+    root, api, request = _fixture(tmp_path)
+    with pytest.raises(DualAudienceDeliveryError, match="no independently verified Source Data CSV"):
+        build_dual_audience_delivery(
+            request,
+            data_analysis_api=api,
+            project_root=root,
+            delivery_root=tmp_path / "missing_source_data_delivery",
+            visualization_executor=MissingSourceDataRenderer(api),
+            visual_qa_reports=[{
+                "schema_version": "visual_qa_report.v1.0.0",
+                "passed": True,
+                "collision_count": 0,
+                "clipping_count": 0,
+                "dpi": 300,
             }],
         )
 
@@ -738,7 +766,7 @@ def test_visual_qa_missing_report_blocks_by_default(tmp_path: Path):
             data_analysis_api=api,
             project_root=root,
             delivery_root=tmp_path / "missing_qa_delivery",
-            visualization_executor=SyntheticFigureRenderer(),
+            visualization_executor=SyntheticFigureRenderer(api),
         )
 
 
