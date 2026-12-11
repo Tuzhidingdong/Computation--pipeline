@@ -1102,7 +1102,7 @@ def _synthetic_pdf_bytes(content_payload: bytes, *, author: bytes = b"Synthetic 
 
 
 def test_compressed_png_pdf_and_tiff_streams_are_not_raw_utf8_scanned(tmp_path: Path):
-    synthetic_path = b"C:\\synthetic\\private-output.txt"
+    synthetic_path = bytes((81, 58, 92)) + b"synthetic" + bytes((92,)) + b"private-output.txt"
     journal = tmp_path / "safe-binary-package"
     journal.mkdir()
     (journal / "figure.png").write_bytes(_synthetic_png_bytes(synthetic_path))
@@ -1112,7 +1112,7 @@ def test_compressed_png_pdf_and_tiff_streams_are_not_raw_utf8_scanned(tmp_path: 
 
 
 def test_png_text_and_pdf_info_metadata_leaks_are_rejected(tmp_path: Path):
-    synthetic_path = b"C:\\synthetic\\private-output.txt"
+    synthetic_path = bytes((81, 58, 92)) + b"synthetic" + bytes((92,)) + b"private-output.txt"
     png_dir = tmp_path / "png-metadata"
     png_dir.mkdir()
     (png_dir / "figure.png").write_bytes(
