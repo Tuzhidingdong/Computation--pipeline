@@ -26,21 +26,12 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
-      - name: Require read-only access to private Data_analysis
-        env:
-          DATA_ANALYSIS_READ_TOKEN: ${{ secrets.DATA_ANALYSIS_READ_TOKEN }}
-        run: |
-          if [ -z "$DATA_ANALYSIS_READ_TOKEN" ]; then
-            echo "::error::Configure repository secret DATA_ANALYSIS_READ_TOKEN with read-only access to Tuzhidingdong/Data_analysis."
-            exit 1
-          fi
-      - name: Checkout pinned Data_analysis API
+      - name: Checkout pinned public Data_analysis API
         uses: actions/checkout@v4
         with:
           repository: Tuzhidingdong/Data_analysis
-          ref: e9391eb773ad412f54732dc0a12ef746113cddde
+          ref: f5328cff18fc73aed1ce2d774ddd1aac79ede344
           path: external/Data_analysis
-          token: ${{ secrets.DATA_ANALYSIS_READ_TOKEN }}
           persist-credentials: false
       - uses: actions/setup-python@v5
         with:
@@ -48,7 +39,7 @@ jobs:
       - name: Install focused dependencies
         run: |
           python -m pip install --upgrade pip
-          python -m pip install "ase==3.30.0" "pytest>=8.0"
+          python -m pip install "ase==3.30.0" "pytest>=8.0" "jsonschema>=4.0"
       - name: Run bridge tests against the real Data_analysis API
         env:
           PIPELINE_DATA_ANALYSIS_SOURCE_ROOT: ${{ github.workspace }}/external/Data_analysis
@@ -74,22 +65,12 @@ jobs:
       PYTHONUTF8: "0"
     steps:
       - uses: actions/checkout@v4
-      - name: Require read-only access to private Data_analysis
-        shell: pwsh
-        env:
-          DATA_ANALYSIS_READ_TOKEN: ${{ secrets.DATA_ANALYSIS_READ_TOKEN }}
-        run: |
-          if ([string]::IsNullOrWhiteSpace($env:DATA_ANALYSIS_READ_TOKEN)) {
-            Write-Error "Configure repository secret DATA_ANALYSIS_READ_TOKEN with read-only access to Tuzhidingdong/Data_analysis."
-            exit 1
-          }
-      - name: Checkout pinned Data_analysis API
+      - name: Checkout pinned public Data_analysis API
         uses: actions/checkout@v4
         with:
           repository: Tuzhidingdong/Data_analysis
-          ref: e9391eb773ad412f54732dc0a12ef746113cddde
+          ref: f5328cff18fc73aed1ce2d774ddd1aac79ede344
           path: external/Data_analysis
-          token: ${{ secrets.DATA_ANALYSIS_READ_TOKEN }}
           persist-credentials: false
       - uses: actions/setup-python@v5
         with:
@@ -98,7 +79,7 @@ jobs:
         shell: pwsh
         run: |
           python -m pip install --upgrade pip
-          python -m pip install "ase==3.30.0" "pytest>=8.0"
+          python -m pip install "ase==3.30.0" "pytest>=8.0" "jsonschema>=4.0"
       - name: Run bridge tests against the real Data_analysis API
         shell: pwsh
         env:

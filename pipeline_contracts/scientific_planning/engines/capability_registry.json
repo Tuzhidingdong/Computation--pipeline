@@ -1,6 +1,6 @@
 {
   "registry_version": "0.1.0",
-  "as_of": "2026-11-28",
+  "as_of": "2026-12-11",
   "integration_status_values": [
     "AVAILABLE",
     "PLANNABLE_ONLY",
@@ -576,6 +576,180 @@
         "Packmol creates an initial configuration; it does not equilibrate solvent.",
         "No Pipeline execution/equilibration adapter is registered."
       ]
+    },
+    {
+      "capability_id": "orca.finite_system",
+      "engine": "ORCA",
+      "engine_kind": "quantum_chemistry_engine",
+      "engine_categories": [
+        "quantum_chemistry",
+        "finite_system"
+      ],
+      "capability_role": "task",
+      "version": {
+        "documented_versions": [
+          "UNVERIFIED_WAVE_0_PROBE_PENDING"
+        ],
+        "runtime_version_detected": false,
+        "runtime_version_required": true
+      },
+      "supported_task_types": [
+        "orca.sp",
+        "orca.opt",
+        "orca.freq"
+      ],
+      "supported_model_families": [
+        "MOLECULE",
+        "FINITE_CLUSTER"
+      ],
+      "rejected_model_families": [
+        "PERIODIC_SLAB",
+        "PERIODIC_BULK"
+      ],
+      "model_family_required": true,
+      "task_prerequisites": {
+        "orca.sp": [
+          "Explicit finite molecular/cluster geometry",
+          "Explicit electronic method, basis set, total charge and spin multiplicity",
+          "ORCA executable identity and exact runtime version from local preflight"
+        ],
+        "orca.opt": [
+          "All single-point method and electronic-state requirements",
+          "Explicit geometry-optimization convergence criteria and constraints, if any"
+        ],
+        "orca.freq": [
+          "All single-point method and electronic-state requirements",
+          "Optimized stationary-point geometry and explicit frequency/thermochemistry settings"
+        ]
+      },
+      "required_dependencies": [
+        "ORCA executable from an authorized local installation",
+        "Explicit method and basis-set declaration; no Pipeline-invented scientific defaults",
+        "Verified molecular/finite-cluster structure and explicit charge/multiplicity"
+      ],
+      "input_structure_requirements": [
+        "Finite molecular or finite-cluster coordinates with atom identities/order",
+        "Explicit charge and spin multiplicity",
+        "Periodic slab and periodic bulk models are rejected"
+      ],
+      "required_method_fields": [
+        "electronic_method",
+        "basis_set",
+        "charge",
+        "multiplicity"
+      ],
+      "expected_outputs": [
+        "ORCA text output and normal-termination evidence",
+        "Task-specific energy, optimized geometry and/or vibrational frequencies",
+        "Registered Artifact references and SHA-256 values"
+      ],
+      "capability_sources": [
+        {
+          "title": "ORCA official documentation",
+          "url": "https://www.faccts.de/docs/orca/"
+        },
+        {
+          "title": "ORCA official website",
+          "url": "https://www.faccts.de/orca/"
+        }
+      ],
+      "license": "Use is subject to ORCA license and institutional terms; verify locally.",
+      "integration_status": "NOT_INTEGRATED",
+      "pipeline_adapter": null,
+      "parser_qc_plugins": [],
+      "allows_real_execution_plan": false,
+      "runtime_verified": false,
+      "limitations": [
+        "Declaration only; no ORCA input parser, validator, generator, output parser or engine-specific HPC adapter is implemented.",
+        "PERIODIC_SLAB and PERIODIC_BULK fail closed; no other-engine fallback is permitted.",
+        "Do not infer ORCA versions or input syntax before the Wave 0 local probe."
+      ],
+      "enforce_required_method_fields": true
+    },
+    {
+      "capability_id": "lammps.classical_md",
+      "engine": "LAMMPS",
+      "engine_kind": "classical_molecular_dynamics_engine",
+      "engine_categories": [
+        "classical_md",
+        "reactive_md",
+        "mlip_md"
+      ],
+      "capability_role": "task",
+      "version": {
+        "documented_versions": [
+          "UNVERIFIED_WAVE_0_PROBE_PENDING"
+        ],
+        "runtime_version_detected": false,
+        "runtime_version_required": true
+      },
+      "supported_task_types": [
+        "lammps.minimize",
+        "lammps.nvt",
+        "lammps.npt"
+      ],
+      "supported_model_families": [
+        "FINITE_CLUSTER",
+        "PERIODIC_SLAB",
+        "PERIODIC_BULK"
+      ],
+      "model_family_required": true,
+      "task_prerequisites": {
+        "lammps.minimize": [
+          "Explicit force-field style and complete parameter/coefficients coverage",
+          "Resolved and SHA-256-verified external potential files, where required",
+          "Explicit minimizer and convergence controls"
+        ],
+        "lammps.nvt": [
+          "All force-field and structure prerequisites",
+          "Explicit temperature, timestep, integration settings and thermostat"
+        ],
+        "lammps.npt": [
+          "All NVT prerequisites",
+          "Explicit target pressure, pressure-coupling/barostat settings and valid periodic cell"
+        ]
+      },
+      "required_dependencies": [
+        "LAMMPS executable from an authorized local installation",
+        "Explicit pair/force-field style and complete coefficients",
+        "All style-specific potential files and model weights resolved as immutable dependencies",
+        "For MLIP routes, selected model runtime/plugin and model file explicitly identified"
+      ],
+      "input_structure_requirements": [
+        "Explicit atom types, masses, coordinates and cell/PBC declaration",
+        "Explicit unit system and boundary conditions",
+        "Atom-type mapping consistent with selected force field"
+      ],
+      "required_method_fields": [
+        "force_field"
+      ],
+      "expected_outputs": [
+        "LAMMPS log with run/minimization termination evidence",
+        "Task-specific final structure, energies/forces and/or MD trajectory",
+        "Registered Artifact references and SHA-256 values"
+      ],
+      "capability_sources": [
+        {
+          "title": "LAMMPS documentation",
+          "url": "https://docs.lammps.org/"
+        },
+        {
+          "title": "LAMMPS official website",
+          "url": "https://www.lammps.org/"
+        }
+      ],
+      "license": "GNU GPL-2.0-or-later; verify external package/model licensing separately.",
+      "integration_status": "NOT_INTEGRATED",
+      "pipeline_adapter": null,
+      "parser_qc_plugins": [],
+      "allows_real_execution_plan": false,
+      "runtime_verified": false,
+      "limitations": [
+        "Declaration only; no LAMMPS input parser, force-field validator, script generator, output parser or engine-specific HPC adapter is implemented.",
+        "Missing force-field declaration or unresolved potential/model files must block; no guessed force field and no CP2K fallback.",
+        "Do not infer LAMMPS versions or input syntax before the Wave 0 local probe."
+      ],
+      "enforce_required_method_fields": true
     }
   ],
   "research_inputs": [

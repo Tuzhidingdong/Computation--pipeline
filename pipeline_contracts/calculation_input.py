@@ -440,17 +440,26 @@ def _load_builtin_backends() -> None:
             return
         # Keep lazy import under the re-entrant lock so concurrent first-time
         # lookups cannot observe a half-initialized built-in registry.
-        from .input_backends.cp2k import CP2KCalculationInputBackend
+        from .input_backends import (
+            CP2KCalculationInputBackend,
+            LAMMPS_DECLARATION,
+            ORCA_DECLARATION,
+        )
 
-        if "cp2k" not in _REGISTRY:
-            _REGISTRY["cp2k"] = CP2KCalculationInputBackend()
+        builtins = {
+            "cp2k": CP2KCalculationInputBackend(),
+            "orca": ORCA_DECLARATION,
+            "lammps": LAMMPS_DECLARATION,
+        }
+        for backend_id, backend in builtins.items():
+            _REGISTRY.setdefault(backend_id, backend)
         _BUILTIN_LOAD_ATTEMPTED = True
 
 
 def get_calculation_input_backend(backend_id: str) -> CalculationInputBackend:
     _load_builtin_backends()
     with _REGISTRY_LOCK:
-        backend = _REGISTRY.get(str(backend_id))
+        backend = _REGISTRY.get(str(backend_id).strip().casefold())
     if backend is None:
         raise CalculationInputError(
             f"calculation-input backend {backend_id!r} is not registered",
@@ -606,6 +615,50 @@ def prepare_calculation_input(
     """
     if not callable(getattr(plan, "require_valid", None)):
         raise CalculationInputError("plan must expose require_valid()")
+
+    # Preserve the historical CP2K order: validate the plan first, then resolve
+    # its backend. Only declared ORCA/LAMMPS routes are pre-resolved so that an
+    # unsupported engine is blocked before CP2K-oriented plan validation.
+    execution = getattr(plan, "execution", {})
+    explicit_backend_id = (
+        execution.get("input_backend_id")
+        if isinstance(execution, Mapping)
+        else None
+    )
+    operations = [
+        str(item.get("operation") or "").strip().casefold()
+        for item in (getattr(plan, "calculations", ()) or ())
+        if isinstance(item, Mapping)
+    ]
+    declared_engine_requested = (
+        str(explicit_backend_id or "").strip().casefold() in {"orca", "lammps"}
+        or any(operation.startswith(("orca.", "lammps.")) for operation in operations)
+    )
+    if declared_engine_requested:
+        try:
+            early_backend_id = resolve_plan_backend_id(plan)
+        except CalculationInputError as exc:
+            if exc.code in {"INPUT_BACKEND_ID_REQUIRED", "INPUT_BACKEND_ID_AMBIGUOUS"}:
+                raise CalculationInputError(
+                    "declared engine task operations do not form one supported input-backend route",
+                    code="UNSUPPORTED_ENGINE_CAPABILITY",
+                ) from exc
+            raise
+        early_backend = get_calculation_input_backend(early_backend_id)
+        declared_operations = {
+            str(value).strip().casefold()
+            for value in early_backend.capability.operations
+        }
+        unsupported_operations = sorted(set(operations) - declared_operations)
+        if unsupported_operations:
+            raise CalculationInputError(
+                f"input backend {early_backend_id!r} does not declare operation(s): "
+                + ", ".join(unsupported_operations),
+                code="UNSUPPORTED_ENGINE_CAPABILITY",
+            )
+        if early_backend.capability.metadata.get("implementation_status") == "DECLARED_ONLY":
+            early_backend.validate_plan(plan)
+
     plan.require_valid(include_backend_plan=existing_input_path is None)
     backend_id = resolve_plan_backend_id(plan)
     backend = get_calculation_input_backend(backend_id)
