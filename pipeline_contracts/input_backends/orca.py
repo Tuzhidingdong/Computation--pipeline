@@ -156,9 +156,15 @@ def _model_family(plan: Any, structure: Mapping[str, Any]) -> str:
 def _periodicity_issue(structure: Mapping[str, Any]) -> str | None:
     for key in ("pbc", "periodic", "is_periodic"):
         value = structure.get(key)
-        if value is True or (
-            isinstance(value, (list, tuple)) and any(bool(item) for item in value)
-        ):
+        if value is None:
+            continue
+        if isinstance(value, (list, tuple)):
+            declared_periodic = any(bool(item) for item in value)
+        elif isinstance(value, str):
+            declared_periodic = value.strip().casefold() not in {"", "0", "false", "none", "no"}
+        else:
+            declared_periodic = bool(value)
+        if declared_periodic:
             return f"structure.{key} declares periodic coordinates"
     for key in ("cell_periodicity", "boundary_conditions", "periodicity"):
         value = structure.get(key)
@@ -188,7 +194,10 @@ def _coordinates(plan: Any, context: Mapping[str, Any]) -> tuple[dict[str, Any],
             for element, position in zip(raw_elements, raw_positions):
                 if not isinstance(element, str) or not isinstance(position, (list, tuple)) or len(position) < 3:
                     continue
-                values = tuple(float(item) for item in position[:3])
+                try:
+                    values = tuple(float(item) for item in position[:3])
+                except (TypeError, ValueError, OverflowError) as exc:
+                    raise _error("ORCA coordinates must be numeric", "ORCA_COORDINATES_INVALID") from exc
                 if not all(math.isfinite(value) for value in values):
                     raise _error("ORCA coordinates must be finite numbers", "ORCA_COORDINATES_INVALID")
                 atoms.append((element, *values))
@@ -205,7 +214,10 @@ def _coordinates(plan: Any, context: Mapping[str, Any]) -> tuple[dict[str, Any],
                     continue
                 if not isinstance(element, str) or not isinstance(position, (list, tuple)) or len(position) < 3:
                     continue
-                values = tuple(float(item) for item in position[:3])
+                try:
+                    values = tuple(float(item) for item in position[:3])
+                except (TypeError, ValueError, OverflowError) as exc:
+                    raise _error("ORCA coordinates must be numeric", "ORCA_COORDINATES_INVALID") from exc
                 if not all(math.isfinite(value) for value in values):
                     raise _error("ORCA coordinates must be finite numbers", "ORCA_COORDINATES_INVALID")
                 atoms.append((element, *values))
