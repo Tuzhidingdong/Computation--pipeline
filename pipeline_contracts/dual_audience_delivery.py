@@ -962,6 +962,20 @@ def _style_si_workbook(workbook: Any) -> None:
         sheet.row_dimensions[1].height = 32
 
 
+def _format_bond_lengths(value: Any) -> str | None:
+    """Render keyed bond distances with three decimal places and no internal labels."""
+    if not isinstance(value, Mapping):
+        number = _number(value)
+        return f"{number:.3f}" if number is not None else _academic_value(value)
+    rows: list[str] = []
+    for key, raw in value.items():
+        number = _number(raw)
+        label = _academic_label(str(key))
+        if number is not None and label:
+            rows.append(f"{label}: {number:.3f}")
+    return "; ".join(rows) if rows else None
+
+
 def _build_si_tables(path: Path, request: FinalProjectReportRequest, known_ids: set[str]) -> None:
     from openpyxl import Workbook
 
@@ -982,7 +996,7 @@ def _build_si_tables(path: Path, request: FinalProjectReportRequest, known_ids: 
     s3 = workbook.create_sheet("Table S3 Electronic Descriptors")
     s3.append([
         "Academic Label", "d-band Center ε_d (eV)", "Charge Transfer Δq (e)",
-        "Condensed Fukui f_k+", "Condensed Fukui f_k-", "Mayer/Fuzzy Bond Orders",
+        "Condensed Fukui f_k+", "Condensed Fukui f_k-", "Key Bond Lengths (Å)", "Mayer/Fuzzy Bond Orders",
     ])
 
     # Spreadsheet applications enforce a 31-character worksheet-name limit.
@@ -1046,6 +1060,7 @@ def _build_si_tables(path: Path, request: FinalProjectReportRequest, known_ids: 
             charge_transfer,
             _academic_value(_first_value(sources, ("fukui_plus", "fukui_f_plus", "condensed_fukui_plus", "fk_plus"))),
             _academic_value(_first_value(sources, ("fukui_minus", "fukui_f_minus", "condensed_fukui_minus", "fk_minus"))),
+            _format_bond_lengths(_first_value(sources, ("key_bond_lengths", "bond_lengths", "selected_bond_lengths"))),
             _academic_value(_first_value(sources, ("mayer_bond_orders", "fuzzy_bond_orders", "bond_orders", "mayer_orders"))),
         ])
 
