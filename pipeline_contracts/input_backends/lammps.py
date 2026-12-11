@@ -199,7 +199,9 @@ def _validate_force_field(
             "MISSING_LAMMPS_PACKAGE",
         )
     available = _runtime_packages(plan, context)
-    missing_runtime = sorted(required - available)
+    # Every package explicitly required by the selected force field must be
+    # supported by the chosen target runtime, not only the built-in minimum.
+    missing_runtime = sorted(declared - available)
     if missing_runtime:
         raise _error(
             "target LAMMPS runtime has not declared package support for: " + ", ".join(missing_runtime),
@@ -250,8 +252,11 @@ def _validate_force_field(
             "role": str(raw.get("role") or "potential"),
         })
 
-    if family in {"eam", "meam", "tersoff", "reaxff"} and not files:
-        raise _error(f"{family} force field requires at least one SHA-256-bound potential file", "MISSING_FORCE_FIELD")
+    if family in {"eam", "meam", "tersoff", "reaxff", "mace"} and not files:
+        raise _error(
+            f"{family} force field requires at least one SHA-256-bound potential/model file",
+            "MISSING_FORCE_FIELD",
+        )
     for item in files:
         if not any(item["input_name"] in coeff.split() for coeff in pair_coeff):
             raise _error(
