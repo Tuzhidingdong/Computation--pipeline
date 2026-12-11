@@ -1426,9 +1426,9 @@ def _normalise_table_refs(value: Any) -> list[str]:
     result: list[str] = []
     for item in values:
         rendered = str(item).strip()
-        match = re.search(r"(?i)\bS\s*([1-4])\b", rendered)
+        match = re.search(r"(?i)\bS\s*([1-5])\b", rendered)
         if not match:
-            match = re.search(r"(?i)\bTable\s+([1-4])\b", rendered)
+            match = re.search(r"(?i)\bTable\s+([1-5])\b", rendered)
         if not match:
             raise DualAudienceDeliveryError(f"unsupported SI table reference {rendered!r}")
         code = f"S{match.group(1)}"
