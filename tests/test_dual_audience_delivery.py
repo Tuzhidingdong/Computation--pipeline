@@ -151,6 +151,9 @@ class SyntheticArtifactAPI:
 
 
 class SyntheticFigureRenderer:
+    def __init__(self, api: SyntheticArtifactAPI):
+        self.api = api
+
     def list_registered_operations(self):
         return [{
             "operation_id": "synthetic.figure.plot",
@@ -162,13 +165,30 @@ class SyntheticFigureRenderer:
     def execute(self, operation, *, input_paths, output_dir, parameters):
         assert operation["operation_id"] == "synthetic.figure.plot"
         assert input_paths
-        path = output_dir / "synthetic_plot.png"
+        path = output_dir / "pathway.png"
         path.write_bytes(b"\x89PNG\r\n\x1a\nsynthetic publication figure")
+        source_path = output_dir / "pathway.csv"
+        source_path.write_text(
+            "Energy (eV),Free energy (eV)\n0.250,0.180\n",
+            encoding="utf-8",
+        )
+        source = self.api.register_derived_artifact(
+            self.api.root,
+            source_path,
+            source_artifact_ids=list(parameters["source_artifact_ids"]),
+            format_id="csv",
+            role="source_data",
+        )
         return {
             "operation_id": operation["operation_id"],
             "operation_version": operation["operation_version"],
             "source_artifact_ids": list(parameters["source_artifact_ids"]),
             "outputs": [{"path": str(path), "format_id": "png", "role": "figure"}],
+            "source_data_artifacts": [{
+                "source_data_artifact_id": source["artifact_id"],
+                "source_data_sha256": source["sha256"],
+                "source_data_format": "csv",
+            }],
             "warnings": [],
         }
 
@@ -210,6 +230,13 @@ def _task(
             "coordination_numbers": {"A": 4},
             "spin_moments": {"A": 0.5},
             "charge_transfer": {"A": 0.1},
+            "delta_g_ev": 0.18,
+            "selectivity_delta_delta_g_ev": 0.07,
+            "d_band_center_ev": -1.25,
+            "charge_density_difference": [0.02, -0.01, 0.03],
+            "fukui_plus": {"C1": 0.22},
+            "fukui_minus": {"C1": 0.16},
+            "mayer_bond_orders": {"C1-H1": 0.84},
             "converged": True,
             "convergence_status": "CONVERGED",
             "optimized_coordinates": xyz,
@@ -335,7 +362,11 @@ def _fixture(tmp_path: Path):
             "operation_id": "synthetic.figure.plot",
             "operation_version": "1.0.0",
             "input_artifact_ids": ["RESULT-001"],
-            "parameters": {},
+            "parameters": {
+                "figure_family": "reaction_energetics",
+                "table_ids": ["S1", "S2", "S3", "S4"],
+                "figure_caption": "Composite pathway: A -> B; selectivity DDG and electronic/vibrational descriptors.",
+            },
         }],
     }
     return root, api, request
@@ -374,7 +405,7 @@ def test_dual_package_separates_owner_lineage_from_clean_journal_si(tmp_path: Pa
         data_analysis_api=api,
         project_root=root,
         delivery_root=tmp_path / "delivery",
-        visualization_executor=SyntheticFigureRenderer(),
+        visualization_executor=SyntheticFigureRenderer(api),
         visual_qa_reports=[{
             "schema_version": "visual_qa_report.v1.0.0",
             "passed": True,
@@ -426,7 +457,7 @@ def test_dual_package_separates_owner_lineage_from_clean_journal_si(tmp_path: Pa
     method_text = methods.read_text(encoding="utf-8")
     assert "PBE" in method_text and "D3(BJ)" in method_text
     assert "[未在已验证输入中声明]" not in method_text
-    assert (journal / "figures" / "figure_001.png").is_file()
+    assert (journal / "figures" / "fig1_pathway.png").is_file()
 
     si = load_workbook(si_tables, data_only=True)
     assert si.sheetnames == [
