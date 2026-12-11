@@ -54,10 +54,10 @@ def _register_original(api, project_root: Path, path: Path, role: str, doi: str)
     }
 
 
-def test_pr11_real_data_analysis_artifact_and_literature_evidence_chain(tmp_path):
+def test_pinned_data_analysis_artifact_and_literature_evidence_chain(tmp_path):
     source_root = os.environ.get("PIPELINE_DATA_ANALYSIS_SOURCE_ROOT")
     if not source_root:
-        pytest.skip("requires local Data_analysis checkout at pinned PR #11 commit")
+        pytest.skip("requires local Data_analysis checkout at the pinned commit")
     project_root = tmp_path / "data-analysis-project"
     project_root.mkdir()
     run_root = tmp_path / "pipeline-run"

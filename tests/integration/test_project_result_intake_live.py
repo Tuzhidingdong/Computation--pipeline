@@ -25,7 +25,7 @@ def test_issue286_live_pinned_data_analysis_result_intake(tmp_path):
     source_root = os.environ.get("PIPELINE_DATA_ANALYSIS_SOURCE_ROOT")
     if not source_root:
         pytest.skip(
-            "BLOCKED/NOT_RUN: requires a clean Data_analysis checkout at the exact pinned PR #25 commit"
+            "BLOCKED/NOT_RUN: requires a clean Data_analysis checkout at 805a9cb657d6ad222c1ada6926179aafc5f4987e"
         )
 
     checkout = Path(source_root).expanduser().resolve(strict=True)
