@@ -49,7 +49,7 @@ def _method_for(plan: Any, stage: Mapping[str, Any]) -> dict[str, Any]:
     if not isinstance(overrides, Mapping):
         raise _error("ORCA stage method_overrides must be an object", "ORCA_METHOD_INVALID")
     allowed = {
-        "functional", "xc", "basis_set", "basis", "charge", "multiplicity",
+        "functional", "xc", "electronic_method", "basis_set", "basis", "charge", "multiplicity",
         "solvent", "solvation_model", "orca_version_dialect", "version_dialect",
         "maxcore_mb", "max_scf_iterations",
     }
