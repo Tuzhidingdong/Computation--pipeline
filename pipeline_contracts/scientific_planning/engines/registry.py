@@ -37,6 +37,44 @@ def _has_sccs(value: Any) -> bool:
     return str(value or "").casefold() in {"sccs", "cp2k_sccs"}
 
 
+def _requested_model_family(request: Mapping[str, Any]) -> str:
+    value = request.get("model_family")
+    if value is None:
+        model = request.get("model")
+        if isinstance(model, Mapping):
+            value = model.get("model_family") or model.get("family")
+        elif isinstance(model, str):
+            value = model
+    if value is None:
+        structure = request.get("structure")
+        if isinstance(structure, Mapping):
+            value = structure.get("model_family") or structure.get("family")
+    return str(value or "").strip().upper().replace("-", "_").replace(" ", "_")
+
+
+def _request_field_present(request: Mapping[str, Any], field_path: str) -> bool:
+    """Resolve an explicit prerequisite from the method or request envelope."""
+    parts = [part for part in str(field_path).split(".") if part]
+    for root in (request.get("method"), request):
+        if not isinstance(root, Mapping):
+            continue
+        value: Any = root
+        for part in parts:
+            if not isinstance(value, Mapping) or part not in value:
+                value = None
+                break
+            value = value[part]
+        if isinstance(value, Mapping):
+            if value:
+                return True
+        elif isinstance(value, (list, tuple, set)):
+            if value:
+                return True
+        elif value is not None and bool(value):
+            return True
+    return False
+
+
 def requested_features(request: Mapping[str, Any]) -> set[str]:
     explicit = request.get("features", [])
     result = {str(x).strip().casefold() for x in explicit} if isinstance(explicit, (list, tuple, set)) else set()
@@ -57,7 +95,7 @@ def requested_features(request: Mapping[str, Any]) -> set[str]:
 
 
 def route_capability(request: Mapping[str, Any]) -> dict[str, Any]:
-    engine, task = str(request.get("engine", "")).strip(), str(request.get("task_type", "")).strip()
+    engine, task = str(request.get("engine") or request.get("engine_name") or "").strip(), str(request.get("task_type", "")).strip()
     execution_mode = str(request.get("execution_mode", "real")).strip().casefold() or "real"
     if not engine or not task:
         return {"engine": engine or None, "task_type": task or None,
@@ -71,7 +109,9 @@ def route_capability(request: Mapping[str, Any]) -> dict[str, Any]:
         return {"engine": engine, "task_type": task, "software_supported": False,
                 "integration_status": "NOT_INTEGRATED", "allows_real_execution_plan": False,
                 "can_enter_real_preflight": False, "capability_ids": [],
-                "blockers": [f"No registered capability for {engine}:{task}"]}
+                "status_code": "UNSUPPORTED_ENGINE_CAPABILITY",
+                "blocker_codes": ["UNSUPPORTED_ENGINE_CAPABILITY"],
+                "blockers": [f"UNSUPPORTED_ENGINE_CAPABILITY: no registered capability for {engine}:{task}"]}
 
     selected = list(matches)
     features = requested_features(request)
@@ -88,6 +128,71 @@ def route_capability(request: Mapping[str, Any]) -> dict[str, Any]:
                     "requested_features": sorted(features),
                     "blockers": [f"Requested feature {feature!r} has no registered capability entry"]}
         selected.extend(feature_matches)
+
+    model_family = _requested_model_family(request)
+    supported_families = {
+        str(value).strip().upper().replace("-", "_").replace(" ", "_")
+        for item in selected for value in item.get("supported_model_families", [])
+    }
+    rejected_families = {
+        str(value).strip().upper().replace("-", "_").replace(" ", "_")
+        for item in selected for value in item.get("rejected_model_families", [])
+    }
+    requires_model_family = any(item.get("model_family_required") is True for item in selected)
+    if requires_model_family and not model_family:
+        return {
+            "engine": engine, "task_type": task, "execution_mode": execution_mode,
+            "software_supported": False, "integration_status": "UNVERIFIED",
+            "allows_real_execution_plan": False, "can_enter_real_preflight": False,
+            "capability_ids": [x["capability_id"] for x in selected],
+            "status_code": "UNSUPPORTED_ENGINE_CAPABILITY",
+            "blocker_codes": ["UNSUPPORTED_ENGINE_CAPABILITY"],
+            "blockers": ["UNSUPPORTED_ENGINE_CAPABILITY: an explicit model_family is required"],
+        }
+    if model_family and (
+        model_family in rejected_families
+        or (supported_families and model_family not in supported_families)
+    ):
+        detail = (
+            f"{engine} does not support model family {model_family}; "
+            f"supported={sorted(supported_families)}, rejected={sorted(rejected_families)}"
+        )
+        return {
+            "engine": engine, "task_type": task, "model_family": model_family,
+            "execution_mode": execution_mode, "software_supported": False,
+            "integration_status": "NOT_INTEGRATED", "allows_real_execution_plan": False,
+            "can_enter_real_preflight": False,
+            "capability_ids": [x["capability_id"] for x in selected],
+            "engine_categories": sorted({str(v) for x in selected for v in x.get("engine_categories", [])}),
+            "supported_model_families": sorted(supported_families),
+            "rejected_model_families": sorted(rejected_families),
+            "status_code": "UNSUPPORTED_ENGINE_CAPABILITY",
+            "blocker_codes": ["UNSUPPORTED_ENGINE_CAPABILITY"],
+            "blockers": ["UNSUPPORTED_ENGINE_CAPABILITY: " + detail],
+        }
+
+    missing_prerequisites = sorted({
+        str(field_name)
+        for item in selected
+        for field_name in item.get("required_method_fields", [])
+        if not _request_field_present(request, str(field_name))
+    })
+    if missing_prerequisites:
+        return {
+            "engine": engine, "task_type": task, "model_family": model_family or None,
+            "execution_mode": execution_mode, "software_supported": False,
+            "integration_status": "NOT_INTEGRATED", "allows_real_execution_plan": False,
+            "can_enter_real_preflight": False,
+            "capability_ids": [x["capability_id"] for x in selected],
+            "engine_categories": sorted({str(v) for x in selected for v in x.get("engine_categories", [])}),
+            "missing_prerequisites": missing_prerequisites,
+            "status_code": "UNSUPPORTED_ENGINE_CAPABILITY",
+            "blocker_codes": ["UNSUPPORTED_ENGINE_CAPABILITY"],
+            "blockers": [
+                "UNSUPPORTED_ENGINE_CAPABILITY: required method/dependency declaration is missing: "
+                + ", ".join(missing_prerequisites)
+            ],
+        }
 
     rank = {"AVAILABLE": 0, "PLANNABLE_ONLY": 1, "NOT_INTEGRATED": 2, "UNVERIFIED": 3}
     statuses = [str(x.get("integration_status", "UNVERIFIED")) for x in selected]
@@ -124,6 +229,27 @@ def route_capability(request: Mapping[str, Any]) -> dict[str, Any]:
             and bool(version) and version_verified and version_matches
         ),
         "capability_ids": [x["capability_id"] for x in selected],
+        "engine_categories": sorted({str(v) for x in selected for v in x.get("engine_categories", [])}),
+        "supported_model_families": sorted(supported_families),
+        "rejected_model_families": sorted(rejected_families),
+        "task_prerequisites": {
+            task: list(item.get("task_prerequisites", {}).get(task, []))
+            for item in selected if isinstance(item.get("task_prerequisites"), Mapping)
+        },
+        "required_dependencies": sorted({
+            str(value) for item in selected for value in item.get("required_dependencies", [])
+        }),
+        "model_family": model_family or None,
+        "status_code": (
+            "UNSUPPORTED_ENGINE_CAPABILITY"
+            if status in {"NOT_INTEGRATED", "UNVERIFIED"} or not allows_real
+            else None
+        ),
+        "blocker_codes": (
+            ["UNSUPPORTED_ENGINE_CAPABILITY"]
+            if status in {"NOT_INTEGRATED", "UNVERIFIED"} or not allows_real
+            else []
+        ),
         "requested_features": sorted(features),
         "documented_versions": sorted({str(v) for x in selected for v in x.get("version", {}).get("documented_versions", [])}),
         "software_version_declared": bool(version),
