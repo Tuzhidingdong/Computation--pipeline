@@ -564,11 +564,11 @@ def _task_coordinate_frame(
     )
     if sp_energy is not None:
         comment += f" SP_Energy_Ha={sp_energy:.6f}"
-    atom_lines = "\\n".join(
+    atom_lines = "\n".join(
         f"{symbol} {x:.10f} {y:.10f} {z:.10f}"
         for symbol, (x, y, z) in zip(symbols, positions)
     )
-    return f"{len(symbols)}\\n{comment}\\n{atom_lines}\\n", str(system)
+    return f"{len(symbols)}\n{comment}\n{atom_lines}\n", str(system)
 
 
 def _safe_stem(value: str, fallback: str) -> str:
@@ -926,7 +926,12 @@ def _finite_frequencies(task: Mapping[str, Any]) -> list[float]:
 
 
 def _first_numeric(sources: Sequence[Mapping[str, Any]], aliases: Sequence[str]) -> float | None:
-    return _number(_first_value(sources, aliases))
+    """Resolve aliases in declared priority order, independent of mapping insertion order."""
+    for alias in aliases:
+        value = _number(_first_value(sources, (alias,)))
+        if value is not None:
+            return value
+    return None
 
 
 def _style_si_workbook(workbook: Any) -> None:
