@@ -739,6 +739,7 @@ def _load_visual_qa_report(
     api: Any,
     project_root: Path,
     known_ids: set[str],
+    allow_singleton_fallback: bool,
 ) -> Mapping[str, Any] | None:
     for key in ("visual_qa_report", "visual_qa", "qa_report"):
         value = item.get(key)
@@ -762,12 +763,12 @@ def _load_visual_qa_report(
         return payload if isinstance(payload, Mapping) else None
     artifact_id = str(item.get("artifact_id") or "")
     file_name = str(item.get("file_name") or item.get("original_name") or "")
-    return (
-        supplied_reports.get(artifact_id)
-        or supplied_reports.get(file_name)
-        or supplied_reports.get("*")
-        or (next(iter(supplied_reports.values())) if len(supplied_reports) == 1 else None)
-    )
+    matched = supplied_reports.get(artifact_id) or supplied_reports.get(file_name)
+    if matched is not None:
+        return matched
+    if allow_singleton_fallback and len(supplied_reports) == 1:
+        return next(iter(supplied_reports.values()))
+    return supplied_reports.get("*") if allow_singleton_fallback else None
 
 
 def _validate_visual_qa_gate(
@@ -796,6 +797,7 @@ def _validate_visual_qa_gate(
                 api=api,
                 project_root=project_root,
                 known_ids=known_ids,
+                allow_singleton_fallback=len(items) == 1,
             )
         except (DualAudienceDeliveryError, OSError) as exc:
             failures.append(f"{artifact_id}: {exc}")
@@ -820,9 +822,11 @@ def _validate_visual_qa_gate(
         if issues:
             details = []
             if collisions:
-                details.append(f"collision_items={list(collisions)!r}")
+                rendered_collisions = list(collisions) if isinstance(collisions, (list, tuple)) else [collisions]
+                details.append(f"collision_items={rendered_collisions!r}")
             if clipping:
-                details.append(f"clipping_items={list(clipping)!r}")
+                rendered_clipping = list(clipping) if isinstance(clipping, (list, tuple)) else [clipping]
+                details.append(f"clipping_items={rendered_clipping!r}")
             suffix = "; " + "; ".join(details) if details else ""
             failures.append(f"{artifact_id}: " + ", ".join(issues) + suffix)
         audit.append({
@@ -849,7 +853,7 @@ def _copy_figures(
     journal_dir: Path,
 ) -> list[dict[str, Any]]:
     owner_figures = owner_dir / "visualizations"
-    journal_figures = journal_dir / "figures_for_manuscript"
+    journal_figures = journal_dir / "figures"
     owner_figures.mkdir()
     journal_figures.mkdir()
     inventory: list[dict[str, Any]] = []
@@ -989,10 +993,14 @@ def _build_si_tables(path: Path, request: FinalProjectReportRequest, known_ids: 
         formula = _task_hill_formula(task)
         charge = _si_cell_value(_first_value(sources, ("charge", "total_charge")))
         multiplicity = _si_cell_value(_first_value(sources, ("multiplicity", "spin_multiplicity")))
-        electronic_energy = _first_numeric(sources, (
-            "geo_opt_baseline_energy_ha", "geo_opt_energy_ha",
-            "total_energy_ha", "total_energy_hartree", "energy_ha", "electronic_energy_ha",
-        ))
+        family = _task_family(task)
+        energy_role = str(_value_from_task(task, ("energy_role", "energy_provenance_role")) or "").casefold()
+        electronic_energy = None
+        if family == "geo_opt" or energy_role == "geo_opt_baseline":
+            electronic_energy = _first_numeric(sources, (
+                "geo_opt_baseline_energy_ha", "geo_opt_energy_ha",
+                "total_energy_ha", "total_energy_hartree", "energy_ha", "electronic_energy_ha",
+            ))
         max_force = _first_numeric(sources, (
             "max_force_ha_bohr", "max_force", "maximum_force", "maximum_force_ha_bohr",
         ))
