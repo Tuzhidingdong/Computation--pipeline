@@ -637,6 +637,17 @@ def prepare_calculation_input(
     if declared_engine_requested:
         early_backend_id = resolve_plan_backend_id(plan)
         early_backend = get_calculation_input_backend(early_backend_id)
+        declared_operations = {
+            str(value).strip().casefold()
+            for value in early_backend.capability.operations
+        }
+        unsupported_operations = sorted(set(operations) - declared_operations)
+        if unsupported_operations:
+            raise CalculationInputError(
+                f"input backend {early_backend_id!r} does not declare operation(s): "
+                + ", ".join(unsupported_operations),
+                code="UNSUPPORTED_ENGINE_CAPABILITY",
+            )
         if early_backend.capability.metadata.get("implementation_status") == "DECLARED_ONLY":
             early_backend.validate_plan(plan)
 
