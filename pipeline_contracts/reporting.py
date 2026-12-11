@@ -418,6 +418,7 @@ def report_json_schema() -> dict[str, Any]:
             "source_engine": {"type": "string"},
             "source_log_path": {"type": ["string", "null"]},
             "source_input_path": {"type": ["string", "null"]},
+            "engine_version": {"type": ["string", "null"]},
         },
         "required": ["schema_version", "envelope", "physics_core", "sections", "alerts",
                      "completion_marker_seen", "converged", "status", "source_engine"],
