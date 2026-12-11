@@ -1,4 +1,4 @@
-"""Fail-closed adapter for the pinned Data_analysis PR #11 public Artifact API.
+"""Fail-closed adapter for the pinned Data_analysis public Artifact and DFT APIs.
 
 The Data_analysis checkout and its artifact project workspace are deliberately
 separate inputs. No local registry, fake API, or fallback implementation is
@@ -22,8 +22,8 @@ import threading
 from functools import wraps
 from typing import Any, Iterator, Mapping
 
-EXPECTED_DATA_ANALYSIS_COMMIT = "e9391eb773ad412f54732dc0a12ef746113cddde"
-EXPECTED_DATA_ANALYSIS_TREE = "eadc70bbee661f2baf3d95c85cdc0e76aa4ea84e"
+EXPECTED_DATA_ANALYSIS_COMMIT = "805a9cb657d6ad222c1ada6926179aafc5f4987e"
+EXPECTED_DATA_ANALYSIS_TREE = "b7d64918336af77bf298b477828a5308d8f91ead"
 EXPECTED_DATA_ANALYSIS_REPOSITORY = "Tuzhidingdong/Data_analysis"
 _CP2K_OUTPUT_COMPAT_LOCK = threading.RLock()
 

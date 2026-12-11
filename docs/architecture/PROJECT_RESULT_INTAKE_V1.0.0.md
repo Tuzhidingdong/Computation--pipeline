@@ -4,7 +4,7 @@
 **Issue:** #286  
 **Artifact Registry / Readers / Operations:** Data_analysis  
 **Parent integration:** Pipeline PR #176, exact base 58d4ec28dc9e6775768e0125db36214556ce5cbb  
-**Data_analysis API pin:** PR #25 reference 2a167cd0a432e1925b657e34d9be0e27ad15d0f3
+**Data_analysis API pin:** exact main commit 805a9cb657d6ad222c1ada6926179aafc5f4987e (tree b7d64918336af77bf298b477828a5308d8f91ead)
 
 ## Purpose and ownership
 
