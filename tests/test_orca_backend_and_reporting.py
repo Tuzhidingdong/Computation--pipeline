@@ -129,9 +129,10 @@ def test_periodic_model_families_are_rejected(family):
     assert error.value.code == "UNSUPPORTED_ENGINE_CAPABILITY"
 
 
-def test_periodic_coordinates_are_rejected_even_for_finite_family():
+@pytest.mark.parametrize("pbc", [True, 1, "TRUE"])
+def test_periodic_coordinates_are_rejected_even_for_finite_family(pbc):
     backend = OrcaCalculationInputBackend()
-    plan = _plan(family="FINITE_CLUSTER", pbc=True)
+    plan = _plan(family="FINITE_CLUSTER", pbc=pbc)
     with pytest.raises(CalculationInputError) as error:
         backend.generate_input(plan, plan.calculations[0], context={})
     assert error.value.code == "ORCA_PERIODIC_COORDINATES_UNSUPPORTED"
