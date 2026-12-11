@@ -144,8 +144,7 @@ class OrcaParser:
                     min((value for value in numeric if value >= 0), default=0.0), "cm^-1"
                 ) if any(value >= 0 for value in numeric) else MetricValue.not_printed(),
                 zpe=_last_metric(lines, _ZPE_RE),
-                delta_h=_last_metric(lines, _ENTHALPY_RE),
-                g_corr=_last_metric(lines, _GIBBS_RE),
+                # These are absolute thermochemistry values, not correction terms.
                 enthalpy=_last_metric(lines, _ENTHALPY_RE),
                 gibbs_free_energy=_last_metric(lines, _GIBBS_RE),
             )
