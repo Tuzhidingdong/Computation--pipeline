@@ -174,7 +174,7 @@ def route_capability(request: Mapping[str, Any]) -> dict[str, Any]:
 
     missing_prerequisites = sorted({
         str(field_name)
-        for item in selected
+        for item in selected if item.get("enforce_required_method_fields") is True
         for field_name in item.get("required_method_fields", [])
         if not _request_field_present(request, str(field_name))
     })
