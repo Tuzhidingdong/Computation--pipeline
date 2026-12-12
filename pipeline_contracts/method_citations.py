@@ -85,9 +85,9 @@ _METHODS = {
         "wb97xd": (_article("chai2008wb97xd", "Chai, J.-D.; Head-Gordon, M.",
                              "Long-range corrected hybrid density functionals with damped atom-atom dispersion corrections",
                              "Physical Chemistry Chemical Physics", 2008, "10.1039/B810189B", "10", "6615-6620"),),
-        "wb97xd3": (_article("lin2013wb97xd3", "Lin, Y.-S. and others",
-                              "Long-range corrected hybrid density functionals with improved dispersion corrections",
-                              "Journal of Chemical Theory and Computation", 2013, "10.1021/ct4000363", "9", "2370-2378"),),
+        "wb97xd3": (_article("lin2013wb97xd3", "Lin, Y.-S.; Li, G.-D.; Mao, S.-P.; Chai, J.-D.",
+                              "Long-Range Corrected Hybrid Density Functionals with Improved Dispersion Corrections",
+                              "Journal of Chemical Theory and Computation", 2013, "10.1021/ct300715s", "9", "263-272"),),
     },
     "dispersion_correction": {
         "d3": (_article("grimme2010d3", "Grimme, S.; Antony, J.; Ehrlich, S.; Krieg, H.",
@@ -130,7 +130,7 @@ _METHODS = {
                              "The Journal of Physical Chemistry A", 2001, "10.1021/jp004368u", "105", "9396-9409"),),
         "mace": (Citation(
             key="batatia2022mace",
-            authors="Batatia, I. and others",
+            authors="Batatia, I.; Kovács, D. P.; Simm, G. N. C.; Ortner, C.; Csányi, G.",
             title="MACE: Higher Order Equivariant Message Passing Neural Networks for Fast and Accurate Force Fields",
             journal="Advances in Neural Information Processing Systems",
             year=2022,
@@ -146,8 +146,9 @@ _METHODS = {
 _FIELD_ALIASES = {
     "functional": ("functional", "xc_functional", "exchange_correlation", "xc"),
     "dispersion_correction": ("dispersion_correction", "dispersion", "dispersion_model", "vdw_method"),
-    "basis_set": ("basis_set", "basis_sets", "orbital_basis", "basis", "aux_basis"),
+    "basis_set": ("basis_set", "basis_sets", "orbital_basis", "basis"),
     "pseudopotential": ("pseudopotential", "pseudo_potential", "potential"),
+    "aux_basis": ("aux_basis", "auxiliary_basis", "jaux_basis", "caux_basis"),
     "solvation_model": ("solvation_model", "solvation", "solvent_model"),
     "force_field_family": ("force_field_family", "family"),
 }
