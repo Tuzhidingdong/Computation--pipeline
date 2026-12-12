@@ -374,7 +374,7 @@ def test_missing_project_run_returns_minimal_verified_intake_without_analysis(tm
     root.mkdir()
     source = _source(tmp_path)
     api = SyntheticDataAnalysisPublicAPI(root)
-    receipt = _service(root, api).intake(ProjectResultIntakeRequest(project_root=root, input_path=source))
+    receipt = _service(root, api).intake(ProjectResultIntakeRequest(project_root=root, input_path=source, engine_name="cp2k"))
 
     assert receipt.status == "INTAKE_VERIFIED"
     assert receipt.artifact is not None
@@ -401,6 +401,7 @@ def test_same_bytes_and_same_scope_reuse_one_canonical_artifact(tmp_path):
     other_scope = ProjectResultIntakeRequest(
         project_root=root, input_path=source,
         project_id="project-synthetic-001", project_run_id="project-run-synthetic-002",
+        engine_name="cp2k",
     )
     third = service.intake(other_scope)
     assert third.artifact is not None
