@@ -2374,6 +2374,13 @@ def _build_delivery_index(contexts: Sequence[Mapping[str, Any]]) -> str:
         )
     if not contexts:
         lines.append("| — | No publication figures were generated | — | — | — | — |")
+    lines.extend([
+        "",
+        "## Methods and references",
+        "",
+        "computational_methods_manuscript.md contains the engine-specific methods narrative and numbered references; references.bib provides the corresponding BibTeX records.",
+        "",
+    ])
     return "\n".join(lines) + "\n"
 
 def _package_tree(root: Path) -> tuple[str, list[tuple[str, bool]]]:
