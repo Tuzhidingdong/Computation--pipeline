@@ -330,14 +330,36 @@ _LAMMPS_METHOD_FIELDS: tuple[tuple[str, tuple[str, ...]], ...] = (
 
 
 def _detect_methods_engine(plan: Mapping[str, Any], sources: Sequence[Mapping[str, Any]]) -> str:
-    candidates: list[Any] = []
-    for source in sources:
-        for key in ("engine_name", "engine", "software", "software_name", "program"):
-            candidates.append(source.get(key))
+    method = plan.get("method") if isinstance(plan.get("method"), Mapping) else {}
     execution = plan.get("execution") if isinstance(plan.get("execution"), Mapping) else {}
     metadata = plan.get("metadata") if isinstance(plan.get("metadata"), Mapping) else {}
-    candidates.extend((plan.get("engine_name"), execution.get("engine_name"),
-                       execution.get("backend"), metadata.get("engine_name")))
+    explicit_values = [
+        method.get("engine_name"),
+        plan.get("engine_name"),
+        execution.get("engine_name"),
+        metadata.get("engine_name"),
+        *(source.get("engine_name") for source in sources),
+    ]
+    for candidate in explicit_values:
+        value = str(candidate or "").strip().casefold()
+        if not value:
+            continue
+        if "orca" in value:
+            return "orca"
+        if "lammps" in value:
+            return "lammps"
+        if "cp2k" in value:
+            return "cp2k"
+        raise FinalProjectReportError(
+            f"unsupported engine_name {candidate!r}; refusing CP2K field-table fallback"
+        )
+
+    # Legacy CP2K plans may identify the executable using software/backend fields.
+    candidates: list[Any] = []
+    for source in sources:
+        for key in ("engine", "software", "software_name", "program"):
+            candidates.append(source.get(key))
+    candidates.extend((execution.get("backend"), plan.get("software"), plan.get("software_name")))
     for candidate in candidates:
         value = str(candidate or "").casefold()
         if "orca" in value:
@@ -347,7 +369,6 @@ def _detect_methods_engine(plan: Mapping[str, Any], sources: Sequence[Mapping[st
         if "cp2k" in value:
             return "cp2k"
     return "cp2k"
-
 
 _METHOD_FIELDS: tuple[tuple[str, tuple[str, ...]], ...] = (
     ("软件及版本", ("cp2k_version", "software_version", "program_version", "version")),
