@@ -205,3 +205,43 @@ ORCA TERMINATED NORMALLY
     assert report.sections[0].family == "OPTIMIZATION"
     assert report.sections[0].converged is True
     assert report.converged is True
+
+
+
+_ORCA_504_SP_BANNER_OUTPUT = """                         Program Version 5.0.4
+ORCA 5.0.4 reference and acknowledgements
+The Optimizer implementation is described in the original paper.
+The cited method discusses TS optimization and CI-OPT.
+Related work includes an ML-optimized search procedure.
+INPUT FILE
+--------------------------------
+|  1> ! B3LYP def2-SVP SP TightSCF
+|  2> * xyz 0 1
+|  3> H 0.0 0.0 0.0
+|  4> H 0.0 0.0 0.74
+|  5> *
+SCF CONVERGED AFTER 8 CYCLES
+FINAL SINGLE POINT ENERGY      -1.123456789012
+ORCA TERMINATED NORMALLY
+"""
+
+
+def test_orca_sp_ignores_reference_banner_when_input_text_is_supplied():
+    report = OrcaParser().parse(
+        _ORCA_504_SP_BANNER_OUTPUT,
+        "! B3LYP def2-SVP SP TightSCF\n",
+    )
+
+    assert report.sections[0].family == "STATIC_SINGLE_POINT"
+    assert report.completion_marker_seen is True
+    assert report.converged is True
+    assert report.status == "COMPLETED_CONVERGED"
+
+
+def test_orca_sp_ignores_reference_banner_when_using_echoed_input_file_route():
+    report = OrcaParser().parse(_ORCA_504_SP_BANNER_OUTPUT)
+
+    assert report.sections[0].family == "STATIC_SINGLE_POINT"
+    assert report.completion_marker_seen is True
+    assert report.converged is True
+    assert report.status == "COMPLETED_CONVERGED"
