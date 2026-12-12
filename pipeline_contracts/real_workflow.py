@@ -2351,7 +2351,8 @@ class RealMultiEngineWorkflowAdapter:
             return restored
 
         from .hpc_callable import local_file_descriptor
-        work_root = self.project_root / ".pipeline" / "real-workflow" / self.plan.plan_id
+        plan_component = self._safe_task_component(str(self.plan.plan_id))
+        work_root = self.project_root / ".pipeline" / "real-workflow" / plan_component
         task_root = work_root / self._safe_task_component(task_id)
         for directory in (self.project_root / ".pipeline", work_root, task_root):
             if directory.is_symlink():
@@ -2365,9 +2366,23 @@ class RealMultiEngineWorkflowAdapter:
 
         input_name = "input.inp" if self.engine_name == "orca" else "in.lammps"
         input_path = task_root / input_name
+        saved_manifest = task_root / ".pipeline-generated-inputs.json"
+        if saved_manifest.is_symlink():
+            raise RealWorkflowUnavailable("generated-input receipt must not be a symlink")
+        if saved_manifest.is_file():
+            try:
+                saved = json.loads(saved_manifest.read_text(encoding="utf-8"))
+            except (OSError, UnicodeError, json.JSONDecodeError) as exc:
+                raise RealWorkflowUnavailable("persisted generated-input receipt is unreadable") from exc
+            if not isinstance(saved, Mapping):
+                raise RealWorkflowUnavailable("persisted generated-input receipt is invalid")
+            restored = self._restore_generated(task, stage, saved)
+            if restored is not None:
+                self._prepared[task_id] = restored
+                return restored
         if input_path.exists() or input_path.is_symlink():
             raise RealWorkflowUnavailable(
-                f"refusing to overwrite existing generated input {input_path}; resume with its persisted generated_inputs receipt"
+                f"refusing to overwrite existing generated input {input_path}; its immutable receipt is missing or stale"
             )
         context: dict[str, Any] = {
             "resources": dict(self.plan.execution.get("resources") or {}),
@@ -2434,6 +2449,19 @@ class RealMultiEngineWorkflowAdapter:
         if self.engine_name == "lammps" and not any(item["role"] == "structure_data" for item in records):
             raise RealWorkflowUnavailable("LAMMPS generation must produce the paired structure.data sidecar")
         prepared = self._build_generated_package(task, stage, records)
+        receipt = {
+            "engine_name": self.engine_name,
+            "calculation_plan_sha256": self.plan_sha256,
+            "generated_inputs": records,
+        }
+        try:
+            with saved_manifest.open("x", encoding="utf-8", newline="\n") as stream:
+                json.dump(receipt, stream, ensure_ascii=False, sort_keys=True, indent=2)
+                stream.write("\n")
+                stream.flush()
+                os.fsync(stream.fileno())
+        except FileExistsError as exc:
+            raise RealWorkflowUnavailable("generated-input receipt already exists; refusing to replace it") from exc
         self._prepared[task_id] = prepared
         return prepared
 
@@ -2486,7 +2514,7 @@ class RealMultiEngineWorkflowAdapter:
         )
 
     def preflight(self, task: Mapping[str, Any]) -> Mapping[str, Any]:
-        from .hpc_callable import extract_supported_operations
+        from .hpc_callable import extract_supported_operations, package_identity
         task_id = str(task.get("task_id") or "")
         try:
             self._assert_frozen_plan()
@@ -2541,9 +2569,7 @@ class RealMultiEngineWorkflowAdapter:
                     f"{self.backend_id} {self.engine_name} engine-specific validate_input returned {validation.state}: {detail}"
                 )
             self._validated[task_id] = dict(validation.raw or {})
-            _package_id, digest = __import__(
-                "pipeline_contracts.hpc_callable", fromlist=["package_identity"]
-            ).package_identity(prepared["backend_package"])
+            _package_id, digest = package_identity(prepared["backend_package"])
             return {
                 "ready": True,
                 "status": "READY",

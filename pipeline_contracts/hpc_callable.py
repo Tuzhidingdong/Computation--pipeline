@@ -829,6 +829,7 @@ class BackendCallableHpcAdapter:
             "job_reference": dict(backend_job_reference or persisted.get("backend_job_reference") or {"opaque_id": str(persisted.get("job_id") or "")}) if (backend_job_reference or persisted.get("backend_job_reference") or persisted.get("job_id")) else None,
             "backend_interface_version": persisted.get("backend_interface_version"),
             "backend_workflow_revision": persisted.get("backend_workflow_revision"),
+            "engine_name": package.get("engine_name"),
         }
 
     def stage_inputs(self, task_manifest: Any):
