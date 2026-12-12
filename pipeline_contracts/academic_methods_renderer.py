@@ -5,7 +5,7 @@ incomplete or dimensionally ambiguous physical settings.
 """
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field
 import math
 from pathlib import Path
 import re
