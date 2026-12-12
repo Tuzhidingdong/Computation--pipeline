@@ -203,3 +203,16 @@ Keep both backends disabled. UCAS now publishes the complete eight-operation cal
 ## Acceptance boundary
 
 CI uses synthetic callable fixtures only. Acceptance must prove no shell concatenation, no SSH/SCP/Slurm helpers in Pipeline, identity/digest/auth validation, idempotent recovery, unknown-submit reconciliation and output SHA validation. A CI pass is not evidence of backend CLI availability, credentials, cluster access or a real CP2K calculation. The existing authorized GEO_OPT and M2 `SUBMISSION_UNKNOWN` in Pipeline issue #225 must not be retried or modified by this integration work.
+
+
+## ORCA / LAMMPS real workflow adapter
+
+build_real_workflow_adapter(..., engine_name="orca"|"lammps") dispatches to RealMultiEngineWorkflowAdapter; CP2K continues to use the existing RealCP2KWorkflowAdapter. The factory cross-checks the explicit engine against the frozen CalculationPlan input backend and every calculation operation. Missing, unknown or conflicting engine declarations return UNAVAILABLE; there is no engine-to-CP2K fallback.
+
+For each ORCA/LAMMPS Workflow task, Pipeline calls get_calculation_input_backend(engine_name).generate_input() and creates a plan/task-scoped generated-input workspace. ORCA produces input.inp. LAMMPS produces in.lammps, structure.data, and every declared potential sidecar. Every generated file gets a local SHA-256 receipt and stable package descriptor. LAMMPS sidecars are dependencies in the same immutable pipeline-hpc-call/1.0.0 package; the backend callable receives their local paths only in the private request file and independently re-hashes them.
+
+The real adapter first checks callable capabilities, then invokes the package-bound preflight and engine-specific validate_input. A missing callable operation, unavailable executable, invalid input, or target LAMMPS package is a fail-closed block before scheduler submission. Only after prepare succeeds can submit be called, and the caller must supply the existing backend-issued owner authorization bound to the exact package SHA-256 and calculation operation. Pipeline never synthesizes an authorization credential. It then uses the same native callable for status and selected collect, independently verifies every collected output SHA-256, and returns an execution result with scientific QC set to NOT_ASSESSED. Scientific acceptance remains a separate gate.
+
+Generated input receipts are retained beside their files so a restarted Workflow can re-open the same frozen-plan package only after re-hashing all files. Existing files are never silently overwritten.
+
+tests/test_multi_engine_real_workflow.py exercises the real Pipeline callable client using an offline mock process runner. It covers ORCA 5.0.1 / 6.1.0, LAMMPS 7 Aug 2019 / 22 Jul 2025, prepare-submit-status-collect, persisted input recovery, owner-authorization blocking, and target LAMMPS MISSING_LAMMPS_PACKAGE rejection before submit. These tests do not claim a live HPC submission or real engine calculation.

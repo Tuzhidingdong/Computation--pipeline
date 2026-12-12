@@ -282,6 +282,15 @@ class RealMultiEngineWorkflowTests(unittest.TestCase):
             preflight = adapter.preflight(task)
             self.assertTrue(preflight["ready"], preflight)
             self.assertEqual(preflight["engine_name"], engine)
+            # Simulate a process restart: the next adapter must re-use its
+            # persisted generated-input receipt and re-hash every local file.
+            resumed_runner = OfflineCallableRunner()
+            adapter = build_real_workflow_adapter(
+                plan, root, runtime, engine_name=engine, command_runner=resumed_runner
+            )
+            resumed_preflight = adapter.preflight(task)
+            self.assertTrue(resumed_preflight["ready"], resumed_preflight)
+            self.assertEqual(resumed_preflight["package_sha256"], preflight["package_sha256"])
             if engine == "lammps":
                 roles = {item["role"] for item in adapter._prepared[task["task_id"]]["generated_inputs"]}
                 self.assertIn("structure_data", roles)
@@ -301,10 +310,10 @@ class RealMultiEngineWorkflowTests(unittest.TestCase):
             self.assertEqual(result.application_exit_code, 0)
             self.assertEqual(result.qc["status"], "NOT_ASSESSED")
             self.assertEqual(len(result.output_artifacts), 1)
-            operations = [request["operation"] for request in runner.requests]
+            operations = [request["operation"] for request in resumed_runner.requests]
             for required in ("capabilities", "preflight", "validate_input", "prepare", "submit", "status", "collect"):
                 self.assertIn(required, operations)
-            self.assertTrue(all(request.get("engine_name") == engine for request in runner.requests if request["operation"] != "capabilities"))
+            self.assertTrue(all(request.get("engine_name") == engine for request in resumed_runner.requests if request["operation"] != "capabilities"))
             self.assertEqual(plan.sha256, result.runtime["calculation_plan_sha256"])
 
     def test_orca_501_end_to_end(self):

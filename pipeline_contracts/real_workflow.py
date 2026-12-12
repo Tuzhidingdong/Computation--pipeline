@@ -2100,6 +2100,11 @@ class RealMultiEngineWorkflowAdapter:
         self.project_root = Path(project_root).expanduser().resolve()
         if not self.project_root.is_dir():
             raise RealWorkflowUnavailable(f"project_root does not exist: {self.project_root}")
+        plan_root = Path(str(getattr(plan, "project_root", "") or "")).expanduser().resolve()
+        if plan_root != self.project_root:
+            raise RealWorkflowUnavailable(
+                "CLI project_root must match the frozen CalculationPlan.project_root"
+            )
         if isinstance(runtime_config, (str, Path)):
             self.runtime = load_runtime_config(runtime_config)
         else:
@@ -2271,12 +2276,15 @@ class RealMultiEngineWorkflowAdapter:
             "requested_outputs": self._requested_outputs(stage),
         }
         pipeline_reference = {
-            "project_run_id": str(task.get("project_run_id") or ""),
-            "workflow_run_id": str(task.get("workflow_run_id") or task.get("run_id") or ""),
             "task_id": str(task["task_id"]),
             "stage_id": str(task.get("stage_id") or stage.get("id") or ""),
-            "engine_name": self.engine_name,
         }
+        for key, value in (
+            ("project_run_id", task.get("project_run_id")),
+            ("workflow_run_id", task.get("workflow_run_id") or task.get("run_id")),
+        ):
+            if value:
+                pipeline_reference[key] = str(value)
         return {
             "backend_package": package,
             "local_files": local_files,
