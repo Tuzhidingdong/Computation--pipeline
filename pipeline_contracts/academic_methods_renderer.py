@@ -413,8 +413,28 @@ def _render_declared_settings(value: Any, field_name: str) -> str:
     raise MethodsValidationError(f"{field_name} must be a non-empty string, mapping or sequence")
 
 
-def render_orca_methods(spec: Mapping[str, Any]) -> str:
+def _attach_method_references(markdown: str, spec: Mapping[str, Any], engine_name: str | None,
+                              *, include_references: bool = True) -> str:
+    if not include_references:
+        return markdown
+    from .method_citations import resolve_method_citations
+    resolved = resolve_method_citations(engine_name, spec)
+    keys = list(resolved["citation_numbers"].values())
+    block = ""
+    if keys:
+        block += "The software and declared method components are documented in references " + ", ".join(keys) + ".\n\n"
+    block += resolved["references_markdown"]
+    if resolved["unresolved_citations"]:
+        block += "\n## Citations requiring author action\n\n"
+        block += "\n".join(f"- {item}" for item in resolved["unresolved_citations"]) + "\n"
+    return markdown.rstrip() + "\n\n" + block
+
+
+def render_orca_methods(spec: Mapping[str, Any], *, audience: str = "internal",
+                        include_references: bool = True) -> str:
     """Render ORCA methods from explicitly declared electronic-structure settings."""
+    if audience not in {"internal", "manuscript"}:
+        raise MethodsValidationError("audience must be 'internal' or 'manuscript'")
     version = _required_engine_text(spec, "software_version", "program_version", "version")
     functional = _required_engine_text(spec, "functional", "xc_functional")
     basis = _required_engine_text(spec, "basis_set", "basis")
@@ -431,10 +451,42 @@ def render_orca_methods(spec: Mapping[str, Any]) -> str:
     solvation = _required_engine_text(spec, "solvation_model", "solvation", "solvent_model")
     paragraphs.append("Solvation was treated using " + solvation + ".")
     paragraphs.append("The reported convergence criteria were " + criteria + ".")
-    return "# Computational methods\n\n" + "\n\n".join(paragraphs) + "\n"
+    for field_name, aliases, label in (
+        ("charge", ("charge", "molecular_charge"), "The molecular charge was "),
+        ("multiplicity", ("multiplicity", "spin_multiplicity"), "and the spin multiplicity was "),
+        ("grid", ("grid", "integration_grid"), "The numerical integration grid was "),
+        ("defgrid", ("defgrid", "grid_quality"), "The ORCA DEFGRID setting was "),
+        ("ri_approximation", ("ri_approximation", "ri", "rijcosx", "ri_jk"), "The density-fitting approximation was "),
+        ("aux_basis", ("aux_basis", "auxiliary_basis", "caux_basis", "jaux_basis"), "The auxiliary basis set was "),
+    ):
+        value = _first(spec, *aliases)
+        if value is not None:
+            paragraphs.append(label + _render_declared_settings(value, field_name) + ".")
+    task_text = str(task).casefold()
+    vibrational_task = any(token in task_text for token in ("freq", "thermochemistry", "vibrat"))
+    if vibrational_task:
+        for field_name, aliases, label in (
+            ("temperature", ("temperature", "thermochemistry_temperature"), "Thermochemistry was evaluated at "),
+            ("pressure", ("pressure", "thermochemistry_pressure"), "and a pressure of "),
+            ("low_frequency_cutoff", ("low_frequency_cutoff", "quasi_harmonic_cutoff", "frequency_cutoff"), "using a declared quasi-harmonic low-frequency cutoff of "),
+        ):
+            value = _first(spec, *aliases)
+            if value is not None:
+                paragraphs.append(label + _render_declared_settings(value, field_name) + ".")
+    for field_name, aliases, label in (
+        ("wavefunction_export", ("orca_2mkl", "molden_export", "wavefunction_export", "molden_file"), "Wavefunction export/inspection used "),
+        ("population_analysis", ("population_analysis", "population", "mulliken_analysis", "hirshfeld_analysis"), "Population analysis used "),
+        ("bond_order_analysis", ("bond_order_analysis", "bond_orders", "mayer_analysis", "loewdin_analysis"), "Bond-order analysis used "),
+        ("electronic_structure_analysis", ("electronic_structure_analysis", "analysis_modules"), "The declared electronic-structure analysis modules were "),
+    ):
+        value = _first(spec, *aliases)
+        if value is not None:
+            paragraphs.append(label + _render_declared_settings(value, field_name) + ".")
+    content = "# Computational methods\n\n" + "\n\n".join(paragraphs) + "\n"
+    return _attach_method_references(content, spec, "orca", include_references=include_references)
 
 
-def _lammps_potential_hashes(spec: Mapping[str, Any]) -> list[str]:
+def _lammps_potential_hashes(spec: Mapping[str, Any], *, audience: str = "internal") -> list[str]:
     force_field = spec.get("force_field")
     nested = force_field if isinstance(force_field, Mapping) else {}
     raw = _first(spec, "potential_files", "potential_file_hashes")
@@ -446,6 +498,8 @@ def _lammps_potential_hashes(spec: Mapping[str, Any]) -> list[str]:
         candidates = list(raw)
     else:
         candidates = []
+    if audience not in {"internal", "manuscript"}:
+        raise MethodsValidationError("audience must be 'internal' or 'manuscript'")
     hashes: list[str] = []
     for index, item in enumerate(candidates):
         if isinstance(item, str):
@@ -459,7 +513,7 @@ def _lammps_potential_hashes(spec: Mapping[str, Any]) -> list[str]:
             raise MethodsValidationError(f"potential_files[{index}] must provide a SHA-256 digest")
         if not re.fullmatch(r"[0-9a-f]{64}", digest):
             raise MethodsValidationError(f"potential_files[{index}] must contain a valid SHA-256 digest")
-        hashes.append(f"{label} (SHA-256 {digest})")
+        hashes.append(label if audience == "manuscript" else f"{label} (SHA-256 {digest})")
     if not hashes:
         raise MethodsValidationError("at least one SHA-256-bound potential file is required")
     return hashes
@@ -477,8 +531,11 @@ def _lammps_quantity(value: Any, unit: Any = None) -> str:
     return f"{value} {unit_text}"
 
 
-def render_lammps_methods(spec: Mapping[str, Any]) -> str:
+def render_lammps_methods(spec: Mapping[str, Any], *, audience: str = "internal",
+                          include_references: bool = True) -> str:
     """Render LAMMPS force-field, build-package and MD control provenance."""
+    if audience not in {"internal", "manuscript"}:
+        raise MethodsValidationError("audience must be 'internal' or 'manuscript'")
     version = _required_engine_text(spec, "software_version", "version", "lammps_version")
     force_field = spec.get("force_field")
     nested = force_field if isinstance(force_field, Mapping) else {}
@@ -496,7 +553,7 @@ def render_lammps_methods(spec: Mapping[str, Any]) -> str:
             packages.append(token)
     if not packages:
         raise MethodsValidationError("required_packages must contain at least one package")
-    hashes = _lammps_potential_hashes(spec)
+    hashes = _lammps_potential_hashes(spec, audience=audience)
 
     ensemble_raw = spec.get("ensemble")
     ensemble_parameters = spec.get("ensemble_parameters")
@@ -568,17 +625,39 @@ def render_lammps_methods(spec: Mapping[str, Any]) -> str:
         raise MethodsValidationError(f"{ensemble} ensemble requires an explicit timestep with a unit")
     if timestep is not None:
         paragraphs.append("The integration timestep was " + _lammps_quantity(timestep, timestep_unit) + ".")
-    return "# Computational methods\n\n" + "\n\n".join(paragraphs) + "\n"
+    if audience == "manuscript":
+        paragraphs[1] = "The potential files were identified as " + "; ".join(Path(item.split(" (SHA-256 ", 1)[0]).name for item in hashes) + " and the declared force-field family was " + family + "."
+    for field_name, aliases, label in (
+        ("boundary", ("boundary", "periodicity", "boundary_conditions"), "The simulation boundary conditions were "),
+        ("box_dimensions", ("box_dimensions", "box", "simulation_box", "box_size", "cell"), "The simulation box dimensions were "),
+        ("pair_cutoff", ("pair_cutoff", "cutoff", "pair_style_cutoff"), "The pair interaction cutoff was "),
+        ("kspace_style", ("kspace_style", "long_range_solver", "electrostatics_solver"), "Long-range electrostatics were handled using "),
+        ("kspace_accuracy", ("kspace_accuracy", "kspace_tolerance", "ewald_accuracy"), "The long-range solver accuracy was "),
+        ("etol", ("etol", "energy_tolerance"), "The energy-minimization energy tolerance was "),
+        ("ftol", ("ftol", "force_tolerance"), "The energy-minimization force tolerance was "),
+        ("maxiter", ("maxiter", "maximum_iterations"), "The minimizer iteration limit was "),
+        ("maxeval", ("maxeval", "maximum_evaluations"), "The minimizer evaluation limit was "),
+        ("run_steps", ("run_steps", "steps", "total_steps"), "The simulation comprised "),
+        ("equilibration_steps", ("equilibration_steps", "equil_steps"), "The equilibration stage comprised "),
+        ("production_steps", ("production_steps", "sampling_steps"), "The production/sampling stage comprised "),
+    ):
+        value = _first(spec, *aliases)
+        if value is not None:
+            suffix = " steps" if field_name in {"run_steps", "equilibration_steps", "production_steps", "maxiter", "maxeval"} else ""
+            paragraphs.append(label + _render_declared_settings(value, field_name) + suffix + ".")
+    content = "# Computational methods\n\n" + "\n\n".join(paragraphs) + "\n"
+    return _attach_method_references(content, spec, "lammps", include_references=include_references)
 
 
-def render_academic_methods(spec: ComputationalMethodsSpec | Mapping[str, Any]) -> str:
+def render_academic_methods(spec: ComputationalMethodsSpec | Mapping[str, Any], *,
+                            audience: str = "internal", include_references: bool = True) -> str:
     """Render verified workflow settings as connected academic English paragraphs."""
     if isinstance(spec, Mapping) and "engine_name" in spec:
         engine_name = str(spec.get("engine_name") or "").strip().casefold()
         if engine_name == "orca":
-            return render_orca_methods(spec)
+            return render_orca_methods(spec, audience=audience, include_references=include_references)
         if engine_name == "lammps":
-            return render_lammps_methods(spec)
+            return render_lammps_methods(spec, audience=audience, include_references=include_references)
         if engine_name != "cp2k":
             raise MethodsValidationError(f"unsupported or missing engine_name {engine_name!r}")
     selected = spec if isinstance(spec, ComputationalMethodsSpec) else ComputationalMethodsSpec.from_mapping(spec)
@@ -680,12 +759,43 @@ def render_academic_methods(spec: ComputationalMethodsSpec | Mapping[str, Any]) 
         )
     if p3_parts:
         paragraphs.append(" ".join(p3_parts))
-    return "# Computational methods\n\n" + "\n\n".join(paragraphs) + "\n"
+    content = "# Computational methods\n\n" + "\n\n".join(paragraphs) + "\n"
+    citation_spec = asdict(selected) if hasattr(selected, "__dataclass_fields__") else dict(spec)
+    citation_spec.setdefault("engine_name", "cp2k")
+    return _attach_method_references(content, citation_spec, "cp2k", include_references=include_references)
 
 
-def render_computational_methods(spec: ComputationalMethodsSpec | Mapping[str, Any]) -> str:
+def render_academic_methods_bundle(spec: ComputationalMethodsSpec | Mapping[str, Any], *,
+                                   audience: str = "internal",
+                                   include_references: bool = True) -> dict[str, Any]:
+    """Return manuscript Markdown, BibTeX, and auditable citation resolution."""
+    if audience not in {"internal", "manuscript"}:
+        raise MethodsValidationError("audience must be 'internal' or 'manuscript'")
+    from .method_citations import resolve_method_citations
+    engine_name = None
+    if isinstance(spec, Mapping):
+        engine_name = spec.get("engine_name")
+        if not engine_name:
+            software = str(spec.get("software") or spec.get("software_name") or "").casefold()
+            engine_name = next((name for name in ("cp2k", "orca", "lammps") if name in software), None)
+    else:
+        engine_name = "cp2k"
+    citations = resolve_method_citations(engine_name, spec)
+    markdown = render_academic_methods(spec, audience=audience, include_references=include_references)
+    return {
+        "markdown": markdown,
+        "bibtex": citations["bibtex"] if include_references else "",
+        "citations": citations["citations"] if include_references else [],
+        "citation_numbers": citations["citation_numbers"] if include_references else {},
+        "unresolved_citations": citations["unresolved_citations"] if include_references else [],
+    }
+
+
+def render_computational_methods(spec: ComputationalMethodsSpec | Mapping[str, Any], *,
+                                 audience: str = "internal",
+                                 include_references: bool = True) -> str:
     """Compatibility alias for :func:`render_academic_methods`."""
-    return render_academic_methods(spec)
+    return render_academic_methods(spec, audience=audience, include_references=include_references)
 
 
 __all__ = [
@@ -693,6 +803,7 @@ __all__ = [
     "MethodsValidationError",
     "PhysicalQuantity",
     "render_academic_methods",
+    "render_academic_methods_bundle",
     "render_computational_methods",
     "render_orca_methods",
     "render_lammps_methods",
