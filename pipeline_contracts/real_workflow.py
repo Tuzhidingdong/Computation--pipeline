@@ -2035,11 +2035,842 @@ def build_real_workflow_adapter(
     plan: Any,
     project_root: str | Path,
     runtime_config: Mapping[str, Any] | str | Path,
+    *,
+    engine_name: str | None = None,
     **injections: Any,
-) -> RealCP2KWorkflowAdapter | UnavailableWorkflowAdapter:
-    """Build a real-mode adapter or an explicit UNAVAILABLE adapter; never fall back to Mock."""
+) -> RealCP2KWorkflowAdapter | RealMultiEngineWorkflowAdapter | UnavailableWorkflowAdapter:
+    """Dispatch explicitly to CP2K or the ORCA/LAMMPS real workflow.
+
+    Existing CP2K construction is intentionally unchanged. Unknown, missing or
+    conflicting engine bindings return an explicit UNAVAILABLE adapter; there
+    is no engine-to-CP2K fallback.
+    """
     try:
-        adapter = RealCP2KWorkflowAdapter(plan, project_root, runtime_config, **injections)
-        return adapter
+        from .calculation_input import resolve_plan_backend_id
+        selected = str(engine_name or resolve_plan_backend_id(plan)).strip().casefold()
+        declared = resolve_plan_backend_id(plan)
+        if selected != declared:
+            raise RealWorkflowUnavailable(
+                f"explicit engine_name {selected!r} conflicts with CalculationPlan backend {declared!r}"
+            )
+        if selected == "cp2k":
+            return RealCP2KWorkflowAdapter(plan, project_root, runtime_config, **injections)
+        if selected in {"orca", "lammps"}:
+            return RealMultiEngineWorkflowAdapter(
+                plan, project_root, runtime_config, engine_name=selected, **injections
+            )
+        raise RealWorkflowUnavailable(
+            f"no real workflow adapter is registered for engine_name={selected!r}; CP2K fallback is disabled"
+        )
     except Exception as exc:
         return UnavailableWorkflowAdapter(str(exc))
+
+
+class RealMultiEngineWorkflowAdapter:
+    """Real ORCA/LAMMPS workflow over the existing input and native-HPC contracts.
+
+    The adapter deliberately does not inherit from RealCP2KWorkflowAdapter:
+    ORCA and LAMMPS have different input artifacts, runtime validation and
+    output semantics. They still share the versioned native HPC callable.
+    """
+
+    execution_mode = "real"
+
+    def __init__(
+        self,
+        plan: Any,
+        project_root: str | Path,
+        runtime_config: Mapping[str, Any] | str | Path,
+        *,
+        engine_name: str,
+        hpc_backend: Any | None = None,
+        command_runner: Any | None = None,
+    ):
+        from .calculation_input import get_calculation_input_backend, resolve_plan_backend_id
+        from .hpc_callable import BackendCallableHpcAdapter
+
+        selected = str(engine_name or "").strip().casefold()
+        if selected not in {"orca", "lammps"}:
+            raise RealWorkflowUnavailable(
+                "RealMultiEngineWorkflowAdapter accepts only explicit engine_name='orca' or 'lammps'"
+            )
+        if not callable(getattr(plan, "as_dict", None)) or not getattr(plan, "sha256", None):
+            raise RealWorkflowUnavailable("a frozen CalculationPlan with as_dict() and sha256 is required")
+        plan_engine = resolve_plan_backend_id(plan)
+        if plan_engine != selected:
+            raise RealWorkflowUnavailable(
+                f"engine_name {selected!r} does not match CalculationPlan input backend {plan_engine!r}"
+            )
+        operations = {
+            str(stage.get("operation") or "").strip().casefold()
+            for stage in (getattr(plan, "calculations", ()) or ())
+            if isinstance(stage, Mapping)
+        }
+        if not operations or any(not operation.startswith(selected + ".") for operation in operations):
+            raise RealWorkflowUnavailable(
+                f"CalculationPlan operations do not consistently belong to engine {selected!r}"
+            )
+        validator = getattr(plan, "validate", None)
+        if callable(validator):
+            plan_issues = list(validator())
+            if plan_issues:
+                raise RealWorkflowUnavailable(
+                    "frozen CalculationPlan validation failed: " + "; ".join(str(item) for item in plan_issues)
+                )
+        else:
+            require_valid = getattr(plan, "require_valid", None)
+            if callable(require_valid):
+                require_valid()
+            else:
+                raise RealWorkflowUnavailable(
+                    "frozen CalculationPlan must expose validate() or require_valid()"
+                )
+
+        self.plan = plan
+        self.plan_sha256 = str(plan.sha256)
+        self.engine_name = selected
+        self.input_backend = get_calculation_input_backend(selected)
+        self.project_root = Path(project_root).expanduser().resolve()
+        if not self.project_root.is_dir():
+            raise RealWorkflowUnavailable(f"project_root does not exist: {self.project_root}")
+        plan_root = Path(str(getattr(plan, "project_root", "") or "")).expanduser().resolve()
+        if plan_root != self.project_root:
+            raise RealWorkflowUnavailable(
+                "CLI project_root must match the frozen CalculationPlan.project_root"
+            )
+        if isinstance(runtime_config, (str, Path)):
+            self.runtime = load_runtime_config(runtime_config)
+        else:
+            self.runtime = dict(runtime_config)
+        configured_root = Path(
+            (self.runtime.get("data_analysis") or {}).get("project_root") or self.project_root
+        ).expanduser().resolve()
+        if configured_root != self.project_root:
+            raise RealWorkflowUnavailable(
+                "CLI project_root must match data_analysis.project_root in runtime.local.json"
+            )
+        self.active_project_root = Path(
+            self.runtime.get("active_project_root") or self.project_root
+        ).expanduser().resolve()
+        if not self.active_project_root.is_dir():
+            raise RealWorkflowUnavailable(
+                f"active local HPC project root does not exist: {self.active_project_root}"
+            )
+
+        self.backend_id = str(self.plan.execution.get("backend") or "").strip()
+        profile_ref = (self.plan.execution.get("resources") or {}).get("profile")
+        if not profile_ref:
+            raise RealWorkflowUnavailable("CalculationPlan execution.resources.profile is required")
+        try:
+            self.backend_config, self.resources = validate_runtime_for_backend(
+                self.runtime, self.backend_id, str(profile_ref)
+            )
+        except Exception as exc:
+            raise RealWorkflowUnavailable(str(exc)) from exc
+        if hpc_backend is not None:
+            self.hpc = hpc_backend
+        else:
+            self.hpc = BackendCallableHpcAdapter(
+                self.backend_id, self.backend_config,
+                project_root=self.active_project_root,
+                command_runner=command_runner,
+            )
+        if not callable(getattr(getattr(self.hpc, "client", None), "invoke", None)):
+            raise RealWorkflowUnavailable(
+                "multi-engine real execution requires the configured BackendCallableHpcAdapter client"
+            )
+        self.resource_profile = str(profile_ref)
+        self._prepared: dict[str, dict[str, Any]] = {}
+        self._validated: dict[str, dict[str, Any]] = {}
+
+    def _assert_frozen_plan(self) -> None:
+        current = str(getattr(self.plan, "sha256", "") or "")
+        if current != self.plan_sha256:
+            raise RealWorkflowUnavailable(
+                "CalculationPlan changed after the real multi-engine adapter was created"
+            )
+
+    def _stage_spec(self, task: Mapping[str, Any]) -> dict[str, Any]:
+        operation = str(task.get("operation") or "").strip().casefold()
+        if not operation.startswith(self.engine_name + "."):
+            raise RealWorkflowUnavailable(
+                f"task operation {operation!r} does not belong to engine {self.engine_name!r}"
+            )
+        stage_id = str(task.get("stage_id") or "")
+        stage = next(
+            (item for item in self.plan.calculations if str(item.get("id") or "") == stage_id),
+            None,
+        )
+        if stage is None:
+            matches = [
+                item for item in self.plan.calculations
+                if str(item.get("operation") or "").strip().casefold() == operation
+            ]
+            if len(matches) != 1:
+                raise RealWorkflowUnavailable(
+                    f"CalculationPlan has no unique stage declaration for {operation!r}"
+                )
+            stage = matches[0]
+        if str(stage.get("operation") or "").strip().casefold() != operation:
+            raise RealWorkflowUnavailable(
+                "Workflow task operation differs from the frozen CalculationPlan stage"
+            )
+        return dict(stage)
+
+    def _engine_version(self, stage: Mapping[str, Any], task: Mapping[str, Any]) -> str:
+        version = str(stage.get("tool_version") or task.get("tool_version") or "").strip()
+        if self.engine_name == "orca":
+            accepted = {"5.0.1", "5.0.4", "6.1.0"}
+        else:
+            accepted = {"7 Aug 2019", "22 Jul 2025", "4 Jul 2026"}
+        if version not in accepted:
+            raise BackendCallableBlocked(
+                f"{self.engine_name.upper()} runtime version {version or '(missing)'!r} is not an explicitly supported frozen-plan target"
+            )
+        return version
+
+    @staticmethod
+    def _safe_task_component(task_id: str) -> str:
+        import re
+        value = str(task_id or "")
+        if not value or not re.fullmatch(r"[A-Za-z0-9._-]{1,120}", value) or value in {".", ".."}:
+            raise RealWorkflowUnavailable("task_id must be a safe filesystem component")
+        return value
+
+    @staticmethod
+    def _artifact_id(task_id: str, role: str, digest: str) -> str:
+        from .hpc_callable import canonical_sha256
+        return "PIPE-" + canonical_sha256({
+            "task_id": str(task_id), "role": str(role), "sha256": str(digest),
+        })[:24].upper()
+
+    def _requested_outputs(self, stage: Mapping[str, Any]) -> list[str]:
+        raw = stage.get("output_files")
+        if isinstance(raw, Mapping):
+            values = list(raw.keys())
+        elif isinstance(raw, (list, tuple)):
+            values = list(raw)
+        else:
+            values = list(stage.get("outputs") or [])
+        if not values:
+            values = ["orca_output" if self.engine_name == "orca" else "lammps_output"]
+        result = [str(item).strip() for item in values]
+        if any(not item for item in result) or len(set(result)) != len(result):
+            raise RealWorkflowUnavailable("CalculationPlan output role declarations must be non-empty and unique")
+        return result
+
+    def _build_generated_package(
+        self,
+        task: Mapping[str, Any],
+        stage: Mapping[str, Any],
+        records: list[dict[str, Any]],
+    ) -> dict[str, Any]:
+        primary = next((item for item in records if item.get("role") == "primary_input"), None)
+        if primary is None:
+            raise RealWorkflowUnavailable("generated multi-engine package has no primary input")
+        inputs = [{
+            "artifact_id": primary["artifact_id"],
+            "sha256": primary["sha256"],
+            "format_id": primary["format_id"],
+            "role": "primary_input",
+            "name": primary["name"],
+            "local_path": primary["path"],
+        }]
+        dependencies = []
+        local_files = []
+        artifact_refs = []
+        from .models import ArtifactRef
+        for item in records:
+            local_files.append({
+                "path": item["path"], "name": item["name"], "role": item["role"],
+            })
+            artifact_refs.append(ArtifactRef(
+                artifact_id=item["artifact_id"],
+                sha256=item["sha256"],
+                format_id=item["format_id"],
+                uri=Path(item["path"]).resolve(strict=True).as_uri(),
+                source_system="Computation--pipeline:generated",
+            ))
+            if item["role"] != "primary_input":
+                dependencies.append({
+                    "reference": "sha256:" + item["sha256"],
+                    "sha256": item["sha256"],
+                    "format_id": item["format_id"],
+                    "role": item["role"],
+                    "name": item["name"],
+                    "local_path": item["path"],
+                })
+        package = {
+            "engine_name": self.engine_name,
+            "calculation_operation": str(task["operation"]),
+            "resource_profile": self.resource_profile,
+            "inputs": inputs,
+            "dependencies": dependencies,
+            "requested_outputs": self._requested_outputs(stage),
+        }
+        pipeline_reference = {
+            "task_id": str(task["task_id"]),
+            "stage_id": str(task.get("stage_id") or stage.get("id") or ""),
+        }
+        for key, value in (
+            ("project_run_id", task.get("project_run_id")),
+            ("workflow_run_id", task.get("workflow_run_id") or task.get("run_id")),
+        ):
+            if value:
+                pipeline_reference[key] = str(value)
+        return {
+            "backend_package": package,
+            "local_files": local_files,
+            "input_filename": primary["name"],
+            "calculation_operation": str(task["operation"]),
+            "resource_profile": self.resource_profile,
+            "requested_outputs": list(package["requested_outputs"]),
+            "engine_name": self.engine_name,
+            "engine_version": str(stage.get("tool_version") or task.get("tool_version") or ""),
+            "pipeline_reference": pipeline_reference,
+            "registered_input_artifacts": [
+                {
+                    "artifact_id": item["artifact_id"],
+                    "sha256": item["sha256"],
+                    "format_id": item["format_id"],
+                    "staged_name": item["name"],
+                }
+                for item in records
+            ],
+            "_artifact_refs": tuple(artifact_refs),
+            "generated_inputs": [dict(item) for item in records],
+            "calculation_plan_sha256": self.plan_sha256,
+        }
+
+    def _restore_generated(self, task: Mapping[str, Any], stage: Mapping[str, Any], state: Mapping[str, Any]) -> dict[str, Any] | None:
+        saved = state.get("generated_inputs")
+        if (
+            state.get("calculation_plan_sha256") != self.plan_sha256
+            or state.get("engine_name") != self.engine_name
+            or not isinstance(saved, list) or not saved
+        ):
+            return None
+        records: list[dict[str, Any]] = []
+        for item in saved:
+            if not isinstance(item, Mapping):
+                return None
+            path_raw = item.get("path")
+            path = Path(str(path_raw or "")).expanduser()
+            if path.is_symlink() or not path.is_file():
+                return None
+            resolved = path.resolve(strict=True)
+            digest = _sha(resolved)
+            if digest != str(item.get("sha256") or ""):
+                raise RealWorkflowUnavailable(
+                    f"persisted generated input {item.get('name')!r} changed after its SHA-256 receipt"
+                )
+            records.append({
+                "path": str(resolved), "name": str(item.get("name") or resolved.name),
+                "role": str(item.get("role") or ""), "sha256": digest,
+                "format_id": str(item.get("format_id") or ""),
+                "artifact_id": str(item.get("artifact_id") or self._artifact_id(str(task["task_id"]), str(item.get("role") or ""), digest)),
+            })
+        if not any(item["role"] == "primary_input" for item in records):
+            return None
+        return self._build_generated_package(task, stage, records)
+
+    def _prepare_task(
+        self, task: Mapping[str, Any], runtime_state: Mapping[str, Any] | None = None
+    ) -> dict[str, Any]:
+        self._assert_frozen_plan()
+        task_id = str(task.get("task_id") or "")
+        if not task_id:
+            raise RealWorkflowUnavailable("Workflow task_id is required")
+        cached = self._prepared.get(task_id)
+        if cached is not None:
+            return cached
+        stage = self._stage_spec(task)
+        self._engine_version(stage, task)
+        restored = self._restore_generated(task, stage, dict(runtime_state or {}))
+        if restored is not None:
+            self._prepared[task_id] = restored
+            return restored
+
+        from .hpc_callable import local_file_descriptor
+        plan_component = self._safe_task_component(str(self.plan.plan_id))
+        work_root = self.project_root / ".pipeline" / "real-workflow" / plan_component
+        task_root = work_root / self._safe_task_component(task_id)
+        for directory in (self.project_root / ".pipeline", work_root, task_root):
+            if directory.is_symlink():
+                raise RealWorkflowUnavailable(f"refusing symlinked multi-engine output directory: {directory}")
+            directory.mkdir(parents=True, exist_ok=True)
+            resolved = directory.resolve(strict=True)
+            try:
+                resolved.relative_to(self.project_root)
+            except ValueError as exc:
+                raise RealWorkflowUnavailable("generated input directory escapes project_root") from exc
+
+        input_name = "input.inp" if self.engine_name == "orca" else "in.lammps"
+        input_path = task_root / input_name
+        saved_manifest = task_root / ".pipeline-generated-inputs.json"
+        if saved_manifest.is_symlink():
+            raise RealWorkflowUnavailable("generated-input receipt must not be a symlink")
+        if saved_manifest.is_file():
+            try:
+                saved = json.loads(saved_manifest.read_text(encoding="utf-8"))
+            except (OSError, UnicodeError, json.JSONDecodeError) as exc:
+                raise RealWorkflowUnavailable("persisted generated-input receipt is unreadable") from exc
+            if not isinstance(saved, Mapping):
+                raise RealWorkflowUnavailable("persisted generated-input receipt is invalid")
+            restored = self._restore_generated(task, stage, saved)
+            if restored is not None:
+                self._prepared[task_id] = restored
+                return restored
+        if input_path.exists() or input_path.is_symlink():
+            raise RealWorkflowUnavailable(
+                f"refusing to overwrite existing generated input {input_path}; its immutable receipt is missing or stale"
+            )
+        context: dict[str, Any] = {
+            "resources": dict(self.plan.execution.get("resources") or {}),
+            "operation": str(task["operation"]),
+            "calculation_plan": self.plan,
+            "target_runtime": dict(self.plan.execution.get("target_runtime") or {}),
+        }
+        if self.engine_name == "lammps":
+            context["output_path"] = str(input_path)
+        try:
+            generated = self.input_backend.generate_input(self.plan, stage, context=context)
+            payload = generated.encode("utf-8") if isinstance(generated, str) else bytes(generated)
+            with input_path.open("xb") as stream:
+                stream.write(payload)
+                stream.flush()
+                os.fsync(stream.fileno())
+        except Exception:
+            input_path.unlink(missing_ok=True)
+            raise
+
+        records: list[dict[str, Any]] = []
+        primary_descriptor = local_file_descriptor(
+            input_path,
+            role="primary_input",
+            format_id="orca_input" if self.engine_name == "orca" else "lammps_input",
+            name=input_name,
+        )
+        primary_digest = primary_descriptor["sha256"]
+        records.append({
+            "path": primary_descriptor["local_path"], "name": input_name,
+            "role": "primary_input", "sha256": primary_digest,
+            "format_id": primary_descriptor["format_id"],
+            "artifact_id": self._artifact_id(task_id, "primary_input", primary_digest),
+        })
+
+        generated_sidecars = tuple(getattr(generated, "generated_artifacts", ()) or ())
+        for item in generated_sidecars:
+            if not isinstance(item, Mapping):
+                raise RealWorkflowUnavailable("input backend returned an invalid generated sidecar descriptor")
+            sidecar = Path(str(item.get("path") or "")).expanduser()
+            if sidecar.is_symlink() or not sidecar.is_file():
+                raise RealWorkflowUnavailable("generated LAMMPS sidecar is missing or symlinked")
+            sidecar = sidecar.resolve(strict=True)
+            try:
+                sidecar.relative_to(task_root.resolve(strict=True))
+            except ValueError as exc:
+                raise RealWorkflowUnavailable("generated LAMMPS sidecar escapes its task workspace") from exc
+            role = str(item.get("role") or "")
+            if not role:
+                raise RealWorkflowUnavailable("generated LAMMPS sidecar has no declared role")
+            descriptor = local_file_descriptor(
+                sidecar, role=role,
+                format_id="lammps_data" if role == "structure_data" else "lammps_potential",
+                name=sidecar.name,
+            )
+            if item.get("sha256") and item["sha256"] != descriptor["sha256"]:
+                raise RealWorkflowUnavailable(f"generated sidecar {sidecar.name!r} SHA-256 receipt mismatch")
+            records.append({
+                "path": descriptor["local_path"], "name": sidecar.name,
+                "role": role, "sha256": descriptor["sha256"],
+                "format_id": descriptor["format_id"],
+                "artifact_id": self._artifact_id(task_id, role + ":" + sidecar.name, descriptor["sha256"]),
+            })
+        if self.engine_name == "lammps" and not any(item["role"] == "structure_data" for item in records):
+            raise RealWorkflowUnavailable("LAMMPS generation must produce the paired structure.data sidecar")
+        prepared = self._build_generated_package(task, stage, records)
+        receipt = {
+            "engine_name": self.engine_name,
+            "calculation_plan_sha256": self.plan_sha256,
+            "generated_inputs": records,
+        }
+        try:
+            with saved_manifest.open("x", encoding="utf-8", newline="\n") as stream:
+                json.dump(receipt, stream, ensure_ascii=False, sort_keys=True, indent=2)
+                stream.write("\n")
+                stream.flush()
+                os.fsync(stream.fileno())
+        except FileExistsError as exc:
+            raise RealWorkflowUnavailable("generated-input receipt already exists; refusing to replace it") from exc
+        self._prepared[task_id] = prepared
+        return prepared
+
+    def _manifest(
+        self, task: Mapping[str, Any], prepared: Mapping[str, Any],
+        runtime_state: Mapping[str, Any] | None = None,
+        authorization: Mapping[str, Any] | None = None,
+    ) -> Any:
+        from .models import HpcTaskManifest
+        payload = {
+            key: value for key, value in prepared.items()
+            if key != "_artifact_refs"
+        }
+        payload["pipeline_reference"] = dict(prepared["pipeline_reference"])
+        payload["authorization"] = dict(authorization or {})
+        state = dict(runtime_state or {})
+        payload["resource_overrides"] = dict(state.get("resource_overrides") or {})
+        return HpcTaskManifest(
+            str(task["task_id"]),
+            tuple(prepared["_artifact_refs"]),
+            payload=payload,
+        )
+
+    def _call_package(
+        self, operation: str, task: Mapping[str, Any], prepared: Mapping[str, Any],
+        *, authorization: Mapping[str, Any] | None = None,
+        prepared_reference: str | None = None,
+        backend_job_reference: Mapping[str, Any] | None = None,
+    ) -> Any:
+        from .hpc_callable import package_identity, stable_idempotency_key
+        package = dict(prepared["backend_package"])
+        _package_id, digest = package_identity(package)
+        pipeline_reference = dict(prepared["pipeline_reference"])
+        idempotency_key = stable_idempotency_key(self.backend_id, pipeline_reference, digest)
+        invocation_id = "inv-" + uuid.uuid5(uuid.NAMESPACE_URL, idempotency_key).hex
+        if operation == "validate_input":
+            invocation_id += "-validate"
+            idempotency_key = hashlib.sha256((idempotency_key + ":validate_input").encode("utf-8")).hexdigest()
+        return self.hpc.client.invoke(
+            operation,
+            invocation_id=invocation_id,
+            idempotency_key=idempotency_key,
+            pipeline_reference=pipeline_reference,
+            package=package,
+            package_sha256=digest,
+            authorization=dict(authorization or {}) if authorization is not None else None,
+            prepared_reference=prepared_reference,
+            backend_job_reference=dict(backend_job_reference) if backend_job_reference is not None else None,
+            engine_name=self.engine_name,
+        )
+
+    def preflight(self, task: Mapping[str, Any]) -> Mapping[str, Any]:
+        from .hpc_callable import extract_supported_operations, package_identity
+        task_id = str(task.get("task_id") or "")
+        try:
+            self._assert_frozen_plan()
+            prepared = self._prepare_task(task)
+            pipe_ref = dict(prepared["pipeline_reference"])
+            caps = self.hpc.client.invoke(
+                "capabilities",
+                invocation_id="inv-capabilities-" + self.engine_name,
+                idempotency_key=hashlib.sha256(
+                    (self.backend_id + ":" + self.engine_name + ":capabilities").encode("utf-8")
+                ).hexdigest(),
+                pipeline_reference=pipe_ref,
+                engine_name=self.engine_name,
+            )
+            available = extract_supported_operations(caps)
+            required = {"capabilities", "preflight", "prepare", "submit", "status", "reconcile", "collect"}
+            # UCAS implements engine-specific ORCA/LAMMPS validate_input. BeiLong's
+            # shared validate_input remains CP2K-only; its ORCA/LAMMPS executable
+            # evidence is checked by its persisted USER_SUPPLIED owner report at submit.
+            if self.backend_id == "ucas":
+                required.add("validate_input")
+            missing = sorted(required - available)
+            if missing:
+                raise BackendCallableBlocked(
+                    "selected HPC callable is missing required multi-engine operation(s): " + ", ".join(missing)
+                )
+            caps_data = (caps.raw or {}).get("capabilities") or {}
+            engine_names = (
+                caps_data.get("engine_names")
+                or caps_data.get("supported_engine_names")
+                or caps_data.get("supported_engines")
+                if isinstance(caps_data, Mapping) else None
+            )
+            if isinstance(engine_names, (list, tuple, set)) and self.engine_name not in {
+                str(item).strip().casefold() for item in engine_names
+            }:
+                raise BackendCallableBlocked(
+                    f"selected HPC callable does not declare engine {self.engine_name!r}"
+                )
+
+            preflight = self._call_package("preflight", task, prepared)
+            if preflight.state != "READY":
+                detail = "; ".join(
+                    str(item.get("message") or item.get("code") or "preflight blocked")
+                    for item in preflight.diagnostics
+                )
+                raise BackendCallableBlocked(
+                    f"{self.backend_id} {self.engine_name} package preflight returned {preflight.state}: {detail}"
+                )
+            if self.backend_id == "ucas":
+                validation = self._call_package("validate_input", task, prepared)
+                if validation.state != "VALIDATED":
+                    detail = "; ".join(
+                        str(item.get("message") or item.get("code") or "input validation blocked")
+                        for item in validation.diagnostics
+                    )
+                    raise BackendCallableBlocked(
+                        f"{self.backend_id} {self.engine_name} engine-specific validate_input returned {validation.state}: {detail}"
+                    )
+                validation_receipt = dict(validation.raw or {})
+            else:
+                # BeiLong's validate_input route is CP2K-specific. Its
+                # ORCA/LAMMPS validation evidence must be present in the
+                # existing owner-issued validation report; never run CP2K
+                # --check against a non-CP2K deck or fabricate that report.
+                validation_receipt = {
+                    "status": "OWNER_VALIDATION_REPORT_REQUIRED",
+                    "engine_name": self.engine_name,
+                    "source": "BeiLong_HPC existing owner authorization gate",
+                }
+            self._validated[task_id] = validation_receipt
+            _package_id, digest = package_identity(prepared["backend_package"])
+            return {
+                "ready": True,
+                "status": "READY",
+                "backend": self.backend_id,
+                "engine_name": self.engine_name,
+                "resource_profile": self.resource_profile,
+                "package_sha256": digest,
+                "input_files": [
+                    {"role": item["role"], "name": item["name"], "sha256": item["sha256"]}
+                    for item in prepared["generated_inputs"]
+                ],
+                "validation": dict(validation_receipt),
+                "execution_mode": "real",
+            }
+        except BackendCallableBlocked as exc:
+            return {"ready": False, "status": "BLOCKED", "reason": str(exc)}
+        except BackendCallableUnavailable as exc:
+            return {"ready": False, "status": "UNAVAILABLE", "reason": str(exc)}
+        except Exception as exc:
+            return {
+                "ready": False, "status": "BLOCKED",
+                "reason": f"{type(exc).__name__}: {exc}",
+            }
+
+    def execute(
+        self,
+        task: Mapping[str, Any],
+        existing_job_id: str | None = None,
+        *,
+        runtime_state: Mapping[str, Any] | None = None,
+        on_submission_intent: Callable[[Mapping[str, Any]], None] | None = None,
+        on_job_submitted: Callable[[str, Mapping[str, Any]], None] | None = None,
+    ) -> ExecutionResult:
+        from .hpc_callable import (
+            BackendSubmissionUnknown, BackendCallableBlocked, BackendCallableUnavailable,
+        )
+        from .models import HpcState, JobReference
+        task_id = str(task["task_id"])
+        state = dict(runtime_state or {})
+        try:
+            self._assert_frozen_plan()
+            prepared = self._prepare_task(task, state)
+            if task_id not in self._validated:
+                preflight = self.preflight(task)
+                if not preflight.get("ready"):
+                    status = str(preflight.get("status") or "BLOCKED")
+                    return ExecutionResult(
+                        status="UNAVAILABLE" if status == "UNAVAILABLE" else "BLOCKED",
+                        diagnostics=(str(preflight.get("reason") or "multi-engine preflight failed"),),
+                        execution_mode="real",
+                        runtime={
+                            "engine_name": self.engine_name,
+                            "calculation_plan_sha256": self.plan_sha256,
+                            "generated_inputs": list(prepared["generated_inputs"]),
+                        },
+                    )
+
+            authorization = state.get("authorization") or state.get("owner_authorization") or task.get("authorization")
+            authorization = dict(authorization) if isinstance(authorization, Mapping) else {}
+            manifest = self._manifest(task, prepared, state, authorization)
+            persisted_job_ref = state.get("backend_job_reference")
+            if existing_job_id:
+                self.hpc.attach_task(
+                    manifest,
+                    prepared_reference=state.get("prepared_reference"),
+                    runtime_state=state,
+                    backend_job_reference=persisted_job_ref or {"opaque_id": str(existing_job_id)},
+                )
+                job = JobReference(str(existing_job_id), task_id, self.backend_id)
+            elif state.get("submission_intent"):
+                self.hpc.attach_task(
+                    manifest,
+                    prepared_reference=state.get("prepared_reference"),
+                    runtime_state=state,
+                    backend_job_reference=persisted_job_ref,
+                )
+                found = self.hpc.reconcile_submission(
+                    str(state.get("invocation_id") or ""),
+                    str(state.get("idempotency_key") or ""),
+                    dict(state.get("pipeline_reference") or prepared["pipeline_reference"]),
+                    str(state.get("package_sha256") or ""),
+                )
+                if not found:
+                    raise BackendSubmissionUnknown(
+                        self.backend_id,
+                        str(state.get("invocation_id") or ""),
+                        str(state.get("idempotency_key") or ""),
+                        "The prior multi-engine submit remains uncertain; reconcile this invocation and do not resubmit.",
+                    )
+                job = JobReference(str(found), task_id, self.backend_id)
+                if on_job_submitted:
+                    on_job_submitted(str(found), self.hpc.execution_state(task_id))
+            else:
+                persisted_prepared = state.get("prepared_reference")
+                if persisted_prepared:
+                    self.hpc.attach_task(
+                        manifest,
+                        prepared_reference=str(persisted_prepared),
+                        runtime_state=state,
+                        backend_job_reference=persisted_job_ref,
+                    )
+                else:
+                    self.hpc.stage_inputs(manifest)
+                if not authorization:
+                    receipt = self.hpc.execution_state(task_id)
+                    return ExecutionResult(
+                        status="BLOCKED",
+                        diagnostics=(
+                            "Owner authorization is required after successful preflight, engine-specific validation and prepare; no scheduler submission was attempted.",
+                        ),
+                        execution_mode="real",
+                        runtime={
+                            **receipt,
+                            "engine_name": self.engine_name,
+                            "calculation_plan_sha256": self.plan_sha256,
+                            "generated_inputs": list(prepared["generated_inputs"]),
+                            "validation": dict(self._validated.get(task_id) or {}),
+                        },
+                    )
+                job = self.hpc.submit(
+                    manifest,
+                    on_submission_intent=on_submission_intent,
+                    on_job_submitted=on_job_submitted,
+                )
+
+            status = self.hpc.get_status(job)
+            receipt = self.hpc.execution_state(task_id)
+            runtime = {
+                **receipt,
+                "engine_name": self.engine_name,
+                "calculation_plan_sha256": self.plan_sha256,
+                "generated_inputs": list(prepared["generated_inputs"]),
+                "validation": dict(self._validated.get(task_id) or state.get("validation") or {}),
+            }
+            if status.state in {HpcState.SUBMITTED, HpcState.QUEUED, HpcState.RUNNING, HpcState.UNKNOWN}:
+                normalized = {
+                    HpcState.SUBMITTED: "SUBMITTED",
+                    HpcState.QUEUED: "QUEUED",
+                    HpcState.RUNNING: "RUNNING",
+                    HpcState.UNKNOWN: "UNAVAILABLE",
+                }[status.state]
+                return ExecutionResult(
+                    status=normalized,
+                    job_id=job.job_id,
+                    scheduler_state=str(status.scheduler_state or normalized),
+                    diagnostics=tuple(item.message for item in status.diagnostics),
+                    execution_mode="real",
+                    runtime=runtime,
+                )
+            record = self.hpc.get_record(job)
+            if str(record.scheduler_state).upper() != "COMPLETED":
+                terminal = str(record.scheduler_state or status.scheduler_state).upper()
+                outcome = "CANCELLED" if terminal == "CANCELLED" else (
+                    "FAILED_PERMANENT" if terminal in {"FAILED", "TIMEOUT", "OUT_OF_MEMORY"} else "FAILED_INFRASTRUCTURE"
+                )
+                return ExecutionResult(
+                    status=outcome,
+                    job_id=job.job_id,
+                    scheduler_state=terminal,
+                    application_exit_code=record.application_exit_code,
+                    diagnostics=(f"Backend reports terminal state {terminal}; automatic resubmission is prohibited.",),
+                    execution_mode="real",
+                    runtime=runtime,
+                )
+            if record.application_exit_code is None:
+                return ExecutionResult(
+                    status="INTERRUPTED_RECOVERY",
+                    job_id=job.job_id,
+                    scheduler_state="COMPLETED",
+                    diagnostics=("Backend completion lacks application exit evidence; query the same opaque job reference again.",),
+                    execution_mode="real",
+                    runtime=runtime,
+                )
+            if record.application_exit_code != 0:
+                return ExecutionResult(
+                    status="FAILED_PERMANENT",
+                    job_id=job.job_id,
+                    scheduler_state="COMPLETED",
+                    application_exit_code=record.application_exit_code,
+                    diagnostics=(f"{self.engine_name.upper()} application returned a non-zero exit code.",),
+                    execution_mode="real",
+                    runtime=runtime,
+                )
+            output_roles = list(prepared["requested_outputs"])
+            staged = tuple(self.hpc.retrieve_selected_outputs(job, output_roles))
+            if len(staged) != len(output_roles):
+                raise RealWorkflowUnavailable(
+                    "backend collect count does not match the declared output role list"
+                )
+            integrity = self.hpc.verify_hashes(staged)
+            if not integrity.verified:
+                raise RealWorkflowUnavailable(
+                    "collected multi-engine output failed SHA-256 verification: " + "; ".join(integrity.failures)
+                )
+            outputs = [
+                {"artifact_id": item.artifact_id, "sha256": item.sha256, "kind": role}
+                for role, item in zip(output_roles, staged)
+            ]
+            return ExecutionResult(
+                status="COMPLETED",
+                job_id=job.job_id,
+                scheduler_state="COMPLETED",
+                application_exit_code=0,
+                output_artifacts=tuple(outputs),
+                converged=None,
+                qc={
+                    "status": "NOT_ASSESSED",
+                    "engine": self.engine_name,
+                    "note": "Execution and byte integrity were verified; scientific QC and owner acceptance remain separate gates.",
+                },
+                diagnostics=(),
+                execution_mode="real",
+                runtime=runtime,
+            )
+        except BackendSubmissionUnknown:
+            raise
+        except BackendCallableBlocked as exc:
+            return ExecutionResult(
+                status="BLOCKED", diagnostics=(str(exc),), execution_mode="real",
+                runtime={
+                    "engine_name": self.engine_name,
+                    "calculation_plan_sha256": self.plan_sha256,
+                    "generated_inputs": list(self._prepared.get(task_id, {}).get("generated_inputs") or []),
+                },
+            )
+        except BackendCallableUnavailable as exc:
+            return ExecutionResult(
+                status="UNAVAILABLE", diagnostics=(str(exc),), execution_mode="real",
+            )
+        except Exception as exc:
+            return ExecutionResult(
+                status="FAILED_PERMANENT",
+                diagnostics=(f"{type(exc).__name__}: {exc}",),
+                execution_mode="real",
+            )
+
+    def analyze(self, task: Mapping[str, Any], artifacts: tuple[Mapping[str, Any], ...]) -> ExecutionResult:
+        return ExecutionResult(
+            status="COMPLETED",
+            output_artifacts=tuple(dict(item) for item in artifacts),
+            qc={"status": "NOT_ASSESSED", "engine": self.engine_name},
+            diagnostics=("Data_analysis post-processing is a separate engine-specific integration step.",),
+            execution_mode="real",
+        )
+
+
