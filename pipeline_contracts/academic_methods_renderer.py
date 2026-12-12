@@ -425,20 +425,10 @@ def render_orca_methods(spec: Mapping[str, Any]) -> str:
     paragraphs = [
         f"Calculations were performed using ORCA {version} with the {functional} exchange–correlation functional and the {basis} basis set. The declared task was {task}.",
     ]
-    dispersion = _first(spec, "dispersion_correction", "dispersion", "dispersion_model")
-    if dispersion is not None:
-        paragraphs.append(
-            "The dispersion treatment was specified as "
-            + _text(dispersion, "dispersion_correction", required=True)
-            + "."
-        )
-    solvation = _first(spec, "solvation_model", "solvation", "solvent_model")
-    if solvation is not None:
-        paragraphs.append(
-            "Solvation was treated using "
-            + _text(solvation, "solvation_model", required=True)
-            + "."
-        )
+    dispersion = _required_engine_text(spec, "dispersion_correction", "dispersion", "dispersion_model")
+    paragraphs.append("The dispersion treatment was specified as " + dispersion + ".")
+    solvation = _required_engine_text(spec, "solvation_model", "solvation", "solvent_model")
+    paragraphs.append("Solvation was treated using " + solvation + ".")
     paragraphs.append("The reported convergence criteria were " + criteria + ".")
     return "# Computational methods\n\n" + "\n\n".join(paragraphs) + "\n"
 
@@ -492,9 +482,7 @@ def render_lammps_methods(spec: Mapping[str, Any]) -> str:
     force_field = spec.get("force_field")
     nested = force_field if isinstance(force_field, Mapping) else {}
     family_value = _first(spec, "force_field_family", "family")
-    family = _required_engine_text(spec, "force_field_family", "family") if family_value is not None else (
-        _required_engine_text(nested, "family")
-    )
+    family = _required_engine_text(spec, "force_field_family", "family") if family_value is not None else _required_engine_text(nested, "family")
     package_values = _first(spec, "required_packages", "packages")
     if package_values is None:
         package_values = nested.get("required_packages")
@@ -519,36 +507,62 @@ def render_lammps_methods(spec: Mapping[str, Any]) -> str:
         ensemble = _text(ensemble_raw, "ensemble", required=True).upper()
     if ensemble not in {"MINIMIZE", "NVT", "NPT"}:
         raise MethodsValidationError("ensemble must be one of minimize, nvt or npt")
+    parameters = ensemble_parameters if isinstance(ensemble_parameters, Mapping) else {}
+
+    units = _text(_first(spec, "units", "unit_style"), "units")
+    time_unit = _text(_first(spec, "timestep_unit", "time_unit"), "timestep_unit")
+    pressure_unit = _text(_first(spec, "pressure_unit"), "pressure_unit")
+    if units is not None:
+        normalized_units = units.casefold()
+        if normalized_units not in {"metal", "real"}:
+            raise MethodsValidationError("units must be 'metal' or 'real' when supplied")
+        time_unit = time_unit or ("ps" if normalized_units == "metal" else "fs")
+        pressure_unit = pressure_unit or ("bar" if normalized_units == "metal" else "atm")
 
     thermostat = _first(spec, "thermostat")
     barostat = _first(spec, "barostat")
-    if isinstance(ensemble_parameters, Mapping):
-        thermostat = thermostat if thermostat is not None else ensemble_parameters.get("thermostat")
-        barostat = barostat if barostat is not None else ensemble_parameters.get("barostat")
+    if ensemble in {"NVT", "NPT"} and thermostat is None:
+        keys = ("temp_start", "temp_stop", "temp_damp")
+        missing = [key for key in keys if parameters.get(key) is None]
+        if missing:
+            raise MethodsValidationError("NVT/NPT requires an explicit thermostat or ensemble.parameters values: " + ", ".join(missing))
+        if not time_unit:
+            raise MethodsValidationError("LAMMPS units or an explicit timestep_unit is required to render thermostat damping")
+        thermostat = {
+            "temperature start": f"{parameters['temp_start']} K",
+            "temperature stop": f"{parameters['temp_stop']} K",
+            "temperature damping": f"{parameters['temp_damp']} {time_unit}",
+        }
+    if ensemble == "NPT" and barostat is None:
+        keys = ("pressure_start", "pressure_stop", "pressure_damp", "pressure_mode")
+        missing = [key for key in keys if parameters.get(key) is None]
+        if missing:
+            raise MethodsValidationError("NPT requires an explicit barostat or ensemble.parameters values: " + ", ".join(missing))
+        if not pressure_unit or not time_unit:
+            raise MethodsValidationError("LAMMPS units or explicit pressure_unit/timestep_unit is required to render barostat settings")
+        barostat = {
+            "pressure mode": parameters["pressure_mode"],
+            "pressure start": f"{parameters['pressure_start']} {pressure_unit}",
+            "pressure stop": f"{parameters['pressure_stop']} {pressure_unit}",
+            "pressure damping": f"{parameters['pressure_damp']} {time_unit}",
+        }
+
     paragraphs = [
         f"Classical molecular-dynamics calculations were performed using LAMMPS {version} with the {family} force-field family.",
         "The potential provenance was bound to " + "; ".join(hashes) + ".",
         "The LAMMPS executable was required to include the " + ", ".join(packages) + " packages.",
         f"The simulation used the {ensemble} ensemble.",
     ]
-    if ensemble in {"NVT", "NPT"}:
-        if thermostat is None:
-            raise MethodsValidationError(f"{ensemble} ensemble requires an explicit thermostat description")
+    if thermostat is not None:
         paragraphs.append("Temperature control used " + _render_declared_settings(thermostat, "thermostat") + ".")
-    elif thermostat is not None:
-        paragraphs.append("Temperature control used " + _render_declared_settings(thermostat, "thermostat") + ".")
-    if ensemble == "NPT":
-        if barostat is None:
-            raise MethodsValidationError("NPT ensemble requires an explicit barostat description")
-        paragraphs.append("Pressure control used " + _render_declared_settings(barostat, "barostat") + ".")
-    elif barostat is not None:
+    if barostat is not None:
         paragraphs.append("Pressure control used " + _render_declared_settings(barostat, "barostat") + ".")
     timestep = _first(spec, "timestep")
     timestep_unit = _first(spec, "timestep_unit")
-    if timestep is None and isinstance(ensemble_parameters, Mapping):
-        timestep = ensemble_parameters.get("timestep")
-    if timestep_unit is None and isinstance(ensemble_parameters, Mapping):
-        timestep_unit = ensemble_parameters.get("timestep_unit")
+    if timestep is None:
+        timestep = parameters.get("timestep")
+    if timestep_unit is None:
+        timestep_unit = parameters.get("timestep_unit") or time_unit
     if ensemble in {"NVT", "NPT"} and timestep is None:
         raise MethodsValidationError(f"{ensemble} ensemble requires an explicit timestep with a unit")
     if timestep is not None:
@@ -564,8 +578,8 @@ def render_academic_methods(spec: ComputationalMethodsSpec | Mapping[str, Any]) 
             return render_orca_methods(spec)
         if engine_name == "lammps":
             return render_lammps_methods(spec)
-        if engine_name not in {"", "cp2k"}:
-            raise MethodsValidationError(f"unsupported engine_name {engine_name!r}")
+        if engine_name != "cp2k":
+            raise MethodsValidationError(f"unsupported or missing engine_name {engine_name!r}")
     selected = spec if isinstance(spec, ComputationalMethodsSpec) else ComputationalMethodsSpec.from_mapping(spec)
     selected.validate()
 
