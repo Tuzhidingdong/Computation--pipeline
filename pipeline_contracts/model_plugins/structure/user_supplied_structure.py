@@ -63,11 +63,13 @@ class StructureInput:
     format: str | None = None
     original_filename: str | None = None
     imported_by: str | None = None
+    source_type: str = "USER_SUPPLIED"
+    schema_version: str = INPUT_SCHEMA_VERSION
+    # Keep the original positional constructor stable: new optional metadata
+    # follows the legacy source_type/schema_version parameters.
     model_family: str | None = None
     periodicity: str | None = None
     requested_calculation_operations: tuple[str, ...] = ()
-    source_type: str = "USER_SUPPLIED"
-    schema_version: str = INPUT_SCHEMA_VERSION
 
     @classmethod
     def from_mapping(cls, value: Mapping[str, Any]) -> "StructureInput":
@@ -112,9 +114,21 @@ class StructureInput:
         operations = tuple(sorted(set(str(item).strip() for item in raw_operations)))
         if any(item not in allowed_operations for item in operations):
             raise StructureInputError("requested_calculation_operations contains an unknown ORCA/LAMMPS operation")
-        return cls(source, str(value["project_id"]), str(value["project_run_id"]),
-                   str(value["target_id"]), str(expected).lower() if expected else None,
-                   fmt, name or None, actor, family, periodicity, operations)
+        return cls(
+            source_path=source,
+            project_id=str(value["project_id"]),
+            project_run_id=str(value["project_run_id"]),
+            target_id=str(value["target_id"]),
+            expected_sha256=str(expected).lower() if expected else None,
+            format=fmt,
+            original_filename=name or None,
+            imported_by=actor,
+            source_type="USER_SUPPLIED",
+            schema_version=INPUT_SCHEMA_VERSION,
+            model_family=family,
+            periodicity=periodicity,
+            requested_calculation_operations=operations,
+        )
 
 
 def _identifier(value: Any, name: str) -> str:
