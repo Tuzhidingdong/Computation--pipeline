@@ -1221,3 +1221,38 @@ def test_visualization_request_delivery_metadata_is_removed_before_dft_kwargs():
     forwarded = _strip_delivery_metadata(request.parameters)
     assert forwarded == {"chart_type": "grouped_bar"}
     assert not ({"table_ids", "figure_caption", "figure_number", "related_structures"} & set(forwarded))
+
+
+@pytest.mark.parametrize("engine", ["orca", "lammps"])
+def test_manuscript_method_narrative_excludes_cp2k_fields_for_other_engines(tmp_path: Path, engine: str):
+    root, api, request = _fixture(tmp_path)
+    request["calculation_plan"]["execution"] = {"engine_name": engine, "backend": engine}
+    request["calculation_plan"]["metadata"]["engine_name"] = engine
+    if engine == "orca":
+        request["calculation_plan"]["method"] = {
+            "engine_name": "orca", "software": "ORCA", "software_version": "6.0.1",
+            "functional": "PBE0", "basis_set": "def2-TZVP",
+            "dispersion_correction": "D4", "solvation_model": "CPCM(water)",
+            "task_type": "OPT", "charge": 0, "multiplicity": 1,
+            "ri_approximation": "RIJCOSX", "aux_basis": "def2/J",
+        }
+    else:
+        request["calculation_plan"]["method"] = {
+            "engine_name": "lammps", "software": "LAMMPS", "software_version": "2022",
+            "force_field_family": "EAM/alloy", "required_packages": ["MANYBODY"],
+            "ensemble": {"kind": "minimize"},
+            "potential_files": [{"input_name": "Cu.eam.alloy", "sha256": "f" * 64}],
+            "units": "metal", "boundary": "p p p", "run_steps": 1000,
+        }
+    result = build_manuscript_grade_deliverables(
+        request, data_analysis_api=api, project_root=root,
+    )
+    _, methods, _ = _read_deliverable(root, api, result, "computational_methods.md")
+    text = methods.decode("utf-8")
+    assert "## References" in text
+    assert "CUTOFF" not in text and "REL_CUTOFF" not in text
+    assert "Poisson 求解器" not in text
+    if engine == "orca":
+        assert "ORCA" in text and "RIJCOSX" in text
+    else:
+        assert "LAMMPS" in text and "EAM/alloy" in text
