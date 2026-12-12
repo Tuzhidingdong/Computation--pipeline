@@ -295,3 +295,20 @@ def test_lammps_optional_controls_and_audience_specific_potential_provenance():
     assert "10.1103/PhysRevB.29.6443" in manuscript["bibtex"]
     assert "CUTOFF" not in manuscript["markdown"]
     assert "Poisson solver" not in manuscript["markdown"]
+
+
+def test_cp2k_mapping_preserves_user_custom_citations_through_strict_spec_conversion():
+    from pipeline_contracts.academic_methods_renderer import render_academic_methods_bundle
+
+    spec = _complete_spec()
+    spec["custom_citations"] = [{
+        "key": "myCP2KMethod2024",
+        "authors": "Author, A.",
+        "title": "A user-supplied CP2K method reference",
+        "journal": "Example Journal",
+        "year": 2024,
+    }]
+    bundle = render_academic_methods_bundle(spec)
+    assert "myCP2KMethod2024" in bundle["bibtex"]
+    assert "A user-supplied CP2K method reference" in bundle["markdown"]
+    assert bundle["citations"]
