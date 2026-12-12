@@ -391,17 +391,38 @@ def resolve_method_citations(engine_name: str | None, spec: Mapping[str, Any] | 
 
     custom_values = source.get("custom_citations") or ()
     if isinstance(custom_values, Mapping):
-        custom_values = [custom_values]
+        if "key" in custom_values or "bibtex" in custom_values:
+            custom_values = [custom_values]
+        else:
+            # A mapping may associate a method/potential name directly with its
+            # citation record, e.g. {"MY_XC": {"key": ..., "authors": ...}}.
+            custom_values = [
+                {**dict(value), "applies_to": value.get("applies_to") or target}
+                for target, value in custom_values.items()
+                if isinstance(value, Mapping)
+            ]
     if not isinstance(custom_values, (list, tuple)):
         raise ValueError("custom_citations must be a sequence or mapping")
+    custom_targets: set[str] = set()
     for item in custom_values:
         if not isinstance(item, Mapping):
             raise ValueError("custom_citations entries must be objects")
+        targets = (
+            item.get("applies_to"), item.get("method"), item.get("component"),
+            item.get("item"), item.get("name"),
+        )
+        custom_targets.update(_norm(target) for target in targets if target not in (None, ""))
         citation = _custom_citation(item)
         if citation is not None and citation.key not in seen:
             seen.add(citation.key)
             citations.append(citation)
 
+    # Custom references only resolve unknown components when their target is
+    # explicit; otherwise the author-action warning remains fail-honest.
+    unresolved = [
+        message for message in unresolved
+        if _norm(message.split(" for ", 1)[-1]) not in custom_targets
+    ]
     unresolved = list(dict.fromkeys(unresolved))
     numbers = {item.key: f"[{index}]" for index, item in enumerate(citations, 1)}
     bibtex = "\n\n".join(
