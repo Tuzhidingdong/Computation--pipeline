@@ -562,6 +562,8 @@ def test_dual_package_separates_owner_lineage_from_clean_journal_si(tmp_path: Pa
     si_tables = journal / "SI_tables.xlsx"
     coordinates = journal / "SI_optimized_coordinates.xyz"
     assert methods.is_file() and si_tables.is_file() and coordinates.is_file()
+    assert (journal / "references.bib").is_file()
+    assert (owner / "references.bib").is_file()
     method_text = methods.read_text(encoding="utf-8")
     assert "PBE" in method_text and "D3(BJ)" in method_text
     assert "[未在已验证输入中声明]" not in method_text
@@ -1264,3 +1266,78 @@ def test_large_bond_order_sets_are_summarised_in_results_and_table_s3(tmp_path: 
     assert bond_orders_cell.count("synthetic pair") == 12
     assert "synthetic pair 013" not in results_text
     assert "synthetic pair 013" not in bond_orders_cell
+
+
+@pytest.mark.parametrize("engine", ["orca", "lammps"])
+def test_multiengine_dual_audience_packages_include_clean_references(tmp_path: Path, engine: str):
+    root, api, request = _fixture(tmp_path)
+    request["calculation_plan"]["execution"] = {"backend": engine, "engine_name": engine}
+    request["calculation_plan"]["metadata"]["engine_name"] = engine
+    if engine == "orca":
+        request["calculation_plan"]["method"] = {
+            "engine_name": "orca",
+            "software": "ORCA",
+            "software_version": "6.0.1",
+            "functional": "PBE0",
+            "basis_set": "def2-TZVP",
+            "dispersion_correction": "D4",
+            "solvation_model": "CPCM(water)",
+            "task_type": "OPT",
+            "convergence_criteria": {"SCF": "TightSCF", "geometry": "TightOpt"},
+            "charge": 0,
+            "multiplicity": 1,
+            "grid": "Grid6",
+            "ri_approximation": "RIJCOSX",
+            "aux_basis": "def2/J",
+        }
+    else:
+        request["calculation_plan"]["method"] = {
+            "engine_name": "lammps",
+            "software": "LAMMPS",
+            "software_version": "2022",
+            "force_field_family": "EAM/alloy",
+            "potential_files": [{"path": "Cu.eam.alloy", "sha256": "d" * 64}],
+            "required_packages": ["MANYBODY"],
+            "ensemble": {"kind": "minimize"},
+            "units": "metal",
+            "boundary": "p p p",
+            "box_dimensions": [20, 20, 20],
+            "pair_cutoff": 6.5,
+            "run_steps": 1000,
+        }
+
+    result = build_dual_audience_delivery(
+        request,
+        data_analysis_api=api,
+        project_root=root,
+        delivery_root=tmp_path / "delivery",
+        visualization_executor=SyntheticFigureRenderer(api),
+        visual_qa_reports=[{
+            "schema_version": "visual_qa_report.v1.0.0",
+            "passed": True,
+            "collision_count": 0,
+            "clipping_count": 0,
+            "dpi": 300,
+        }],
+    )
+    assert result.status == "COMPLETED"
+    journal = Path(result.journal_submission_directory)
+    owner = Path(result.owner_audit_directory)
+    methods = (journal / "computational_methods_manuscript.md").read_text(encoding="utf-8")
+    bib = (journal / "references.bib").read_text(encoding="utf-8")
+    assert "## References" in methods
+    assert "@article{" in bib or "@inproceedings{" in bib
+    assert (owner / "references.bib").read_text(encoding="utf-8") == bib
+    if engine == "orca":
+        assert "ORCA 6.0.1" in methods
+        assert "RIJCOSX" in methods and "def2/J" in methods
+        assert "CUTOFF" not in methods and "Poisson solver" not in methods
+    else:
+        assert "LAMMPS 2022" in methods
+        assert "Cu.eam.alloy" in methods
+        assert "SHA-256" not in methods
+        assert "d" * 64 not in methods
+        assert "CUTOFF" not in methods and "REL_CUTOFF" not in methods
+    _scan_for_leaks(journal)
+    _assert_journal_package_whitelist(journal)
+    _assert_journal_has_no_internal_leaks(journal)
