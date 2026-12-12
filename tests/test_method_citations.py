@@ -64,6 +64,8 @@ def test_method_aliases_case_normalization_and_reference_deduplication():
     mace = resolve_method_citations("lammps", {"force_field_family": "MACE"})
     assert "batatia2022mace" in _keys(mace)
     assert "arXiv:2206.07697" in mace["bibtex"]
+    assert "booktitle = {Advances in Neural Information Processing Systems 35}" in mace["bibtex"]
+    assert "journal =" not in mace["bibtex"].casefold()
     assert "doi =" not in mace["bibtex"].casefold()
     assert list(result["citation_numbers"].values()) == [
         f"[{index}]" for index in range(1, len(result["citations"]) + 1)
