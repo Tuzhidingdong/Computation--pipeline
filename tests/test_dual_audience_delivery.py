@@ -30,6 +30,7 @@ from pipeline_contracts.dual_audience_delivery import (
     _validate_academic_typography,
     build_dual_audience_delivery,
     collect_subtask_results_from_dirs,
+    _build_methods_manuscript_bundle,
 )
 from pipeline_contracts.project_result_delivery import VisualizationRequest
 from pipeline_contracts.final_project_report import FinalProjectReportRequest
@@ -1343,3 +1344,11 @@ def test_multiengine_dual_audience_packages_include_clean_references(tmp_path: P
     _scan_for_leaks(journal)
     _assert_journal_package_whitelist(journal)
     _assert_journal_has_no_internal_leaks(journal)
+
+
+def test_dual_audience_methods_refuse_unknown_explicit_engine_instead_of_cp2k_fallback(tmp_path: Path):
+    _, _, payload = _fixture(tmp_path)
+    payload["calculation_plan"]["method"]["engine_name"] = "vasp"
+    selected = FinalProjectReportRequest.from_mapping(payload)
+    with pytest.raises(ValueError, match="unsupported engine_name"):
+        _build_methods_manuscript_bundle(selected, set())
