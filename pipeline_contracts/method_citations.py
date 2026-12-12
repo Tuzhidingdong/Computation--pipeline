@@ -13,10 +13,10 @@ from typing import Any, Mapping, Sequence
 @dataclass(frozen=True)
 class Citation:
     key: str
-    authors: str
-    title: str
-    journal: str
-    year: int
+    authors: str | None
+    title: str | None
+    journal: str | None
+    year: int | None
     doi: str | None = None
     volume: str | None = None
     pages: str | None = None
@@ -259,23 +259,32 @@ def _custom_citation(item: Mapping[str, Any]) -> Citation | None:
         if not match:
             raise ValueError("custom_citations bibtex must contain a valid BibTeX entry key")
         key = str(item.get("key") or match.group(1)).strip()
+        if not re.fullmatch(r"[A-Za-z0-9_.:+-]+", key):
+            raise ValueError("custom_citations BibTeX key contains unsupported characters")
         return Citation(
-            key=key, authors=str(item.get("authors") or "User-supplied BibTeX"),
-            title=str(item.get("title") or key), journal=str(item.get("journal") or "User-supplied reference"),
-            year=int(item["year"]) if item.get("year") is not None else 0,
-            doi=str(item["doi"]) if item.get("doi") else None,
+            key=key,
+            authors=str(item["authors"]).strip() if item.get("authors") else None,
+            title=str(item["title"]).strip() if item.get("title") else None,
+            journal=str(item["journal"]).strip() if item.get("journal") else None,
+            year=int(item["year"]) if item.get("year") is not None else None,
+            doi=str(item["doi"]).strip() if item.get("doi") else None,
             note=raw_bibtex.strip(), entry_type="custom",
         )
     required = ("key", "authors", "title", "journal", "year")
     missing = [field for field in required if item.get(field) in (None, "")]
     if missing:
         raise ValueError("custom_citations entry is missing: " + ", ".join(missing))
+    key = str(item["key"]).strip()
+    if not re.fullmatch(r"[A-Za-z0-9_.:+-]+", key):
+        raise ValueError("custom_citations.key contains unsupported characters")
+    if item.get("doi") and not re.fullmatch(r"10\.\d{4,9}/\S+", str(item["doi"]).strip()):
+        raise ValueError("custom_citations.doi must be a DOI identifier without a URL prefix")
     try:
         year = int(item["year"])
     except (TypeError, ValueError) as exc:
         raise ValueError("custom_citations.year must be an integer") from exc
     return Citation(
-        key=str(item["key"]).strip(),
+        key=key,
         authors=str(item["authors"]).strip(),
         title=str(item["title"]).strip(),
         journal=str(item["journal"]).strip(),
@@ -287,9 +296,12 @@ def _custom_citation(item: Mapping[str, Any]) -> Citation | None:
 def _markdown(citations: Sequence[Citation]) -> str:
     lines = ["## References", ""]
     for index, item in enumerate(citations, 1):
+        if item.entry_type == "custom" and item.note:
+            lines.append(f"[{index}] User-supplied BibTeX record: `{item.key}`.")
+            continue
         doi = f" DOI: https://doi.org/{item.doi}." if item.doi else ""
         note = f" {item.note}." if item.note and not item.doi else ""
-        details = f"{item.journal}, {item.year}"
+        details = ", ".join(str(value) for value in (item.journal, item.year) if value not in (None, ""))
         if item.volume:
             details += f", {item.volume}"
         if item.pages:
