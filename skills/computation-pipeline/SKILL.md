@@ -194,27 +194,35 @@ The generated-input Project route is separate: `project prepare-inputs` prepares
 
 ## 按需后处理路由规则
 
-Post-processing is an explicit, stage-gated operation. The five independent stages are `collect`, `qc`, `analyze`, `plot`, and `report`. The default for `project postprocess` is only `collect,qc`; an unselected stage must not run as a side effect.
+Post-processing is an explicit, stage-gated operation. The five independent stages are `collect`, `qc`, `analyze`, `plot`, and `report`. The default for `project postprocess` is only `collect,qc`; an unselected stage must not run as a side effect. Every invocation must declare `--engine-name cp2k`, `--engine-name orca`, or `--engine-name lammps`. An omitted or unsupported engine is rejected; the CLI never guesses from filenames and never falls back to CP2K.
 
 - **The user only asks to retrieve/download results:** run only `collect`. Synchronize the persisted job/task state, retrieve only requested/declared outputs within the configured collection bounds, verify SHA-256, and register/verify the Artifacts. Do not run QC, analysis, plotting, or report generation.
 - **The user asks whether a calculation finished, converged, or what its energy is:** run `qc` only when the required outputs have already been collected; otherwise run `collect` followed by `qc`. QC performs RealCSTAdapter validation, standardized CP2K summary and convergence checks, then refreshes task progress/dedup state. Do not plot or generate the four-piece report.
 - **The user asks to retrieve and plot PDOS or SCF:** run `collect` plus `plot`, and name only the requested plot kinds, for example `--stages collect,plot --plots pdos` or `--stages collect,plot --plots scf,pdos`. PDOS inputs are grouped per subtask and projection family. Every completed plot must have a companion Source Data Artifact independently read back from Data_analysis and linked by Artifact ID, SHA-256 and format. A `MISSING_PLOT_SOURCE_DATA` warning means journal-grade reproducibility is not satisfied.
 - **The user asks for the final report/four deliverables:** only then select `report`. Report generation does not redraw every available chart by default. Add `--plots <explicit-list>` only when the user also explicitly requested figures. A report-only request must not trigger plotting.
 
+For ORCA/LAMMPS, `collect` verifies already-persisted, byte-verified engine output Artifacts; this route does not submit or retrieve a new HPC job. `qc` parses ORCA termination/SCF/geometry convergence and vibrational frequencies, or LAMMPS version, build-package evidence, required thermo columns, and normal termination. `analyze` uses Project Result Intake plus the Data_analysis engine API; `plot` delegates publication figures and their Source Data/figure manifests; `report` writes methods prose and a structured summary. Keep the engine declaration consistent with the persisted Workflow Plan.
+
 Examples (retain the exact Project Run and local Data_analysis roots):
 
 ```bash
 # Retrieve only (runtime config is used only to attach to already-persisted Job IDs and retrieve outputs; this command never submits a new job)
-python -m pipeline_contracts.cli project postprocess <PROJECT_RUN_ID> --stages collect --state-db <STATE_DB> --output-root <RUNS_ROOT> --data-analysis-source-root <DATA_ANALYSIS_SOURCE> --data-analysis-project-root <DATA_ANALYSIS_PROJECT> --runtime-config <RUNTIME_JSON>
+python -m pipeline_contracts.cli project postprocess <PROJECT_RUN_ID> --engine-name cp2k --stages collect --state-db <STATE_DB> --output-root <RUNS_ROOT> --data-analysis-source-root <DATA_ANALYSIS_SOURCE> --data-analysis-project-root <DATA_ANALYSIS_PROJECT> --runtime-config <RUNTIME_JSON>
 
 # Check completion / convergence / energy; collect first if necessary
-python -m pipeline_contracts.cli project postprocess <PROJECT_RUN_ID> --stages collect,qc --state-db <STATE_DB> --output-root <RUNS_ROOT> --data-analysis-source-root <DATA_ANALYSIS_SOURCE> --data-analysis-project-root <DATA_ANALYSIS_PROJECT> --runtime-config <RUNTIME_JSON>
+python -m pipeline_contracts.cli project postprocess <PROJECT_RUN_ID> --engine-name cp2k --stages collect,qc --state-db <STATE_DB> --output-root <RUNS_ROOT> --data-analysis-source-root <DATA_ANALYSIS_SOURCE> --data-analysis-project-root <DATA_ANALYSIS_PROJECT> --runtime-config <RUNTIME_JSON>
 
 # Retrieve and plot only PDOS
-python -m pipeline_contracts.cli project postprocess <PROJECT_RUN_ID> --stages collect,plot --plots pdos --state-db <STATE_DB> --output-root <RUNS_ROOT> --data-analysis-source-root <DATA_ANALYSIS_SOURCE> --data-analysis-project-root <DATA_ANALYSIS_PROJECT>
+python -m pipeline_contracts.cli project postprocess <PROJECT_RUN_ID> --engine-name cp2k --stages collect,plot --plots pdos --state-db <STATE_DB> --output-root <RUNS_ROOT> --data-analysis-source-root <DATA_ANALYSIS_SOURCE> --data-analysis-project-root <DATA_ANALYSIS_PROJECT>
 
 # Explicitly requested four-piece final report; no implicit chart discovery
-python -m pipeline_contracts.cli project postprocess <PROJECT_RUN_ID> --stages report --state-db <STATE_DB> --output-root <RUNS_ROOT> --data-analysis-source-root <DATA_ANALYSIS_SOURCE> --data-analysis-project-root <DATA_ANALYSIS_PROJECT>
+python -m pipeline_contracts.cli project postprocess <PROJECT_RUN_ID> --engine-name cp2k --stages report --state-db <STATE_DB> --output-root <RUNS_ROOT> --data-analysis-source-root <DATA_ANALYSIS_SOURCE> --data-analysis-project-root <DATA_ANALYSIS_PROJECT>
+
+# Run all five ORCA post-processing stages on persisted outputs
+python -m pipeline_contracts.cli project postprocess <PROJECT_RUN_ID> --engine-name orca --stages collect,qc,analyze,plot,report --analyses engine_results --plots publication_figures --state-db <STATE_DB> --output-root <RUNS_ROOT> --data-analysis-source-root <DATA_ANALYSIS_SOURCE> --data-analysis-project-root <DATA_ANALYSIS_PROJECT>
+
+# Run all five LAMMPS post-processing stages on persisted outputs
+python -m pipeline_contracts.cli project postprocess <PROJECT_RUN_ID> --engine-name lammps --stages collect,qc,analyze,plot,report --analyses engine_results --plots publication_figures --state-db <STATE_DB> --output-root <RUNS_ROOT> --data-analysis-source-root <DATA_ANALYSIS_SOURCE> --data-analysis-project-root <DATA_ANALYSIS_PROJECT>
 ```
 
 `--analyses bader,thermo` and `--plots scf,pdos` are explicit operation lists, not shorthand for "all". When the corresponding list is empty, the stage is skipped. `user-supplied resume` and existing Workflow recovery default to collection plus QC/recovery state refresh only; they must not auto-run analyses, figures, or four-piece reports. Do not add post-processing stages merely because their dependencies happen to be available.

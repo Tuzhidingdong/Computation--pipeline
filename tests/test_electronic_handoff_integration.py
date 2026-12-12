@@ -324,10 +324,10 @@ def test_handoff_projects_all_five_data_analysis_operation_contracts():
 def test_provider_revision_lock_and_publication_plot_contracts_are_aligned():
     # Both Pipeline entry points must verify the same immutable Data_analysis release.
     assert EXPECTED_ADAPTER_COMMIT == EXPECTED_INTAKE_COMMIT == (
-        "f5328cff18fc73aed1ce2d774ddd1aac79ede344"
+        "b8118be37bf80274932c43dffc4710e0fb531ed8"
     )
     assert EXPECTED_ADAPTER_TREE == EXPECTED_INTAKE_TREE == (
-        "2a86d5a9b96227f28f8189c2312b170041618968"
+        "1dafdedf3c19201c9cb054e2c08bf8a45d80c5ca"
     )
 
     expected_operations = {

@@ -22,8 +22,8 @@ import threading
 from functools import wraps
 from typing import Any, Iterator, Mapping
 
-EXPECTED_DATA_ANALYSIS_COMMIT = "f5328cff18fc73aed1ce2d774ddd1aac79ede344"
-EXPECTED_DATA_ANALYSIS_TREE = "2a86d5a9b96227f28f8189c2312b170041618968"
+EXPECTED_DATA_ANALYSIS_COMMIT = "b8118be37bf80274932c43dffc4710e0fb531ed8"
+EXPECTED_DATA_ANALYSIS_TREE = "1dafdedf3c19201c9cb054e2c08bf8a45d80c5ca"
 EXPECTED_DATA_ANALYSIS_REPOSITORY = "Tuzhidingdong/Data_analysis"
 _CP2K_OUTPUT_COMPAT_LOCK = threading.RLock()
 
@@ -178,7 +178,7 @@ def _require_clean_checkout(checkout: Path) -> None:
         ) from exc
     if result.stdout.strip():
         raise DataAnalysisIntegrationUnavailable(
-            "Data_analysis checkout is not clean; use the unmodified pinned PR #11 commit"
+            "Data_analysis checkout is not clean; use the unmodified pinned PR #96 commit"
         )
 
 
@@ -445,7 +445,7 @@ def build_data_analysis_integration(
     supplied = source_root or os.environ.get("PIPELINE_DATA_ANALYSIS_SOURCE_ROOT")
     if not supplied:
         raise DataAnalysisIntegrationUnavailable(
-            "set --data-analysis-source-root to the Data_analysis PR #11 checkout"
+            "set --data-analysis-source-root to the Data_analysis PR #96 checkout"
         )
     checkout = Path(supplied).expanduser().resolve(strict=True)
     package_root = checkout / "src"

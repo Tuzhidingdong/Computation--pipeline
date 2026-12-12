@@ -49,6 +49,7 @@ def test_project_postprocess_cli_wires_only_explicit_stages_and_plots(tmp_path, 
         "--output-root", str(tmp_path / "runs"),
         "--data-analysis-source-root", str(source_root),
         "--data-analysis-project-root", str(project_root),
+        "--engine-name", "cp2k",
         "--stages", "collect,plot",
         "--plots", "pdos",
     ])
@@ -58,6 +59,7 @@ def test_project_postprocess_cli_wires_only_explicit_stages_and_plots(tmp_path, 
     run_id, kwargs = calls[0]
     assert run_id == "project-run-plot"
     assert kwargs["stages"] == ("collect", "plot")
+    assert kwargs["engine_name"] == "cp2k"
     assert kwargs["requested_plots"] == ("pdos",)
     assert kwargs["requested_analyses"] == ()
     payload = json.loads(capsys.readouterr().out)
