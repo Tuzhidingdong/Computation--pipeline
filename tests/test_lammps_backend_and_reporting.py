@@ -365,3 +365,130 @@ def test_runtime_probe_accepts_ucas_lammps_help_banner(monkeypatch):
 
     assert result["status"] == "PASS"
     assert result["version"] == "22 Jul 2025"
+
+
+def test_bscc_a_2019_runtime_supports_eam_and_molecular_but_fails_closed_for_missing_packages(tmp_path, monkeypatch):
+    monkeypatch.setattr(
+        "pipeline_contracts.input_backends.lammps.shutil.which",
+        lambda name: "lmp" if name == "lmp" else None,
+    )
+    monkeypatch.setattr(
+        "pipeline_contracts.input_backends.lammps.subprocess.run",
+        lambda *args, **kwargs: SimpleNamespace(
+            stdout="Large-scale Atomic/Molecular Massively Parallel Simulator - 7 Aug 2019\n",
+            stderr="",
+            returncode=0,
+        ),
+    )
+    runtime = LAMMPSCalculationInputBackend().probe_version({})
+    assert runtime["status"] == "PASS"
+    assert runtime["version"] == "7 Aug 2019"
+
+    packages = ["MANYBODY", "MOLECULE", "KSPACE"]
+    atomic_structure = {
+        "elements": ["Cu", "Cu"],
+        "positions": [[1.0, 1.0, 1.0], [2.0, 2.0, 2.0]],
+        "cell": {"bounds": [[0, 10], [0, 10], [0, 10]]},
+    }
+    eam_potential = _potential(tmp_path, "Cu-2019.eam.alloy")
+    eam_profile = {
+        "units": "metal",
+        "atom_style": "atomic",
+        "boundary": ["p", "p", "p"],
+        "atom_masses": {"Cu": 63.546},
+        "force_field": {
+            "family": "eam",
+            "pair_style": "eam/alloy",
+            "pair_coeff": ["* * Cu-2019.eam.alloy Cu"],
+            "required_packages": ["MANYBODY"],
+            "files": [eam_potential],
+        },
+        "ensemble": {"kind": "minimize", "parameters": _minimize_parameters()},
+        "dry_run": True,
+    }
+    eam_result = _prepare(
+        tmp_path / "eam-2019", eam_profile, "lammps.minimize",
+        atomic_structure, packages,
+    )
+    assert eam_result["technical_validation_status"] == "PASS"
+
+    molecular_profile = {
+        "units": "real",
+        "atom_style": "full",
+        "boundary": ["p", "p", "p"],
+        "atom_masses": {"Ar": 39.948},
+        "force_field": {
+            "family": "molecular",
+            "pair_style": "lj/cut/coul/long",
+            "pair_coeff": ["1 1 0.0103 3.4"],
+            "required_packages": ["MOLECULE", "KSPACE"],
+            "files": [],
+            "kspace_style": "pppm 1.0e-4",
+        },
+        "ensemble": {"kind": "npt", "parameters": _npt_parameters()},
+        "dry_run": True,
+    }
+    molecular_structure = {
+        "atoms": [
+            {"element": "Ar", "position": [1, 1, 1], "charge": 0.0, "molecule_id": 1},
+            {"element": "Ar", "position": [2, 2, 2], "charge": 0.0, "molecule_id": 1},
+        ],
+        "cell": {"bounds": [[0, 15], [0, 15], [0, 15]]},
+    }
+    molecular_result = _prepare(
+        tmp_path / "molecular-2019", molecular_profile, "lammps.npt",
+        molecular_structure, packages,
+    )
+    assert molecular_result["technical_validation_status"] == "PASS"
+
+    reaxff_potential = _potential(tmp_path, "ffield-2019.reax")
+    reaxff_profile = {
+        "units": "real",
+        "atom_style": "charge",
+        "boundary": ["p", "p", "p"],
+        "atom_masses": {"C": 12.011},
+        "force_field": {
+            "family": "reaxff",
+            "pair_style": "reaxff NULL",
+            "pair_coeff": ["* * ffield-2019.reax C"],
+            "required_packages": ["REAXFF"],
+            "files": [reaxff_potential],
+        },
+        "ensemble": {"kind": "nvt", "parameters": _nvt_parameters()},
+        "dry_run": True,
+    }
+    carbon_structure = {
+        "atoms": [{"element": "C", "position": [1, 1, 1], "charge": 0.0}],
+        "cell": {"bounds": [[0, 12], [0, 12], [0, 12]]},
+    }
+    with pytest.raises(CalculationInputError) as reaxff_error:
+        _prepare(
+            tmp_path / "reaxff-2019", reaxff_profile, "lammps.nvt",
+            carbon_structure, packages,
+        )
+    assert reaxff_error.value.code == "MISSING_LAMMPS_PACKAGE"
+
+    mace_profile = {
+        "units": "metal",
+        "atom_style": "atomic",
+        "boundary": ["p", "p", "p"],
+        "atom_masses": {"Si": 28.085},
+        "force_field": {
+            "family": "mace",
+            "pair_style": "mace",
+            "pair_coeff": ["1 1"],
+            "required_packages": ["ML-MACE"],
+            "files": [],
+        },
+        "ensemble": {"kind": "nvt", "parameters": _nvt_parameters()},
+    }
+    silicon_structure = {
+        "elements": ["Si"], "positions": [[1, 1, 1]],
+        "cell": {"bounds": [[0, 10], [0, 10], [0, 10]]},
+    }
+    with pytest.raises(CalculationInputError) as mace_error:
+        _prepare(
+            tmp_path / "mace-2019", mace_profile, "lammps.nvt",
+            silicon_structure, packages, model_family="ML-MACE",
+        )
+    assert mace_error.value.code == "MISSING_LAMMPS_PACKAGE"
