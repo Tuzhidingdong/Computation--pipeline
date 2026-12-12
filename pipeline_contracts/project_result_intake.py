@@ -628,6 +628,13 @@ def _ensure_capabilities(api: Any, format_id: str, reader_id: str | None) -> tup
 _SUPPORTED_RESULT_ENGINES = {"cp2k", "orca", "lammps"}
 
 
+def _validate_engine_format(engine_name: str, format_id: Any) -> None:
+    if not isinstance(format_id, str) or not format_id.strip():
+        raise _IntakeError("input", "ENGINE_FORMAT_REQUIRED", f"{engine_name.upper()} result intake requires a declared, engine-specific format_id")
+    if engine_name not in format_id.casefold():
+        raise _IntakeError("input", "ENGINE_FORMAT_MISMATCH", f"declared engine_name {engine_name!r} does not match result format_id {format_id!r}")
+
+
 def _declared_engine_name(value: Any) -> str:
     if not isinstance(value, str) or not value.strip():
         raise _IntakeError(
@@ -1196,6 +1203,8 @@ class ProjectResultIntakeService:
         format_id: str | None = request.format_id
         try:
             engine_name = _declared_engine_name(request.engine_name)
+            if request.format_id is not None:
+                _validate_engine_format(engine_name, request.format_id)
             try:
                 root = Path(request.project_root).expanduser().resolve(strict=True)
             except OSError as exc:
@@ -1210,6 +1219,7 @@ class ProjectResultIntakeService:
             else:
                 artifact, record, read_back, original_sha, original_size = self._register_local(api, root, request)
             format_id = artifact.format_id
+            _validate_engine_format(engine_name, format_id)
 
             if request.project_run_id is None:
                 blocker = IntakeBlocker(
