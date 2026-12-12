@@ -113,6 +113,10 @@ def run_postprocess(
         if not isinstance(selected_handlers, Mapping):
             raise PostprocessRequestError(f"no postprocess handlers are registered for engine {engine!r}")
     else:
+        if engine != "cp2k":
+            raise PostprocessRequestError(
+                f"engine-scoped handlers are required for {engine!r}; flat legacy handlers are CP2K-only"
+            )
         selected_handlers = handlers
     records: list[dict[str, Any]] = []
     warnings: list[str] = []

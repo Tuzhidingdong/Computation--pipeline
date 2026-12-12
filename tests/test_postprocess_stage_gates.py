@@ -93,6 +93,12 @@ def test_run_postprocess_fails_closed_without_or_with_unknown_engine():
             engine_name="vasp",
             handlers=_handlers([]),
         )
+    with pytest.raises(PostprocessRequestError, match="engine-scoped handlers are required"):
+        run_postprocess(
+            PostprocessRequest(stages=("collect",)),
+            engine_name="orca",
+            handlers=_handlers([]),
+        )
 
 
 @pytest.mark.parametrize("engine", ["cp2k", "orca", "lammps"])
