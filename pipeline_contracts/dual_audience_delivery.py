@@ -25,11 +25,14 @@ from .final_project_report import (
     _PASS_STATES,
 )
 from .manuscript_and_viz_delivery import build_manuscript_grade_deliverables
-from .academic_methods_renderer import ComputationalMethodsSpec, MethodsValidationError, render_computational_methods
+from .academic_methods_renderer import (
+    ComputationalMethodsSpec, MethodsValidationError, render_academic_methods_bundle,
+    render_computational_methods,
+)
 
 HARTREE_TO_EV = 27.211386245988
 _FIGURE_SUFFIXES = {".png", ".tif", ".tiff", ".svg", ".pdf"}
-_TEXT_SUFFIXES = {".md", ".txt", ".json", ".xyz", ".csv", ".tsv", ".xml", ".svg", ".html"}
+_TEXT_SUFFIXES = {".md", ".txt", ".json", ".xyz", ".csv", ".tsv", ".xml", ".svg", ".html", ".bib"}
 _INTERNAL_MARKERS = re.compile(
     r"sha[-_ ]?256|\bART-[A-Za-z0-9_-]*\b|\bArtifact[_ ]ID\b|"
     r"\bproject-[A-Za-z0-9_-]*\b|\bwf-[A-Za-z0-9_-]*\b|"
@@ -464,8 +467,31 @@ def _academic_value(value: Any) -> str | None:
     return None
 
 
-def _build_methods_manuscript(request: FinalProjectReportRequest, known_ids: set[str]) -> tuple[str, list[str]]:
-    """Render only a complete, dimensionally explicit methods specification."""
+def _declared_engine_name(request: FinalProjectReportRequest,
+                          sources: Sequence[Mapping[str, Any]]) -> str | None:
+    candidates: list[Any] = []
+    for source in sources:
+        candidates.extend(source.get(key) for key in ("engine_name", "engine", "software", "software_name", "program"))
+    plan = request.calculation_plan
+    execution = plan.get("execution") if isinstance(plan.get("execution"), Mapping) else {}
+    metadata = plan.get("metadata") if isinstance(plan.get("metadata"), Mapping) else {}
+    candidates.extend((execution.get("engine_name"), execution.get("backend"),
+                       metadata.get("engine_name"), plan.get("engine_name")))
+    for value in candidates:
+        token = str(value or "").strip().casefold()
+        if "orca" in token:
+            return "orca"
+        if "lammps" in token:
+            return "lammps"
+        if "cp2k" in token:
+            return "cp2k"
+    return None
+
+
+def _build_methods_manuscript_bundle(
+    request: FinalProjectReportRequest, known_ids: set[str], *, audience: str = "manuscript",
+) -> tuple[dict[str, Any], list[str]]:
+    """Build a per-engine methods bundle without crossing strict engine contracts."""
     sources = _sources(request, known_ids)
     merged: dict[str, Any] = {}
     # Prefer parameters observed in trusted execution results over plan defaults.
@@ -483,6 +509,31 @@ def _build_methods_manuscript(request: FinalProjectReportRequest, known_ids: set
         explicit_sources,
         ("computational_methods_spec", "academic_methods_spec", "methods_spec"),
     )
+    engine_name = _declared_engine_name(request, (merged, *(sources or ())))
+    if isinstance(explicit_spec, Mapping):
+        engine_token = str(explicit_spec.get("engine_name") or "").casefold()
+        if "orca" in engine_token:
+            engine_name = "orca"
+        elif "lammps" in engine_token:
+            engine_name = "lammps"
+        elif "cp2k" in engine_token:
+            engine_name = "cp2k"
+
+    if engine_name in {"orca", "lammps"}:
+        if isinstance(explicit_spec, Mapping):
+            specification = dict(explicit_spec)
+        else:
+            specification = dict(merged)
+            if isinstance(method, Mapping):
+                specification = {**dict(method), **specification}
+        specification["engine_name"] = engine_name
+        bundle = render_academic_methods_bundle(
+            specification, audience=audience, include_references=True,
+        )
+        return bundle, []
+
+    # CP2K and legacy plans continue through the original strict schema. A
+    # missing/unknown engine is never silently interpreted as ORCA or LAMMPS.
     if isinstance(explicit_spec, (Mapping, ComputationalMethodsSpec)):
         specification = (
             explicit_spec
@@ -503,9 +554,19 @@ def _build_methods_manuscript(request: FinalProjectReportRequest, known_ids: set
             merged["workflow_modules"] = ("vibrational_analysis", "thermochemistry")
         specification = ComputationalMethodsSpec.from_mapping(merged)
     try:
-        return render_computational_methods(specification), []
+        bundle = render_academic_methods_bundle(
+            specification, audience=audience, include_references=True,
+        )
     except MethodsValidationError:
         raise
+    return bundle, []
+
+
+def _build_methods_manuscript(
+    request: FinalProjectReportRequest, known_ids: set[str],
+) -> tuple[str, list[str]]:
+    bundle, missing = _build_methods_manuscript_bundle(request, known_ids, audience="manuscript")
+    return str(bundle["markdown"]), missing
 
 
 def _value_from_task(task: Mapping[str, Any], aliases: Sequence[str]) -> Any:
@@ -2362,6 +2423,8 @@ def _package_entry_description(relative: str, is_directory: bool) -> str:
         return "Multi-frame XYZ archive of the converged optimized structures."
     if name == "computational_methods_manuscript.md":
         return "Academic description of the computational methods used."
+    if name == "references.bib":
+        return "BibTeX bibliography for the software and explicitly declared computational methods."
     if name == "INDEX.csv":
         return "Frame number, academic label, Hill formula, atom count, charge, multiplicity, and baseline energy for each structure."
     if name.endswith(".xyz"):
@@ -2450,7 +2513,7 @@ def _scan_for_leaks(journal_dir: Path) -> None:
 def _assert_journal_package_whitelist(journal_dir: Path) -> None:
     """Reject stale, internal, or uncontracted files in the journal-facing package."""
     allowed_files = {
-        "README.md", "computational_methods_manuscript.md", "SI_tables.xlsx",
+        "README.md", "computational_methods_manuscript.md", "references.bib", "SI_tables.xlsx",
         "SI_optimized_coordinates.xyz", "figure_captions.md",
         "Results_and_Discussion.md", "DELIVERY_INDEX.md",
     }
@@ -2584,8 +2647,14 @@ def build_dual_audience_delivery(
             encoding="utf-8",
         )
 
-    methods, missing_methods = _build_methods_manuscript(selected, known_ids)
+    methods_bundle, missing_methods = _build_methods_manuscript_bundle(
+        selected, known_ids, audience="manuscript",
+    )
+    methods = str(methods_bundle["markdown"])
+    bibliography = str(methods_bundle.get("bibtex") or "")
     (journal_dir / "computational_methods_manuscript.md").write_text(methods, encoding="utf-8")
+    (journal_dir / "references.bib").write_text(bibliography, encoding="utf-8")
+    (owner_dir / "references.bib").write_text(bibliography, encoding="utf-8")
     _build_si_tables(
         journal_dir / "SI_tables.xlsx", selected, known_ids,
         api=data_analysis_api, project_root=root,
