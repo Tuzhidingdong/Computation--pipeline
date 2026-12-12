@@ -1450,7 +1450,7 @@ def main(argv=None):
     p.add_argument("project_run_id"); p.add_argument("--state-db",required=True); p.add_argument("--output-root",required=True)
     p.add_argument("--project-profile"); p.add_argument("--integration-factory",help="optional existing host factory returning skill_executor and/or Data_analysis API")
     p.add_argument("--data-analysis-project-root",help="existing Data_analysis project root to reuse while compiling Source Package Artifacts")
-    p.add_argument("--data-analysis-source-root",help="exact Data_analysis PR #96 checkout at commit 489ac0da2999e002add50d8181d8cb92274c7d05")
+    p.add_argument("--data-analysis-source-root",help="exact Data_analysis PR #96 merge checkout at commit b8118be37bf80274932c43dffc4710e0fb531ed8")
     p.add_argument("--full-text",action="store_true",help="after literature metadata search, download supported publisher MAIN/SI full text and preprocess Source Packages")
     p.add_argument("--literature-config",help="local-only literature acquisition JSON config; Cookie files are referenced by path and never embedded")
     p.add_argument("--max-full-text-candidates",type=int,help="override the configured maximum full-text targets for this Project Run")
