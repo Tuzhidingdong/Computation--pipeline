@@ -616,6 +616,8 @@ def test_dual_package_separates_owner_lineage_from_clean_journal_si(tmp_path: Pa
     assert source_csv.stem == Path("fig1_pathway.png").stem
 
     delivery_index = (journal / "DELIVERY_INDEX.md").read_text(encoding="utf-8")
+    assert "references.bib" in delivery_index
+    assert "computational_methods_manuscript.md" in delivery_index
     assert "Figure 1" in delivery_index
     assert "figures/fig1_pathway.png" in delivery_index
     assert "source_data/fig1_pathway.csv" in delivery_index
@@ -643,7 +645,7 @@ def test_dual_package_separates_owner_lineage_from_clean_journal_si(tmp_path: Pa
     assert "A → B" in captions_text and "ΔΔG" in captions_text
     assert "->" not in captions_text and "DDG" not in captions_text
     readme_text = (journal / "README.md").read_text(encoding="utf-8")
-    for entry in ("figures/", "source_data/", "structures/", "DELIVERY_INDEX.md", "Results_and_Discussion.md"):
+    for entry in ("figures/", "source_data/", "structures/", "DELIVERY_INDEX.md", "Results_and_Discussion.md", "references.bib"):
         assert entry in readme_text
 
     si = load_workbook(si_tables, data_only=True)
