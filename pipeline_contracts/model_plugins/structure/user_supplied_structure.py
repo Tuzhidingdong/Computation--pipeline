@@ -63,6 +63,9 @@ class StructureInput:
     format: str | None = None
     original_filename: str | None = None
     imported_by: str | None = None
+    model_family: str | None = None
+    periodicity: str | None = None
+    requested_calculation_operations: tuple[str, ...] = ()
     source_type: str = "USER_SUPPLIED"
     schema_version: str = INPUT_SCHEMA_VERSION
 
@@ -90,9 +93,28 @@ class StructureInput:
         actor = value.get("imported_by")
         if actor is not None and not isinstance(actor, str):
             raise StructureInputError("imported_by must be a string when supplied")
+        family = value.get("model_family")
+        if family is not None:
+            family = str(family).strip().upper().replace("-", "_")
+            if family not in {"MOLECULE", "FINITE_CLUSTER", "COORDINATION_COMPLEX",
+                              "USER_SUPPLIED_STRUCTURE", "PERIODIC_SLAB", "PERIODIC_BULK"}:
+                raise StructureInputError("model_family is not a registered structure family")
+        periodicity = value.get("periodicity")
+        if periodicity is not None:
+            periodicity = str(periodicity).strip().upper()
+            if periodicity not in {"NONE", "PERIODIC", "PARTIAL"}:
+                raise StructureInputError("periodicity must be NONE, PERIODIC or PARTIAL")
+        raw_operations = value.get("requested_calculation_operations") or ()
+        allowed_operations = {"orca.sp", "orca.opt", "orca.freq",
+                              "lammps.minimize", "lammps.nvt", "lammps.npt"}
+        if not isinstance(raw_operations, (list, tuple)):
+            raise StructureInputError("requested_calculation_operations must be a list")
+        operations = tuple(sorted(set(str(item).strip() for item in raw_operations)))
+        if any(item not in allowed_operations for item in operations):
+            raise StructureInputError("requested_calculation_operations contains an unknown ORCA/LAMMPS operation")
         return cls(source, str(value["project_id"]), str(value["project_run_id"]),
                    str(value["target_id"]), str(expected).lower() if expected else None,
-                   fmt, name or None, actor)
+                   fmt, name or None, actor, family, periodicity, operations)
 
 
 def _identifier(value: Any, name: str) -> str:
@@ -246,8 +268,12 @@ def import_user_supplied_structure(
     raw_sha = hashlib.sha256(raw).hexdigest()
     if request.expected_sha256 and raw_sha != request.expected_sha256:
         raise StructureInputError("expected_sha256 does not match exact source bytes")
-    identity = {"project_id": request.project_id, "project_run_id": request.project_run_id,
-                "target_id": request.target_id, "filename": filename, "format": fmt, "sha256": raw_sha}
+    identity = {
+        "project_id": request.project_id, "project_run_id": request.project_run_id,
+        "target_id": request.target_id, "filename": filename, "format": fmt, "sha256": raw_sha,
+        "model_family": request.model_family, "periodicity": request.periodicity,
+        "requested_calculation_operations": list(request.requested_calculation_operations),
+    }
     artifact_id = "STR-" + _digest(identity)[:24]
     relative_dir = PurePosixPath(request.project_id, request.project_run_id, "structure_inputs", artifact_id)
     directory = _mkdir(Path(custody_root).expanduser(), tuple(relative_dir.parts))
@@ -280,6 +306,12 @@ def import_user_supplied_structure(
         "scientific_validity_status": "NOT_ASSESSED",
         "owner_approval_status": "NOT_REQUESTED"
     }
+    if request.model_family is not None:
+        artifact["model_family"] = request.model_family
+    if request.periodicity is not None:
+        artifact["periodicity"] = request.periodicity
+    if request.requested_calculation_operations:
+        artifact["compatible_calculation_operations"] = list(request.requested_calculation_operations)
     artifact["record_sha256"] = _record_digest(artifact, "record_sha256")
     _write_once(record_path, _pretty(artifact))
     return artifact  # type: ignore[return-value]
@@ -353,10 +385,38 @@ def validate_structure_artifact(
     source = {"source_type": "USER_SUPPLIED", "artifact_id": stored["artifact_id"],
               "sha256": stored["sha256"], "custody_path": stored["custody_path"],
               "format": stored["format"]}
+    actual_periodicity = (
+        "PERIODIC" if all(bool(flag) for flag in atoms.pbc)
+        else "PARTIAL" if any(bool(flag) for flag in atoms.pbc) else "NONE"
+    )
+    declared_periodicity = stored.get("periodicity")
+    if declared_periodicity is not None and declared_periodicity != actual_periodicity:
+        raise StructureInputError(
+            f"declared periodicity {declared_periodicity!r} conflicts with imported coordinates {actual_periodicity!r}"
+        )
+    model_family = str(stored.get("model_family") or "USER_SUPPLIED_STRUCTURE")
+    if model_family in {"MOLECULE", "FINITE_CLUSTER", "COORDINATION_COMPLEX"} and actual_periodicity != "NONE":
+        raise StructureInputError(f"model_family {model_family!r} requires a non-periodic structure")
+    if model_family in {"PERIODIC_SLAB", "PERIODIC_BULK"} and actual_periodicity == "NONE":
+        raise StructureInputError(f"model_family {model_family!r} requires periodic coordinates")
+    from .operation_policy import (
+        compatible_calculation_operations, validate_calculation_operation_compatibility,
+    )
+    compatible = compatible_calculation_operations(model_family, periodicity=actual_periodicity)
+    requested = stored.get("compatible_calculation_operations") or []
+    if requested:
+        validate_calculation_operation_compatibility(
+            model_family, requested, periodicity=actual_periodicity,
+        )
+        compatible = [item for item in compatible if item in set(requested)]
     mapping = ase_structure_mapping(
         atoms, structure_type="user_supplied", source=source,
-        metadata={**expected, "scientific_validity_status": "NOT_ASSESSED"}
+        metadata={**expected, "scientific_validity_status": "NOT_ASSESSED",
+                  "model_family": model_family, "periodicity": actual_periodicity},
     )
+    mapping["model_family"] = model_family
+    mapping["periodicity"] = actual_periodicity
+    mapping["compatible_calculation_operations"] = compatible
     fingerprint_data = {key: mapping.get(key) for key in (
         "species", "positions_angstrom", "cell_angstrom", "periodic_boundary_conditions", "arrays", "constraints"
     )}

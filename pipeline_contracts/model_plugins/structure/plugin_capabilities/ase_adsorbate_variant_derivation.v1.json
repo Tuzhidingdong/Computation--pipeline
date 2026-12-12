@@ -56,5 +56,13 @@
   "applicability_status": "VERIFIED_FOR_SCOPE",
   "execution_status": "AVAILABLE",
   "entrypoint": "pipeline_contracts.model_plugins.structure.supported_cluster:derive_adsorbate_variant",
-  "description": "Model-neutral localized adsorbate derivation that preserves all optimized parent coordinates and adds a caller-supplied group."
+  "description": "Model-neutral localized adsorbate derivation that preserves all optimized parent coordinates and adds a caller-supplied group.",
+  "supported_calculation_operations": [
+    "orca.sp",
+    "orca.opt",
+    "orca.freq",
+    "lammps.minimize",
+    "lammps.nvt",
+    "lammps.npt"
+  ]
 }

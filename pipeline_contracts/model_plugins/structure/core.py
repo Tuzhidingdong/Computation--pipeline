@@ -213,6 +213,39 @@ def ase_structure_mapping(atoms: Any, *, structure_type: str = "atomistic",
         result["source"] = jsonable(source)
     if metadata is not None:
         result["metadata"] = jsonable(metadata)
+    meta = dict(metadata or {})
+    family = meta.get("model_family")
+    if family is None:
+        family = {
+            "finite_cluster": "FINITE_CLUSTER",
+            "finite_metal_cluster": "FINITE_CLUSTER",
+            "coordination_complex": "COORDINATION_COMPLEX",
+            "user_supplied": "USER_SUPPLIED_STRUCTURE",
+            "molecule": "MOLECULE",
+            "molecule/conformer": "MOLECULE",
+            "crystal/supercell": "PERIODIC_BULK",
+            "slab/surface": "PERIODIC_SLAB",
+        }.get(str(structure_type).strip().casefold())
+    periodicity = (
+        "PERIODIC" if all(bool(flag) for flag in atoms.pbc)
+        else "PARTIAL" if any(bool(flag) for flag in atoms.pbc) else "NONE"
+    )
+    if family is None and str(structure_type).strip().casefold() == "adsorption":
+        family = "PERIODIC_SLAB" if periodicity != "NONE" else "COORDINATION_COMPLEX"
+    if family:
+        from .operation_policy import compatible_calculation_operations
+        normalized_family = str(family).strip().upper().replace("-", "_")
+        if normalized_family in {"MOLECULE", "FINITE_CLUSTER", "COORDINATION_COMPLEX"} and periodicity != "NONE":
+            raise ValueError(f"{normalized_family} structure mappings must be explicitly non-periodic")
+        if normalized_family == "PERIODIC_SLAB" and periodicity == "NONE":
+            raise ValueError("PERIODIC_SLAB structure mappings require at least one periodic axis")
+        if normalized_family == "PERIODIC_BULK" and periodicity != "PERIODIC":
+            raise ValueError("PERIODIC_BULK structure mappings require three periodic axes")
+        result["model_family"] = normalized_family
+        result["periodicity"] = periodicity
+        result["compatible_calculation_operations"] = compatible_calculation_operations(
+            normalized_family, periodicity=periodicity,
+        )
     return result
 
 

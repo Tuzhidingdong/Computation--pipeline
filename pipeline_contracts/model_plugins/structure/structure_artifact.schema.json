@@ -1,28 +1,152 @@
 {
-  "$schema":"https://json-schema.org/draft/2020-12/schema",
-  "title":"StructureArtifact 1.0.0",
-  "type":"object",
-  "required":["schema_version","artifact_id","source_type","project_id","project_run_id","target_id","original_filename","format","custody_path","artifact_record_path","size_bytes","sha256","imported_at_utc","importer_identity","record_sha256","intake_status","format_integrity_status","scientific_validity_status","owner_approval_status"],
-  "properties":{
-    "schema_version":{"const":"structure_artifact/1.0.0"},
-    "artifact_id":{"type":"string","pattern":"^STR-[0-9a-f]{24}$"},
-    "source_type":{"const":"USER_SUPPLIED"},
-    "project_id":{"type":"string","minLength":1},
-    "project_run_id":{"type":"string","minLength":1},
-    "target_id":{"type":"string","minLength":1},
-    "original_filename":{"type":"string","minLength":1},
-    "format":{"enum":["xyz","extxyz","cif","poscar"]},
-    "custody_path":{"type":"string","minLength":1},
-    "artifact_record_path":{"type":"string","minLength":1},
-    "size_bytes":{"type":"integer","minimum":1},
-    "sha256":{"type":"string","pattern":"^[0-9a-f]{64}$"},
-    "imported_at_utc":{"type":"string","format":"date-time"},
-    "importer_identity":{"type":"object","required":["value","trust_status"],"properties":{"value":{"type":["string","null"]},"trust_status":{"enum":["NOT_PROVIDED","UNVERIFIED_CALLER_ASSERTION"]}},"additionalProperties":false},
-    "record_sha256":{"type":"string","pattern":"^[0-9a-f]{64}$"},
-    "intake_status":{"const":"IMPORTED_BYTES_CUSTODIED"},
-    "format_integrity_status":{"const":"PENDING_VALIDATION"},
-    "scientific_validity_status":{"const":"NOT_ASSESSED"},
-    "owner_approval_status":{"const":"NOT_REQUESTED"}
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "StructureArtifact 1.0.0",
+  "type": "object",
+  "required": [
+    "schema_version",
+    "artifact_id",
+    "source_type",
+    "project_id",
+    "project_run_id",
+    "target_id",
+    "original_filename",
+    "format",
+    "custody_path",
+    "artifact_record_path",
+    "size_bytes",
+    "sha256",
+    "imported_at_utc",
+    "importer_identity",
+    "record_sha256",
+    "intake_status",
+    "format_integrity_status",
+    "scientific_validity_status",
+    "owner_approval_status"
+  ],
+  "properties": {
+    "schema_version": {
+      "const": "structure_artifact/1.0.0"
+    },
+    "artifact_id": {
+      "type": "string",
+      "pattern": "^STR-[0-9a-f]{24}$"
+    },
+    "source_type": {
+      "const": "USER_SUPPLIED"
+    },
+    "project_id": {
+      "type": "string",
+      "minLength": 1
+    },
+    "project_run_id": {
+      "type": "string",
+      "minLength": 1
+    },
+    "target_id": {
+      "type": "string",
+      "minLength": 1
+    },
+    "original_filename": {
+      "type": "string",
+      "minLength": 1
+    },
+    "format": {
+      "enum": [
+        "xyz",
+        "extxyz",
+        "cif",
+        "poscar"
+      ]
+    },
+    "custody_path": {
+      "type": "string",
+      "minLength": 1
+    },
+    "artifact_record_path": {
+      "type": "string",
+      "minLength": 1
+    },
+    "size_bytes": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "sha256": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "imported_at_utc": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "importer_identity": {
+      "type": "object",
+      "required": [
+        "value",
+        "trust_status"
+      ],
+      "properties": {
+        "value": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "trust_status": {
+          "enum": [
+            "NOT_PROVIDED",
+            "UNVERIFIED_CALLER_ASSERTION"
+          ]
+        }
+      },
+      "additionalProperties": false
+    },
+    "record_sha256": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "intake_status": {
+      "const": "IMPORTED_BYTES_CUSTODIED"
+    },
+    "format_integrity_status": {
+      "const": "PENDING_VALIDATION"
+    },
+    "scientific_validity_status": {
+      "const": "NOT_ASSESSED"
+    },
+    "owner_approval_status": {
+      "const": "NOT_REQUESTED"
+    },
+    "model_family": {
+      "enum": [
+        "MOLECULE",
+        "FINITE_CLUSTER",
+        "COORDINATION_COMPLEX",
+        "USER_SUPPLIED_STRUCTURE",
+        "PERIODIC_SLAB",
+        "PERIODIC_BULK"
+      ]
+    },
+    "periodicity": {
+      "enum": [
+        "NONE",
+        "PERIODIC",
+        "PARTIAL"
+      ]
+    },
+    "compatible_calculation_operations": {
+      "type": "array",
+      "uniqueItems": true,
+      "items": {
+        "enum": [
+          "orca.sp",
+          "orca.opt",
+          "orca.freq",
+          "lammps.minimize",
+          "lammps.nvt",
+          "lammps.npt"
+        ]
+      }
+    }
   },
-  "additionalProperties":false
+  "additionalProperties": false
 }

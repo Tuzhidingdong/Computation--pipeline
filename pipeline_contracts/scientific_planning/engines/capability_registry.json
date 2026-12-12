@@ -612,7 +612,9 @@
       ],
       "supported_model_families": [
         "MOLECULE",
-        "FINITE_CLUSTER"
+        "FINITE_CLUSTER",
+        "COORDINATION_COMPLEX",
+        "USER_SUPPLIED_STRUCTURE"
       ],
       "rejected_model_families": [
         "PERIODIC_SLAB",
@@ -694,7 +696,9 @@
       "capability_role": "task",
       "version": {
         "documented_versions": [
-          "UNVERIFIED_WAVE_0_PROBE_PENDING"
+          "4 Jul 2026",
+          "22 Jul 2025",
+          "7 Aug 2019"
         ],
         "runtime_version_detected": false,
         "runtime_version_required": true
@@ -705,7 +709,10 @@
         "lammps.npt"
       ],
       "supported_model_families": [
+        "MOLECULE",
         "FINITE_CLUSTER",
+        "COORDINATION_COMPLEX",
+        "USER_SUPPLIED_STRUCTURE",
         "PERIODIC_SLAB",
         "PERIODIC_BULK"
       ],
@@ -755,15 +762,17 @@
         }
       ],
       "license": "GNU GPL-2.0-or-later; verify external package/model licensing separately.",
-      "integration_status": "NOT_INTEGRATED",
-      "pipeline_adapter": null,
-      "parser_qc_plugins": [],
+      "integration_status": "PLANNABLE_ONLY",
+      "pipeline_adapter": "pipeline_contracts.input_backends.lammps.LAMMPSCalculationInputBackend",
+      "parser_qc_plugins": [
+        "pipeline_contracts.lammps_reporting.parse_lammps_report"
+      ],
       "allows_real_execution_plan": false,
       "runtime_verified": false,
       "limitations": [
-        "Declaration only; no LAMMPS input parser, force-field validator, script generator, output parser or engine-specific HPC adapter is implemented.",
-        "Missing force-field declaration or unresolved potential/model files must block; no guessed force field and no CP2K fallback.",
-        "Do not infer LAMMPS versions or input syntax before the Wave 0 local probe."
+        "Offline LAMMPS input generation, force-field validation, SHA-256-bound potential staging and output reporting are integrated; no native Pipeline/HPC execution adapter or live runtime is implied.",
+        "Missing force-field, package declaration, target-runtime package support, or potential-file SHA-256 blocks input generation; no guessed force field and no CP2K fallback.",
+        "The installed executable version must still be probed before real execution; documented versions are not claims about a particular runtime."
       ],
       "enforce_required_method_fields": true
     }

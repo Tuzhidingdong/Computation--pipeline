@@ -79,3 +79,21 @@ def test_mock_capability_route_never_enters_real_preflight():
     assert route["execution_mode"] == "mock"
     assert route["can_enter_real_preflight"] is False
     assert any("Mock-only" in item for item in route["blockers"])
+
+
+def test_lammps_wave4_version_evidence_keeps_runtime_probe_fail_closed():
+    registry = load_registry()
+    item = next(row for row in registry["capabilities"] if row["engine"] == "LAMMPS")
+
+    assert item["version"]["documented_versions"] == [
+        "4 Jul 2026", "22 Jul 2025", "7 Aug 2019",
+    ]
+    assert item["version"]["runtime_version_required"] is True
+    assert item["version"]["runtime_version_detected"] is False
+    assert {
+        "FINITE_CLUSTER", "COORDINATION_COMPLEX", "USER_SUPPLIED_STRUCTURE",
+        "PERIODIC_SLAB", "PERIODIC_BULK",
+    }.issubset(set(item["supported_model_families"]))
+    assert item["integration_status"] == "PLANNABLE_ONLY"
+    assert item["allows_real_execution_plan"] is False
+    assert item["pipeline_adapter"].endswith("LAMMPSCalculationInputBackend")

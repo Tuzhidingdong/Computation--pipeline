@@ -176,6 +176,10 @@ def test_ase_builder_applies_padding_on_both_faces_of_every_axis():
             assert abs(float(cell[axis, axis]) - extent - 30.0) < 1e-7
         assert atoms.pbc.tolist() == [False, False, False]
         assert result["structure"]["metadata"]["vacuum_padding_per_side_angstrom"] == 15.0
+        assert result["structure"]["model_family"] == "FINITE_CLUSTER"
+        assert {"orca.sp", "orca.opt", "orca.freq", "lammps.minimize"} <= set(
+            result["structure"]["compatible_calculation_operations"]
+        )
         assert result["provenance"]["composition"] == {"Pt": 13}
 
 

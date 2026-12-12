@@ -84,5 +84,13 @@
   "applicability_status": "VERIFIED_FOR_SCOPE",
   "execution_status": "AVAILABLE",
   "entrypoint": "pipeline_contracts.model_plugins.structure.supported_cluster:adsorb_on_supported_cluster",
-  "description": "Model-neutral geometric adsorption candidate builder for role-tagged non-periodic supported clusters; template geometry and anchor are supplied by the caller."
+  "description": "Model-neutral geometric adsorption candidate builder for role-tagged non-periodic supported clusters; template geometry and anchor are supplied by the caller.",
+  "supported_calculation_operations": [
+    "orca.sp",
+    "orca.opt",
+    "orca.freq",
+    "lammps.minimize",
+    "lammps.nvt",
+    "lammps.npt"
+  ]
 }

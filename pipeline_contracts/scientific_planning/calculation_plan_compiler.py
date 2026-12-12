@@ -98,14 +98,518 @@ def _parameter_value(resource_values: Mapping[str, Any], name: str, *, allow_na:
     return deepcopy(record["value"])
 
 
+
+_ENGINE_OPERATIONS = {
+    "cp2k": {"cp2k.geo_opt", "cp2k.energy"},
+    "orca": {"orca.sp", "orca.opt", "orca.freq"},
+    "lammps": {"lammps.minimize", "lammps.nvt", "lammps.npt"},
+}
+_STRUCTURE_OPERATION_COMPATIBILITY = {
+    "FINITE_CLUSTER": sorted(_ENGINE_OPERATIONS["orca"] | _ENGINE_OPERATIONS["lammps"]),
+    "COORDINATION_COMPLEX": sorted(_ENGINE_OPERATIONS["orca"] | _ENGINE_OPERATIONS["lammps"]),
+    "USER_SUPPLIED_STRUCTURE": sorted(_ENGINE_OPERATIONS["orca"] | _ENGINE_OPERATIONS["lammps"]),
+    "MOLECULE": sorted(_ENGINE_OPERATIONS["orca"] | _ENGINE_OPERATIONS["lammps"]),
+    "PERIODIC_SLAB": sorted(_ENGINE_OPERATIONS["lammps"]),
+    "PERIODIC_BULK": sorted(_ENGINE_OPERATIONS["lammps"]),
+}
+
+
+def _normalize_engine_name(value: Any) -> str:
+    token = str(value or "").strip().casefold()
+    if token not in _ENGINE_OPERATIONS:
+        raise PlanValidationError([
+            "engine_name must explicitly select one of cp2k, orca or lammps; "
+            f"got {token or 'MISSING'} (engine fallback is disabled)"
+        ])
+    return token
+
+
+def _selected_engine_name(engine_name: str | None, method_plan: Mapping[str, Any]) -> str:
+    if engine_name is not None:
+        selected = _normalize_engine_name(engine_name)
+        engine_record = method_plan.get("engine")
+        declared = (
+            engine_record.get("engine_id") or engine_record.get("engine_name")
+            if isinstance(engine_record, Mapping) else None
+        )
+        if declared:
+            declared_token = str(declared).strip().casefold()
+            if declared_token != selected:
+                raise PlanValidationError([
+                    f"explicit engine_name {selected!r} conflicts with MethodPlan engine {declared!r}"
+                ])
+        return selected
+    engine_record = method_plan.get("engine")
+    if isinstance(engine_record, Mapping):
+        declared = engine_record.get("engine_id") or engine_record.get("engine_name")
+        if declared:
+            return _normalize_engine_name(declared)
+    raise PlanValidationError([
+        "engine_name is required when MethodPlan has no explicit engine binding; CP2K is not inferred"
+    ])
+
+
+def _explicit_method_parameters(method_plan: Mapping[str, Any]) -> dict[str, Any]:
+    """Read explicit engine parameters without filling scientific defaults."""
+    result: dict[str, Any] = {}
+    for key in ("calculation_parameters", "method_parameters", "engine_parameters", "parameters", "method", "md_profile", "lammps_profile", "lammps"):
+        candidate = method_plan.get(key)
+        if isinstance(candidate, Mapping):
+            result.update(deepcopy(dict(candidate)))
+            break
+    aliases = {
+        "functional": ("functional", "xc_functional", "electronic_method", "xc"),
+        "basis_set": ("basis_set", "basis"),
+        "charge": ("charge", "total_charge"),
+        "multiplicity": ("multiplicity", "spin_multiplicity"),
+        "solvent": ("solvent", "solvent_name"),
+        "solvation_model": ("solvation_model", "solvent_model"),
+        "orca_version_dialect": ("orca_version_dialect", "version_dialect"),
+        "maxcore_mb": ("maxcore_mb",),
+        "max_scf_iterations": ("max_scf_iterations", "max_scf"),
+    }
+    fields = method_plan.get("agent_a_field_records")
+    if isinstance(fields, Mapping):
+        for target, names in aliases.items():
+            if target in result:
+                continue
+            for name in names:
+                try:
+                    record = _field_record(fields, name)
+                except PlanValidationError:
+                    continue
+                if str(record.get("status") or "").upper() == "NOT_APPLICABLE":
+                    continue
+                result[target] = deepcopy(record.get("value"))
+                break
+    for target, names in aliases.items():
+        if target in result:
+            continue
+        for name in names:
+            if name in method_plan and method_plan.get(name) is not None:
+                result[target] = deepcopy(method_plan[name])
+                break
+    return result
+
+
+def _required_parameter(parameters: Mapping[str, Any], name: str, *aliases: str) -> Any:
+    for key in (name, *aliases):
+        value = parameters.get(key)
+        if value is not None and (not isinstance(value, str) or value.strip()):
+            return deepcopy(value)
+    raise PlanValidationError([f"explicit MethodPlan parameter {name!r} is required for selected engine"])
+
+
+def _structure_candidates(container: Mapping[str, Any]) -> list[Mapping[str, Any]]:
+    rows: list[Mapping[str, Any]] = []
+    for key in ("structure", "structure_data", "structure_mapping", "geometry", "candidate_structure",
+                "validated_structure", "model_geometry"):
+        value = container.get(key)
+        if isinstance(value, Mapping):
+            rows.append(value)
+    validation = container.get("validation_contract")
+    if isinstance(validation, Mapping):
+        for key in ("structure", "structure_data", "geometry"):
+            value = validation.get(key)
+            if isinstance(value, Mapping):
+                rows.append(value)
+    return rows
+
+
+def _structure_has_coordinates(value: Mapping[str, Any]) -> bool:
+    elements = value.get("elements") or value.get("species")
+    positions = value.get("positions") or value.get("coordinates") or value.get("positions_angstrom")
+    atoms = value.get("atoms")
+    return (
+        isinstance(elements, (list, tuple)) and bool(elements)
+        and isinstance(positions, (list, tuple)) and len(elements) == len(positions)
+    ) or (isinstance(atoms, (list, tuple)) and bool(atoms))
+
+
+def _normalize_engine_structure(
+    model_recipe: Mapping[str, Any], approved_artifact: Mapping[str, Any], engine_name: str,
+) -> tuple[dict[str, Any], str]:
+    candidates = _structure_candidates(approved_artifact) + _structure_candidates(model_recipe)
+    for container in (approved_artifact, model_recipe):
+        if _structure_has_coordinates(container):
+            candidates.append(container)
+    source = next((item for item in candidates if _structure_has_coordinates(item)), None)
+    if source is None:
+        raise PlanValidationError([
+            "approved frontend structure must expose explicit atom coordinates; "
+            "an artifact id/SHA alone cannot be converted into ORCA/LAMMPS coordinates"
+        ])
+    structure = deepcopy(dict(source))
+    if "elements" not in structure and isinstance(structure.get("species"), (list, tuple)):
+        structure["elements"] = list(structure["species"])
+    if "positions" not in structure:
+        positions = structure.get("positions_angstrom", structure.get("coordinates"))
+        if positions is not None:
+            structure["positions"] = deepcopy(positions)
+    structure_metadata = structure.get("metadata") if isinstance(structure.get("metadata"), Mapping) else {}
+    structure_type_family = str(structure.get("structure_type") or "").strip().upper().replace("-", "_")
+    if structure_type_family in {"FINITE_CLUSTER", "COORDINATION_COMPLEX", "MOLECULE"}:
+        structure_type_family = structure_type_family
+    else:
+        structure_type_family = None
+    family_value = (
+        structure.get("model_family") or structure.get("system_type")
+        or structure_metadata.get("model_family") or structure_metadata.get("model_type")
+        or model_recipe.get("model_family") or model_recipe.get("model_type")
+        or approved_artifact.get("model_family") or approved_artifact.get("model_type")
+        or structure_type_family
+    )
+    family = str(family_value or "").strip().upper().replace("-", "_")
+    if not family:
+        raise PlanValidationError(["frontend structure must explicitly declare model_family/model_type"])
+    aliases = {
+        "FINITECLUSTER": "FINITE_CLUSTER",
+        "COORDINATIONCOMPLEX": "COORDINATION_COMPLEX",
+        "USER_SUPPLIED": "USER_SUPPLIED_STRUCTURE",
+        "USER_SUPPLIED_STRUCTURE": "USER_SUPPLIED_STRUCTURE",
+    }
+    family = aliases.get(family, family)
+    if engine_name == "orca":
+        if family in {"PERIODIC_SLAB", "PERIODIC_BULK", "PERIODIC"}:
+            raise PlanValidationError([
+                f"ORCA does not support periodic model family {family}; refusing cross-engine fallback"
+            ])
+        if family not in {"MOLECULE", "FINITE_CLUSTER", "COORDINATION_COMPLEX", "USER_SUPPLIED_STRUCTURE"}:
+            raise PlanValidationError([f"ORCA does not support model family {family!r}"])
+    elif engine_name == "lammps" and family not in {
+        "FINITE_CLUSTER", "COORDINATION_COMPLEX", "USER_SUPPLIED_STRUCTURE", "MOLECULE",
+        "PERIODIC_SLAB", "PERIODIC_BULK",
+    }:
+        raise PlanValidationError([f"LAMMPS route requires an explicit supported model family; got {family!r}"])
+
+    pbc = structure.get("pbc", structure.get("periodic_boundary_conditions"))
+    periodicity = structure.get("periodicity", structure.get("cell_periodicity"))
+    if engine_name == "orca":
+        if pbc is not None:
+            if isinstance(pbc, (list, tuple)):
+                periodic = any(
+                    (str(item).strip().casefold() not in {"", "0", "false", "none", "no"})
+                    if isinstance(item, str) else bool(item)
+                    for item in pbc
+                )
+            elif isinstance(pbc, str):
+                periodic = pbc.strip().casefold() not in {"", "0", "false", "none", "no", "nonperiodic"}
+            else:
+                periodic = bool(pbc)
+            if periodic:
+                raise PlanValidationError(["ORCA input cannot be compiled from periodic frontend coordinates"])
+            structure["pbc"] = [False, False, False]
+        elif periodicity is not None:
+            token = str(periodicity).strip().upper().replace("_", "-")
+            if token not in {"NONE", "0", "FALSE", "NONPERIODIC", "NON-PERIODIC"}:
+                raise PlanValidationError(["ORCA requires explicitly non-periodic structure metadata"])
+            structure["pbc"] = [False, False, False]
+        elif family in {"FINITE_CLUSTER", "COORDINATION_COMPLEX", "MOLECULE"}:
+            # These model families are defined by their registered structure
+            # descriptors as isolated finite geometries. Imported user data
+            # must retain its explicit PBC declaration instead.
+            structure["pbc"] = [False, False, False]
+        else:
+            raise PlanValidationError(["ORCA requires explicit non-periodic structure metadata"])
+        structure["periodicity"] = "NONE"
+        structure["model_family"] = "MOLECULE" if family == "MOLECULE" else "FINITE_CLUSTER"
+    else:
+        if pbc is not None and not isinstance(pbc, (list, tuple)):
+            structure["pbc"] = [bool(pbc)] * 3
+        elif pbc is not None:
+            structure["pbc"] = list(pbc)
+        structure["model_family"] = family
+
+    if engine_name == "lammps":
+        cell = structure.get("cell")
+        if not isinstance(cell, Mapping) or not isinstance(cell.get("bounds"), (list, tuple)):
+            raw_cell = structure.get("cell_angstrom")
+            if raw_cell is None and isinstance(cell, Mapping):
+                raw_cell = cell.get("vectors") or cell.get("matrix")
+            if isinstance(raw_cell, (list, tuple)) and len(raw_cell) == 3:
+                try:
+                    matrix = [[float(component) for component in vector] for vector in raw_cell]
+                except (TypeError, ValueError, OverflowError):
+                    matrix = []
+                if len(matrix) == 3 and all(len(vector) == 3 for vector in matrix):
+                    off_diagonal = [
+                        matrix[row][column] for row in range(3) for column in range(3) if row != column
+                    ]
+                    if any(abs(item) > 1.0e-10 for item in off_diagonal):
+                        raise PlanValidationError([
+                            "LAMMPS structure export currently requires an explicit orthorhombic cell; "
+                            "triclinic/rotated cells are not silently approximated"
+                        ])
+                    lengths = [matrix[index][index] for index in range(3)]
+                    if any(item <= 0 for item in lengths):
+                        raise PlanValidationError(["LAMMPS cell vectors must have positive orthorhombic lengths"])
+                    structure["cell"] = {"bounds": [[0.0, item] for item in lengths]}
+        cell = structure.get("cell")
+        if not isinstance(cell, Mapping) or not isinstance(cell.get("bounds"), (list, tuple)):
+            if isinstance(structure.get("bounds"), (list, tuple)):
+                structure["cell"] = {"bounds": deepcopy(structure["bounds"])}
+            else:
+                raise PlanValidationError(["LAMMPS frontend structure requires explicit orthorhombic cell.bounds"])
+
+    declared_operations = (
+        structure.get("compatible_calculation_operations")
+        if "compatible_calculation_operations" in structure
+        else model_recipe.get("compatible_calculation_operations")
+    )
+    registered_operations = set(_STRUCTURE_OPERATION_COMPATIBILITY.get(family, []))
+    if declared_operations is None:
+        compatible_operations = sorted(registered_operations)
+    else:
+        if not isinstance(declared_operations, (list, tuple)) or not declared_operations:
+            raise PlanValidationError([
+                "frontend compatible_calculation_operations must be a non-empty explicit list"
+            ])
+        declared_set = {str(item) for item in declared_operations}
+        unsupported_operations = sorted(declared_set - registered_operations)
+        if unsupported_operations:
+            raise PlanValidationError([
+                "frontend structure declares operations outside its registered model-family policy: "
+                + ", ".join(unsupported_operations)
+            ])
+        compatible_operations = sorted(declared_set)
+    structure["compatible_calculation_operations"] = compatible_operations
+    if not compatible_operations:
+        raise PlanValidationError([f"no registered engine operation compatibility for model family {family!r}"])
+    original_family = family
+    return structure, original_family
+
+
+def _engine_runtime_resources(runtime_execution: Mapping[str, Any], engine_name: str) -> dict[str, Any]:
+    candidates = [runtime_execution.get("resources")]
+    profile = runtime_execution.get("resource_profile")
+    if isinstance(profile, Mapping):
+        candidates.extend((profile.get("resources"), profile.get("allocation")))
+    for candidate in candidates:
+        if isinstance(candidate, Mapping) and candidate:
+            resources = deepcopy(dict(candidate))
+            break
+    else:
+        raise PlanValidationError(["runtime_execution must explicitly provide non-empty engine resources"])
+    if engine_name == "orca" and not any(
+        resources.get(key) is not None for key in ("nprocs", "cores", "cpu_count", "cpus")
+    ):
+        raise PlanValidationError(["ORCA runtime resources must explicitly declare nprocs/cores"])
+    return resources
+
+
+def _compile_explicit_engine_plan(
+    *, engine_name: str, project_id: str, project_root: str, title: str,
+    scientific_question: str, model_recipe: Mapping[str, Any], method_plan: Mapping[str, Any],
+    execution_plan: Mapping[str, Any], qc_plan: Mapping[str, Any],
+    runtime_config: Mapping[str, Any], runtime_execution: Mapping[str, Any],
+    approved_artifact: Mapping[str, Any], approval_ref: Mapping[str, Any],
+    artifact_id: str, artifact_sha: str,
+) -> CalculationPlan:
+    runtime_calculations = runtime_config.get("calculations")
+    if not isinstance(runtime_calculations, list) or not runtime_calculations:
+        raise PlanValidationError(["runtime.calculations must explicitly list engine task stages"])
+    unsupported: list[str] = []
+    for item in runtime_calculations:
+        if not isinstance(item, Mapping):
+            unsupported.append("(non-object stage)")
+        elif item.get("operation") not in _ENGINE_OPERATIONS[engine_name]:
+            unsupported.append(str(item.get("operation") or "(missing operation)"))
+    unsupported = sorted(set(unsupported))
+    if unsupported:
+        raise PlanValidationError([
+            f"{engine_name} route rejects unsupported or missing operation(s): "
+            + ", ".join(item or "(missing)" for item in unsupported)
+        ])
+
+    structure, source_model_family = _normalize_engine_structure(
+        model_recipe, approved_artifact, engine_name,
+    )
+    structure.update({"artifact_id": artifact_id, "sha256": artifact_sha})
+    compatibility = set(structure["compatible_calculation_operations"])
+    requested = {str(item["operation"]) for item in runtime_calculations}
+    if not requested.issubset(compatibility):
+        raise PlanValidationError([
+            "frontend structure metadata does not declare compatibility with operation(s): "
+            + ", ".join(sorted(requested - compatibility))
+        ])
+
+    parameters = _explicit_method_parameters(method_plan)
+    engine_record = method_plan.get("engine")
+    engine_version = (
+        str(engine_record.get("version") or "").strip()
+        if isinstance(engine_record, Mapping) else ""
+    )
+    if not engine_version:
+        for field_name in ("software_version", "program_version", "version"):
+            try:
+                engine_version = str(_field_record(_get_fields(method_plan), field_name)["value"] or "").strip()
+                if engine_version:
+                    break
+            except PlanValidationError:
+                continue
+
+    if engine_name != "cp2k" and not engine_version:
+        raise PlanValidationError([
+            f"{engine_name.upper()} MethodPlan must bind an explicit source-backed engine.version; runtime detection is a separate preflight gate"
+        ])
+
+    if engine_name == "orca":
+        functional = _required_parameter(parameters, "functional", "electronic_method", "xc_functional", "xc")
+        basis = _required_parameter(parameters, "basis_set", "basis")
+        charge = _required_parameter(parameters, "charge", "total_charge")
+        multiplicity = _required_parameter(parameters, "multiplicity", "spin_multiplicity")
+        solvent = _required_parameter(parameters, "solvent", "solvent_name")
+        dialect = str(_required_parameter(parameters, "orca_version_dialect", "version_dialect")).strip().casefold()
+        if dialect not in {"orca_5", "orca_6"}:
+            raise PlanValidationError(["ORCA orca_version_dialect must be explicitly orca_5 or orca_6"])
+        versions_by_dialect = {"orca_5": {"5.0.1", "5.0.4"}, "orca_6": {"6.1.0"}}
+        if engine_version not in versions_by_dialect[dialect]:
+            raise PlanValidationError([
+                f"ORCA engine.version {engine_version!r} is not registered for explicit dialect {dialect!r}"
+            ])
+        if isinstance(charge, bool) or not isinstance(charge, int):
+            raise PlanValidationError(["ORCA charge must be an explicit integer"])
+        if isinstance(multiplicity, bool) or not isinstance(multiplicity, int) or multiplicity < 1:
+            raise PlanValidationError(["ORCA multiplicity must be an explicit positive integer"])
+        method = {
+            "model_family": structure["model_family"],
+            "functional": functional,
+            "basis_set": basis,
+            "charge": charge,
+            "multiplicity": multiplicity,
+            "solvent": solvent,
+            "orca_version_dialect": dialect,
+        }
+        for optional in ("solvation_model", "maxcore_mb", "max_scf_iterations"):
+            if parameters.get(optional) is not None:
+                method[optional] = deepcopy(parameters[optional])
+    else:
+        if engine_version not in {"4 Jul 2026", "22 Jul 2025", "7 Aug 2019"}:
+            raise PlanValidationError([
+                f"LAMMPS engine.version {engine_version!r} is not one of the audited documented versions"
+            ])
+        profile = parameters.get("md_profile") or parameters.get("lammps_profile") or parameters.get("lammps")
+        if not isinstance(profile, Mapping):
+            profile = parameters
+        if not isinstance(profile, Mapping):
+            raise PlanValidationError(["LAMMPS MethodPlan must supply an explicit md_profile mapping"])
+        profile = deepcopy(dict(profile))
+        force_field = profile.get("force_field")
+        if not isinstance(force_field, Mapping) or not force_field:
+            raise PlanValidationError(["MISSING_FORCE_FIELD: LAMMPS MethodPlan.force_field is required"])
+        required_packages = force_field.get("required_packages")
+        if not isinstance(required_packages, (list, tuple)) or not required_packages:
+            raise PlanValidationError(["MISSING_LAMMPS_PACKAGE: force_field.required_packages must be explicitly declared"])
+        required_packages = sorted({str(item).strip().upper() for item in required_packages if str(item).strip()})
+        if not required_packages:
+            raise PlanValidationError(["MISSING_LAMMPS_PACKAGE: force_field.required_packages cannot be empty"])
+        if "files" not in force_field or not isinstance(force_field.get("files"), (list, tuple)):
+            raise PlanValidationError(["LAMMPS force_field.files must explicitly declare the potential file list (use [] only for file-free styles)"])
+        for index, item in enumerate(force_field.get("files") or []):
+            if not isinstance(item, Mapping):
+                raise PlanValidationError([f"LAMMPS force_field.files[{index}] must be an object"])
+            digest = str(item.get("sha256") or "").strip().lower()
+            if len(digest) != 64 or any(char not in "0123456789abcdef" for char in digest):
+                raise PlanValidationError([f"LAMMPS force_field.files[{index}] requires a valid SHA-256"])
+            if not item.get("path") or not item.get("input_name"):
+                raise PlanValidationError([f"LAMMPS force_field.files[{index}] requires path and input_name"])
+        runtime = runtime_execution.get("target_runtime") or runtime_execution.get("runtime") or {}
+        runtime_packages = (
+            runtime_execution.get("runtime_packages")
+            or (runtime.get("packages") if isinstance(runtime, Mapping) else None)
+            or (runtime.get("supported_packages") if isinstance(runtime, Mapping) else None)
+            or execution_plan.get("runtime_packages")
+        )
+        if not isinstance(runtime_packages, (list, tuple, set)) or not runtime_packages:
+            raise PlanValidationError(["LAMMPS target runtime must explicitly declare available runtime_packages"])
+        runtime_packages = sorted({str(item).strip().upper() for item in runtime_packages if str(item).strip()})
+        missing_packages = sorted(set(required_packages) - set(runtime_packages))
+        if missing_packages:
+            raise PlanValidationError([
+                "MISSING_LAMMPS_PACKAGE: target runtime does not declare " + ", ".join(missing_packages)
+            ])
+        method = {"model_family": structure["model_family"], "md_profile": profile}
+
+    backend = execution_plan.get("backend")
+    if not isinstance(backend, Mapping) or not str(backend.get("backend_id") or "").strip():
+        raise PlanValidationError(["ExecutionPlan.backend.backend_id must explicitly identify the execution adapter"])
+    resources = _engine_runtime_resources(runtime_execution, engine_name)
+    calculations = []
+    for index, raw_stage in enumerate(runtime_calculations):
+        stage = deepcopy(dict(raw_stage))
+        if not str(stage.get("id") or "").strip():
+            raise PlanValidationError([f"runtime.calculations[{index}].id is required"])
+        if engine_version and not stage.get("tool_version"):
+            stage["tool_version"] = engine_version
+        calculations.append(stage)
+
+    retry = runtime_config.get("retry_policy") or {"infrastructure_retries": 0}
+    if not isinstance(retry, Mapping):
+        raise PlanValidationError(["runtime.retry_policy must be an object"])
+    analysis = runtime_config.get("analysis") or {"operation": "input.prepare"}
+    if not isinstance(analysis, Mapping):
+        raise PlanValidationError(["runtime.analysis must be an object"])
+    qc_gates = deepcopy(qc_plan.get("gates") or [])
+    plan_id = "scientific-" + canonical_sha256({
+        "engine_name": engine_name, "project_id": project_id, "artifact_id": artifact_id,
+        "artifact_sha": artifact_sha, "model_recipe": model_recipe,
+        "method_plan": method_plan, "execution_plan": execution_plan,
+        "runtime_config": runtime_config, "runtime_execution": runtime_execution,
+    })[:20]
+    execution = {
+        "backend": str(backend["backend_id"]),
+        "input_backend_id": engine_name,
+        "resources": resources,
+    }
+    if engine_name == "lammps":
+        execution["runtime_packages"] = runtime_packages
+        if runtime_execution.get("target_runtime") is not None:
+            execution["target_runtime"] = deepcopy(runtime_execution["target_runtime"])
+    raw = {
+        "schema_version": "1.0",
+        "plan_id": plan_id,
+        "title": title,
+        "scientific_question": scientific_question,
+        "project_root": project_root,
+        "structure": structure,
+        "method": method,
+        "calculations": calculations,
+        "execution": execution,
+        "analysis": deepcopy(dict(analysis)),
+        "quality_gates": {
+            "qc_contract": qc_gates,
+            "automatic_scientific_acceptance": False,
+            "automatic_user_acceptance": False,
+        },
+        "retry_policy": deepcopy(dict(retry)),
+        "metadata": {
+            "project_id": project_id,
+            "engine_name": engine_name,
+            "source_model_family": source_model_family,
+            "model_recipe_sha256": model_recipe.get("planning_metadata", {}).get("object_sha256"),
+            "method_plan_sha256": method_plan.get("planning_metadata", {}).get("object_sha256"),
+            "execution_plan_sha256": execution_plan.get("planning_metadata", {}).get("object_sha256"),
+            "qc_plan_sha256": qc_plan.get("planning_metadata", {}).get("object_sha256"),
+            "approved_artifact_ref": {"artifact_id": artifact_id, "sha256": artifact_sha},
+            "approval_ref": deepcopy(dict(approval_ref)),
+            "runtime_version_required": engine_name in {"orca", "lammps"},
+            "runtime_version_detected": False,
+            "real_execution_preflight_allowed": False,
+        },
+    }
+    plan = CalculationPlan.from_mapping(raw)
+    plan.require_valid()
+    return plan
+
 def compile_runtime_calculation_plan(
     *, project_id: str, project_root: str, title: str, scientific_question: str,
     model_recipe: Mapping[str, Any], method_plan: Mapping[str, Any],
     execution_plan: Mapping[str, Any], qc_plan: Mapping[str, Any],
     runtime_config: Mapping[str, Any], runtime_execution: Mapping[str, Any],
     approved_artifact: Mapping[str, Any], approval_ref: Mapping[str, Any],
+    engine_name: str | None = None,
 ) -> CalculationPlan:
-    """Project only complete, approved and source-backed Planning objects to runtime v1.0."""
+    """Project approved Planning objects to an explicitly selected calculation engine."""
     if method_plan.get("planning_metadata", {}).get("planning_status") != "READY":
         raise PlanValidationError(["MethodPlan planning status must be READY"])
     if execution_plan.get("planning_metadata", {}).get("planning_status") != "READY":
@@ -125,6 +629,17 @@ def compile_runtime_calculation_plan(
     if not any(item.get("object_id") == artifact_id and item.get("sha256", "").lower() == artifact_sha.lower()
                for item in recipe_artifacts):
         raise PlanValidationError(["approved Artifact ID/SHA does not match the frozen ModelRecipe input Artifact reference"])
+
+    selected_engine = _selected_engine_name(engine_name, method_plan)
+    if selected_engine != "cp2k":
+        return _compile_explicit_engine_plan(
+            engine_name=selected_engine, project_id=project_id, project_root=project_root,
+            title=title, scientific_question=scientific_question, model_recipe=model_recipe,
+            method_plan=method_plan, execution_plan=execution_plan, qc_plan=qc_plan,
+            runtime_config=runtime_config, runtime_execution=runtime_execution,
+            approved_artifact=approved_artifact, approval_ref=approval_ref,
+            artifact_id=artifact_id, artifact_sha=artifact_sha,
+        )
 
     validation = model_recipe.get("validation_contract") or {}
     cell = validation.get("cell") if isinstance(validation, Mapping) else None
@@ -384,6 +899,7 @@ def compile_runtime_calculation_plan(
 def build_frozen_calculation_plan_object(
     *, bundle: Mapping[str, Any], runtime_plan: CalculationPlan,
     approval_ref: Mapping[str, Any], frozen_at: str | None = None,
+    engine_name: str | None = None,
 ) -> dict:
     """Create the schema-level frozen CalculationPlan object after model approval."""
     from .contracts import load_schema
@@ -405,6 +921,18 @@ def build_frozen_calculation_plan_object(
     backend = execution.get("backend")
     if not isinstance(backend, Mapping):
         raise PlanValidationError(["frozen CalculationPlan requires an explicit execution adapter binding"])
+    runtime_backend = str(runtime_plan.input_backend_id or "").strip().casefold()
+    method_engine = method.get("engine") if isinstance(method.get("engine"), Mapping) else {}
+    declared_engine = method_engine.get("engine_id") or method_engine.get("engine_name")
+    selected_engine = _normalize_engine_name(engine_name or declared_engine or runtime_backend)
+    if runtime_backend and runtime_backend != selected_engine:
+        raise PlanValidationError([
+            f"frozen engine_name {selected_engine!r} does not match runtime CalculationPlan backend {runtime_backend!r}"
+        ])
+    if declared_engine and str(declared_engine).strip().casefold() != selected_engine:
+        raise PlanValidationError([
+            f"frozen engine_name {selected_engine!r} does not match MethodPlan engine {declared_engine!r}"
+        ])
     capability_ref = (method.get("capability_assessment") or {}).get("capability_record_ref")
     if not isinstance(capability_ref, Mapping):
         raise PlanValidationError(["frozen CalculationPlan requires a registered Agent A capability record reference"])
@@ -444,10 +972,20 @@ def build_frozen_calculation_plan_object(
         "scientific_question": str(intent["research_question"]),
         "component_refs": component_refs,
         "engine_binding": {
-            "engine_id": str(method["engine"]["engine_id"]),
-            "engine_version": str(method["engine"]["version"]),
-            "plugin_id": str(backend["adapter_id"]),
-            "plugin_version": str(backend["adapter_version"]),
+            "engine_id": str(declared_engine or selected_engine.upper()),
+            "engine_version": str(method_engine.get("version") or next(
+                (item.get("tool_version") for item in runtime_plan.calculations if item.get("tool_version")), ""
+            )),
+            "plugin_id": (
+                "pipeline_contracts.input_backends.orca.OrcaCalculationInputBackend"
+                if selected_engine == "orca" else
+                "pipeline_contracts.input_backends.lammps.LAMMPSCalculationInputBackend"
+                if selected_engine == "lammps" else str(backend["adapter_id"])
+            ),
+            "plugin_version": (
+                "1.0.0" if selected_engine == "orca" else
+                "0.1.0" if selected_engine == "lammps" else str(backend["adapter_version"])
+            ),
             "capability_record_ref": deepcopy(dict(capability_ref)),
         },
         "task_graph": task_graph,

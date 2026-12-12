@@ -98,5 +98,13 @@
     "data_type": "validation_report",
     "format_id": "application/vnd.pipeline.structure-validation-report+json",
     "schema_version": "StructureValidationReport/1.0.0"
-  }
+  },
+  "compatible_calculation_operations": [
+    "orca.sp",
+    "orca.opt",
+    "orca.freq",
+    "lammps.minimize",
+    "lammps.nvt",
+    "lammps.npt"
+  ]
 }
