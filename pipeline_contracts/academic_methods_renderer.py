@@ -245,6 +245,7 @@ class ComputationalMethodsSpec:
     pressure: PhysicalQuantity | None = None
     low_frequency_cutoff: PhysicalQuantity | None = None
     descriptors: Mapping[str, Any] = field(default_factory=dict)
+    custom_citations: Any = None
 
     @classmethod
     def from_mapping(cls, values: Mapping[str, Any]) -> "ComputationalMethodsSpec":
@@ -327,6 +328,7 @@ class ComputationalMethodsSpec:
             pressure=q("pressure", "thermochemistry_pressure"),
             low_frequency_cutoff=q("low_frequency_cutoff", "quasi_harmonic_cutoff"),
             descriptors=descriptors,
+            custom_citations=source.get("custom_citations"),
         )
 
     def validate(self) -> "ComputationalMethodsSpec":
