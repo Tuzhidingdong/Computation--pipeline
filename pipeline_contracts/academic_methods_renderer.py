@@ -789,7 +789,10 @@ def render_academic_methods_bundle(spec: ComputationalMethodsSpec | Mapping[str,
     else:
         engine_name = "cp2k"
     citations = resolve_method_citations(engine_name, spec)
-    markdown = render_academic_methods(spec, audience=audience, include_references=include_references)
+    render_spec: ComputationalMethodsSpec | Mapping[str, Any] = spec
+    if isinstance(spec, Mapping) and "engine_name" not in spec and engine_name:
+        render_spec = {**dict(spec), "engine_name": engine_name}
+    markdown = render_academic_methods(render_spec, audience=audience, include_references=include_references)
     return {
         "markdown": markdown,
         "bibtex": citations["bibtex"] if include_references else "",
