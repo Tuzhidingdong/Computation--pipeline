@@ -37,21 +37,9 @@ jobs:
           python -m pip install --upgrade pip
           python -m pip install "ase==3.30.0" "jsonschema>=4.18" "pytest>=8.0"
       - name: Run frontend structure to ORCA/LAMMPS compiler and input backend E2E
-        run: |
-          python -m pytest -q \
-            tests/scientific_planning/test_multi_engine_plan_compiler.py \
-            tests/scientific_planning_engines/test_capability_registry.py \
-            tests/model_plugins/structure/test_user_supplied_structure.py \
-            tests/model_plugins/structure/test_finite_cluster_operation_policy.py \
-            tests/test_orca_backend_and_reporting.py \
-            tests/test_lammps_backend_and_reporting.py
+        shell: pwsh
+        run: python -m pytest -q tests/scientific_planning/test_multi_engine_plan_compiler.py tests/scientific_planning_engines/test_capability_registry.py tests/model_plugins/structure/test_user_supplied_structure.py tests/model_plugins/structure/test_finite_cluster_operation_policy.py tests/test_orca_backend_and_reporting.py tests/test_lammps_backend_and_reporting.py
       - name: Compile modified routing modules and tests
         if: always()
-        run: |
-          python -m compileall -q \
-            pipeline_contracts/scientific_planning/calculation_plan_compiler.py \
-            pipeline_contracts/input_backends/orca.py \
-            pipeline_contracts/input_backends/lammps.py \
-            pipeline_contracts/model_plugins/structure \
-            tests/scientific_planning/test_multi_engine_plan_compiler.py \
-            tests/model_plugins/structure/test_user_supplied_structure.py
+        shell: pwsh
+        run: python -m compileall -q pipeline_contracts/scientific_planning/calculation_plan_compiler.py pipeline_contracts/input_backends/orca.py pipeline_contracts/input_backends/lammps.py pipeline_contracts/model_plugins/structure tests/scientific_planning/test_multi_engine_plan_compiler.py tests/model_plugins/structure/test_user_supplied_structure.py
