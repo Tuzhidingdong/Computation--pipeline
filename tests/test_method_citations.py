@@ -19,6 +19,7 @@ def test_software_and_component_citations_resolve_for_all_engines():
     assert "vandevondele2007molopt" in _keys(cp2k)
     assert "goedecker1996gth" in _keys(cp2k)
     assert "10.1063/5.0007045" in cp2k["bibtex"]
+    assert "author = {Perdew, J. P. and Burke, K. and Ernzerhof, M.}" in cp2k["bibtex"]
     assert cp2k["citation_numbers"]["kuhne2020cp2k"] == "[1]"
     assert "[1]" in cp2k["references_markdown"]
 
