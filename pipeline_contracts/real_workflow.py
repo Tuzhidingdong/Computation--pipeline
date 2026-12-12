@@ -2538,7 +2538,7 @@ class RealMultiEngineWorkflowAdapter:
                 engine_name=self.engine_name,
             )
             available = extract_supported_operations(caps)
-            required = {"preflight", "prepare", "submit", "status", "collect"}
+            required = {"capabilities", "preflight", "prepare", "submit", "status", "reconcile", "collect"}
             # UCAS implements engine-specific ORCA/LAMMPS validate_input. BeiLong's
             # shared validate_input remains CP2K-only; its ORCA/LAMMPS executable
             # evidence is checked by its persisted USER_SUPPLIED owner report at submit.
