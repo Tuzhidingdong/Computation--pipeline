@@ -496,6 +496,21 @@
         }
       },
       "additionalProperties": false
+    },
+    "compatible_calculation_operations": {
+      "type": "array",
+      "minItems": 1,
+      "uniqueItems": true,
+      "items": {
+        "enum": [
+          "orca.sp",
+          "orca.opt",
+          "orca.freq",
+          "lammps.minimize",
+          "lammps.nvt",
+          "lammps.npt"
+        ]
+      }
     }
   },
   "additionalProperties": false,

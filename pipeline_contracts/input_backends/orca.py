@@ -144,10 +144,12 @@ def _model_family(plan: Any, structure: Mapping[str, Any]) -> str:
         or metadata.get("model_family")
         or structure.get("system_type")
     )
-    token = str(model or "").strip().upper()
+    token = str(model or "").strip().upper().replace("-", "_")
+    if token in {"COORDINATION_COMPLEX", "USER_SUPPLIED_STRUCTURE", "USER_SUPPLIED"}:
+        token = "FINITE_CLUSTER"
     if token not in {"MOLECULE", "FINITE_CLUSTER"}:
         raise _error(
-            f"ORCA supports only explicit MOLECULE or FINITE_CLUSTER model families; got {token or 'UNDECLARED'}",
+            f"ORCA supports only explicit finite molecular/cluster structures; got {token or 'UNDECLARED'}",
             "UNSUPPORTED_ENGINE_CAPABILITY",
         )
     return token
@@ -356,7 +358,7 @@ _CAPABILITY = BackendCapability(
         "engine_name": "ORCA",
         "engine_categories": ["quantum_chemistry", "finite_system"],
         "implementation_status": "IMPLEMENTED",
-        "model_families": ["MOLECULE", "FINITE_CLUSTER"],
+        "model_families": ["MOLECULE", "FINITE_CLUSTER", "COORDINATION_COMPLEX", "USER_SUPPLIED_STRUCTURE"],
         "rejected_model_families": ["PERIODIC_SLAB", "PERIODIC_BULK"],
         "version_dialects": {
             "orca_5": ["5.0.4", "5.0.1"],
@@ -451,8 +453,10 @@ class OrcaCalculationInputBackend:
         model_family = str(
             context.get("model_family") or structure.get("model_family") or structure.get("system_type") or ""
         ).strip().upper()
+        if model_family in {"COORDINATION_COMPLEX", "USER_SUPPLIED", "USER_SUPPLIED_STRUCTURE"}:
+            model_family = "FINITE_CLUSTER"
         if model_family not in {"MOLECULE", "FINITE_CLUSTER"}:
-            return {"status": "BLOCKED", "reason": "ORCA requires an explicit MOLECULE or FINITE_CLUSTER model family"}
+            return {"status": "BLOCKED", "reason": "ORCA requires an explicit finite molecular/cluster model family"}
         periodicity = _periodicity_issue(structure)
         if periodicity:
             return {"status": "FAIL", "reason": periodicity}

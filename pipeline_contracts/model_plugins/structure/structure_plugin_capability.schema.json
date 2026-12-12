@@ -156,6 +156,20 @@
         "ANY_VALID_COMPOSITION",
         "UNARY_RUNTIME_COMPOSITION"
       ]
+    },
+    "supported_calculation_operations": {
+      "type": "array",
+      "uniqueItems": true,
+      "items": {
+        "enum": [
+          "orca.sp",
+          "orca.opt",
+          "orca.freq",
+          "lammps.minimize",
+          "lammps.nvt",
+          "lammps.npt"
+        ]
+      }
     }
   },
   "allOf": [

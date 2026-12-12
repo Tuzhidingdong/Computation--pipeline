@@ -228,6 +228,72 @@ def validate_operation_descriptor_provenance(recipe: Mapping[str,Any]) -> None:
             elif kind not in {"MANIFEST_EVIDENCE","PROJECT_PROFILE","ARTIFACT_METADATA","APPROVED_POLICY"}:
                 raise ValueError(f"{path} has unsupported parameter source_kind {kind!r}")
 
+
+ENGINE_OPERATION_COMPATIBILITY = {
+    "MOLECULE": ("orca.sp", "orca.opt", "orca.freq", "lammps.minimize", "lammps.nvt", "lammps.npt"),
+    "FINITE_CLUSTER": ("orca.sp", "orca.opt", "orca.freq", "lammps.minimize", "lammps.nvt", "lammps.npt"),
+    "COORDINATION_COMPLEX": ("orca.sp", "orca.opt", "orca.freq", "lammps.minimize", "lammps.nvt", "lammps.npt"),
+    "USER_SUPPLIED_STRUCTURE": ("orca.sp", "orca.opt", "orca.freq", "lammps.minimize", "lammps.nvt", "lammps.npt"),
+    "PERIODIC_SLAB": ("lammps.minimize", "lammps.nvt", "lammps.npt"),
+    "PERIODIC_BULK": ("lammps.minimize", "lammps.nvt", "lammps.npt"),
+}
+
+
+def compatible_calculation_operations(
+    model_family: str, *, periodicity: Any = None,
+    descriptor: Mapping[str, Any] | None = None,
+) -> list[str]:
+    """Return operations compatible with a model family, not execution authorization."""
+    family = str(model_family or "").strip().upper().replace("-", "_")
+    family = {
+        "FINITECLUSTER": "FINITE_CLUSTER",
+        "COORDINATIONCOMPLEX": "COORDINATION_COMPLEX",
+        "USER_SUPPLIED": "USER_SUPPLIED_STRUCTURE",
+    }.get(family, family)
+    policy = list(ENGINE_OPERATION_COMPATIBILITY.get(family, ()))
+    if not policy:
+        raise ValueError(f"no calculation-operation compatibility policy for model family {family!r}")
+    declared = descriptor.get("compatible_calculation_operations") if isinstance(descriptor, Mapping) else None
+    if declared is not None:
+        if not isinstance(declared, (list, tuple)) or not declared:
+            raise ValueError("compatible_calculation_operations must be a non-empty operation list")
+        unknown = sorted(set(map(str, declared)) - set(policy))
+        if unknown:
+            raise ValueError("structure descriptor declares operations outside model-family policy: " + ", ".join(unknown))
+        policy = [item for item in policy if item in set(map(str, declared))]
+    if periodicity is not None:
+        if isinstance(periodicity, (list, tuple)):
+            is_periodic = any(bool(item) for item in periodicity)
+        elif isinstance(periodicity, str):
+            is_periodic = periodicity.strip().casefold() not in {
+                "", "0", "false", "none", "no", "nonperiodic", "non-periodic"
+            }
+        else:
+            is_periodic = bool(periodicity)
+        if is_periodic:
+            policy = [item for item in policy if item.startswith("lammps.")]
+    return policy
+
+
+def validate_calculation_operation_compatibility(
+    model_family: str, operations: Sequence[str], *,
+    periodicity: Any = None, descriptor: Mapping[str, Any] | None = None,
+) -> list[str]:
+    allowed = set(compatible_calculation_operations(
+        model_family, periodicity=periodicity, descriptor=descriptor,
+    ))
+    requested = sorted(set(str(item) for item in operations))
+    blocked = sorted(set(requested) - allowed)
+    if blocked:
+        raise ValueError(
+            f"model family {model_family!r} is not compatible with calculation operation(s): "
+            + ", ".join(blocked)
+        )
+    return requested
+
+
 __all__=["OperationDescriptorNotFound","list_operation_descriptors","load_operation_descriptor",
  "validate_operation_descriptor","operation_descriptor_ref","normalize_finite_cluster_vacuum",
- "materialize_operation_parameters","validate_operation_descriptor_provenance"]
+ "materialize_operation_parameters","validate_operation_descriptor_provenance",
+ "ENGINE_OPERATION_COMPATIBILITY","compatible_calculation_operations",
+ "validate_calculation_operation_compatibility"]

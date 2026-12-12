@@ -151,5 +151,13 @@
   "applicability_status": "VERIFIED_FOR_SCOPE",
   "execution_status": "AVAILABLE",
   "entrypoint": "pipeline_contracts.model_plugins.structure.adapters:build_finite_metal_cluster_registered",
-  "description": "Generic unary finite-cluster construction for an explicit model family, geometry, element, and constructor parameter set. Runtime composition checks and independent serialized-structure read-back enforce the exact requested composition."
+  "description": "Generic unary finite-cluster construction for an explicit model family, geometry, element, and constructor parameter set. Runtime composition checks and independent serialized-structure read-back enforce the exact requested composition.",
+  "supported_calculation_operations": [
+    "orca.sp",
+    "orca.opt",
+    "orca.freq",
+    "lammps.minimize",
+    "lammps.nvt",
+    "lammps.npt"
+  ]
 }

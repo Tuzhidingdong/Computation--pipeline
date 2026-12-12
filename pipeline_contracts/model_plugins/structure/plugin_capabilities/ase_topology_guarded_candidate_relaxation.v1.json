@@ -94,5 +94,13 @@
   "applicability_status": "VERIFIED_FOR_SCOPE",
   "execution_status": "AVAILABLE",
   "entrypoint": "pipeline_contracts.model_plugins.structure.controlled_docking:pre_relax_and_filter_candidates",
-  "description": "Model-neutral topology-guarded ASE candidate pre-relaxation using an explicitly supplied calculator or relaxer adapter and non-energy structural-diversity selection."
+  "description": "Model-neutral topology-guarded ASE candidate pre-relaxation using an explicitly supplied calculator or relaxer adapter and non-energy structural-diversity selection.",
+  "supported_calculation_operations": [
+    "orca.sp",
+    "orca.opt",
+    "orca.freq",
+    "lammps.minimize",
+    "lammps.nvt",
+    "lammps.npt"
+  ]
 }

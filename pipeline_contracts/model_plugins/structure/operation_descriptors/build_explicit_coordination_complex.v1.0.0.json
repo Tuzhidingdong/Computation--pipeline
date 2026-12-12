@@ -122,5 +122,13 @@
   ],
   "required_limit_fields": [],
   "limits": {},
-  "reason": "The generic STK operation is executable through the shared StructurePluginRegistry and ModelRecipe DAG executor. The executor preserves exact extxyz and topology sidecar bytes, independently validates source FragmentRecord lineage, atom mapping, coordination topology, charge, stoichiometry and minimum interatomic distance, then registers the original extxyz bytes through the existing StructureArtifact/Data_analysis bridge after PASS. No optimization, calculator evaluation or scientific approval is implied."
+  "reason": "The generic STK operation is executable through the shared StructurePluginRegistry and ModelRecipe DAG executor. The executor preserves exact extxyz and topology sidecar bytes, independently validates source FragmentRecord lineage, atom mapping, coordination topology, charge, stoichiometry and minimum interatomic distance, then registers the original extxyz bytes through the existing StructureArtifact/Data_analysis bridge after PASS. No optimization, calculator evaluation or scientific approval is implied.",
+  "compatible_calculation_operations": [
+    "orca.sp",
+    "orca.opt",
+    "orca.freq",
+    "lammps.minimize",
+    "lammps.nvt",
+    "lammps.npt"
+  ]
 }

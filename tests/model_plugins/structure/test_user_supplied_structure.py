@@ -7,7 +7,7 @@ from pathlib import Path
 import pytest
 
 from pipeline_contracts.model_plugins.structure import (
-    STRUCTURE_PLUGIN_REGISTRY, StructureInputError, import_user_supplied_structure,
+    STRUCTURE_PLUGIN_REGISTRY, StructureInput, StructureInputError, import_user_supplied_structure,
     intake_validate_and_bind_structure, validate_structure_artifact, bind_user_supplied_structure,
 )
 
@@ -46,7 +46,54 @@ def test_multiple_compositions_share_model_neutral_intake_and_keep_exact_bytes(t
     assert first["binding"]["project_run_id"] == RUN and first["binding"]["target_id"] == TARGET
     assert first["builder_invocations"] == second["builder_invocations"] == 0
     assert first["binding"]["owner_approval_status"] == "NOT_REQUESTED"
+    first_mapping = first["validation_report"]["structure_mapping"]
+    second_mapping = second["validation_report"]["structure_mapping"]
+    assert first_mapping["model_family"] == "USER_SUPPLIED_STRUCTURE"
+    assert first_mapping["periodicity"] == "NONE"
+    assert {"orca.sp", "orca.opt", "orca.freq", "lammps.minimize"} <= set(
+        first_mapping["compatible_calculation_operations"]
+    )
+    assert second_mapping["periodicity"] == "PERIODIC"
+    assert set(second_mapping["compatible_calculation_operations"]) == {
+        "lammps.minimize", "lammps.nvt", "lammps.npt"
+    }
 
+
+
+
+def test_legacy_positional_structure_input_constructor_remains_compatible(tmp_path):
+    path = tmp_path / "legacy-water.xyz"
+    xyz(path)
+    # Preserve source_type/schema_version positional slots from the public API.
+    value = StructureInput(
+        str(path), PROJECT, RUN, TARGET, None, None, None, None,
+        "USER_SUPPLIED", "structure_input/1.0.0",
+    )
+    assert value.source_type == "USER_SUPPLIED"
+    assert value.schema_version == "structure_input/1.0.0"
+    assert value.model_family is None
+    result = intake_validate_and_bind_structure(value, custody_root=tmp_path / "custody")
+    assert result["builder_invocations"] == 0
+    assert result["validation_report"]["structure_mapping"]["model_family"] == "USER_SUPPLIED_STRUCTURE"
+
+def test_user_supplied_structure_can_request_only_compatible_engine_operations(tmp_path):
+    path = tmp_path / "water.xyz"
+    xyz(path)
+    result = intake_validate_and_bind_structure(
+        request(path, requested_calculation_operations=["orca.sp", "orca.opt"]),
+        custody_root=tmp_path / "custody",
+    )
+    declared = result["validation_report"]["structure_mapping"]["compatible_calculation_operations"]
+    # Keep the registered policy order stable rather than alphabetically reordering tasks.
+    assert declared == ["orca.sp", "orca.opt"]
+
+    periodic = tmp_path / "periodic.extxyz"
+    xyz(periodic, ext=True)
+    with pytest.raises(ValueError, match="orca.sp"):
+        intake_validate_and_bind_structure(
+            request(periodic, requested_calculation_operations=["orca.sp"]),
+            custody_root=tmp_path / "custody",
+        )
 
 def test_cif_and_poscar_work_through_same_interface(tmp_path):
     cif = tmp_path / "salt.cif"

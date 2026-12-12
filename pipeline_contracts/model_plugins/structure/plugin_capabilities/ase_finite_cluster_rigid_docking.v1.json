@@ -66,5 +66,13 @@
   "applicability_status": "VERIFIED_FOR_SCOPE",
   "execution_status": "AVAILABLE",
   "entrypoint": "pipeline_contracts.model_plugins.structure.controlled_docking:dock_finite_cluster_on_support",
-  "description": "Model-neutral rigid-body placement of a supplied finite cluster against a supplied support with explicit caller-declared pair-distance constraints."
+  "description": "Model-neutral rigid-body placement of a supplied finite cluster against a supplied support with explicit caller-declared pair-distance constraints.",
+  "supported_calculation_operations": [
+    "orca.sp",
+    "orca.opt",
+    "orca.freq",
+    "lammps.minimize",
+    "lammps.nvt",
+    "lammps.npt"
+  ]
 }

@@ -59,5 +59,13 @@
   "applicability_status": "VERIFIED_FOR_SCOPE",
   "execution_status": "AVAILABLE",
   "entrypoint": "pipeline_contracts.model_plugins.structure.coordination_complex:build_explicit_coordination_complex",
-  "description": "Model-neutral explicit STK coordination-complex construction from a caller-supplied, atom-mapped coordination recipe; no element or ligand catalogue is embedded."
+  "description": "Model-neutral explicit STK coordination-complex construction from a caller-supplied, atom-mapped coordination recipe; no element or ligand catalogue is embedded.",
+  "supported_calculation_operations": [
+    "orca.sp",
+    "orca.opt",
+    "orca.freq",
+    "lammps.minimize",
+    "lammps.nvt",
+    "lammps.npt"
+  ]
 }
