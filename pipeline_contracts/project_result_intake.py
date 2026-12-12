@@ -63,11 +63,11 @@ class ProjectResultIntakeRequest:
     project_id: str | None = None
     project_run_id: str | None = None
     task_id: str | None = None
-    engine_name: str | None = None
     reader_id: str | None = None
     parameters: Mapping[str, Any] = field(default_factory=dict)
     question: str = "Read and preserve the provenance of this existing computational result."
     job_context: Mapping[str, Any] | None = None
+    engine_name: str | None = None
 
     def __post_init__(self) -> None:
         if bool(self.artifact_id) == bool(self.input_path):
@@ -631,7 +631,7 @@ _SUPPORTED_RESULT_ENGINES = {"cp2k", "orca", "lammps"}
 def _validate_engine_format(engine_name: str, format_id: Any) -> None:
     if not isinstance(format_id, str) or not format_id.strip():
         raise _IntakeError("input", "ENGINE_FORMAT_REQUIRED", f"{engine_name.upper()} result intake requires a declared, engine-specific format_id")
-    if engine_name not in format_id.casefold():
+    if not format_id.casefold().startswith(engine_name + "_"):
         raise _IntakeError("input", "ENGINE_FORMAT_MISMATCH", f"declared engine_name {engine_name!r} does not match result format_id {format_id!r}")
 
 
