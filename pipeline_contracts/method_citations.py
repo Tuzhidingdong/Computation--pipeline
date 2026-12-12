@@ -404,13 +404,13 @@ def resolve_method_citations(engine_name: str | None, spec: Mapping[str, Any] | 
 
     unresolved = list(dict.fromkeys(unresolved))
     numbers = {item.key: f"[{index}]" for index, item in enumerate(citations, 1)}
-    bibtex = "\\n\\n".join(
+    bibtex = "\n\n".join(
         item.note if item.entry_type == "custom" and item.note else _bibtex(item)
         for item in citations
-    ) + ("\\n" if citations else "")
+    ) + ("\n" if citations else "")
     references_markdown = (
         _markdown(citations) if citations
-        else "## References\\n\\n_No curated references were resolved._\\n"
+        else "## References\n\n_No curated references were resolved._\n"
     )
     return {
         "citations": [item.to_dict() for item in citations],
