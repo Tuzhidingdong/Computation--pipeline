@@ -18,6 +18,7 @@ from typing import Any, Callable, Mapping, Sequence
 from .project_result_delivery import VisualizationRequest
 
 from .final_project_report import (
+    FinalProjectReportError,
     FinalProjectReportRequest,
     FinalProjectReportResult,
     _parsed_result,
@@ -1097,19 +1098,43 @@ def _method_narrative(request: FinalProjectReportRequest) -> str:
     execution = request.calculation_plan.get("execution")
     if isinstance(execution, Mapping):
         candidates.extend((execution.get("engine_name"), execution.get("backend")))
-    for candidate in candidates:
-        token = str(candidate or "").casefold()
-        if "orca" in token:
+    method = request.calculation_plan.get("method") if isinstance(request.calculation_plan.get("method"), Mapping) else {}
+    execution = request.calculation_plan.get("execution") if isinstance(request.calculation_plan.get("execution"), Mapping) else {}
+    metadata = request.calculation_plan.get("metadata") if isinstance(request.calculation_plan.get("metadata"), Mapping) else {}
+    explicit_engine_values = [
+        method.get("engine_name"),
+        request.calculation_plan.get("engine_name"),
+        execution.get("engine_name"),
+        metadata.get("engine_name"),
+        *(source.get("engine_name") for source in sources),
+    ]
+    explicit_engine = next((value for value in explicit_engine_values if value not in (None, "")), None)
+    if explicit_engine is not None:
+        explicit_token = str(explicit_engine).casefold()
+        if "orca" in explicit_token:
             engine_name = "orca"
-            break
-        if "lammps" in token:
+        elif "lammps" in explicit_token:
             engine_name = "lammps"
-            break
-        if "cp2k" in token:
+        elif "cp2k" in explicit_token:
             engine_name = "cp2k"
-            break
+        else:
+            raise FinalProjectReportError(
+                f"unsupported engine_name {explicit_engine!r}; refusing CP2K narrative fallback"
+            )
     else:
-        engine_name = "cp2k"
+        for candidate in candidates:
+            token = str(candidate or "").casefold()
+            if "orca" in token:
+                engine_name = "orca"
+                break
+            if "lammps" in token:
+                engine_name = "lammps"
+                break
+            if "cp2k" in token:
+                engine_name = "cp2k"
+                break
+        else:
+            engine_name = "cp2k"
 
     plan_id = request.calculation_plan.get("plan_id") or _UNDECLARED
     sentences = [
