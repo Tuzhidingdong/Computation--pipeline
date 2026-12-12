@@ -45,16 +45,86 @@ def _last_metric(lines: list[str], pattern: re.Pattern[str], *, unit: str = "har
     return found or MetricValue.not_printed("No matching ORCA measurement was printed.")
 
 
+def _route_operation(route_lines: list[str]) -> str:
+    """Classify only task keywords found on ORCA ! route lines."""
+    route = " ".join(route_lines).upper()
+    if re.search(r"\b(?:FREQ|NUMFREQ|ANFREQ)\b", route):
+        return "orca.freq"
+    if re.search(r"\b(?:OPT|COPT|OPTTS)\b", route):
+        return "orca.opt"
+    return "orca.sp"
+
+
+def _echoed_input_route_lines(output_text: str) -> list[str]:
+    """Return ! route lines from the ORCA INPUT FILE echo block only."""
+    lines = output_text.splitlines()
+    for index, line in enumerate(lines):
+        if not re.fullmatch(r"\s*INPUT FILE\s*", line, flags=re.IGNORECASE):
+            continue
+
+        route_lines: list[str] = []
+        echo_started = False
+        for candidate in lines[index + 1:]:
+            echo = re.match(r"^\s*\|\s*\d+\s*>\s?(.*)$", candidate)
+            if echo:
+                echo_started = True
+                route = re.match(r"^\s*!\s*(\S.*)$", echo.group(1))
+                if route:
+                    route_lines.append(route.group(1).strip())
+                continue
+
+            # ORCA separates the heading from its numbered input echo with
+            # blank or dashed lines. Once the echo starts, its first non-echo
+            # line closes the block.
+            stripped = candidate.strip()
+            if not echo_started and (not stripped or re.fullmatch(r"[-=]+", stripped)):
+                continue
+            if echo_started:
+                break
+            break
+
+        if route_lines:
+            return route_lines
+    return []
+
+
+_OPT_EXECUTION_TITLE_RE = re.compile(
+    r"(?i)^\s*(?:GEOMETRY\s+OPTIMIZATION\s+CYCLE\b|"
+    r"ORCA\s+GEOMETRY\s+RELAXATION\s+STEP\b)"
+)
+_FREQ_EXECUTION_TITLE_RE = re.compile(
+    r"(?i)^\s*(?:VIBRATIONAL\s+FREQUENCIES\b|"
+    r"ORCA\s+NUMERICAL\s+FREQUENCIES\b)"
+)
+
+
 def _operation(output_text: str, input_text: str, explicit: str | None) -> str:
+    # Priority 1: a recognized caller-supplied operation is authoritative.
     if explicit:
         token = str(explicit).strip().casefold()
         if token in {"orca.sp", "orca.opt", "orca.freq"}:
             return token
-    route = " ".join(line[1:].strip() for line in input_text.splitlines() if line.strip().startswith("!")).upper()
-    combined = (route + "\n" + output_text[:12000]).upper()
-    if re.search(r"\bFREQ(?:UENC(?:Y|IES))?\b|VIBRATIONAL FREQUENCIES", combined):
+
+    # Priority 2: when an input deck is supplied, its ! route lines are the
+    # only task evidence. Never let a citation banner in output override it.
+    if input_text.strip():
+        route_lines = [
+            match.group(1).strip()
+            for line in input_text.splitlines()
+            if (match := re.match(r"^\s*!\s*(\S.*)$", line))
+        ]
+        return _route_operation(route_lines) if route_lines else "orca.sp"
+
+    # Priority 3: without a supplied deck, first inspect ORCA's own numbered
+    # INPUT FILE echo. If that is absent, use narrowly anchored execution
+    # section titles rather than broad keyword scans over the output banner.
+    echoed_routes = _echoed_input_route_lines(output_text)
+    if echoed_routes:
+        return _route_operation(echoed_routes)
+
+    if any(_FREQ_EXECUTION_TITLE_RE.match(line) for line in output_text.splitlines()):
         return "orca.freq"
-    if re.search(r"\bOPT\b|OPTIMIZATION", combined):
+    if any(_OPT_EXECUTION_TITLE_RE.match(line) for line in output_text.splitlines()):
         return "orca.opt"
     return "orca.sp"
 
