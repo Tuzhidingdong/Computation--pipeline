@@ -415,7 +415,7 @@ def _render_declared_settings(value: Any, field_name: str) -> str:
         parts = [part for part in parts if part]
         if not parts:
             raise MethodsValidationError(f"{field_name} must contain at least one explicit setting")
-        return "; ".join(parts)
+        return ", ".join(parts)
     raise MethodsValidationError(f"{field_name} must be a non-empty string, mapping or sequence")
 
 
@@ -649,7 +649,7 @@ def render_lammps_methods(spec: Mapping[str, Any], *, audience: str = "internal"
     ):
         value = _first(spec, *aliases)
         if value is not None:
-            suffix = " steps" if field_name in {"run_steps", "equilibration_steps", "production_steps", "maxiter", "maxeval"} else ""
+            suffix = " steps" if field_name in {"run_steps", "equilibration_steps", "production_steps"} else ""
             paragraphs.append(label + _render_declared_settings(value, field_name) + suffix + ".")
     content = "# Computational methods\n\n" + "\n\n".join(paragraphs) + "\n"
     return _attach_method_references(content, spec, "lammps", include_references=include_references)
