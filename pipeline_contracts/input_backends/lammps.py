@@ -21,7 +21,7 @@ from ..calculation_input import BackendCapability, CalculationInputError
 _SHA256 = re.compile(r"^[0-9a-f]{64}$")
 _SAFE_PATH_TOKEN = re.compile(r"^[A-Za-z0-9_./+-]+$")
 _SAFE_COMMAND_TOKEN = re.compile(r"^[A-Za-z0-9_*?./+:=,@%\^~&-]+$")
-_SUPPORTED_RUNTIME_VERSIONS = {"4 Jul 2026", "22 Jul 2025"}
+_SUPPORTED_RUNTIME_VERSIONS = {"4 Jul 2026", "22 Jul 2025", "7 Aug 2019"}
 _OPERATION_KIND = {
     "lammps.minimize": "minimize",
     "lammps.nvt": "nvt",
@@ -42,7 +42,7 @@ _CAPABILITY = BackendCapability(
     operations=("lammps.minimize", "lammps.nvt", "lammps.npt"),
     capabilities=("parse_input", "validate_input", "generate_input", "probe_runtime_version"),
     executable_names=("lmp.exe", "lmp"),
-    version_policy="Supported observed targets: Windows 4 Jul 2026 and UCAS-HPC 22 Jul 2025; runtime probe required for real execution.",
+    version_policy="Supported observed targets: Windows 4 Jul 2026, UCAS-HPC 22 Jul 2025, and BSCC-A LAMMPS 7 Aug 2019; runtime probe required for real execution.",
     metadata={
         "engine_name": "LAMMPS",
         "engine_categories": ["classical_md", "reactive_md", "mlip_md"],
