@@ -77,7 +77,7 @@ def _plan(profile: dict, operation: str, structure: dict, *, model_family: str |
     return plan
 
 
-def _prepare(tmp_path: Path, profile: dict, operation: str, structure: dict, packages: list[str], *, model_family: str | None = None):
+def _prepare(tmp_path: Path, profile: dict, operation: str, structure: dict, packages: list[str], *, model_family: str | None = None, runtime_version: str | None = None):
     return prepare_calculation_input(
         _plan(profile, operation, structure, model_family=model_family),
         run_id="run-lammps-1",
@@ -87,6 +87,7 @@ def _prepare(tmp_path: Path, profile: dict, operation: str, structure: dict, pac
         context={
             "runtime_packages": packages,
             "dry_run": True,
+            **({"runtime_version": runtime_version} if runtime_version else {}),
             **({"model_family": model_family} if model_family else {}),
         },
     )
@@ -383,6 +384,7 @@ def test_bscc_a_2019_runtime_supports_eam_and_molecular_but_fails_closed_for_mis
     runtime = LAMMPSCalculationInputBackend().probe_version({})
     assert runtime["status"] == "PASS"
     assert runtime["version"] == "7 Aug 2019"
+    runtime_version = runtime["version"]
 
     packages = ["MANYBODY", "MOLECULE", "KSPACE"]
     atomic_structure = {
@@ -408,7 +410,7 @@ def test_bscc_a_2019_runtime_supports_eam_and_molecular_but_fails_closed_for_mis
     }
     eam_result = _prepare(
         tmp_path / "eam-2019", eam_profile, "lammps.minimize",
-        atomic_structure, packages,
+        atomic_structure, packages, runtime_version=runtime_version,
     )
     assert eam_result["technical_validation_status"] == "PASS"
 
@@ -437,7 +439,7 @@ def test_bscc_a_2019_runtime_supports_eam_and_molecular_but_fails_closed_for_mis
     }
     molecular_result = _prepare(
         tmp_path / "molecular-2019", molecular_profile, "lammps.npt",
-        molecular_structure, packages,
+        molecular_structure, packages, runtime_version=runtime_version,
     )
     assert molecular_result["technical_validation_status"] == "PASS"
 
@@ -464,7 +466,7 @@ def test_bscc_a_2019_runtime_supports_eam_and_molecular_but_fails_closed_for_mis
     with pytest.raises(CalculationInputError) as reaxff_error:
         _prepare(
             tmp_path / "reaxff-2019", reaxff_profile, "lammps.nvt",
-            carbon_structure, packages,
+            carbon_structure, packages, runtime_version=runtime_version,
         )
     assert reaxff_error.value.code == "MISSING_LAMMPS_PACKAGE"
 
@@ -489,6 +491,6 @@ def test_bscc_a_2019_runtime_supports_eam_and_molecular_but_fails_closed_for_mis
     with pytest.raises(CalculationInputError) as mace_error:
         _prepare(
             tmp_path / "mace-2019", mace_profile, "lammps.nvt",
-            silicon_structure, packages, model_family="ML-MACE",
+            silicon_structure, packages, model_family="ML-MACE", runtime_version=runtime_version,
         )
     assert mace_error.value.code == "MISSING_LAMMPS_PACKAGE"
