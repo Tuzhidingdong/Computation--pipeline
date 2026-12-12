@@ -32,7 +32,7 @@ def _article(key: str, authors: str, title: str, journal: str, year: int,
              doi: str | None, volume: str | None = None,
              pages: str | None = None, note: str | None = None) -> Citation:
     # BibTeX uses the literal word "and" to separate author names.
-    bibtex_authors = re.sub(r";\\s*", " and ", authors)
+    bibtex_authors = re.sub(r";\s*", " and ", authors)
     return Citation(key, bibtex_authors, title, journal, year, doi, volume, pages, note)
 
 
