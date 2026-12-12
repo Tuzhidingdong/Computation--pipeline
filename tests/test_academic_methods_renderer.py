@@ -123,3 +123,62 @@ def test_full_atom_hessian_does_not_claim_frozen_coordinates():
     assert "full-atom Hessian with all atomic coordinates included" in rendered
     assert "no coordinates were frozen" in rendered
     assert "partial-and-full-atom Hessian" not in rendered
+
+
+def test_orca_methods_renderer_uses_declared_electronic_structure_and_convergence_settings():
+    rendered = render_academic_methods({
+        "engine_name": "orca",
+        "software_version": "6.0.1",
+        "functional": "PBE0",
+        "basis_set": "def2-TZVP",
+        "dispersion_correction": "D4",
+        "solvation_model": "CPCM(water)",
+        "task_type": "geometry optimization (OPT)",
+        "convergence_criteria": {"SCF": "TightSCF", "geometry": "TightOpt"},
+    })
+
+    for token in ("ORCA 6.0.1", "PBE0", "def2-TZVP", "D4", "CPCM(water)",
+                  "geometry optimization (OPT)", "TightSCF", "TightOpt"):
+        assert token in rendered
+
+
+def test_orca_methods_renderer_requires_explicit_convergence_criteria():
+    with pytest.raises(MethodsValidationError, match="convergence_criteria"):
+        render_academic_methods({
+            "engine_name": "orca",
+            "software_version": "6.0.1",
+            "functional": "PBE0",
+            "basis_set": "def2-TZVP",
+            "task_type": "SP",
+        })
+
+
+def test_lammps_methods_renderer_includes_potential_hash_packages_and_controls():
+    rendered = render_academic_methods({
+        "engine_name": "lammps",
+        "software_version": "7 Aug 2019",
+        "force_field_family": "eam",
+        "potential_files": [{"path": "Cu.eam.alloy", "sha256": "a" * 64}],
+        "required_packages": ["MANYBODY", "MOLECULE", "KSPACE"],
+        "ensemble": {"kind": "npt"},
+        "thermostat": {"style": "Nose-Hoover", "temperature": 300, "damping": 100},
+        "barostat": {"style": "Nose-Hoover", "pressure": 1, "damping": 1000},
+        "timestep": {"value": 0.25, "unit": "fs"},
+    })
+
+    for token in ("LAMMPS 7 Aug 2019", "eam", "Cu.eam.alloy", "a" * 64,
+                  "MANYBODY", "MOLECULE", "KSPACE", "NPT", "Nose-Hoover",
+                  "temperature: 300", "pressure: 1", "0.25 fs"):
+        assert token in rendered
+
+
+def test_lammps_methods_renderer_rejects_unhashed_potential_files():
+    with pytest.raises(MethodsValidationError, match="SHA-256"):
+        render_academic_methods({
+            "engine_name": "lammps",
+            "software_version": "7 Aug 2019",
+            "force_field_family": "eam",
+            "potential_files": [{"path": "Cu.eam.alloy"}],
+            "required_packages": ["MANYBODY"],
+            "ensemble": {"kind": "minimize"},
+        })

@@ -97,7 +97,10 @@ class SyntheticDataAnalysisPublicAPI:
             "sha256_before": _sha(source),
             **registration_context,
         })
-        record = self._register_record(source, source_class=source_class, received_from=received_from)
+        record = self._register_record(
+            source, source_class=source_class, received_from=received_from,
+            format_id=registration_context.get("format_id") or "cp2k_output",
+        )
         for key in ("project_id", "project_run_id", "task_id", "calculation_family", "metadata", "provenance"):
             if registration_context.get(key) is not None:
                 record[key] = registration_context[key]
@@ -317,6 +320,7 @@ def _request(root: Path, *, artifact_id: str | None = None, input_path: Path | N
         input_path=input_path,
         project_id="project-synthetic-001",
         project_run_id="project-run-synthetic-001",
+        engine_name=kwargs.pop("engine_name", "cp2k"),
         **kwargs,
     )
 
@@ -662,6 +666,7 @@ def test_existing_intake_artifact_cannot_be_reused_under_another_project_run(tmp
         artifact_id=first.artifact.artifact_id,
         project_id="project-synthetic-001",
         project_run_id="project-run-synthetic-002",
+        engine_name="cp2k",
     )
     second = _service(root, api).intake(other_run)
 
@@ -827,3 +832,102 @@ def test_new_local_result_registration_passes_project_and_calculation_lineage(tm
     assert record["project_id"] == "project-synthetic-001"
     assert record["project_run_id"] == "project-run-synthetic-001"
     assert record["provenance"]["calculation_family_evidence"] == family_evidence
+
+
+def test_result_intake_requires_known_explicit_engine_name_and_never_defaults_to_cp2k(tmp_path):
+    root = tmp_path / "data-analysis-project"
+    root.mkdir()
+    source = _source(tmp_path)
+    api = SyntheticDataAnalysisPublicAPI(root)
+
+    for engine_name, expected_code in (
+        (None, "ENGINE_NAME_REQUIRED"),
+        ("vasp", "ENGINE_NAME_UNSUPPORTED"),
+    ):
+        receipt = _service(root, api).intake(
+            _request(root, input_path=source, engine_name=engine_name)
+        )
+        assert receipt.status == "BLOCKED_INPUT"
+        assert receipt.blockers[0].code == expected_code
+    assert api.register_calls == []
+
+
+def test_orca_result_intake_uses_orca_reporting_without_cp2k_reader(tmp_path):
+    root = tmp_path / "data-analysis-project"
+    root.mkdir()
+    source = tmp_path / "incoming" / "synthetic-orca.out"
+    source.parent.mkdir(parents=True, exist_ok=True)
+    source.write_text(
+        "                         Program Version 5.0.4\n"
+        "INPUT FILE\n"
+        "--------------------------------\n"
+        "|  1> ! PBE def2-SVP SP TightSCF\n"
+        "SCF CONVERGED AFTER 8 CYCLES\n"
+        "FINAL SINGLE POINT ENERGY      -1.123456789012\n"
+        "ORCA TERMINATED NORMALLY\n",
+        encoding="utf-8",
+    )
+    api = SyntheticDataAnalysisPublicAPI(root)
+
+    receipt = _service(root, api).intake(
+        _request(root, input_path=source, engine_name="orca", format_id="orca_output")
+    )
+
+    assert receipt.status == "ANALYSIS_COMPLETED", receipt.to_dict()
+    assert receipt.analysis_result["engine_name"] == "orca"
+    assert receipt.analysis_result["analysis_mode"] == "engine_specific_reporting"
+    assert receipt.analysis_result["structured_report"]["source_engine"] == "ORCA"
+    assert receipt.analysis_result["structured_report"]["status"] == "COMPLETED_CONVERGED"
+    assert api.read_calls == []
+    assert api.register_calls[0]["metadata"]["project_result_intake"]["engine_name"] == "orca"
+
+
+def test_lammps_result_intake_uses_lammps_reporting_without_cp2k_reader(tmp_path):
+    root = tmp_path / "data-analysis-project"
+    root.mkdir()
+    source = tmp_path / "incoming" / "synthetic-lammps.log"
+    source.parent.mkdir(parents=True, exist_ok=True)
+    source.write_text(
+        "LAMMPS (7 Aug 2019)\n"
+        "units metal\n"
+        "# pipeline operation: lammps.nvt\n"
+        "Step Temp PotEng TotEng Press Vol\n"
+        "0 300.0 -1.0 -0.9 1.0 1000.0\n"
+        "10 301.0 -1.1 -1.0 1.1 1000.0\n"
+        "Total wall time: 0:00:01\n",
+        encoding="utf-8",
+    )
+    api = SyntheticDataAnalysisPublicAPI(root)
+
+    receipt = _service(root, api).intake(
+        _request(root, input_path=source, engine_name="lammps", format_id="lammps_log")
+    )
+
+    assert receipt.status == "ANALYSIS_COMPLETED", receipt.to_dict()
+    assert receipt.analysis_result["engine_name"] == "lammps"
+    assert receipt.analysis_result["analysis_mode"] == "engine_specific_reporting"
+    assert receipt.analysis_result["structured_report"]["source_engine"] == "LAMMPS"
+    assert receipt.analysis_result["structured_report"]["engine_version"] == "7 Aug 2019"
+    assert api.read_calls == []
+    assert api.register_calls[0]["metadata"]["project_result_intake"]["engine_name"] == "lammps"
+
+
+def test_non_cp2k_job_context_fails_closed_without_cp2k_dispatch(tmp_path):
+    root = tmp_path / "data-analysis-project"
+    root.mkdir()
+    source = tmp_path / "incoming" / "synthetic-orca.out"
+    source.parent.mkdir(parents=True, exist_ok=True)
+    source.write_text("ORCA TERMINATED NORMALLY\n", encoding="utf-8")
+    api = SyntheticDataAnalysisPublicAPI(root)
+
+    receipt = _service(root, api).intake(
+        _request(
+            root, input_path=source, engine_name="orca", format_id="orca_output",
+            job_context={"job_record_id": "jobrec-not-supported"},
+        )
+    )
+
+    assert receipt.status == "BLOCKED_CAPABILITY"
+    assert receipt.blockers[0].code == "ENGINE_JOB_CONTEXT_ANALYSIS_UNAVAILABLE"
+    assert api.job_analysis_calls == []
+    assert api.read_calls == []

@@ -363,8 +363,209 @@ def _format_q(quantity: PhysicalQuantity | None, field_name: str) -> str | None:
     return quantity.render(field_name) if quantity is not None else None
 
 
+
+def _required_engine_text(source: Mapping[str, Any], field_name: str, *aliases: str) -> str:
+    value = _first(source, field_name, *aliases)
+    rendered = _text(value, field_name, required=True)
+    if rendered is None:
+        raise MethodsValidationError(f"{field_name} is required")
+    return rendered
+
+
+def _render_declared_settings(value: Any, field_name: str) -> str:
+    if isinstance(value, str):
+        rendered = _text(value, field_name, required=True)
+        return rendered or ""
+    if isinstance(value, Mapping):
+        parts: list[str] = []
+        for key, item in value.items():
+            key_text = _text(str(key), f"{field_name} key", required=True)
+            if isinstance(item, Mapping):
+                nested = _render_declared_settings(item, f"{field_name}.{key}")
+                if nested:
+                    parts.append(f"{key_text}: {nested}")
+            elif isinstance(item, (list, tuple)):
+                nested = ", ".join(_render_declared_settings(entry, field_name) for entry in item)
+                if nested:
+                    parts.append(f"{key_text}: {nested}")
+            elif isinstance(item, bool):
+                parts.append(f"{key_text}: {'enabled' if item else 'disabled'}")
+            elif isinstance(item, (int, float)) and not isinstance(item, bool):
+                if not math.isfinite(float(item)):
+                    raise MethodsValidationError(f"{field_name}.{key_text} must be finite")
+                parts.append(f"{key_text}: {item}")
+            elif isinstance(item, str):
+                text_value = _text(item, f"{field_name}.{key_text}", required=True)
+                if text_value:
+                    parts.append(f"{key_text}: {text_value}")
+            elif item is not None:
+                raise MethodsValidationError(f"{field_name}.{key_text} has an unsupported value")
+        if not parts:
+            raise MethodsValidationError(f"{field_name} must contain at least one explicit setting")
+        return "; ".join(parts)
+    if isinstance(value, (list, tuple)):
+        parts = [_render_declared_settings(item, field_name) for item in value]
+        parts = [part for part in parts if part]
+        if not parts:
+            raise MethodsValidationError(f"{field_name} must contain at least one explicit setting")
+        return "; ".join(parts)
+    raise MethodsValidationError(f"{field_name} must be a non-empty string, mapping or sequence")
+
+
+def render_orca_methods(spec: Mapping[str, Any]) -> str:
+    """Render ORCA methods from explicitly declared electronic-structure settings."""
+    version = _required_engine_text(spec, "software_version", "program_version", "version")
+    functional = _required_engine_text(spec, "functional", "xc_functional")
+    basis = _required_engine_text(spec, "basis_set", "basis")
+    task = _required_engine_text(spec, "task_type", "operation", "calculation_type")
+    criteria = _render_declared_settings(
+        _first(spec, "convergence_criteria", "convergence"),
+        "convergence_criteria",
+    )
+    paragraphs = [
+        f"Calculations were performed using ORCA {version} with the {functional} exchange–correlation functional and the {basis} basis set. The declared task was {task}.",
+    ]
+    dispersion = _first(spec, "dispersion_correction", "dispersion", "dispersion_model")
+    if dispersion is not None:
+        paragraphs.append(
+            "The dispersion treatment was specified as "
+            + _text(dispersion, "dispersion_correction", required=True)
+            + "."
+        )
+    solvation = _first(spec, "solvation_model", "solvation", "solvent_model")
+    if solvation is not None:
+        paragraphs.append(
+            "Solvation was treated using "
+            + _text(solvation, "solvation_model", required=True)
+            + "."
+        )
+    paragraphs.append("The reported convergence criteria were " + criteria + ".")
+    return "# Computational methods\n\n" + "\n\n".join(paragraphs) + "\n"
+
+
+def _lammps_potential_hashes(spec: Mapping[str, Any]) -> list[str]:
+    force_field = spec.get("force_field")
+    nested = force_field if isinstance(force_field, Mapping) else {}
+    raw = _first(spec, "potential_files", "potential_file_hashes")
+    if raw is None:
+        raw = nested.get("files")
+    if isinstance(raw, Mapping):
+        candidates = [{"path": key, "sha256": value} for key, value in raw.items()]
+    elif isinstance(raw, (list, tuple)):
+        candidates = list(raw)
+    else:
+        candidates = []
+    hashes: list[str] = []
+    for index, item in enumerate(candidates):
+        if isinstance(item, str):
+            digest = item.strip().lower()
+            label = f"potential {index + 1}"
+        elif isinstance(item, Mapping):
+            digest = str(item.get("sha256") or "").strip().lower()
+            label = str(item.get("input_name") or item.get("path") or f"potential {index + 1}")
+            label = Path(label.replace(chr(92), "/")).name
+        else:
+            raise MethodsValidationError(f"potential_files[{index}] must provide a SHA-256 digest")
+        if not re.fullmatch(r"[0-9a-f]{64}", digest):
+            raise MethodsValidationError(f"potential_files[{index}] must contain a valid SHA-256 digest")
+        hashes.append(f"{label} (SHA-256 {digest})")
+    if not hashes:
+        raise MethodsValidationError("at least one SHA-256-bound potential file is required")
+    return hashes
+
+
+def _lammps_quantity(value: Any, unit: Any = None) -> str:
+    if isinstance(value, Mapping):
+        unit = value.get("unit", unit)
+        value = value.get("value")
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(float(value)) or float(value) <= 0:
+        raise MethodsValidationError("timestep must be a finite positive number")
+    unit_text = _text(unit, "timestep.unit", required=True)
+    if not unit_text:
+        raise MethodsValidationError("timestep.unit is required")
+    return f"{value} {unit_text}"
+
+
+def render_lammps_methods(spec: Mapping[str, Any]) -> str:
+    """Render LAMMPS force-field, build-package and MD control provenance."""
+    version = _required_engine_text(spec, "software_version", "version", "lammps_version")
+    force_field = spec.get("force_field")
+    nested = force_field if isinstance(force_field, Mapping) else {}
+    family_value = _first(spec, "force_field_family", "family")
+    family = _required_engine_text(spec, "force_field_family", "family") if family_value is not None else (
+        _required_engine_text(nested, "family")
+    )
+    package_values = _first(spec, "required_packages", "packages")
+    if package_values is None:
+        package_values = nested.get("required_packages")
+    if not isinstance(package_values, (list, tuple)) or not package_values:
+        raise MethodsValidationError("required_packages must explicitly list the LAMMPS build packages")
+    packages = []
+    for package in package_values:
+        token = _text(str(package).strip().upper(), "required_packages[]", required=True)
+        if token and token not in packages:
+            packages.append(token)
+    if not packages:
+        raise MethodsValidationError("required_packages must contain at least one package")
+    hashes = _lammps_potential_hashes(spec)
+
+    ensemble_raw = spec.get("ensemble")
+    ensemble_parameters = spec.get("ensemble_parameters")
+    if isinstance(ensemble_raw, Mapping):
+        ensemble = _required_engine_text(ensemble_raw, "kind", "type").upper()
+        if ensemble_parameters is None:
+            ensemble_parameters = ensemble_raw.get("parameters")
+    else:
+        ensemble = _text(ensemble_raw, "ensemble", required=True).upper()
+    if ensemble not in {"MINIMIZE", "NVT", "NPT"}:
+        raise MethodsValidationError("ensemble must be one of minimize, nvt or npt")
+
+    thermostat = _first(spec, "thermostat")
+    barostat = _first(spec, "barostat")
+    if isinstance(ensemble_parameters, Mapping):
+        thermostat = thermostat if thermostat is not None else ensemble_parameters.get("thermostat")
+        barostat = barostat if barostat is not None else ensemble_parameters.get("barostat")
+    paragraphs = [
+        f"Classical molecular-dynamics calculations were performed using LAMMPS {version} with the {family} force-field family.",
+        "The potential provenance was bound to " + "; ".join(hashes) + ".",
+        "The LAMMPS executable was required to include the " + ", ".join(packages) + " packages.",
+        f"The simulation used the {ensemble} ensemble.",
+    ]
+    if ensemble in {"NVT", "NPT"}:
+        if thermostat is None:
+            raise MethodsValidationError(f"{ensemble} ensemble requires an explicit thermostat description")
+        paragraphs.append("Temperature control used " + _render_declared_settings(thermostat, "thermostat") + ".")
+    elif thermostat is not None:
+        paragraphs.append("Temperature control used " + _render_declared_settings(thermostat, "thermostat") + ".")
+    if ensemble == "NPT":
+        if barostat is None:
+            raise MethodsValidationError("NPT ensemble requires an explicit barostat description")
+        paragraphs.append("Pressure control used " + _render_declared_settings(barostat, "barostat") + ".")
+    elif barostat is not None:
+        paragraphs.append("Pressure control used " + _render_declared_settings(barostat, "barostat") + ".")
+    timestep = _first(spec, "timestep")
+    timestep_unit = _first(spec, "timestep_unit")
+    if timestep is None and isinstance(ensemble_parameters, Mapping):
+        timestep = ensemble_parameters.get("timestep")
+    if timestep_unit is None and isinstance(ensemble_parameters, Mapping):
+        timestep_unit = ensemble_parameters.get("timestep_unit")
+    if ensemble in {"NVT", "NPT"} and timestep is None:
+        raise MethodsValidationError(f"{ensemble} ensemble requires an explicit timestep with a unit")
+    if timestep is not None:
+        paragraphs.append("The integration timestep was " + _lammps_quantity(timestep, timestep_unit) + ".")
+    return "# Computational methods\n\n" + "\n\n".join(paragraphs) + "\n"
+
+
 def render_academic_methods(spec: ComputationalMethodsSpec | Mapping[str, Any]) -> str:
     """Render verified workflow settings as connected academic English paragraphs."""
+    if isinstance(spec, Mapping) and "engine_name" in spec:
+        engine_name = str(spec.get("engine_name") or "").strip().casefold()
+        if engine_name == "orca":
+            return render_orca_methods(spec)
+        if engine_name == "lammps":
+            return render_lammps_methods(spec)
+        if engine_name not in {"", "cp2k"}:
+            raise MethodsValidationError(f"unsupported engine_name {engine_name!r}")
     selected = spec if isinstance(spec, ComputationalMethodsSpec) else ComputationalMethodsSpec.from_mapping(spec)
     selected.validate()
 
@@ -478,4 +679,6 @@ __all__ = [
     "PhysicalQuantity",
     "render_academic_methods",
     "render_computational_methods",
+    "render_orca_methods",
+    "render_lammps_methods",
 ]
