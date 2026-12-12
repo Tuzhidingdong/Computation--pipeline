@@ -163,8 +163,16 @@ _NONE = {"", "none", "no", "off", "false", "not_applicable", "n/a"}
 _NORMALIZE = re.compile(r"[^a-z0-9]+")
 
 
+def _display_component(value: Any) -> str:
+    rendered = str(value).strip()
+    if "/" in rendered or "\\" in rendered:
+        return rendered.replace("\\", "/").rsplit("/", 1)[-1]
+    return rendered
+
+
 def _norm(value: Any) -> str:
-    return _NORMALIZE.sub("", str(value).casefold())
+    rendered = str(value).casefold().replace("ω", "w")
+    return _NORMALIZE.sub("", rendered)
 
 
 def _flatten(mapping: Mapping[str, Any]) -> list[tuple[str, Any]]:
@@ -362,7 +370,7 @@ def resolve_method_citations(engine_name: str | None, spec: Mapping[str, Any] | 
                 continue
             matched = _match(_METHODS[field], raw)
             if matched is None:
-                unresolved.append(f"Author action required: supply primary reference for {raw}")
+                unresolved.append(f"Author action required: supply primary reference for {_display_component(raw)}")
             else:
                 add(matched)
 
@@ -371,16 +379,16 @@ def resolve_method_citations(engine_name: str | None, spec: Mapping[str, Any] | 
     potential_files = source.get("potential_files") or source.get("potential_file_hashes") or nested.get("files")
     for raw in _items(potential_files):
         if isinstance(potential_files, Mapping):
-            names = [str(key) for key in potential_files]
+            names = [_display_component(key) for key in potential_files]
         elif isinstance(potential_files, (list, tuple)):
             names = []
             for item in potential_files:
                 if isinstance(item, Mapping):
                     name = item.get("input_name") or item.get("path") or item.get("name")
                     if name:
-                        names.append(str(name).replace("\\", "/").rsplit("/", 1)[-1])
+                        names.append(_display_component(name))
                 elif isinstance(item, str) and not re.fullmatch(r"[0-9a-fA-F]{64}", item.strip()):
-                    names.append(item)
+                    names.append(_display_component(item))
         else:
             names = [raw]
         break
@@ -411,7 +419,7 @@ def resolve_method_citations(engine_name: str | None, spec: Mapping[str, Any] | 
             item.get("applies_to"), item.get("method"), item.get("component"),
             item.get("item"), item.get("name"),
         )
-        custom_targets.update(_norm(target) for target in targets if target not in (None, ""))
+        custom_targets.update(_norm(_display_component(target)) for target in targets if target not in (None, ""))
         citation = _custom_citation(item)
         if citation is not None and citation.key not in seen:
             seen.add(citation.key)
@@ -421,7 +429,7 @@ def resolve_method_citations(engine_name: str | None, spec: Mapping[str, Any] | 
     # explicit; otherwise the author-action warning remains fail-honest.
     unresolved = [
         message for message in unresolved
-        if _norm(message.split(" for ", 1)[-1]) not in custom_targets
+        if _norm(_display_component(message.split(" for ", 1)[-1])) not in custom_targets
     ]
     unresolved = list(dict.fromkeys(unresolved))
     numbers = {item.key: f"[{index}]" for index, item in enumerate(citations, 1)}
