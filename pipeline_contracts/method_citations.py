@@ -143,6 +143,9 @@ _METHODS = {
     },
 }
 
+# Auxiliary Gaussian basis families use the same primary publications as the corresponding basis family.
+_METHODS["aux_basis"] = _METHODS["basis_set"]
+
 _FIELD_ALIASES = {
     "functional": ("functional", "xc_functional", "exchange_correlation", "xc"),
     "dispersion_correction": ("dispersion_correction", "dispersion", "dispersion_model", "vdw_method"),
