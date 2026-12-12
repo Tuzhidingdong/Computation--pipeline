@@ -96,6 +96,7 @@ def test_custom_citations_accept_structured_fields_or_user_bibtex():
         "custom_citations": [
             {
                 "key": "userFunctional2024",
+                "applies_to": "user-functional",
                 "authors": "Researcher, A.",
                 "title": "A user-supplied functional reference",
                 "journal": "Journal of User Methods",
@@ -112,4 +113,21 @@ def test_custom_citations_accept_structured_fields_or_user_bibtex():
     assert "customBib" in _keys(result)
     assert "10.1234/user.2024.1" in result["bibtex"]
     assert "@article{customBib" in result["bibtex"]
-    assert any("user-functional" in item for item in result["unresolved_citations"])
+    assert not any("user-functional" in item for item in result["unresolved_citations"])
+
+
+def test_custom_citations_can_be_keyed_by_unresolved_method_name():
+    result = resolve_method_citations("orca", {
+        "functional": "MY_PRIVATE_XC",
+        "custom_citations": {
+            "MY_PRIVATE_XC": {
+                "key": "privateFunctionalReference",
+                "authors": "Researcher, B.",
+                "title": "Primary reference for a custom functional",
+                "journal": "Example Computational Journal",
+                "year": 2025,
+            },
+        },
+    })
+    assert "privateFunctionalReference" in _keys(result)
+    assert result["unresolved_citations"] == []
