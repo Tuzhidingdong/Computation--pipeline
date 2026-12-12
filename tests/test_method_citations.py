@@ -131,3 +131,13 @@ def test_custom_citations_can_be_keyed_by_unresolved_method_name():
     })
     assert "privateFunctionalReference" in _keys(result)
     assert result["unresolved_citations"] == []
+
+
+def test_unicode_functional_aliases_and_windows_potential_paths_are_normalized_safely():
+    result = resolve_method_citations("orca", {
+        "functional": "ωB97X-D",
+        "potential_files": r"C:\private\models\Cu.eam.alloy",
+    })
+    assert "chai2008wb97xd" in _keys(result)
+    assert any(item.endswith("Cu.eam.alloy") for item in result["unresolved_citations"])
+    assert all("private" not in item for item in result["unresolved_citations"])
