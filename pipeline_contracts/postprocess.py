@@ -246,6 +246,42 @@ def postprocess_project_run(
     workflow_source_kind = str(
         persisted_plan.get("source_kind") or plan_metadata.get("source_kind") or ""
     ).upper()
+    declared_engine = None
+    for source in (
+        persisted_plan.get("execution") if isinstance(persisted_plan.get("execution"), Mapping) else {},
+        plan_metadata,
+        persisted_plan,
+    ):
+        for key in ("engine_name", "calculation_engine"):
+            value = source.get(key)
+            if value is not None and value != "":
+                declared_engine = value
+                break
+        if declared_engine is not None:
+            break
+    if declared_engine is not None and str(declared_engine).strip().casefold() != engine:
+        raise PostprocessRequestError(
+            f"explicit engine_name {engine!r} conflicts with persisted plan engine {declared_engine!r}"
+        )
+
+    declared_engine = None
+    for source in (
+        persisted_plan.get("execution") if isinstance(persisted_plan.get("execution"), Mapping) else {},
+        plan_metadata,
+        persisted_plan,
+    ):
+        for key in ("engine_name", "calculation_engine"):
+            value = source.get(key)
+            if value is not None and value != "":
+                declared_engine = value
+                break
+        if declared_engine is not None:
+            break
+    if declared_engine is not None and str(declared_engine).strip().casefold() != engine:
+        raise PostprocessRequestError(
+            f"explicit engine_name {engine!r} conflicts with persisted plan engine {declared_engine!r}"
+        )
+
     if workflow_source_kind == "USER_SUPPLIED":
         from .user_supplied import UserSuppliedWorkflowPlan
         plan = UserSuppliedWorkflowPlan.from_mapping(persisted_plan)

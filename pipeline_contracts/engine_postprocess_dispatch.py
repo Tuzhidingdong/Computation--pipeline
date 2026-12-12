@@ -309,9 +309,11 @@ def postprocess_engine_project_run(
         from .calculation_plan import CalculationPlan
         plan = CalculationPlan.from_mapping(persisted_plan)
     plan_data = _plan_mapping(plan)
-    execution_engine = (
-        _first(_mapping(plan_data.get("execution")), _mapping(plan_data.get("metadata")),
-               keys=("engine_name", "calculation_engine"))
+    execution_engine = _first(
+        _mapping(plan_data.get("execution")),
+        _mapping(plan_data.get("metadata")),
+        plan_data,
+        keys=("engine_name", "calculation_engine"),
     )
     if execution_engine is not None and str(execution_engine).strip().casefold() != engine:
         raise ValueError(
@@ -349,7 +351,11 @@ def postprocess_engine_project_run(
                 except Exception:
                     continue
                 format_id = str(readback.format_id or "").strip().casefold()
-                if not format_id.startswith(engine + "_"):
+                expected_output_formats = {
+                    "orca": {"orca_output"},
+                    "lammps": {"lammps_log"},
+                }[engine]
+                if format_id not in expected_output_formats:
                     continue
                 if item.get("format_id") and str(item["format_id"]).strip().casefold() != format_id:
                     continue
@@ -447,9 +453,11 @@ def postprocess_engine_project_run(
                     ), {})
                     imaginary = _mapping(freq_section.get("imaginary_frequency_count"))
                     imaginary_count = imaginary.get("value")
-                    scf_converged = _mapping(
+                    geometry_health = _mapping(
                         _mapping(opt_report.get("physics_core")).get("geometry_health")
-                    ).get("scf_converged")
+                    )
+                    scf_converged = geometry_health.get("scf_converged")
+                    engine_version = geometry_health.get("orca_version")
                     converged = (
                         bool(opt_report.get("converged") and freq_report.get("converged"))
                         if len(operation_names) > 1
@@ -459,6 +467,7 @@ def postprocess_engine_project_run(
                         "status": "PASS" if converged else "WARNING",
                         "converged": converged,
                         "scf_converged": scf_converged,
+                        "engine_version": engine_version,
                         "imaginary_frequency_count": imaginary_count,
                         "imaginary_frequency_check": (
                             "not_available" if imaginary_count is None

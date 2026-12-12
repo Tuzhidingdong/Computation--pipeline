@@ -28,11 +28,11 @@ class OfflineArtifactAPI:
         self.reader_calls = 0
 
     def add_output(self, source: Path, *, format_id: str) -> tuple[str, str]:
-        artifact_id = f"ART-TEST-{len(self.records) + 1:04d}"
         stored = self.root / "data" / "original_received" / source.name
         stored.parent.mkdir(parents=True, exist_ok=True)
         stored.write_bytes(source.read_bytes())
         digest = hashlib.sha256(stored.read_bytes()).hexdigest()
+        artifact_id = f"ART-{digest[:16].upper()}"
         record = {
             "schema_version": "1.0.0",
             "artifact_id": artifact_id,
@@ -234,7 +234,7 @@ def test_postprocess_project_run_executes_all_five_engine_stages_with_real_outpu
         format_id = "lammps_log"
         operation = "lammps.npt"
         input_text = (
-            "# pipeline_operation=lammps.npt\n"
+            "# pipeline operation: lammps.npt\n"
             "units metal\n"
             "atom_style atomic\n"
             "timestep 0.001\n"
