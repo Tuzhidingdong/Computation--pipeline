@@ -5,6 +5,8 @@ import json
 from pathlib import Path
 from typing import Any, Mapping
 
+import pytest
+
 from openpyxl import load_workbook
 
 from pipeline_contracts.final_project_report import (
@@ -424,3 +426,42 @@ def test_all_completed_registers_and_reads_back_four_pieces_and_excel(tmp_path: 
     for name in result.deliverables:
         _read_deliverable(root, api, result, name)
     assert methods_record["quality_status"] == "not_assessed"
+
+
+@pytest.mark.parametrize("engine", ["orca", "lammps"])
+def test_final_report_uses_only_the_selected_engine_method_fields_and_citations(tmp_path: Path, engine: str):
+    root, api, request = _fixture(tmp_path)
+    request["calculation_plan"]["execution"] = {"engine_name": engine, "backend": engine}
+    request["calculation_plan"]["metadata"]["engine_name"] = engine
+    if engine == "orca":
+        request["calculation_plan"]["method"] = {
+            "engine_name": "orca", "software": "ORCA", "software_version": "6.0.1",
+            "functional": "PBE0", "basis_set": "def2-TZVP",
+            "dispersion_correction": "D4", "solvation_model": "CPCM(water)",
+            "task_type": "OPT", "charge": 0, "multiplicity": 1,
+            "ri_approximation": "RIJCOSX", "aux_basis": "def2/J",
+        }
+    else:
+        request["calculation_plan"]["method"] = {
+            "engine_name": "lammps", "software": "LAMMPS", "software_version": "2022",
+            "force_field_family": "EAM/alloy", "required_packages": ["MANYBODY"],
+            "ensemble": {"kind": "minimize"},
+            "potential_files": [{"input_name": "Cu.eam.alloy", "sha256": "e" * 64}],
+            "units": "metal", "boundary": "p p p", "run_steps": 1000,
+        }
+
+    result = generate_final_project_report(
+        request, data_analysis_api=api, project_root=root,
+    )
+    _, methods = _read_deliverable(root, api, result, "computational_methods.md")
+    text = methods.decode("utf-8")
+    assert "## References" in text
+    assert engine.upper() in text
+    assert "CUTOFF" not in text and "REL_CUTOFF" not in text
+    assert "Poisson 求解器" not in text
+    if engine == "orca":
+        assert "RI/RIJCOSX" in text
+        assert "def2/J" in text
+    else:
+        assert "力场家族" in text and "EAM/alloy" in text
+        assert "模拟总步数" in text
