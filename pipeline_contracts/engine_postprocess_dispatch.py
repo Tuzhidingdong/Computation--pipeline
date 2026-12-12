@@ -703,16 +703,17 @@ def postprocess_engine_project_run(
         _, _, selected, inputs = _load_engine_outputs()
         reports = []
         warnings = []
-        from .academic_methods_renderer import render_academic_methods
+        from .academic_methods_renderer import render_academic_methods_bundle
         for task_id, descriptors in selected.items():
             qc_record = stage_cache.get("qc", {}).get(task_id, {})
             metadata = _engine_metadata(engine, inputs[task_id]["task"], inputs[task_id]["result"],
                                         plan_data, qc_record)
+            metadata["engine_name"] = engine
             if engine == "lammps":
                 metadata.setdefault("lammps_version", metadata.get("software_version"))
-                metadata["engine_name"] = "lammps"
             try:
-                methods = render_academic_methods(metadata)
+                methods_bundle = render_academic_methods_bundle(metadata, audience="internal")
+                methods = str(methods_bundle["markdown"])
             except Exception as exc:
                 warnings.append(f"{task_id}: methods metadata incomplete: {type(exc).__name__}: {exc}")
                 reports.append({"task_id": task_id, "status": "REPORT_BLOCKED",
@@ -726,7 +727,9 @@ def postprocess_engine_project_run(
             )
             output_dir.mkdir(parents=True, exist_ok=True)
             methods_path = output_dir / "computational_methods.md"
+            bibliography_path = output_dir / "references.bib"
             summary_path = output_dir / "structured_summary.json"
+            bibliography_path.write_text(str(methods_bundle.get("bibtex") or ""), encoding="utf-8")
             summary = {
                 "schema_version": "1.0.0",
                 "contract_id": "pipeline-engine-postprocess-report",
@@ -743,7 +746,10 @@ def postprocess_engine_project_run(
                 "analysis": _json_value(analysis.get("analysis") or {}),
                 "figures": _json_value(plot.get("plot") or {}),
                 "figure_manifest_index": plot.get("figure_manifest_index"),
-                "methods_renderer": "pipeline_contracts.academic_methods_renderer.render_academic_methods",
+                "methods_renderer": "pipeline_contracts.academic_methods_renderer.render_academic_methods_bundle",
+                "references_bib_path": str(bibliography_path),
+                "citations_resolved_count": len(methods_bundle.get("citations") or ()),
+                "unresolved_citations": list(methods_bundle.get("unresolved_citations") or ()),
                 "force_partial_report": bool(force_partial_report),
             }
             methods_path.write_text(methods, encoding="utf-8")
@@ -753,6 +759,14 @@ def postprocess_engine_project_run(
                 "task_id": task_id,
                 "status": "COMPLETED",
                 "methods_path": str(methods_path),
+                "references_path": str(bibliography_path),
+                "citations_resolved_count": len(methods_bundle.get("citations") or ()),
+                "unresolved_citations": list(methods_bundle.get("unresolved_citations") or ()),
+                "report_artifacts": [
+                    {"name": "computational_methods.md", "path": str(methods_path), "format": "markdown"},
+                    {"name": "references.bib", "path": str(bibliography_path), "format": "bibtex"},
+                    {"name": "structured_summary.json", "path": str(summary_path), "format": "json"},
+                ],
                 "structured_summary_path": str(summary_path),
                 "structured_summary_sha256": hashlib.sha256(summary_bytes).hexdigest(),
             })
