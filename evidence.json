@@ -1,0 +1,216 @@
+{
+  "schema": "qa.local-orca-lammps-mvp-acceptance/1.0.0",
+  "audit_id": "qa/local-orca-lammps-mvp-acceptance-20261211",
+  "generated_at": "2026-12-12",
+  "mode": "tester-only",
+  "qa_branch": "qa/local-orca-lammps-mvp-acceptance-20261211",
+  "path_redaction": {
+    "policy": "Absolute local path prefixes are replaced by aliases.",
+    "aliases": {
+      "ORCA_HOME": "<local ORCA 5.0.4 installation>",
+      "LAMMPS_HOME": "<local LAMMPS 4 Jul 2026 installation>",
+      "POTENTIALS": "<local LAMMPS potentials library>"
+    }
+  },
+  "baseline": {
+    "requested_state": "latest main with PR #400 and PR #401 merged",
+    "qa_branch_base": {
+      "ref": "origin/main",
+      "sha": "b834b73556f7993cc30859752144be1399837f1c"
+    },
+    "pr_400_head": "887295e71287e62016a497e86292dfda102af7b8",
+    "pr_401_head": "70dfed6463549d5132f491645e765c55b0bc1fe7",
+    "pr_400_ancestor_of_main": false,
+    "pr_401_ancestor_of_main": false,
+    "pr_401_based_on_main": true,
+    "main_contains_orca_or_lammps_backend": false,
+    "main_contains_orca_or_lammps_parser": false,
+    "resolution": "Acceptance executed in detached throwaway worktrees at the actual PR heads; no product branch merged or modified.",
+    "primary_test_tree": "detached worktree at origin/pr-401 (70dfed64)",
+    "orca_cross_check_tree": "detached worktree at origin/pr-400 (887295e7)"
+  },
+  "local_runtime": {
+    "orca": {
+      "version": "5.0.4",
+      "root_alias": "ORCA_HOME",
+      "executable": "orca.exe",
+      "mpi_build": "MS-MPI 10",
+      "microsoft_mpi_version": "10.1.12498.18"
+    },
+    "lammps": {
+      "version": "4 Jul 2026",
+      "root_alias": "LAMMPS_HOME",
+      "executable": "bin/lmp.exe",
+      "mpi": "LAMMPS MPI STUBS (serial)",
+      "installed_packages_count": 79,
+      "ml_mace_installed": false,
+      "package_checks": {
+        "MOLECULE": true,
+        "KSPACE": true,
+        "REAXFF": true,
+        "MANYBODY": true,
+        "EXTRA-PAIR": true,
+        "ML-IAP": true,
+        "ML-MACE": false
+      }
+    }
+  },
+  "orca_acceptance": {
+    "verdict": "PARTIAL_PASS_WITH_DEFECT",
+    "plan": {
+      "model_family": "MOLECULE",
+      "system": "H2",
+      "elements": ["H", "H"],
+      "positions_angstrom": [[0.0, 0.0, 0.0], [0.0, 0.0, 0.74]],
+      "functional": "B3LYP",
+      "basis_set": "def2-SVP",
+      "charge": 0,
+      "multiplicity": 1,
+      "solvent": "none",
+      "orca_version_dialect": "orca_5",
+      "nprocs": 1,
+      "maxcore_mb": 500,
+      "operation": "orca.sp"
+    },
+    "generated_deck": "# pipeline_orca_version_dialect=orca_5\n! B3LYP def2-SVP SP TightSCF\n%pal\n  nprocs 1\nend\n%maxcore 500\n* xyz 0 1\nH    0.000000000000  0.000000000000  0.000000000000\nH    0.000000000000  0.000000000000  0.740000000000\n*\n",
+    "execution": {
+      "command": "orca.exe h2.inp",
+      "returncode": 0,
+      "output_channel": "process_stdout",
+      "native_out_file_created": false,
+      "persisted_output_file": "h2.out",
+      "persisted_output_bytes": 34865
+    },
+    "parsed_natural_inference": {
+      "engine": "ORCA",
+      "orca_version": "5.0.4",
+      "version_dialect": "orca_5",
+      "completion_marker_seen": true,
+      "scf_converged": true,
+      "total_energy_state": "MEASURED",
+      "total_energy_hartree": -1.166872638159,
+      "converged": false,
+      "status": "COMPLETED_NOT_CONVERGED",
+      "section_family": "OPTIMIZATION"
+    },
+    "parsed_explicit_sp": {
+      "engine": "ORCA",
+      "orca_version": "5.0.4",
+      "version_dialect": "orca_5",
+      "completion_marker_seen": true,
+      "scf_converged": true,
+      "total_energy_state": "MEASURED",
+      "total_energy_hartree": -1.166872638159,
+      "converged": true,
+      "status": "COMPLETED_CONVERGED",
+      "section_family": "STATIC_SINGLE_POINT"
+    },
+    "required_field_matrix": {
+      "version_5_0_4": {"natural": "PASS", "explicit_sp": "PASS"},
+      "terminated_normally": {"natural": "PASS", "explicit_sp": "PASS"},
+      "final_single_point_energy": {"natural": "PASS", "explicit_sp": "PASS"},
+      "completed_converged": {"natural": "FAIL", "explicit_sp": "PASS"}
+    },
+    "cross_check_pr_400": {
+      "head": "887295e71287e62016a497e86292dfda102af7b8",
+      "total_energy_hartree": -1.166872638156,
+      "natural_status": "COMPLETED_NOT_CONVERGED",
+      "explicit_sp_status": "COMPLETED_CONVERGED",
+      "same_defect_reproduced": true
+    },
+    "defect": {
+      "id": "ORCA_SP_MISCLASSIFIED_AS_OPT",
+      "location": "pipeline_contracts/orca_reporting.py::_operation",
+      "cause": "Heuristic matches OPT/OPTIMIZATION in the ORCA citation banner within the first 12000 characters of output.",
+      "banner_strings": [
+        "Christoph Riplinger    : Optimizer, TS searches, QM/MM, DLPNO-CCSD(T), (RO)-DLPNO pert. Triples",
+        "Stefan Grimme, W. Hujo, H. Kruse, P. Pracht,  : VdW corrections, initial TS optimization,",
+        "FAccTs GmbH                                   : IRC, NEB, NEB-TS, DLPNO-Multilevel, CI-OPT",
+        "ML-optimized integration grids"
+      ],
+      "impact": "Real single-point ORCA output is parsed as an optimization and reported COMPLETED_NOT_CONVERGED unless operation='orca.sp' is supplied explicitly.",
+      "suggested_fix": "Prefer explicit operation/plan metadata, or restrict inference to ORCA's actual task banner rather than the citation block."
+    }
+  },
+  "lammps_acceptance": {
+    "verdict": "PASS",
+    "probe_version": {
+      "status": "PASS",
+      "version": "4 Jul 2026",
+      "source": "lmp -h",
+      "returncode": 0
+    },
+    "potential": {
+      "name": "Cu_u3.eam",
+      "bytes": 36893,
+      "sha256": "1a88cbaf2282b55059965723405fbbdebdb4285869e4fbe3d62b90af0f2db47f"
+    },
+    "prepare": {
+      "dry_run": true,
+      "technical_validation_status": "PASS",
+      "generated_artifacts": ["structure_data", "potential"],
+      "structure_data_sha256": "4e9146fa03e91980dee40fe2e998b2b612368e38ddd21901fd9767b58629add3",
+      "copied_potential_sha256": "1a88cbaf2282b55059965723405fbbdebdb4285869e4fbe3d62b90af0f2db47f"
+    },
+    "generated_script": "# Generated by Computation--pipeline LAMMPS backend\n# pipeline operation: lammps.minimize\nclear\nunits metal\ndimension 3\nboundary p p p\natom_style atomic\nread_data structure.data\npair_style eam\npair_coeff * * Cu_u3.eam\nthermo 10\nthermo_style custom step temp pe etotal press vol\n# production command: minimize 1e-08 1e-08 100 200\nrun 0\n",
+    "execution": {
+      "command": "lmp.exe -in in.lammps",
+      "returncode": 0,
+      "log_file": "log.lammps",
+      "log_bytes": 3125,
+      "total_wall_time_line_present": true
+    },
+    "thermo_row": {
+      "step": 0,
+      "temp": 0,
+      "poteng": -2.0444065,
+      "toteng": -2.0444065,
+      "press": -2355.6144,
+      "vol": 1000
+    },
+    "parsed": {
+      "engine": "LAMMPS",
+      "engine_version": "4 Jul 2026",
+      "status": "COMPLETED",
+      "completion_marker_seen": true,
+      "gating_status": "PASS",
+      "thermo_rows": 1,
+      "mean_temperature": 0.0,
+      "total_energy_state": "MEASURED",
+      "total_energy_ev": -2.0444065,
+      "alerts": []
+    },
+    "ml_mace_case": {
+      "requested": true,
+      "runtime_packages": "real Windows package inventory (79 packages, no ML-MACE)",
+      "raised": true,
+      "code": "MISSING_LAMMPS_PACKAGE",
+      "message": "target LAMMPS runtime has not declared package support for: ML-MACE"
+    }
+  },
+  "constraints_observed": [
+    "No source, configuration or test file was modified.",
+    "No product branch was merged, reset or modified.",
+    "No HPC job was submitted; all runs were local.",
+    "Only REPORT.md and evidence.json are added on the QA branch."
+  ],
+  "limitations": [
+    "The requested merged baseline does not exist locally; PR heads were used instead and are documented explicitly.",
+    "Local LAMMPS is a serial MPI STUBS build, so MPI scaling was not tested.",
+    "ORCA on this Windows build writes to stdout rather than creating a native .out file.",
+    "ORCA status inference is defective for real 5.0.4 output unless the operation is supplied explicitly."
+  ],
+  "verdict": {
+    "orca_input_generation": "PASS",
+    "orca_real_execution": "PASS",
+    "orca_scientific_field_parsing": "PASS",
+    "orca_status_inference": "FAIL",
+    "orca_status_with_explicit_operation": "PASS",
+    "lammps_version_probe": "PASS",
+    "lammps_dry_run_generation": "PASS",
+    "lammps_run_zero_execution": "PASS",
+    "lammps_report_parsing": "PASS",
+    "lammps_ml_mace_fail_closed": "PASS",
+    "overall": "ACCEPTANCE_COMPLETE_WITH_ONE_ORCA_DEFECT"
+  }
+}
