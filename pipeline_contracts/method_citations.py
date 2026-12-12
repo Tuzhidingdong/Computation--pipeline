@@ -390,7 +390,7 @@ def resolve_method_citations(engine_name: str | None, spec: Mapping[str, Any] | 
                 elif isinstance(item, str) and not re.fullmatch(r"[0-9a-fA-F]{64}", item.strip()):
                     names.append(_display_component(item))
         else:
-            names = [raw]
+            names = [_display_component(raw)]
         break
     else:
         names = []
