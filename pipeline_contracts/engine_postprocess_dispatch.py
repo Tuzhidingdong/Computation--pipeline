@@ -708,9 +708,9 @@ def postprocess_engine_project_run(
             qc_record = stage_cache.get("qc", {}).get(task_id, {})
             metadata = _engine_metadata(engine, inputs[task_id]["task"], inputs[task_id]["result"],
                                         plan_data, qc_record)
+            metadata["engine_name"] = engine
             if engine == "lammps":
                 metadata.setdefault("lammps_version", metadata.get("software_version"))
-                metadata["engine_name"] = "lammps"
             try:
                 methods_bundle = render_academic_methods_bundle(metadata, audience="internal")
                 methods = str(methods_bundle["markdown"])
