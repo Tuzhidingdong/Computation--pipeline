@@ -10,6 +10,8 @@ import pytest
 from openpyxl import load_workbook
 
 from pipeline_contracts.final_project_report import (
+    FinalProjectReportError,
+    _build_methods_markdown,
     BLOCKED_WAITING_FOR_SUBTASKS,
     PARTIAL_INTERIM_REPORT,
     evaluate_final_report_gate,
@@ -465,3 +467,13 @@ def test_final_report_uses_only_the_selected_engine_method_fields_and_citations(
     else:
         assert "力场家族" in text and "EAM/alloy" in text
         assert "模拟总步数" in text
+
+
+def test_final_report_refuses_unknown_explicit_engine_instead_of_cp2k_field_table():
+    with pytest.raises(FinalProjectReportError, match="unsupported engine_name"):
+        _build_methods_markdown(
+            report_mode="FULL_REPORT",
+            plan={"engine_name": "vasp"},
+            sources=[],
+            missing_subtasks=[],
+        )
