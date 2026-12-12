@@ -5,6 +5,7 @@ from __future__ import annotations
 from typing import Any, Mapping
 
 from .cp2k import CP2KCalculationInputBackend, CP2K_REQUIRED_METHOD
+from .lammps import LAMMPSCalculationInputBackend
 from .orca import ORCA_BACKEND, OrcaCalculationInputBackend
 
 
@@ -76,16 +77,11 @@ class DeclaredOnlyCalculationInputBackend:
 # Backward-compatible exported name; ORCA is now a real input backend.
 ORCA_DECLARATION = ORCA_BACKEND
 
-LAMMPS_DECLARATION = DeclaredOnlyCalculationInputBackend(
-    "lammps",
-    input_format="lammps_input",
-    operations=("lammps.minimize", "lammps.nvt", "lammps.npt"),
-    engine_name="LAMMPS",
-    categories=("classical_md", "reactive_md", "mlip_md"),
-)
+LAMMPS_DECLARATION = LAMMPSCalculationInputBackend()
 
 __all__ = [
     "CP2KCalculationInputBackend",
+    "LAMMPSCalculationInputBackend",
     "CP2K_REQUIRED_METHOD",
     "OrcaCalculationInputBackend",
     "ORCA_BACKEND",

@@ -733,6 +733,7 @@ def prepare_calculation_input(
 
     generator_called = False
     generation_receipt = None
+    generated_artifacts: list[dict[str, Any]] = []
     if existing_input_path is not None:
         raw_path = Path(existing_input_path).expanduser()
         if _has_symlink_component(raw_path):
@@ -767,8 +768,15 @@ def prepare_calculation_input(
             )
         # Generator is called only after plan.require_valid() and only for the
         # selected registered backend. It may not choose to overwrite a file.
+        # The output path is a neutral placement hint for backends that emit
+        # companion inputs (for example LAMMPS .data and potential files).
+        selected_context["output_path"] = str(input_path)
+        selected_context["calculation_plan"] = plan
         generated = backend.generate_input(plan, selected_stage, context=selected_context)
         generation_receipt = getattr(generated, "cp2k_advisor_receipt", None)
+        raw_generated_artifacts = getattr(generated, "generated_artifacts", ())
+        if isinstance(raw_generated_artifacts, (list, tuple)):
+            generated_artifacts = [dict(item) for item in raw_generated_artifacts if isinstance(item, Mapping)]
         generation_status = str(getattr(generated, "generation_status", "") or "").upper()
         if generation_status == "NEEDS_OWNER_DECISION":
             return {
@@ -926,6 +934,7 @@ def prepare_calculation_input(
         "validation_result": dict(validation),
         "runtime_version_result": dict(runtime_version_result) if runtime_version_result else None,
         "generator_called": generator_called,
+        "generated_artifacts": generated_artifacts,
         "technical_validation_status": validation_status,
         "preview_status": "PREVIEW_NOT_FOR_EXECUTION",
         "execution_authorized": False,
@@ -1005,13 +1014,17 @@ def write_prepared_calculation_input_handoff(
 
     suffix_by_format = {
         "cp2k_input": ".inp",
+        "lammps_input": ".in.lammps",
         "xyz": ".xyz",
         "extxyz": ".extxyz",
         "cif": ".cif",
         "poscar": ".poscar",
     }
     suffix = suffix_by_format.get(contract.format_id, ".input")
-    input_filename = "calculation_input" + suffix
+    input_filename = (
+        "in.lammps" if contract.format_id == "lammps_input"
+        else "calculation_input" + suffix
+    )
 
     root = Path(output_dir).expanduser()
     if root.exists() or root.is_symlink():
@@ -1027,6 +1040,52 @@ def write_prepared_calculation_input_handoff(
     _atomic_create(input_target, input_bytes)
     if hashlib.sha256(input_target.read_bytes()).hexdigest() != input_sha:
         raise CalculationInputError("prepared input bytes changed while entering handoff custody")
+
+    normalized_generated_artifacts: list[dict[str, Any]] = []
+    raw_generated_artifacts = preparation_result.get("generated_artifacts") or []
+    if not isinstance(raw_generated_artifacts, (list, tuple)):
+        raise CalculationInputError("generated_artifacts must be an ordered list of source records")
+    for index, raw in enumerate(raw_generated_artifacts, start=1):
+        if not isinstance(raw, Mapping):
+            raise CalculationInputError(f"generated_artifacts item #{index} must be an object")
+        evidence_id = raw.get("evidence_id") or f"generated:{contract.input_id}:{index}"
+        relative_value = str(raw.get("relative_path") or "").replace("\\", "/")
+        relative = PurePosixPath(relative_value)
+        expected_sha = str(raw.get("sha256") or "").lower()
+        if (
+            not relative_value or relative.is_absolute()
+            or re.match(r"^[A-Za-z]:", relative_value)
+            or any(part in {"", ".", ".."} for part in relative.parts)
+            or not _SHA256.fullmatch(expected_sha)
+            or not isinstance(evidence_id, str) or not evidence_id.strip()
+        ):
+            raise CalculationInputError(
+                f"generated_artifacts item #{index} has an unsafe path, missing evidence id or invalid SHA-256"
+            )
+        source_value = Path(str(raw.get("path") or "")).expanduser()
+        if _has_symlink_component(source_value):
+            raise CalculationInputError(f"generated_artifacts item #{index} traverses a symlink")
+        source_path = source_value.resolve(strict=True)
+        if not source_path.is_file():
+            raise CalculationInputError(f"generated_artifacts item #{index} is not a regular file")
+        artifact_bytes = source_path.read_bytes()
+        observed_sha = hashlib.sha256(artifact_bytes).hexdigest()
+        if observed_sha != expected_sha or len(artifact_bytes) != raw.get("size_bytes"):
+            raise CalculationInputError(
+                f"generated_artifacts item #{index} bytes do not match their generation receipt",
+                code="INPUT_HANDOFF_DEPENDENCY_SHA_MISMATCH",
+            )
+        destination = root.joinpath(*relative.parts)
+        if destination == input_target:
+            raise CalculationInputError("generated sidecar path aliases the primary input")
+        _atomic_create(destination, artifact_bytes)
+        normalized_generated_artifacts.append({
+            "role": str(raw.get("role") or "generated_sidecar"),
+            "path": relative.as_posix(),
+            "size_bytes": len(artifact_bytes),
+            "sha256": observed_sha,
+            "source_evidence_id": evidence_id,
+        })
 
     normalized_dependencies: list[dict[str, Any]] = []
     dependency_records = dependencies or {}
@@ -1127,6 +1186,7 @@ def write_prepared_calculation_input_handoff(
         },
         "structure_ref": structure_ref,
         "dependencies": normalized_dependencies,
+        "generated_artifacts": normalized_generated_artifacts,
         "artifact_registration_status": "NOT_PERFORMED",
         "execution_authorized": False,
         "scientifically_approved": False,

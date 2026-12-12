@@ -27,7 +27,11 @@ def test_builtin_input_registry_exposes_cp2k_orca_and_lammps_without_aliasing() 
     )
     assert "generate_input" in backends["cp2k"].capabilities
     assert "generate_input" in backends["orca"].capabilities
-    assert "generate_input" not in backends["lammps"].capabilities
+    assert "generate_input" in backends["lammps"].capabilities
+    assert {"parse_input", "validate_input", "probe_runtime_version"} <= set(
+        backends["lammps"].capabilities
+    )
+    assert backends["lammps"].metadata["implementation_status"] == "IMPLEMENTED_INPUT_BACKEND"
 
 
 def test_orca_periodic_slab_and_bulk_are_rejected_fail_closed() -> None:
