@@ -60,6 +60,11 @@ def test_method_aliases_case_normalization_and_reference_deduplication():
     assert _keys(result).count("grimme2011d3bj") == 1
     assert "weigend2005def2" in _keys(result)
     assert "marenich2009smd" in _keys(result)
+    assert "10.1021/ct300715s" in result["bibtex"]
+    mace = resolve_method_citations("lammps", {"force_field_family": "MACE"})
+    assert "batatia2022mace" in _keys(mace)
+    assert "arXiv:2206.07697" in mace["bibtex"]
+    assert "doi =" not in mace["bibtex"].casefold()
     assert list(result["citation_numbers"].values()) == [
         f"[{index}]" for index in range(1, len(result["citations"]) + 1)
     ]
