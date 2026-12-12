@@ -2538,7 +2538,12 @@ class RealMultiEngineWorkflowAdapter:
                 engine_name=self.engine_name,
             )
             available = extract_supported_operations(caps)
-            required = {"preflight", "validate_input", "prepare", "submit", "status", "collect"}
+            required = {"preflight", "prepare", "submit", "status", "collect"}
+            # UCAS implements engine-specific ORCA/LAMMPS validate_input. BeiLong's
+            # shared validate_input remains CP2K-only; its ORCA/LAMMPS executable
+            # evidence is checked by its persisted USER_SUPPLIED owner report at submit.
+            if self.backend_id == "ucas":
+                required.add("validate_input")
             missing = sorted(required - available)
             if missing:
                 raise BackendCallableBlocked(
@@ -2567,16 +2572,28 @@ class RealMultiEngineWorkflowAdapter:
                 raise BackendCallableBlocked(
                     f"{self.backend_id} {self.engine_name} package preflight returned {preflight.state}: {detail}"
                 )
-            validation = self._call_package("validate_input", task, prepared)
-            if validation.state != "VALIDATED":
-                detail = "; ".join(
-                    str(item.get("message") or item.get("code") or "input validation blocked")
-                    for item in validation.diagnostics
-                )
-                raise BackendCallableBlocked(
-                    f"{self.backend_id} {self.engine_name} engine-specific validate_input returned {validation.state}: {detail}"
-                )
-            self._validated[task_id] = dict(validation.raw or {})
+            if self.backend_id == "ucas":
+                validation = self._call_package("validate_input", task, prepared)
+                if validation.state != "VALIDATED":
+                    detail = "; ".join(
+                        str(item.get("message") or item.get("code") or "input validation blocked")
+                        for item in validation.diagnostics
+                    )
+                    raise BackendCallableBlocked(
+                        f"{self.backend_id} {self.engine_name} engine-specific validate_input returned {validation.state}: {detail}"
+                    )
+                validation_receipt = dict(validation.raw or {})
+            else:
+                # BeiLong's validate_input route is CP2K-specific. Its
+                # ORCA/LAMMPS validation evidence must be present in the
+                # existing owner-issued validation report; never run CP2K
+                # --check against a non-CP2K deck or fabricate that report.
+                validation_receipt = {
+                    "status": "OWNER_VALIDATION_REPORT_REQUIRED",
+                    "engine_name": self.engine_name,
+                    "source": "BeiLong_HPC existing owner authorization gate",
+                }
+            self._validated[task_id] = validation_receipt
             _package_id, digest = package_identity(prepared["backend_package"])
             return {
                 "ready": True,
@@ -2589,7 +2606,7 @@ class RealMultiEngineWorkflowAdapter:
                     {"role": item["role"], "name": item["name"], "sha256": item["sha256"]}
                     for item in prepared["generated_inputs"]
                 ],
-                "validation": dict(validation.raw or {}),
+                "validation": dict(validation_receipt),
                 "execution_mode": "real",
             }
         except BackendCallableBlocked as exc:

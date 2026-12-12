@@ -20,8 +20,9 @@ from pipeline_contracts.real_workflow import (
 class OfflineCallableRunner:
     """Exercise the real Pipeline callable client without SSH, Slurm or a cluster."""
 
-    def __init__(self, *, cluster_packages=("MANYBODY", "MOLECULE")):
+    def __init__(self, *, cluster_packages=("MANYBODY", "MOLECULE"), backend_id="ucas"):
         self.cluster_packages = {str(item).upper() for item in cluster_packages}
+        self.backend_id = backend_id
         self.requests = []
         self.job_id = "MOCK-ENGINE-JOB-1"
 
@@ -38,7 +39,7 @@ class OfflineCallableRunner:
         response = {
             "contract_id": "pipeline-hpc-call",
             "contract_version": "1.0.0",
-            "backend_id": "ucas",
+            "backend_id": self.backend_id,
             "operation": operation,
             "invocation_id": request["invocation_id"],
             "state": state,
@@ -344,6 +345,43 @@ class RealMultiEngineWorkflowTests(unittest.TestCase):
             self.assertFalse(result["ready"])
             self.assertIn("MANYBODY", result["reason"])
             self.assertNotIn("submit", [item["operation"] for item in runner.requests])
+
+    def test_beilong_uses_its_native_owner_validation_report_gate(self):
+        with tempfile.TemporaryDirectory(prefix="multi-engine-beilong-gate-") as tmp:
+            root = Path(tmp)
+            plan = _orca_plan(root, "6.1.0")
+            task = compile_initial_tasks(plan)[0]
+            runtime = _runtime(root)
+            active = Path(runtime["active_project_root"])
+            runtime["hpc_backends"] = {
+                "beilong": {
+                    "enabled": True,
+                    "protocol": "beilong_hpc_cli_v1",
+                    "command": [sys.executable, "-c", "pass"],
+                    "timeout_seconds": 5,
+                }
+            }
+            runtime["resource_profiles"] = {
+                "test-beilong-profile": {"backend_id": "beilong"}
+            }
+            raw = plan.as_dict()
+            raw["execution"]["backend"] = "beilong"
+            raw["execution"]["resources"]["profile"] = "test-beilong-profile"
+            plan = CalculationPlan.from_mapping(raw)
+            task = compile_initial_tasks(plan)[0]
+            runner = OfflineCallableRunner(backend_id="beilong")
+            adapter = build_real_workflow_adapter(
+                plan, root, runtime, engine_name="orca", command_runner=runner
+            )
+            self.assertIsInstance(adapter, RealMultiEngineWorkflowAdapter)
+            result = adapter.preflight(task)
+            self.assertTrue(result["ready"], result)
+            self.assertEqual(
+                result["validation"]["status"], "OWNER_VALIDATION_REPORT_REQUIRED"
+            )
+            operations = [item["operation"] for item in runner.requests]
+            self.assertIn("preflight", operations)
+            self.assertNotIn("validate_input", operations)
 
     def test_owner_authorization_is_not_synthesized(self):
         with tempfile.TemporaryDirectory(prefix="multi-engine-owner-gate-") as tmp:
