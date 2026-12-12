@@ -374,6 +374,12 @@ def _required_engine_text(source: Mapping[str, Any], field_name: str, *aliases: 
 
 
 def _render_declared_settings(value: Any, field_name: str) -> str:
+    if isinstance(value, bool):
+        return "enabled" if value else "disabled"
+    if isinstance(value, (int, float)):
+        if not math.isfinite(float(value)):
+            raise MethodsValidationError(f"{field_name} must be finite")
+        return str(value)
     if isinstance(value, str):
         rendered = _text(value, field_name, required=True)
         return rendered or ""
