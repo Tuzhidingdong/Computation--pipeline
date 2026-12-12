@@ -13,6 +13,7 @@ import re
 import subprocess
 from contextlib import contextmanager
 from dataclasses import asdict, dataclass, field
+from enum import Enum
 from pathlib import Path, PurePosixPath, PureWindowsPath
 from typing import Any, Iterator, Mapping
 
@@ -66,6 +67,7 @@ class ProjectResultIntakeRequest:
     parameters: Mapping[str, Any] = field(default_factory=dict)
     question: str = "Read and preserve the provenance of this existing computational result."
     job_context: Mapping[str, Any] | None = None
+    engine_name: str | None = None
 
     def __post_init__(self) -> None:
         if bool(self.artifact_id) == bool(self.input_path):
@@ -85,6 +87,8 @@ class ProjectResultIntakeRequest:
             value = getattr(self, name)
             if value is not None and (not isinstance(value, str) or not value.strip()):
                 raise ContractError(f"{name} must be a non-empty string when supplied")
+        if self.engine_name is not None and not isinstance(self.engine_name, str):
+            raise ContractError("engine_name must be a string when supplied")
         if not isinstance(self.parameters, Mapping):
             raise ContractError("parameters must be a mapping")
         if self.job_context is not None and not isinstance(self.job_context, Mapping):
@@ -119,6 +123,8 @@ def _result_provenance_context(
         context["project_run_id"] = request.project_run_id
     if request.task_id:
         context["task_id"] = request.task_id
+    if request.engine_name is not None:
+        context["engine_name"] = request.engine_name.strip().casefold()
     for key in ("calculation_family", "calculation_family_evidence"):
         for source in sources:
             candidate = source.get(key)
@@ -617,6 +623,194 @@ def _ensure_capabilities(api: Any, format_id: str, reader_id: str | None) -> tup
     return candidates, selected_operations
 
 
+
+
+_SUPPORTED_RESULT_ENGINES = {"cp2k", "orca", "lammps"}
+
+
+def _validate_engine_format(engine_name: str, format_id: Any) -> None:
+    if not isinstance(format_id, str) or not format_id.strip():
+        raise _IntakeError("input", "ENGINE_FORMAT_REQUIRED", f"{engine_name.upper()} result intake requires a declared, engine-specific format_id")
+    if not format_id.casefold().startswith(engine_name + "_"):
+        raise _IntakeError("input", "ENGINE_FORMAT_MISMATCH", f"declared engine_name {engine_name!r} does not match result format_id {format_id!r}")
+
+
+def _declared_engine_name(value: Any) -> str:
+    if not isinstance(value, str) or not value.strip():
+        raise _IntakeError(
+            "input", "ENGINE_NAME_REQUIRED",
+            "result intake requires an explicit engine_name: cp2k, orca or lammps; no CP2K fallback is permitted",
+        )
+    normalized = value.strip().casefold()
+    if normalized not in _SUPPORTED_RESULT_ENGINES:
+        raise _IntakeError(
+            "input", "ENGINE_NAME_UNSUPPORTED",
+            f"unsupported engine_name {value!r}; supported engines are cp2k, orca and lammps",
+        )
+    return normalized
+
+
+def _report_json_value(value: Any) -> Any:
+    if isinstance(value, Enum):
+        return value.value
+    if isinstance(value, Path):
+        return str(value)
+    if isinstance(value, Mapping):
+        return {str(key): _report_json_value(item) for key, item in value.items()}
+    if isinstance(value, (list, tuple, set)):
+        return [_report_json_value(item) for item in value]
+    return value
+
+
+def _engine_report_outcome(
+    api: Any,
+    root: Path,
+    request: ProjectResultIntakeRequest,
+    artifact: ArtifactRef,
+    record: Mapping[str, Any],
+    engine_name: str,
+    analysis_task_id: str,
+) -> tuple[dict[str, Any], str, tuple[IntakeBlocker, ...]]:
+    """Parse a verified ORCA/LAMMPS output without routing it through the CP2K DFT reader."""
+    if request.job_context is not None:
+        raise _IntakeError(
+            "capability", "ENGINE_JOB_CONTEXT_ANALYSIS_UNAVAILABLE",
+            f"{engine_name.upper()} result reporting requires a dedicated persisted-job dispatcher; "
+            "the CP2K job-analysis route is intentionally not used as a fallback",
+        )
+    try:
+        source_path, _, _ = _safe_record_locator(root, record, artifact.artifact_id)
+        resolved_path = Path(api.resolve_artifact_path(str(root), artifact.artifact_id)).expanduser().resolve(strict=True)
+    except _IntakeError:
+        raise
+    except Exception as exc:
+        raise _IntakeError("input", "ENGINE_OUTPUT_RESOLUTION_FAILED", f"cannot resolve verified engine output: {type(exc).__name__}: {exc}") from exc
+    if resolved_path != source_path or not resolved_path.is_file():
+        raise _IntakeError("input", "ENGINE_OUTPUT_LOCATOR_MISMATCH", "engine report parser locator differs from the verified Artifact locator")
+    try:
+        raw_bytes = resolved_path.read_bytes()
+        observed = hashlib.sha256(raw_bytes).hexdigest()
+        if observed != artifact.sha256 or len(raw_bytes) != artifact.size_bytes:
+            raise _IntakeError("input", "ENGINE_OUTPUT_SHA_MISMATCH", "engine output bytes changed after Artifact verification")
+        output_text = raw_bytes.decode("utf-8-sig")
+    except _IntakeError:
+        raise
+    except (OSError, UnicodeError) as exc:
+        raise _IntakeError("input", "ENGINE_OUTPUT_UNREADABLE", f"engine output is not readable UTF-8 text: {type(exc).__name__}: {exc}") from exc
+
+    parameters = dict(request.parameters)
+    input_text = parameters.get("engine_input_text", parameters.get("input_text", ""))
+    if not isinstance(input_text, str):
+        raise _IntakeError("input", "ENGINE_INPUT_TEXT_INVALID", "engine_input_text/input_text must be a string when supplied")
+    operation = parameters.get("operation")
+    try:
+        if engine_name == "orca":
+            from .orca_reporting import parse_orca_report
+            report = parse_orca_report(
+                output_text,
+                input_text,
+                operation=operation,
+                job_id=(request.job_context or {}).get("scheduler_job_id") if isinstance(request.job_context, Mapping) else None,
+                source_log_path=str(resolved_path),
+            )
+            engine_version = report.physics_core.geometry_health.get("orca_version")
+            terminal_states = {
+                "COMPLETED_CONVERGED": ("ANALYSIS_COMPLETED", ()),
+                "COMPLETED_NOT_CONVERGED": (
+                    "ANALYSIS_WARNING",
+                    (IntakeBlocker(
+                        "ENGINE_RESULT_NOT_CONVERGED",
+                        "ORCA terminated normally but its reported convergence criteria were not all satisfied.",
+                        "Review the ORCA convergence diagnostics before accepting this result.",
+                    ),),
+                ),
+                "INCOMPLETE": (
+                    "ANALYSIS_WARNING",
+                    (IntakeBlocker(
+                        "ENGINE_REPORT_INCOMPLETE",
+                        "ORCA output does not contain a verified normal-termination marker.",
+                        "Inspect the original ORCA output and resume or rerun only after diagnosing the incomplete job.",
+                    ),),
+                ),
+                "FAILED": (
+                    "ANALYSIS_FAILED",
+                    (IntakeBlocker(
+                        "ENGINE_REPORT_FAILED",
+                        "ORCA runtime diagnostics indicate a terminal calculation failure.",
+                        "Inspect the ORCA watchdog and SCF diagnostics before downstream use.",
+                    ),),
+                ),
+            }
+        elif engine_name == "lammps":
+            from .lammps_reporting import parse_lammps_report
+            report = parse_lammps_report(
+                output_text,
+                input_text,
+                source_log_path=str(resolved_path),
+            )
+            engine_version = report.engine_version
+            terminal_states = {
+                "COMPLETED": ("ANALYSIS_COMPLETED", ()),
+                "INCOMPLETE": (
+                    "ANALYSIS_WARNING",
+                    (IntakeBlocker(
+                        "ENGINE_REPORT_INCOMPLETE",
+                        "LAMMPS output does not contain a verified normal-termination footer.",
+                        "Inspect the original LAMMPS log and scheduler exit evidence before downstream use.",
+                    ),),
+                ),
+                "FAILED": (
+                    "ANALYSIS_FAILED",
+                    (IntakeBlocker(
+                        "ENGINE_REPORT_FAILED",
+                        "LAMMPS output contains a fatal ERROR or lost-atoms diagnostic.",
+                        "Inspect the LAMMPS error lines and simulation stability before downstream use.",
+                    ),),
+                ),
+            }
+        else:
+            raise _IntakeError("input", "ENGINE_DISPATCH_INVALID", f"no reporting adapter is registered for {engine_name!r}")
+    except _IntakeError:
+        raise
+    except Exception as exc:
+        raise _IntakeError(
+            "input", "ENGINE_REPORT_PARSE_FAILED",
+            f"{engine_name.upper()} structured report parsing failed: {type(exc).__name__}: {exc}",
+        ) from exc
+
+    report_state = str(getattr(report, "status", "UNKNOWN"))
+    if report_state not in terminal_states:
+        raise _IntakeError(
+            "input", "ENGINE_REPORT_STATUS_UNRECOGNIZED",
+            f"{engine_name.upper()} reporting adapter returned unsupported status {report_state!r}",
+        )
+    intake_status, blockers = terminal_states[report_state]
+    report_payload = _report_json_value(asdict(report))
+    alert_warnings = [
+        str(getattr(alert, "message", "")).strip()
+        for alert in (getattr(report, "alerts", None) or [])
+        if str(getattr(alert, "message", "")).strip()
+    ]
+    summary = {
+        "status": report_state,
+        "engine_name": engine_name,
+        "engine_version": engine_version,
+        "converged": bool(getattr(report, "converged", False)),
+        "completion_marker_seen": bool(getattr(report, "completion_marker_seen", False)),
+        "report_parser": (
+            "pipeline_contracts.orca_reporting.parse_orca_report"
+            if engine_name == "orca"
+            else "pipeline_contracts.lammps_reporting.parse_lammps_report"
+        ),
+        "analysis_request_id": analysis_task_id,
+        "analysis_response_id": f"{engine_name}-report-{artifact.sha256[:16]}",
+        "structured_report": report_payload,
+        "warnings": alert_warnings,
+        "analysis_mode": "engine_specific_reporting",
+    }
+    return summary, intake_status, blockers
+
+
 def _analysis_summary(result: Any) -> dict[str, Any]:
     outcome = getattr(result, "analysis_outcome", None)
     if outcome is None:
@@ -768,6 +962,7 @@ class ProjectResultIntakeService:
                                 "contract_id": RESULT_INTAKE_CONTRACT_ID,
                                 "contract_version": RESULT_INTAKE_CONTRACT_VERSION,
                                 "source_type": request.source_type,
+                                "engine_name": request.engine_name.strip().casefold() if request.engine_name else None,
                             }
                         },
                         provenance=registration_provenance,
@@ -1007,6 +1202,9 @@ class ProjectResultIntakeService:
         original_size: int | None = None
         format_id: str | None = request.format_id
         try:
+            engine_name = _declared_engine_name(request.engine_name)
+            if request.format_id is not None:
+                _validate_engine_format(engine_name, request.format_id)
             try:
                 root = Path(request.project_root).expanduser().resolve(strict=True)
             except OSError as exc:
@@ -1021,6 +1219,7 @@ class ProjectResultIntakeService:
             else:
                 artifact, record, read_back, original_sha, original_size = self._register_local(api, root, request)
             format_id = artifact.format_id
+            _validate_engine_format(engine_name, format_id)
 
             if request.project_run_id is None:
                 blocker = IntakeBlocker(
@@ -1054,7 +1253,12 @@ class ProjectResultIntakeService:
             analysis_task_id = request.task_id or (
                 "result-intake-" + hashlib.sha256(_canonical_json(scope_key).encode("utf-8")).hexdigest()[:20]
             )
-            if request.job_context is not None:
+            if engine_name in {"orca", "lammps"}:
+                analysis_summary, status, blockers = _engine_report_outcome(
+                    api, root, request, artifact, record, engine_name, analysis_task_id,
+                )
+                status_text = analysis_summary["status"]
+            elif request.job_context is not None:
                 analysis_result, _, _ = self._run_job_analysis(
                     api, root, request, artifact, analysis_task_id, artifact_record=record,
                 )
@@ -1066,13 +1270,14 @@ class ProjectResultIntakeService:
                         "error": analysis_result.error,
                     })()
                 )
+                status, blockers = _classify_analysis(analysis_result)
             else:
                 analysis_result, _, _ = self._run_standalone_analysis(
                     api, root, request, artifact, analysis_task_id, artifact_record=record,
                 )
                 analysis_summary = _analysis_summary(analysis_result)
                 status_text = getattr(analysis_result.status, "value", str(analysis_result.status))
-            status, blockers = _classify_analysis(analysis_result)
+                status, blockers = _classify_analysis(analysis_result)
             return ProjectResultIntakeReceipt(
                 schema_version=RESULT_INTAKE_CONTRACT_VERSION,
                 status=status,
@@ -1089,6 +1294,7 @@ class ProjectResultIntakeService:
                 analysis_result={
                     **analysis_summary,
                     "task_status": status_text,
+                    "engine_name": engine_name,
                     "job_context": "present" if request.job_context is not None else "absent",
                 },
                 blockers=blockers,

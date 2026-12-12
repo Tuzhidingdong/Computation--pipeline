@@ -123,3 +123,98 @@ def test_full_atom_hessian_does_not_claim_frozen_coordinates():
     assert "full-atom Hessian with all atomic coordinates included" in rendered
     assert "no coordinates were frozen" in rendered
     assert "partial-and-full-atom Hessian" not in rendered
+
+
+def test_orca_methods_renderer_uses_declared_electronic_structure_and_convergence_settings():
+    rendered = render_academic_methods({
+        "engine_name": "orca",
+        "software_version": "6.0.1",
+        "functional": "PBE0",
+        "basis_set": "def2-TZVP",
+        "dispersion_correction": "D4",
+        "solvation_model": "CPCM(water)",
+        "task_type": "geometry optimization (OPT)",
+        "convergence_criteria": {"SCF": "TightSCF", "geometry": "TightOpt"},
+    })
+
+    for token in ("ORCA 6.0.1", "PBE0", "def2-TZVP", "D4", "CPCM(water)",
+                  "geometry optimization (OPT)", "TightSCF", "TightOpt"):
+        assert token in rendered
+
+
+def test_orca_methods_renderer_requires_explicit_convergence_criteria():
+    with pytest.raises(MethodsValidationError, match="convergence_criteria"):
+        render_academic_methods({
+            "engine_name": "orca",
+            "software_version": "6.0.1",
+            "functional": "PBE0",
+            "basis_set": "def2-TZVP",
+            "task_type": "SP",
+        })
+
+
+def test_lammps_methods_renderer_includes_potential_hash_packages_and_controls():
+    rendered = render_academic_methods({
+        "engine_name": "lammps",
+        "software_version": "7 Aug 2019",
+        "force_field_family": "eam",
+        "potential_files": [{"path": "Cu.eam.alloy", "sha256": "a" * 64}],
+        "required_packages": ["MANYBODY", "MOLECULE", "KSPACE"],
+        "ensemble": {"kind": "npt"},
+        "thermostat": {"style": "Nose-Hoover", "temperature": 300, "damping": 100},
+        "barostat": {"style": "Nose-Hoover", "pressure": 1, "damping": 1000},
+        "timestep": {"value": 0.25, "unit": "fs"},
+    })
+
+    for token in ("LAMMPS 7 Aug 2019", "eam", "Cu.eam.alloy", "a" * 64,
+                  "MANYBODY", "MOLECULE", "KSPACE", "NPT", "Nose-Hoover",
+                  "temperature: 300", "pressure: 1", "0.25 fs"):
+        assert token in rendered
+
+
+def test_lammps_methods_renderer_rejects_unhashed_potential_files():
+    with pytest.raises(MethodsValidationError, match="SHA-256"):
+        render_academic_methods({
+            "engine_name": "lammps",
+            "software_version": "7 Aug 2019",
+            "force_field_family": "eam",
+            "potential_files": [{"path": "Cu.eam.alloy"}],
+            "required_packages": ["MANYBODY"],
+            "ensemble": {"kind": "minimize"},
+        })
+
+
+def test_orca_methods_renderer_requires_explicit_dispersion_and_solvation_fields():
+    spec = {
+        "engine_name": "orca", "software_version": "6.0.1",
+        "functional": "PBE0", "basis_set": "def2-TZVP", "task_type": "SP",
+        "convergence_criteria": {"SCF": "TightSCF"}, "solvation_model": "none",
+    }
+    with pytest.raises(MethodsValidationError, match="dispersion_correction"):
+        render_academic_methods(spec)
+    spec["dispersion_correction"] = "none"
+    spec.pop("solvation_model")
+    with pytest.raises(MethodsValidationError, match="solvation_model"):
+        render_academic_methods(spec)
+
+
+def test_lammps_methods_renderer_consumes_native_backend_ensemble_parameters():
+    rendered = render_academic_methods({
+        "engine_name": "lammps", "software_version": "7 Aug 2019", "units": "real",
+        "force_field": {"family": "molecular", "required_packages": ["MOLECULE", "KSPACE"],
+                        "files": [{"input_name": "pair.potential", "sha256": "b" * 64}]},
+        "ensemble": {"kind": "npt", "parameters": {
+            "temp_start": 300, "temp_stop": 300, "temp_damp": 100, "timestep": 0.5,
+            "pressure_start": 1, "pressure_stop": 1, "pressure_damp": 1000, "pressure_mode": "iso",
+        }},
+    })
+    for token in ("molecular force-field family", "MOLECULE", "KSPACE",
+                  "temperature start: 300 K", "temperature damping: 100 fs",
+                  "pressure mode: iso", "pressure start: 1 atm",
+                  "pressure damping: 1000 fs", "0.5 fs"):
+        assert token in rendered
+
+
+def test_declared_empty_engine_name_does_not_fall_through_to_cp2k():
+    with pytest.raises(MethodsValidationError, match="engine_name"):
+        render_academic_methods({"engine_name": "", **_complete_spec()})
