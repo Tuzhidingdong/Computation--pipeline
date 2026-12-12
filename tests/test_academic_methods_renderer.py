@@ -182,3 +182,39 @@ def test_lammps_methods_renderer_rejects_unhashed_potential_files():
             "required_packages": ["MANYBODY"],
             "ensemble": {"kind": "minimize"},
         })
+
+
+def test_orca_methods_renderer_requires_explicit_dispersion_and_solvation_fields():
+    spec = {
+        "engine_name": "orca", "software_version": "6.0.1",
+        "functional": "PBE0", "basis_set": "def2-TZVP", "task_type": "SP",
+        "convergence_criteria": {"SCF": "TightSCF"}, "solvation_model": "none",
+    }
+    with pytest.raises(MethodsValidationError, match="dispersion_correction"):
+        render_academic_methods(spec)
+    spec["dispersion_correction"] = "none"
+    spec.pop("solvation_model")
+    with pytest.raises(MethodsValidationError, match="solvation_model"):
+        render_academic_methods(spec)
+
+
+def test_lammps_methods_renderer_consumes_native_backend_ensemble_parameters():
+    rendered = render_academic_methods({
+        "engine_name": "lammps", "software_version": "7 Aug 2019", "units": "real",
+        "force_field": {"family": "molecular", "required_packages": ["MOLECULE", "KSPACE"],
+                        "files": [{"input_name": "pair.potential", "sha256": "b" * 64}]},
+        "ensemble": {"kind": "npt", "parameters": {
+            "temp_start": 300, "temp_stop": 300, "temp_damp": 100, "timestep": 0.5,
+            "pressure_start": 1, "pressure_stop": 1, "pressure_damp": 1000, "pressure_mode": "iso",
+        }},
+    })
+    for token in ("molecular force-field family", "MOLECULE", "KSPACE",
+                  "temperature start: 300 K", "temperature damping: 100 fs",
+                  "pressure mode: iso", "pressure start: 1 atm",
+                  "pressure damping: 1000 fs", "0.5 fs"):
+        assert token in rendered
+
+
+def test_declared_empty_engine_name_does_not_fall_through_to_cp2k():
+    with pytest.raises(MethodsValidationError, match="engine_name"):
+        render_academic_methods({"engine_name": "", **_complete_spec()})
