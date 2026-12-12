@@ -535,9 +535,15 @@ def _build_methods_manuscript_bundle(
         explicit_sources,
         ("computational_methods_spec", "academic_methods_spec", "methods_spec"),
     )
-    engine_name = _declared_engine_name(request, (merged, *(sources or ())))
     if isinstance(explicit_spec, Mapping) and explicit_spec.get("engine_name") not in (None, ""):
+        # The explicit methods spec is the highest-priority engine declaration.
         engine_name = _canonical_methods_engine(explicit_spec.get("engine_name"))
+    else:
+        engine_name = _declared_engine_name(request, (merged, *(sources or ())))
+    if isinstance(explicit_spec, ComputationalMethodsSpec) and engine_name in {"orca", "lammps"}:
+        raise MethodsValidationError(
+            "a CP2K ComputationalMethodsSpec cannot be reused for ORCA/LAMMPS; supply an engine-specific mapping"
+        )
 
     if engine_name in {"orca", "lammps"}:
         if isinstance(explicit_spec, Mapping):
