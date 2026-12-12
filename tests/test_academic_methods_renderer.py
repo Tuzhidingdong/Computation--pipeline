@@ -218,3 +218,80 @@ def test_lammps_methods_renderer_consumes_native_backend_ensemble_parameters():
 def test_declared_empty_engine_name_does_not_fall_through_to_cp2k():
     with pytest.raises(MethodsValidationError, match="engine_name"):
         render_academic_methods({"engine_name": "", **_complete_spec()})
+
+
+def test_orca_optional_fields_and_reference_bundle_are_rendered_only_when_declared():
+    from pipeline_contracts.academic_methods_renderer import render_academic_methods_bundle
+
+    spec = {
+        "engine_name": "orca",
+        "software_version": "6.0.1",
+        "functional": "PBE0",
+        "basis_set": "def2-TZVP",
+        "dispersion_correction": "D4",
+        "solvation_model": "CPCM(water)",
+        "task_type": "Opt Freq thermochemistry",
+        "convergence_criteria": {"SCF": "TightSCF"},
+        "charge": 0,
+        "multiplicity": 2,
+        "grid": "Grid6",
+        "defgrid": 3,
+        "ri_approximation": "RIJCOSX",
+        "aux_basis": "def2/J",
+        "temperature": {"value": 298.15, "unit": "K"},
+        "pressure": {"value": 1.0, "unit": "atm"},
+        "low_frequency_cutoff": {"value": 50, "unit": "cm^-1"},
+        "orca_2mkl": "Molden export",
+        "population_analysis": "Hirshfeld",
+        "bond_order_analysis": "Mayer",
+    }
+    bundle = render_academic_methods_bundle(spec, audience="manuscript")
+    markdown = bundle["markdown"]
+    for token in (
+        "charge", "0", "multiplicity", "2", "Grid6", "DEFGRID", "RIJCOSX",
+        "def2/J", "298.15", "1.0", "50", "Molden export", "Hirshfeld", "Mayer",
+        "References", "[1]",
+    ):
+        assert token.casefold() in markdown.casefold()
+    assert bundle["citations"]
+    assert "@article{neese2022orca" in bundle["bibtex"]
+    assert "10.1002/wcms.1606" in bundle["bibtex"]
+    assert bundle["unresolved_citations"] == []
+
+
+def test_lammps_optional_controls_and_audience_specific_potential_provenance():
+    from pipeline_contracts.academic_methods_renderer import render_academic_methods_bundle
+
+    spec = {
+        "engine_name": "lammps",
+        "software_version": "2022",
+        "force_field_family": "EAM/alloy",
+        "potential_files": [{"path": "Cu.eam.alloy", "sha256": "c" * 64}],
+        "required_packages": ["MANYBODY", "KSPACE"],
+        "ensemble": {"kind": "minimize"},
+        "boundary": "p p p",
+        "box_dimensions": [20, 20, 20],
+        "pair_cutoff": 6.5,
+        "kspace_style": "pppm",
+        "kspace_accuracy": 1.0e-5,
+        "etol": 1.0e-8,
+        "ftol": 1.0e-6,
+        "maxiter": 500,
+        "maxeval": 1000,
+        "run_steps": 3000,
+        "equilibration_steps": 500,
+        "production_steps": 2500,
+    }
+    internal = render_academic_methods_bundle(spec, audience="internal")
+    manuscript = render_academic_methods_bundle(spec, audience="manuscript")
+    for token in ("p p p", "20, 20, 20", "6.5", "pppm", "1e-05", "1e-08",
+                  "1e-06", "500", "1000", "3000", "500 steps", "2500 steps"):
+        assert token in manuscript["markdown"]
+    assert "Cu.eam.alloy" in manuscript["markdown"]
+    assert "SHA-256" not in manuscript["markdown"]
+    assert "c" * 64 not in manuscript["markdown"]
+    assert "SHA-256" in internal["markdown"]
+    assert "c" * 64 in internal["markdown"]
+    assert "10.1103/PhysRevB.29.6443" in manuscript["bibtex"]
+    assert "CUTOFF" not in manuscript["markdown"]
+    assert "Poisson solver" not in manuscript["markdown"]
