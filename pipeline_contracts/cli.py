@@ -614,6 +614,7 @@ def _project_cli(args) -> int:
                 requested_analyses=split_requests(args.analyses),
                 requested_plots=split_requests(args.plots),
                 force_partial_report=args.force_partial_report,
+                engine_name=args.engine_name,
             )
         elif args.project_action == "deliver-final-report":
             from .integrations.data_analysis import build_data_analysis_integration
@@ -1316,7 +1317,7 @@ def main(argv=None):
     p.add_argument("--integration-factory", required=True,
                    help="module:function returning the existing Data_analysis API and registered 3D preview renderer")
     p.add_argument("--data-analysis-source-root", required=True,
-                   help="exact reviewed Data_analysis PR #11 checkout")
+                   help="exact reviewed Data_analysis PR #96 checkout")
     p.add_argument("--data-analysis-project-root", required=True,
                    help="existing Data_analysis project registry holding source Artifact parents")
     p=project_sub.add_parser(
@@ -1350,7 +1351,7 @@ def main(argv=None):
     p.add_argument("--integration-factory", required=True,
                    help="Data_analysis module:function factory for the exact PR #11 Artifact API")
     p.add_argument("--data-analysis-source-root", required=True,
-                   help="exact reviewed Data_analysis PR #11 checkout")
+                   help="exact reviewed Data_analysis PR #96 checkout")
     p.add_argument("--data-analysis-project-root",
                    help="existing Data_analysis project workspace; defaults to the root recorded at candidate approval")
     p.add_argument("--chem-scitoolkit-source-root", required=True,
@@ -1375,11 +1376,11 @@ def main(argv=None):
         p.add_argument("--state-db", required=True)
         p.add_argument("--output-root", required=True)
         p.add_argument("--runtime-config", required=True,
-                       help="local-only runtime JSON; its Data_analysis source_root must point to the pinned PR #11 checkout")
+                       help="local-only runtime JSON; its Data_analysis source_root must point to the pinned PR #96 checkout")
         p.add_argument("--integration-factory", required=True,
                        help="module:function returning the pinned Data_analysis Artifact API")
         p.add_argument("--data-analysis-source-root", required=True,
-                       help="clean Data_analysis PR #11 checkout at the pinned commit")
+                       help="clean Data_analysis PR #96 checkout at the pinned commit")
         p.add_argument("--data-analysis-project-root",
                        help="existing Data_analysis project workspace; defaults to the root recorded at approval")
         if name == "execute-prepared-inputs":
@@ -1406,6 +1407,7 @@ def main(argv=None):
     p.add_argument("--output-root", required=True)
     p.add_argument("--data-analysis-source-root", required=True)
     p.add_argument("--data-analysis-project-root", required=True)
+    p.add_argument("--engine-name", required=True, choices=("cp2k", "orca", "lammps"), help="explicit persisted calculation engine; never inferred")
     p.add_argument("--runtime-config", help="local runtime JSON used only to attach to persisted HPC jobs and run RealCSTAdapter QC")
     p.add_argument("--workflow-run-id", help="explicit persisted Workflow Run ID when it is not bound on the Project Run")
     p.add_argument("--stages", action="append", help="comma-separated stages: collect,qc,analyze,plot,report; default: collect,qc")
@@ -1448,7 +1450,7 @@ def main(argv=None):
     p.add_argument("project_run_id"); p.add_argument("--state-db",required=True); p.add_argument("--output-root",required=True)
     p.add_argument("--project-profile"); p.add_argument("--integration-factory",help="optional existing host factory returning skill_executor and/or Data_analysis API")
     p.add_argument("--data-analysis-project-root",help="existing Data_analysis project root to reuse while compiling Source Package Artifacts")
-    p.add_argument("--data-analysis-source-root",help="exact Data_analysis PR #11 checkout at commit 489ac0da2999e002add50d8181d8cb92274c7d05")
+    p.add_argument("--data-analysis-source-root",help="exact Data_analysis PR #96 checkout at commit 489ac0da2999e002add50d8181d8cb92274c7d05")
     p.add_argument("--full-text",action="store_true",help="after literature metadata search, download supported publisher MAIN/SI full text and preprocess Source Packages")
     p.add_argument("--literature-config",help="local-only literature acquisition JSON config; Cookie files are referenced by path and never embedded")
     p.add_argument("--max-full-text-candidates",type=int,help="override the configured maximum full-text targets for this Project Run")

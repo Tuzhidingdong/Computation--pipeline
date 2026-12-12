@@ -11,6 +11,21 @@ from typing import Any, Callable, Mapping, Sequence
 
 POSTPROCESS_STAGES = ("collect", "qc", "analyze", "plot", "report")
 DEFAULT_POSTPROCESS_STAGES = ("collect", "qc")
+SUPPORTED_POSTPROCESS_ENGINES = frozenset({"cp2k", "orca", "lammps"})
+
+
+def normalize_engine_name(engine_name: str | None) -> str:
+    """Require an explicit supported engine; never infer or fall back to CP2K."""
+    if not isinstance(engine_name, str) or not engine_name.strip():
+        raise PostprocessRequestError(
+            "engine_name is required and must be explicitly declared as cp2k, orca or lammps"
+        )
+    normalized = engine_name.strip().casefold()
+    if normalized not in SUPPORTED_POSTPROCESS_ENGINES:
+        raise PostprocessRequestError(
+            f"unsupported engine_name {engine_name!r}; supported engines are cp2k, orca and lammps"
+        )
+    return normalized
 
 
 class PostprocessRequestError(ValueError):
@@ -53,6 +68,7 @@ class PostprocessRequest:
 
 @dataclass(frozen=True)
 class PostprocessResult:
+    engine_name: str
     status: str
     stages: tuple[Mapping[str, Any], ...] = ()
     selected_stages: tuple[str, ...] = ()
@@ -64,6 +80,7 @@ class PostprocessResult:
         return {
             "contract_id": "pipeline-stage-gated-postprocess",
             "contract_version": "1.0.0",
+            "engine_name": self.engine_name,
             "status": self.status,
             "selected_stages": list(self.selected_stages),
             "requested_analyses": list(self.requested_analyses),
@@ -76,7 +93,8 @@ class PostprocessResult:
 def run_postprocess(
     request: PostprocessRequest | None = None,
     *,
-    handlers: Mapping[str, Callable[..., Mapping[str, Any]]],
+    engine_name: str | None = None,
+    handlers: Mapping[str, Any],
     context: Mapping[str, Any] | None = None,
 ) -> PostprocessResult:
     """Run only selected stages and only explicitly named analysis/plot items.
@@ -85,8 +103,17 @@ def run_postprocess(
     looked up or invoked.  Empty analyze/plot request lists are represented as
     skipped stages instead of being interpreted as "run everything".
     """
+    engine = normalize_engine_name(engine_name)
     selected = request or PostprocessRequest()
     payload = dict(context or {})
+    payload["engine_name"] = engine
+    nested_handlers = any(isinstance(value, Mapping) for value in handlers.values())
+    if nested_handlers:
+        selected_handlers = handlers.get(engine)
+        if not isinstance(selected_handlers, Mapping):
+            raise PostprocessRequestError(f"no postprocess handlers are registered for engine {engine!r}")
+    else:
+        selected_handlers = handlers
     records: list[dict[str, Any]] = []
     warnings: list[str] = []
     for stage in selected.selected_stages:
@@ -101,7 +128,7 @@ def run_postprocess(
             if not operations:
                 records.append({"stage": stage, "status": "SKIPPED_NO_EXPLICIT_PLOTS"})
                 continue
-        handler = handlers.get(stage)
+        handler = selected_handlers.get(stage)
         if not callable(handler):
             records.append({
                 "stage": stage,
@@ -114,6 +141,7 @@ def run_postprocess(
             context=payload,
             requested_operations=operations,
             request=selected,
+            engine_name=engine,
         )
         if not isinstance(result, Mapping):
             raise PostprocessRequestError(f"{stage} handler must return a mapping")
@@ -132,6 +160,7 @@ def run_postprocess(
     else:
         status = "COMPLETED"
     return PostprocessResult(
+        engine_name=engine,
         status=status,
         stages=tuple(records),
         selected_stages=selected.selected_stages,
@@ -154,6 +183,7 @@ def postprocess_project_run(
     requested_plots: Sequence[str] = (),
     workflow_run_id: str | None = None,
     force_partial_report: bool = False,
+    engine_name: str | None = None,
 ) -> dict[str, Any]:
     """Run selected postprocess stages for an existing Project/Workflow Run.
 
@@ -173,6 +203,23 @@ def postprocess_project_run(
     from .project_task_integration import _task_outputs, evaluate_workflow_recovery
     from .project_result_delivery import VisualizationRequest
 
+    engine = normalize_engine_name(engine_name)
+    if engine != "cp2k":
+        from .engine_postprocess_dispatch import postprocess_engine_project_run
+        return postprocess_engine_project_run(
+            pipeline,
+            project_run_id,
+            engine_name=engine,
+            data_analysis_api=data_analysis_api,
+            data_analysis_project_root=data_analysis_project_root,
+            data_analysis_source_root=data_analysis_source_root,
+            stages=stages,
+            requested_analyses=requested_analyses,
+            requested_plots=requested_plots,
+            workflow_run_id=workflow_run_id,
+            force_partial_report=force_partial_report,
+        )
+
     request = PostprocessRequest(
         stages=None if stages is None else tuple(stages),
         requested_analyses=tuple(requested_analyses),
@@ -187,6 +234,7 @@ def postprocess_project_run(
         return {
             "contract_id": "pipeline-stage-gated-postprocess",
             "status": "BLOCKED_NO_WORKFLOW_RUN",
+            "engine_name": engine,
             "project_run_id": project_run_id,
             "stages": [],
             "reason": "the Project Run has no persisted Workflow Run",
@@ -822,12 +870,15 @@ def postprocess_project_run(
 
     result = run_postprocess(
         request,
+        engine_name=engine,
         handlers={
-            "collect": collect_handler,
-            "qc": qc_handler,
-            "analyze": analyze_handler,
-            "plot": plot_handler,
-            "report": report_handler,
+            "cp2k": {
+                "collect": collect_handler,
+                "qc": qc_handler,
+                "analyze": analyze_handler,
+                "plot": plot_handler,
+                "report": report_handler,
+            },
         },
         context={
             "project_run_id": project_run_id,
@@ -848,6 +899,8 @@ __all__ = [
     "POSTPROCESS_STAGES",
     "PostprocessRequest",
     "PostprocessRequestError",
+    "SUPPORTED_POSTPROCESS_ENGINES",
+    "normalize_engine_name",
     "PostprocessResult",
     "postprocess_project_run",
     "run_postprocess",
