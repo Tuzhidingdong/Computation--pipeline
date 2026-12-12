@@ -2110,9 +2110,21 @@ class RealMultiEngineWorkflowAdapter:
             raise RealWorkflowUnavailable(
                 f"CalculationPlan operations do not consistently belong to engine {selected!r}"
             )
-        validator = getattr(plan, "require_valid", None)
+        validator = getattr(plan, "validate", None)
         if callable(validator):
-            validator()
+            plan_issues = list(validator())
+            if plan_issues:
+                raise RealWorkflowUnavailable(
+                    "frozen CalculationPlan validation failed: " + "; ".join(str(item) for item in plan_issues)
+                )
+        else:
+            require_valid = getattr(plan, "require_valid", None)
+            if callable(require_valid):
+                require_valid()
+            else:
+                raise RealWorkflowUnavailable(
+                    "frozen CalculationPlan must expose validate() or require_valid()"
+                )
 
         self.plan = plan
         self.plan_sha256 = str(plan.sha256)
