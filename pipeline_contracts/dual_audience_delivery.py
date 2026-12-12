@@ -467,16 +467,41 @@ def _academic_value(value: Any) -> str | None:
     return None
 
 
+def _canonical_methods_engine(value: Any) -> str | None:
+    token = str(value or "").strip().casefold()
+    if not token:
+        return None
+    if "orca" in token:
+        return "orca"
+    if "lammps" in token:
+        return "lammps"
+    if "cp2k" in token:
+        return "cp2k"
+    raise MethodsValidationError(f"unsupported engine_name {value!r}; refusing cross-engine methods fallback")
+
+
 def _declared_engine_name(request: FinalProjectReportRequest,
                           sources: Sequence[Mapping[str, Any]]) -> str | None:
-    candidates: list[Any] = []
-    for source in sources:
-        candidates.extend(source.get(key) for key in ("engine_name", "engine", "software", "software_name", "program"))
     plan = request.calculation_plan
+    method = plan.get("method") if isinstance(plan.get("method"), Mapping) else {}
     execution = plan.get("execution") if isinstance(plan.get("execution"), Mapping) else {}
     metadata = plan.get("metadata") if isinstance(plan.get("metadata"), Mapping) else {}
-    candidates.extend((execution.get("engine_name"), execution.get("backend"),
-                       metadata.get("engine_name"), plan.get("engine_name")))
+    explicit_values = [
+        plan.get("engine_name"),
+        method.get("engine_name"),
+        execution.get("engine_name"),
+        metadata.get("engine_name"),
+        *(source.get("engine_name") for source in sources),
+    ]
+    for value in explicit_values:
+        if value not in (None, ""):
+            return _canonical_methods_engine(value)
+
+    # Legacy plans may identify their engine via software/program/backend.
+    candidates: list[Any] = []
+    for source in sources:
+        candidates.extend(source.get(key) for key in ("engine", "software", "software_name", "program"))
+    candidates.extend((execution.get("backend"), plan.get("software"), plan.get("software_name")))
     for value in candidates:
         token = str(value or "").strip().casefold()
         if "orca" in token:
@@ -486,6 +511,7 @@ def _declared_engine_name(request: FinalProjectReportRequest,
         if "cp2k" in token:
             return "cp2k"
     return None
+
 
 
 def _build_methods_manuscript_bundle(
@@ -510,14 +536,8 @@ def _build_methods_manuscript_bundle(
         ("computational_methods_spec", "academic_methods_spec", "methods_spec"),
     )
     engine_name = _declared_engine_name(request, (merged, *(sources or ())))
-    if isinstance(explicit_spec, Mapping):
-        engine_token = str(explicit_spec.get("engine_name") or "").casefold()
-        if "orca" in engine_token:
-            engine_name = "orca"
-        elif "lammps" in engine_token:
-            engine_name = "lammps"
-        elif "cp2k" in engine_token:
-            engine_name = "cp2k"
+    if isinstance(explicit_spec, Mapping) and explicit_spec.get("engine_name") not in (None, ""):
+        engine_name = _canonical_methods_engine(explicit_spec.get("engine_name"))
 
     if engine_name in {"orca", "lammps"}:
         if isinstance(explicit_spec, Mapping):
