@@ -84,7 +84,8 @@ def test_user_supplied_structure_can_request_only_compatible_engine_operations(t
         custody_root=tmp_path / "custody",
     )
     declared = result["validation_report"]["structure_mapping"]["compatible_calculation_operations"]
-    assert declared == ["orca.opt", "orca.sp"]
+    # Keep the registered policy order stable rather than alphabetically reordering tasks.
+    assert declared == ["orca.sp", "orca.opt"]
 
     periodic = tmp_path / "periodic.extxyz"
     xyz(periodic, ext=True)
