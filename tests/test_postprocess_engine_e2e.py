@@ -69,6 +69,20 @@ class OfflineArtifactAPI:
         registry_record.write_text(json.dumps(record), encoding="utf-8")
         return artifact_id, digest
 
+    def integration_info(self):
+        from pipeline_contracts.integrations.data_analysis import (
+            EXPECTED_DATA_ANALYSIS_COMMIT,
+            EXPECTED_DATA_ANALYSIS_TREE,
+        )
+        return {
+            "api_commit": EXPECTED_DATA_ANALYSIS_COMMIT,
+            "api_tree": EXPECTED_DATA_ANALYSIS_TREE,
+            "expected_commit": EXPECTED_DATA_ANALYSIS_COMMIT,
+            "expected_tree": EXPECTED_DATA_ANALYSIS_TREE,
+            "pin_verification": "commit",
+            "module_origins": {},
+        }
+
     def register_inputs(self, *_args, **_kwargs):
         raise AssertionError("e2e test must reuse an already registered output Artifact")
 

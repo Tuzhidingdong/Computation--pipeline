@@ -257,6 +257,36 @@ def _read_engine_api(data_analysis_source_root: str | None):
     return module
 
 
+def _verify_data_analysis_facade_pin(api: Any) -> None:
+    """Require the Artifact facade returned by the pinned Data_analysis integration."""
+    from .integrations.data_analysis import (
+        EXPECTED_DATA_ANALYSIS_COMMIT,
+        EXPECTED_DATA_ANALYSIS_TREE,
+    )
+
+    info_method = getattr(api, "integration_info", None)
+    if not callable(info_method):
+        raise RuntimeError(
+            "ORCA/LAMMPS result intake requires the pinned Data_analysis integration facade"
+        )
+    info = info_method()
+    if not isinstance(info, Mapping):
+        raise RuntimeError("Data_analysis integration_info() must return a mapping")
+    if (
+        info.get("expected_commit") != EXPECTED_DATA_ANALYSIS_COMMIT
+        or info.get("expected_tree") != EXPECTED_DATA_ANALYSIS_TREE
+        or info.get("api_tree") != EXPECTED_DATA_ANALYSIS_TREE
+        or info.get("pin_verification") not in {"commit", "tree"}
+        or (
+            info.get("pin_verification") == "commit"
+            and info.get("api_commit") != EXPECTED_DATA_ANALYSIS_COMMIT
+        )
+    ):
+        raise RuntimeError(
+            "ORCA/LAMMPS post-processing requires the exact verified Data_analysis PR #96 commit/tree"
+        )
+
+
 def postprocess_engine_project_run(
     pipeline: Any,
     project_run_id: str,
@@ -528,6 +558,7 @@ def postprocess_engine_project_run(
     def analyze_handler(*, requested_operations, **_kwargs):
         _, _, selected, inputs = _load_engine_outputs()
         module = _ensure_engine_api()
+        _verify_data_analysis_facade_pin(data_analysis_api)
         service = ProjectResultIntakeService(
             api=data_analysis_api,
             # The API facade is created only by build_data_analysis_integration(),
