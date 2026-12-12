@@ -1,0 +1,246 @@
+{
+  "schema": "qa.dual-hpc-orca-lammps-probe/1.0.0",
+  "audit_id": "qa/local-dual-hpc-orca-lammps-probe-20261212",
+  "generated_at": "2026-12-12",
+  "mode": "tester-only-read-only-login-node",
+  "qa_branch": "qa/local-dual-hpc-orca-lammps-probe-20261212",
+  "path_redaction": {
+    "policy": "Remote installation roots are replaced by <MODULE_ROOT>; only relative module structure is retained. No account names, credentials, host names or private home paths are reproduced.",
+    "aliases": {
+      "MODULE_ROOT": "<shared HPC software/module root>"
+    }
+  },
+  "baseline": {
+    "main_initial_sha": "aaa3c8bada65e19a6ca0c45d9770ea0b2fc37866",
+    "main_final_sha": "ea17b952358ed43c516cb3b48f6530603ce4b960",
+    "main_final_subject": "fix(orca): prevent citation banner from misclassifying SP (#402)",
+    "pr_402_merged": true,
+    "qa_acceptance_branch": {
+      "name": "qa/local-orca-lammps-mvp-acceptance-20261211",
+      "sha": "d4c37e78ec4534dbe86d4044a5018679a1605713",
+      "remote_present": true,
+      "push_result": "Everything up-to-date"
+    }
+  },
+  "clusters": {
+    "ucas_hpc": {
+      "connection_alias": "hpc",
+      "modules_available": {
+        "orca": ["orca/6.1.0"],
+        "lammps": ["lammps/22Jul2025"],
+        "openmpi": ["openmpi/4.1.8", "openmpi/5.0.9"],
+        "intelmpi": ["intelmpi/2019"]
+      },
+      "orca": {
+        "recommended_module": "orca/6.1.0",
+        "auto_loaded_mpi": "openmpi/4.1.8",
+        "which_orca": "<MODULE_ROOT>/orca-6.1.0/orca",
+        "version": "6.1.0",
+        "version_line": "Program Version 6.1.0  -  RELEASE   -",
+        "mpirun_version": "Open MPI 4.1.8",
+        "orca_2mkl_available": true,
+        "orca_2mkl_path": "<MODULE_ROOT>/orca-6.1.0/orca_2mkl"
+      },
+      "lammps": {
+        "recommended_module": "lammps/22Jul2025",
+        "executable": "lmp_mpi",
+        "lmp_present": false,
+        "executable_path": "<MODULE_ROOT>/lammps-22Jul2025/bin/lmp_mpi",
+        "version": "22 Jul 2025",
+        "version_line": "Large-scale Atomic/Molecular Massively Parallel Simulator - 22 Jul 2025",
+        "module_dependencies": [
+          "tbb/2022.2", "compiler-rt/2025.2.0", "umf/0.11.0",
+          "compiler/2025.2.0", "mkl/2025.2", "mpi/2021.16"
+        ],
+        "installed_packages": [
+          "AMOEBA", "ASPHERE", "BOCS", "BODY", "BPM", "BROWNIAN", "CG-DNA", "CG-SPICA", "CLASS2", "COLLOID", "COLVARS",
+          "COMPRESS", "CORESHELL", "DIELECTRIC", "DIFFRACTION", "DIPOLE", "DPD-BASIC", "DPD-MESO", "DPD-REACT",
+          "DPD-SMOOTH", "DRUDE", "EFF", "ELECTRODE", "EXTRA-COMMAND", "EXTRA-COMPUTE", "EXTRA-DUMP",
+          "EXTRA-FIX", "EXTRA-MOLECULE", "EXTRA-PAIR", "FEP", "GRANULAR", "INTERLAYER", "KSPACE", "LEPTON",
+          "MACHDYN", "MANYBODY", "MC", "MEAM", "MESONT", "MISC", "ML-IAP", "ML-POD", "ML-SNAP", "ML-UF3", "MOFFF",
+          "MOLECULE", "OPENMP", "OPT", "ORIENT", "PERI", "PHONON", "PLUGIN", "POEMS", "QEQ", "REACTION", "REAXFF",
+          "REPLICA", "RHEO", "RIGID", "SHOCK", "SPH", "SPIN", "SRD", "TALLY", "UEF", "VORONOI", "YAFF"
+        ],
+        "package_checks": {
+          "MANYBODY": "AVAILABLE",
+          "REAXFF": "AVAILABLE",
+          "MOLECULE": "AVAILABLE",
+          "KSPACE": "AVAILABLE",
+          "EXTRA-PAIR": "AVAILABLE",
+          "ML-IAP": "AVAILABLE",
+          "ML-MACE": "NOT_AVAILABLE"
+        }
+      }
+    },
+    "bscc_a": {
+      "connection_alias": "bscc-a",
+      "modules_available": {
+        "orca": ["orca/4.2.0-thc", "orca/4.2.1-cjj", "orca/5.0.1"],
+        "lammps": [
+          "lammps/20Sep2021",
+          "lammps/openmpi/7Aug19-g++-Leicc",
+          "lammps/intel-20/3Mar20-chenh",
+          "lammps/wc/22Aug18-omp-KOKKOS1",
+          "lammps/intel17/2Jun2020-jpg-yangzq",
+          "lammps/intel17/3Mar20-thc",
+          "lammps/intel17/7Aug19-ls-QUIP",
+          "lammps/intel17/11Aug2017-ips17",
+          "lammps/intel17/22Aug18-fenggl",
+          "lammps/intel17/22Aug18-GRANULAR",
+          "lammps/intel17/22Aug18-omp-KOKKOS",
+          "lammps/intel17/27May2021-basic-avx256",
+          "lammps/intel17/29Sep2021-ips17-plumed2.8.0",
+          "lammps/intel17/30Jul2021-kim_api+n2p2+voro",
+          "lammps/intel17/lammps-19Jul19-full",
+          "lammps/intel17/lammps-20Sep2021-ly",
+          "lammps/intel18/3Mar20-zyq",
+          "lammps/intel18/7Aug19-lmp",
+          "lammps/intel18/20Sep2021",
+          "lammps/intel18/22Aug18-zyq",
+          "lammps/intel19/7Aug19-thc",
+          "lammps/intel19/12Dec18-Leicc",
+          "lammps/intel20/3Mar20-ips20+lammps-conp",
+          "lammps/intel20/stable_16Mar2018",
+          "lammps/oneAPI.2022.1/29Oct2020-no_lib"
+        ],
+        "mpi": [
+          "mpi/intel/5.0.3.049-intel15.0.6-thc",
+          "mpi/openmpi/3.1.4-gcc-thc",
+          "mpi/intel/17.0.7-thc",
+          "mpi/openmpi/3.1.4-icc17-cjj",
+          "mpi/intel/18.0.2-thc",
+          "mpi/openmpi/3.1.4-icc19-thc",
+          "mpi/intel/19.3.0",
+          "mpi/openmpi/3.1.5-gcc-4.9.0",
+          "mpi/intel/20.0.1-lcc",
+          "mpi/openmpi/3.1.6-gcc4.9",
+          "mpi/intel/20.4.3-ls",
+          "mpi/openmpi/3.1.6-gcc9.3-fgl",
+          "mpi/intel/2021.1",
+          "mpi/openmpi/4.1.0-para",
+          "mpi/intel/2021.2",
+          "mpi/openmpi/4.1.1",
+          "mpi/intel/2022.1",
+          "mpi/openmpi/4.1.1-gcc7.3.0",
+          "mpi/mvapich2/network-fenggl",
+          "mpi/openmpi/4.1.1-gcc12.2",
+          "mpi/oneAPI/2022.1",
+          "mpi/openmpi/4.1.4-gcc11.2",
+          "mpi/openmpi/1.5.5-gcc-4.9.0",
+          "mpi/openmpi/4.1.5-gcc12.2",
+          "mpi/openmpi/1.5.5-gcc-4.9.0-ls",
+          "mpich/1.2.1",
+          "mpi/openmpi/1.5.5-gcc-4.9.0-yangzq",
+          "mpich/3.1.3_fengjy",
+          "mpi/openmpi/1.5.5-gcc-thc",
+          "mpich/3.1.4-gcc4.9.2",
+          "mpi/openmpi/1.8.8-cjj",
+          "mpich/3.1.4-gcc8.1.0",
+          "mpi/openmpi/1.10.0-wzm",
+          "mpich/3.1.4_gcc8.1.0-wjl",
+          "mpi/openmpi/2.0.4-gcc-4.9.0",
+          "mpich/3.3.1",
+          "mpi/openmpi/3.1.0-gcc830-jy",
+          "mpich/3.3.1-icc18",
+          "mpi/openmpi/3.1.2-gcc-4.9.0-ls",
+          "mpich/4.1.2-ib",
+          "mpi/openmpi/3.1.2-gcc-thc",
+          "mpich/mpich2-1.1.1p1-icc18",
+          "mpi/openmpi/3.1.3-gcc-thc",
+          "mpiesm/1.2.01p5-intel18-ls",
+          "mpi/openmpi/3.1.3-icc18-cjj"
+        ]
+      },
+      "orca": {
+        "recommended_module": "orca/5.0.1",
+        "mpi_dependency": "mpi/openmpi/4.1.1",
+        "which_orca": "<MODULE_ROOT>/orca/orca_5_0_1_linux_x86-64_shared_openmpi411/orca",
+        "version": "5.0.1",
+        "version_line": "Program Version 5.0.1 -  RELEASE  -",
+        "mpirun_version": "Open MPI 4.1.1",
+        "orca_2mkl_available": true,
+        "orca_2mkl_path": "<MODULE_ROOT>/orca/orca_5_0_1_linux_x86-64_shared_openmpi411/orca_2mkl",
+        "orca_6x_available": false
+      },
+      "lammps": {
+        "recommended_module": "lammps/openmpi/7Aug19-g++-Leicc",
+        "selection_rule": "historical smoke order: module -t avail lammps, reverse version sort, first loadable module exposing a recognized executable",
+        "candidate_notes": [
+          {"module": "lammps/20Sep2021", "result": "LOAD_FAIL", "reason": "missing dependency mpi/intel/18.0.2-thc-public4"},
+          {"module": "lammps/intel17/29Sep2021-ips17-plumed2.8.0", "result": "LOADED_NO_EXECUTABLE", "reason": "no lmp/lmp_mpi in PATH"}
+        ],
+        "executable": "lmp_mpi",
+        "executable_path": "<MODULE_ROOT>/lammps/openmpi/7Aug19-g++/bin/lmp_mpi",
+        "version": "7 Aug 2019",
+        "version_line": "Large-scale Atomic/Molecular Massively Parallel Simulator - 7 Aug 2019",
+        "mpi_family": "OpenMPI module",
+        "mpirun_version": "NOT_ESTABLISHED",
+        "mpirun_note": "mpirun --version was rejected in this module environment",
+        "installed_packages": [
+          "ASPHERE", "BODY", "CLASS2", "COLLOID", "CORESHELL", "DIPOLE", "GRANULAR", "KSPACE", "MANYBODY", "MC", "MISC",
+          "MOLECULE", "OPT", "PERI", "QEQ", "REPLICA", "RIGID", "SHOCK", "SNAP", "SPIN", "SRD", "USER-BOCS", "USER-CGDNA",
+          "USER-CGSDK", "USER-DIFFRACTION", "USER-DPD", "USER-DRUDE", "USER-EFF", "USER-FEP", "USER-INTEL",
+          "USER-MANIFOLD", "USER-MEAMC", "USER-MESO", "USER-MGPT", "USER-MISC", "USER-MOFFF", "USER-OMP",
+          "USER-PHONON", "USER-PTM", "USER-QTB", "USER-REAXC", "USER-SMTBQ", "USER-SDPD", "USER-SPH",
+          "USER-TALLY", "USER-UEF", "USER-YAFF"
+        ],
+        "package_checks": {
+          "MANYBODY": "AVAILABLE",
+          "REAXFF": "NOT_AVAILABLE (legacy USER-REAXC present)",
+          "MOLECULE": "AVAILABLE",
+          "KSPACE": "AVAILABLE",
+          "EXTRA-PAIR": "NOT_AVAILABLE",
+          "ML-IAP": "NOT_AVAILABLE",
+          "ML-MACE": "NOT_AVAILABLE"
+        }
+      }
+    }
+  },
+  "orca_backtest": {
+    "saved_output": "h2.out",
+    "saved_output_bytes": 34865,
+    "orca_rerun": false,
+    "engine": "ORCA",
+    "version": "5.0.4",
+    "pre_fix": {
+      "code_under_test": "aaa3c8bada65e19a6ca0c45d9770ea0b2fc37866",
+      "status": "COMPLETED_NOT_CONVERGED",
+      "section_family": "OPTIMIZATION",
+      "converged": false
+    },
+    "post_fix": {
+      "code_under_test": "ea17b952358ed43c516cb3b48f6530603ce4b960",
+      "status": "COMPLETED_CONVERGED",
+      "section_family": "STATIC_SINGLE_POINT",
+      "converged": true,
+      "completion_marker_seen": true,
+      "version_dialect": "orca_5",
+      "scf_converged": true,
+      "total_energy_state": "MEASURED",
+      "total_energy_hartree": -1.166872638159
+    },
+    "verdict": "PASS"
+  },
+  "constraints_observed": [
+    "No scientific calculation was run.",
+    "No Slurm job was submitted.",
+    "No source, configuration or test file was modified.",
+    "All HPC access was read-only module/version probing on login nodes."
+  ],
+  "limitations": [
+    "Login-node observations only; no compute-node or scheduler validation.",
+    "Module inventories are timestamped observations and may change.",
+    "BSCC-A LAMMPS is a 2019 build, not equivalent to the local 4 Jul 2026 or UCAS-HPC 22 Jul 2025 builds.",
+    "BSCC-A has no ORCA 6.x module.",
+    "No private paths, account names, host names or credentials are included."
+  ],
+  "verdict": {
+    "ucas_hpc_orca_probe": "PASS",
+    "ucas_hpc_lammps_probe": "PASS",
+    "bscc_a_orca_probe": "PASS",
+    "bscc_a_lammps_probe": "PASS",
+    "qa_acceptance_branch_pushed": "PASS",
+    "orca_natural_inference_backtest_after_pr402": "PASS",
+    "overall": "PASS"
+  }
+}
