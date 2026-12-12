@@ -597,6 +597,16 @@ class WorkflowController:
                                 combined_qc["cst"] = dict(execution_qc["cst"])
                             analysis_payload["qc"] = combined_qc
                         self.store.update_task(rid,tid,"COMPLETED",result=analysis_payload)
+                    elif str(task.get("operation") or "").split(".", 1)[0].casefold() in {"orca", "lammps"}:
+                        # Multi-engine execution completion is not scientific acceptance.
+                        # The real adapter has already required owner authorization,
+                        # engine validation, backend completion and output SHA checks.
+                        self.store.update_task(rid,tid,"COMPLETED",result={
+                            **payload,
+                            "scientific_qc": "NOT_ASSESSED",
+                            "scientific_approval": "NOT_CLAIMED",
+                            "postprocess_status": "NOT_RUN",
+                        },merge_result=True)
                     else:
                         self.store.update_task(rid,tid,"FAILED_PERMANENT",error="No registered workflow executor.")
                         self.store.set_run_status(rid,"FAILED"); return "FAILED"
