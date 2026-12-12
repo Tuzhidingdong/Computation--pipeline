@@ -2035,12 +2035,33 @@ def build_real_workflow_adapter(
     plan: Any,
     project_root: str | Path,
     runtime_config: Mapping[str, Any] | str | Path,
+    *,
+    engine_name: str | None = None,
     **injections: Any,
-) -> RealCP2KWorkflowAdapter | UnavailableWorkflowAdapter:
-    """Build a real-mode adapter or an explicit UNAVAILABLE adapter; never fall back to Mock."""
+) -> RealCP2KWorkflowAdapter | RealMultiEngineWorkflowAdapter | UnavailableWorkflowAdapter:
+    """Dispatch explicitly to CP2K or the ORCA/LAMMPS real workflow.
+
+    Existing CP2K construction is intentionally unchanged. Unknown, missing or
+    conflicting engine bindings return an explicit UNAVAILABLE adapter; there
+    is no engine-to-CP2K fallback.
+    """
     try:
-        adapter = RealCP2KWorkflowAdapter(plan, project_root, runtime_config, **injections)
-        return adapter
+        from .calculation_input import resolve_plan_backend_id
+        selected = str(engine_name or resolve_plan_backend_id(plan)).strip().casefold()
+        declared = resolve_plan_backend_id(plan)
+        if selected != declared:
+            raise RealWorkflowUnavailable(
+                f"explicit engine_name {selected!r} conflicts with CalculationPlan backend {declared!r}"
+            )
+        if selected == "cp2k":
+            return RealCP2KWorkflowAdapter(plan, project_root, runtime_config, **injections)
+        if selected in {"orca", "lammps"}:
+            return RealMultiEngineWorkflowAdapter(
+                plan, project_root, runtime_config, engine_name=selected, **injections
+            )
+        raise RealWorkflowUnavailable(
+            f"no real workflow adapter is registered for engine_name={selected!r}; CP2K fallback is disabled"
+        )
     except Exception as exc:
         return UnavailableWorkflowAdapter(str(exc))
 
@@ -2841,35 +2862,3 @@ class RealMultiEngineWorkflowAdapter:
         )
 
 
-def build_real_workflow_adapter(
-    plan: Any,
-    project_root: str | Path,
-    runtime_config: Mapping[str, Any] | str | Path,
-    *,
-    engine_name: str | None = None,
-    **injections: Any,
-) -> RealCP2KWorkflowAdapter | RealMultiEngineWorkflowAdapter | UnavailableWorkflowAdapter:
-    """Dispatch explicitly to CP2K or the ORCA/LAMMPS native real workflow.
-
-    Existing CP2K construction is intentionally unchanged. Unknown, missing or
-    conflicting engine bindings return an explicit UNAVAILABLE adapter.
-    """
-    try:
-        from .calculation_input import resolve_plan_backend_id
-        selected = str(engine_name or resolve_plan_backend_id(plan)).strip().casefold()
-        declared = resolve_plan_backend_id(plan)
-        if selected != declared:
-            raise RealWorkflowUnavailable(
-                f"explicit engine_name {selected!r} conflicts with CalculationPlan backend {declared!r}"
-            )
-        if selected == "cp2k":
-            return RealCP2KWorkflowAdapter(plan, project_root, runtime_config, **injections)
-        if selected in {"orca", "lammps"}:
-            return RealMultiEngineWorkflowAdapter(
-                plan, project_root, runtime_config, engine_name=selected, **injections
-            )
-        raise RealWorkflowUnavailable(
-            f"no real workflow adapter is registered for engine_name={selected!r}; CP2K fallback is disabled"
-        )
-    except Exception as exc:
-        return UnavailableWorkflowAdapter(str(exc))
