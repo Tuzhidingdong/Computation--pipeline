@@ -22,6 +22,7 @@ class Citation:
     pages: str | None = None
     note: str | None = None
     entry_type: str = "article"
+    booktitle: str | None = None
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -132,7 +133,8 @@ _METHODS = {
             key="batatia2022mace",
             authors="Batatia, I.; Kovács, D. P.; Simm, G. N. C.; Ortner, C.; Csányi, G.",
             title="MACE: Higher Order Equivariant Message Passing Neural Networks for Fast and Accurate Force Fields",
-            journal="Advances in Neural Information Processing Systems",
+            journal=None,
+            booktitle="Advances in Neural Information Processing Systems 35",
             year=2022,
             doi=None,
             volume="35",
@@ -238,9 +240,12 @@ def _bibtex(citation: Citation) -> str:
     fields = [
         f"  author = {{{citation.authors}}}",
         f"  title = {{{citation.title}}}",
-        f"  journal = {{{citation.journal}}}",
-        f"  year = {{{citation.year}}}",
     ]
+    if citation.booktitle:
+        fields.append(f"  booktitle = {{{citation.booktitle}}}")
+    elif citation.journal:
+        fields.append(f"  journal = {{{citation.journal}}}")
+    fields.append(f"  year = {{{citation.year}}}")
     if citation.volume:
         fields.append(f"  volume = {{{citation.volume}}}")
     if citation.pages:
@@ -301,7 +306,8 @@ def _markdown(citations: Sequence[Citation]) -> str:
             continue
         doi = f" DOI: https://doi.org/{item.doi}." if item.doi else ""
         note = f" {item.note}." if item.note and not item.doi else ""
-        details = ", ".join(str(value) for value in (item.journal, item.year) if value not in (None, ""))
+        venue = item.booktitle or item.journal
+        details = ", ".join(str(value) for value in (venue, item.year) if value not in (None, ""))
         if item.volume:
             details += f", {item.volume}"
         if item.pages:
