@@ -852,6 +852,19 @@ def test_result_intake_requires_known_explicit_engine_name_and_never_defaults_to
     assert api.register_calls == []
 
 
+def test_result_intake_rejects_engine_format_mismatch_before_registration(tmp_path):
+    root = tmp_path / "data-analysis-project"
+    root.mkdir()
+    source = _source(tmp_path)
+    api = SyntheticDataAnalysisPublicAPI(root)
+    receipt = _service(root, api).intake(
+        _request(root, input_path=source, engine_name="orca", format_id="cp2k_output")
+    )
+    assert receipt.status == "BLOCKED_INPUT"
+    assert receipt.blockers[0].code == "ENGINE_FORMAT_MISMATCH"
+    assert api.register_calls == []
+
+
 def test_orca_result_intake_uses_orca_reporting_without_cp2k_reader(tmp_path):
     root = tmp_path / "data-analysis-project"
     root.mkdir()
