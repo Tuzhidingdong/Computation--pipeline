@@ -453,8 +453,9 @@ def postprocess_engine_project_run(
                     ), {})
                     imaginary = _mapping(freq_section.get("imaginary_frequency_count"))
                     imaginary_count = imaginary.get("value")
+                    qc_source_report = opt_report or freq_report
                     geometry_health = _mapping(
-                        _mapping(opt_report.get("physics_core")).get("geometry_health")
+                        _mapping(qc_source_report.get("physics_core")).get("geometry_health")
                     )
                     scf_converged = geometry_health.get("scf_converged")
                     engine_version = geometry_health.get("orca_version")
