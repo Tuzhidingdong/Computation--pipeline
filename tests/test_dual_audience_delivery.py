@@ -898,6 +898,21 @@ def test_cubes_whitelist_rejects_unlisted_suffixes(tmp_path: Path):
         _assert_journal_package_whitelist(journal)
 
 
+def test_cubes_whitelist_rejects_symlink_entries(tmp_path: Path):
+    journal = _empty_journal_package(tmp_path / "symlink-cube-package")
+    cubes = journal / "cubes"
+    cubes.mkdir()
+    target = cubes / "target.txt"
+    target.write_text("safe explanatory text", encoding="utf-8")
+    link = cubes / "linked.txt"
+    try:
+        link.symlink_to(target.name)
+    except (NotImplementedError, OSError):
+        pytest.skip("symlink creation is unavailable on this platform")
+    with pytest.raises(DualAudienceDeliveryError, match="unexpected nested entry"):
+        _assert_journal_package_whitelist(journal)
+
+
 def test_registered_cube_artifacts_are_exported_with_clean_headers_and_index(tmp_path: Path):
     root, api, request = _fixture(tmp_path)
     cube = _cube_payload(
