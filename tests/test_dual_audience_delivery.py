@@ -934,7 +934,7 @@ def test_registered_cube_artifacts_are_exported_with_clean_headers_and_index(tmp
     api.records["GRID-CUBE-001"]["academic_label"] = "Charge-density difference"
     api.records["GRID-CUBE-002"]["academic_label"] = "Fukui function"
     request["analysis_receipt"]["derived_artifacts"].extend((cube_ref, compressed_ref))
-    request["subtasks"][0]["result_artifact_ids"] = ["GRID-CUBE-001", "GRID-CUBE-002"]
+    request["subtasks"][0]["derived_artifacts"] = ["GRID-CUBE-001", "GRID-CUBE-002"]
 
     result = build_dual_audience_delivery(
         request,
