@@ -2522,7 +2522,6 @@ def _cube_academic_label(
             candidates.append(value)
     if task is not None:
         candidates.append(_system_name(task))
-    candidates.extend((record.get("role"), descriptor.get("role")))
     for value in candidates:
         if not isinstance(value, str):
             continue
