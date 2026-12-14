@@ -639,8 +639,11 @@ def _resolve_artifact(api: Any, project_root: Path, artifact_id: str) -> tuple[P
     expected = str(record.get("sha256") or "").lower()
     if expected:
         import hashlib
-        digest = hashlib.sha256(resolved.read_bytes()).hexdigest()
-        if digest != expected:
+        digest = hashlib.sha256()
+        with resolved.open("rb") as stream:
+            for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+                digest.update(chunk)
+        if digest.hexdigest() != expected:
             raise DualAudienceDeliveryError(f"artifact {artifact_id!r} failed byte-hash read-back")
     return resolved, record
 
@@ -2513,11 +2516,12 @@ def _cube_academic_label(
             value = _first_value((source,), aliases)
             if value is not None:
                 candidates.append(value)
-        candidates.append(_system_name(task))
     for source in (descriptor, record):
         value = _first_value((source,), aliases)
         if value is not None:
             candidates.append(value)
+    if task is not None:
+        candidates.append(_system_name(task))
     candidates.extend((record.get("role"), descriptor.get("role")))
     for value in candidates:
         if not isinstance(value, str):
