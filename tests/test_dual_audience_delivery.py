@@ -889,7 +889,7 @@ def test_journal_package_without_optional_cubes_directory_remains_compatible(tmp
     assert not (journal / "cubes").exists()
 
 
-def test_cubes_whitelist_rejects_symlinks_and_unlisted_suffixes(tmp_path: Path):
+def test_cubes_whitelist_rejects_unlisted_suffixes(tmp_path: Path):
     journal = _empty_journal_package(tmp_path / "unsafe-cube-package")
     cubes = journal / "cubes"
     cubes.mkdir()
@@ -940,13 +940,14 @@ def test_registered_cube_artifacts_are_exported_with_clean_headers_and_index(tmp
     cube_file = next(cubes_dir.glob("*.cube"))
     compressed_file = next(cubes_dir.glob("*.cube.gz"))
     assert b"Charge-density difference" in cube_file.read_bytes().splitlines()[0]
-    assert b"Fukui function" in gzip.open(compressed_file, "rb").readline()
+    with gzip.open(compressed_file, "rb") as compressed_stream:
+        assert b"Fukui function" in compressed_stream.readline()
     for exported in (cube_file, compressed_file):
         opener = gzip.open if exported.name.endswith(".gz") else open
         with opener(exported, "rb") as stream:
             headers = (stream.readline(), stream.readline())
         assert all(b"JobID" not in line and b"ART-" not in line for line in headers)
-        assert all(b"private" not in line.casefold() and b"internal" not in line.casefold() for line in headers)
+        assert all(b"private" not in line.lower() and b"internal" not in line.lower() for line in headers)
     with (cubes_dir / "INDEX.csv").open(encoding="utf-8", newline="") as stream:
         rows = list(csv.DictReader(stream))
     assert {row["Academic_Label"] for row in rows} == {"Charge-density difference", "Fukui function"}
