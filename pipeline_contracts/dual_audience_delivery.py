@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 import csv
+import gzip
 import hashlib
 import io
 import json
@@ -384,7 +385,6 @@ def _task_artifact_ids(task: Mapping[str, Any]) -> list[str]:
                             found.append(str(candidate))
     return list(dict.fromkeys(found))
 
-
 def _task_status(task: Mapping[str, Any]) -> str:
     return str(_first_value((task,), ("status", "task_status", "state", "slurm_terminal_state")) or "").strip().upper()
 
@@ -632,8 +632,11 @@ def _resolve_artifact(api: Any, project_root: Path, artifact_id: str) -> tuple[P
     expected = str(record.get("sha256") or "").lower()
     if expected:
         import hashlib
-        digest = hashlib.sha256(resolved.read_bytes()).hexdigest()
-        if digest != expected:
+        digest = hashlib.sha256()
+        with resolved.open("rb") as stream:
+            for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+                digest.update(chunk)
+        if digest.hexdigest() != expected:
             raise DualAudienceDeliveryError(f"artifact {artifact_id!r} failed byte-hash read-back")
     return resolved, record
 
@@ -2347,6 +2350,7 @@ def _package_entry_description(relative: str, is_directory: bool) -> str:
             "figures": "Publication-ready figure files.",
             "source_data": "CSV files containing the numerical data behind each publication figure.",
             "structures": "Individual optimized structures and their frame-to-file index.",
+            "cubes": "Optional three-dimensional volumetric grid assets with a publication-safe title and INDEX.csv.",
         }.get(name, "Supporting publication materials.")
     if name == "README.md":
         return "Package guide and complete contents tree."
@@ -2362,8 +2366,12 @@ def _package_entry_description(relative: str, is_directory: bool) -> str:
         return "Multi-frame XYZ archive of the converged optimized structures."
     if name == "computational_methods_manuscript.md":
         return "Academic description of the computational methods used."
+    if relative.startswith("cubes/") and name == "INDEX.csv":
+        return "File name, academic label, grid format, and exported file size for each volumetric grid."
     if name == "INDEX.csv":
         return "Frame number, academic label, Hill formula, atom count, charge, multiplicity, and baseline energy for each structure."
+    if name.endswith((".cube", ".cube.gz")):
+        return "Three-dimensional volumetric grid data with sanitized publication comments."
     if name.endswith(".xyz"):
         return "Standalone Cartesian coordinates for one converged optimized structure."
     if name.endswith(".csv"):
@@ -2378,7 +2386,7 @@ def _build_package_readme(journal_dir: Path) -> str:
     lines = [
         "# Publication package guide",
         "",
-        "This directory contains the manuscript-facing figures, numerical source data, Supporting Information, and optimized structures. File names and cross-references are designed for direct editorial and peer-review use.",
+        "This directory contains the manuscript-facing figures, numerical source data, Supporting Information, optimized structures, and optional three-dimensional volumetric grids. File names and cross-references are designed for direct editorial and peer-review use.",
         "",
         "## Complete contents",
         "",
@@ -2397,9 +2405,232 @@ def _build_package_readme(journal_dir: Path) -> str:
     lines.extend([
         "",
         "Use DELIVERY_INDEX.md to trace each figure to its CSV source data, Supporting Information tables, and optimized-structure frame. structures/INDEX.csv provides the complete structure-frame inventory.",
-        "",
     ])
+    if (journal_dir / "cubes").is_dir():
+        lines.extend([
+            "",
+            "The optional cubes/ directory contains validated three-dimensional volumetric grids; cubes/INDEX.csv maps each exported file to its academic label.",
+        ])
+    lines.append("")
     return "\n".join(lines)
+
+
+
+_CUBE_COMMENT_LINE_LIMIT = 64 * 1024
+
+
+def _read_cube_title_comments(path: Path, *, compressed: bool) -> tuple[str, str]:
+    """Read only the two comment records at the start of a cube stream."""
+    opener = gzip.open if compressed else open
+    try:
+        with opener(path, "rb") as stream:
+            lines = (stream.readline(_CUBE_COMMENT_LINE_LIMIT + 1), stream.readline(_CUBE_COMMENT_LINE_LIMIT + 1))
+    except (OSError, EOFError, zlib.error) as exc:
+        raise DualAudienceDeliveryError(f"cube stream cannot be safely inspected: {path.name}") from exc
+    if any(not line for line in lines):
+        raise DualAudienceDeliveryError(f"cube stream is missing one of its two title comments: {path.name}")
+    if any(len(line) > _CUBE_COMMENT_LINE_LIMIT for line in lines):
+        raise DualAudienceDeliveryError(f"cube title comment is oversized: {path.name}")
+    return tuple(line.decode("utf-8", errors="replace") for line in lines)  # type: ignore[return-value]
+
+
+def _write_cube_with_clean_headers(
+    source: Path,
+    destination: Path,
+    *,
+    compressed: bool,
+    academic_label: str,
+) -> None:
+    """Rewrite two publication-safe cube comments and stream the grid body unchanged."""
+    opener = gzip.open if compressed else open
+    try:
+        with opener(source, "rb") as source_stream:
+            headers = (
+                source_stream.readline(_CUBE_COMMENT_LINE_LIMIT + 1),
+                source_stream.readline(_CUBE_COMMENT_LINE_LIMIT + 1),
+            )
+            if any(not line for line in headers):
+                raise DualAudienceDeliveryError(f"cube stream is missing one of its two title comments: {source.name}")
+            if any(len(line) > _CUBE_COMMENT_LINE_LIMIT for line in headers):
+                raise DualAudienceDeliveryError(f"cube title comment is oversized: {source.name}")
+            first = f"Volumetric grid: {academic_label}\n".encode("utf-8")
+            second = b"Publication-ready volumetric grid\n"
+            if compressed:
+                with destination.open("wb") as raw_output:
+                    with gzip.GzipFile(fileobj=raw_output, mode="wb", filename="", mtime=0) as output:
+                        output.write(first)
+                        output.write(second)
+                        shutil.copyfileobj(source_stream, output, length=1024 * 1024)
+            else:
+                with destination.open("wb") as output:
+                    output.write(first)
+                    output.write(second)
+                    shutil.copyfileobj(source_stream, output, length=1024 * 1024)
+    except DualAudienceDeliveryError:
+        raise
+    except (OSError, EOFError, zlib.error) as exc:
+        raise DualAudienceDeliveryError(f"cube stream cannot be exported safely: {source.name}") from exc
+
+
+def _cube_artifact_suffix(
+    source: Path,
+    record: Mapping[str, Any],
+    descriptor: Mapping[str, Any],
+) -> str | None:
+    original_name = str(record.get("original_name") or record.get("file_name") or "")
+    for name in (original_name, source.name):
+        lowered = Path(name).name.casefold()
+        if lowered.endswith(".cube.gz"):
+            return ".cube.gz"
+        if lowered.endswith(".cube"):
+            return ".cube"
+    format_id = str(descriptor.get("format_id") or record.get("format_id") or "").casefold()
+    normalized_format = re.sub(r"[^a-z0-9]+", "_", format_id).strip("_")
+    if normalized_format in {"cube_gz", "cube_gzip", "gaussian_cube_gz", "gaussian_cube_gzip"}:
+        return ".cube.gz"
+    if normalized_format in {"cube", "gaussian_cube", "cube_grid", "volumetric_cube"}:
+        return ".cube"
+    return None
+
+
+def _cube_academic_label(
+    task: Mapping[str, Any] | None,
+    record: Mapping[str, Any],
+    descriptor: Mapping[str, Any],
+    index: int,
+) -> str:
+    aliases = (
+        "academic_label", "label", "display_name", "observable", "property_name",
+        "property", "descriptor_name", "grid_type", "cube_type", "quantity",
+    )
+    candidates: list[Any] = []
+    if task is not None:
+        for source in (_parsed(task), task):
+            value = _first_value((source,), aliases)
+            if value is not None:
+                candidates.append(value)
+    for source in (descriptor, record):
+        value = _first_value((source,), aliases)
+        if value is not None:
+            candidates.append(value)
+    if task is not None:
+        candidates.append(_system_name(task))
+    for value in candidates:
+        if not isinstance(value, str):
+            continue
+        rendered = value.strip()
+        if not rendered or _contains_internal_or_path(rendered):
+            continue
+        rendered = re.sub(r"[^A-Za-z0-9 .()+-]+", " ", rendered)
+        rendered = re.sub(r"\s+", " ", rendered).strip(" ._-")
+        if rendered and not _contains_internal_or_path(rendered):
+            return rendered[:96]
+    return f"Volumetric grid {index}"
+
+
+def _cube_task_artifact_ids(task: Mapping[str, Any]) -> list[str]:
+    """Read artifact references for volumetric export without changing structure lineage."""
+    found: list[str] = []
+    aliases = (
+        "result_artifact_ids", "artifact_ids", "source_artifact_ids", "artifact_id",
+        "result_artifacts", "derived_artifacts", "artifacts",
+    )
+    for source in (task, _parsed(task)):
+        for key in aliases:
+            value = source.get(key)
+            items = value if isinstance(value, (list, tuple)) else [value]
+            for item in items:
+                if isinstance(item, str) and item:
+                    found.append(item)
+                elif isinstance(item, Mapping):
+                    candidate = item.get("artifact_id") or item.get("object_id")
+                    object_ref = item.get("object_ref")
+                    if not candidate and isinstance(object_ref, Mapping):
+                        candidate = object_ref.get("object_id") or object_ref.get("artifact_id")
+                    if candidate:
+                        found.append(str(candidate))
+    return list(dict.fromkeys(found))
+
+
+def _export_volumetric_artifacts(
+    request: FinalProjectReportRequest,
+    *,
+    api: Any,
+    project_root: Path,
+    known_ids: set[str],
+    journal_dir: Path,
+) -> list[dict[str, Any]]:
+    """Export only receipt-registered cube Artifacts after hash-verified read-back."""
+    descriptors: dict[str, Mapping[str, Any]] = {}
+    for item in request.analysis_receipt.get("derived_artifacts", ()) or ():
+        if not isinstance(item, Mapping):
+            continue
+        ref = item.get("object_ref") if isinstance(item.get("object_ref"), Mapping) else item
+        artifact_id = ref.get("object_id") or ref.get("artifact_id")
+        if artifact_id and str(artifact_id) in known_ids:
+            descriptors[str(artifact_id)] = {
+                "artifact_id": str(artifact_id),
+                "sha256": ref.get("sha256") or item.get("sha256"),
+                "role": item.get("role") or "output",
+                "format_id": item.get("format_id") or ref.get("format_id"),
+                **{key: item[key] for key in ("academic_label", "label", "display_name") if key in item},
+            }
+
+    task_by_artifact: dict[str, Mapping[str, Any]] = {}
+    for task in request.subtasks:
+        for artifact_id in _cube_task_artifact_ids(task):
+            if artifact_id in known_ids:
+                descriptors.setdefault(artifact_id, {"artifact_id": artifact_id})
+                task_by_artifact.setdefault(artifact_id, task)
+
+    candidates: list[tuple[str, Path, Mapping[str, Any], Mapping[str, Any], str]] = []
+    for artifact_id, descriptor in descriptors.items():
+        record = _read_artifact_record(api, project_root, artifact_id)
+        locator = record.get("original_name") or record.get("file_name") or record.get("stored_relative_path") or ""
+        source_hint = Path(str(locator))
+        suffix = _cube_artifact_suffix(source_hint, record, descriptor)
+        if suffix is None:
+            continue
+        source, verified_record = _resolve_artifact(api, project_root, artifact_id)
+        expected_digest = str(verified_record.get("sha256") or "").casefold()
+        if not re.fullmatch(r"[0-9a-f]{64}", expected_digest):
+            raise DualAudienceDeliveryError(
+                f"registered cube Artifact has no valid SHA-256 read-back receipt: {artifact_id}"
+            )
+        declared_digest = str(descriptor.get("sha256") or "").casefold()
+        if declared_digest and declared_digest != expected_digest:
+            raise DualAudienceDeliveryError(f"registered cube Artifact receipt hash does not match: {artifact_id}")
+        declared_size = verified_record.get("size_bytes")
+        if declared_size is not None and int(declared_size) != source.stat().st_size:
+            raise DualAudienceDeliveryError(f"registered cube Artifact size does not match its read-back: {artifact_id}")
+        candidates.append((artifact_id, source, verified_record, descriptor, suffix))
+
+    if not candidates:
+        return []
+
+    cubes_dir = journal_dir / "cubes"
+    cubes_dir.mkdir()
+    index_rows: list[dict[str, Any]] = []
+    for index, (artifact_id, source, record, descriptor, suffix) in enumerate(candidates, start=1):
+        label = _cube_academic_label(task_by_artifact.get(artifact_id), record, descriptor, index)
+        slug = _safe_stem(label.casefold().replace(" ", "_"), "volumetric_grid")
+        filename = f"grid_{index:03d}_{slug}{suffix}"
+        destination = cubes_dir / filename
+        _write_cube_with_clean_headers(
+            source, destination, compressed=suffix.endswith(".gz"), academic_label=label,
+        )
+        index_rows.append({
+            "File": filename,
+            "Academic_Label": label,
+            "Format": suffix.lstrip("."),
+            "Size_Bytes": destination.stat().st_size,
+        })
+
+    with (cubes_dir / "INDEX.csv").open("w", encoding="utf-8", newline="") as stream:
+        writer = csv.DictWriter(stream, fieldnames=("File", "Academic_Label", "Format", "Size_Bytes"))
+        writer.writeheader()
+        writer.writerows(index_rows)
+    return index_rows
 
 
 def _scan_for_leaks(journal_dir: Path) -> None:
@@ -2409,6 +2640,12 @@ def _scan_for_leaks(journal_dir: Path) -> None:
         if not path.is_file():
             continue
         suffix = path.suffix.lower()
+        if path.name.casefold().endswith(".cube.gz") or suffix == ".cube":
+            compressed_cube = path.name.casefold().endswith(".cube.gz")
+            title_comments = _read_cube_title_comments(path, compressed=compressed_cube)
+            if any(_contains_internal_or_path(value) for value in title_comments):
+                failures.append(path.name)
+            continue
         if suffix == ".xlsx":
             from openpyxl import load_workbook
             workbook = load_workbook(path, read_only=True, data_only=True)
@@ -2455,8 +2692,9 @@ def _assert_journal_package_whitelist(journal_dir: Path) -> None:
         "Results_and_Discussion.md", "DELIVERY_INDEX.md",
     }
     allowed_directories = {"figures", "source_data", "structures"}
+    optional_directories = {"cubes"}
     entries = {item.name for item in journal_dir.iterdir()}
-    unexpected = entries.difference(allowed_files | allowed_directories)
+    unexpected = entries.difference(allowed_files | allowed_directories | optional_directories)
     missing = allowed_files.difference(entries)
     if unexpected or missing:
         raise DualAudienceDeliveryError(
@@ -2483,6 +2721,24 @@ def _assert_journal_package_whitelist(journal_dir: Path) -> None:
                 raise DualAudienceDeliveryError(f"journal package contains a non-whitelisted file: {child.relative_to(journal_dir)}")
             if directory == "structures" and child.name != "INDEX.csv" and child.suffix.casefold() != ".xyz":
                 raise DualAudienceDeliveryError(f"journal structures contains an unexpected index/support file: {child.name}")
+
+    cubes_root = journal_dir / "cubes"
+    if cubes_root.exists() or cubes_root.is_symlink():
+        if cubes_root.is_symlink() or not cubes_root.is_dir():
+            raise DualAudienceDeliveryError("journal package directory is missing or unsafe: cubes")
+        for child in cubes_root.iterdir():
+            if child.is_symlink() or not child.is_file():
+                raise DualAudienceDeliveryError(
+                    f"journal cubes contains an unexpected nested entry: {child.relative_to(journal_dir)}"
+                )
+            allowed_cube_entry = (
+                child.name.casefold().endswith(".cube.gz")
+                or child.suffix.casefold() in {".cube", ".csv", ".md", ".txt"}
+            )
+            if not allowed_cube_entry:
+                raise DualAudienceDeliveryError(
+                    f"journal cubes contains a non-whitelisted file: {child.relative_to(journal_dir)}"
+                )
 
 
 def _prepare_package_directory(path: Path) -> None:
@@ -2604,6 +2860,13 @@ def build_dual_audience_delivery(
         report,
         api=data_analysis_api,
         project_root=root,
+        journal_dir=journal_dir,
+    )
+    _export_volumetric_artifacts(
+        selected,
+        api=data_analysis_api,
+        project_root=root,
+        known_ids=known_ids,
         journal_dir=journal_dir,
     )
     _structure_rows, structure_by_artifact = _structure_rows_by_artifact(
