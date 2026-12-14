@@ -2454,7 +2454,7 @@ def _write_cube_with_clean_headers(
             if any(len(line) > _CUBE_COMMENT_LINE_LIMIT for line in headers):
                 raise DualAudienceDeliveryError(f"cube title comment is oversized: {source.name}")
             first = f"Volumetric grid: {academic_label}\n".encode("utf-8")
-            second = b"Publication export; internal metadata removed\n"
+            second = b"Publication-ready volumetric grid\n"
             if compressed:
                 with destination.open("wb") as raw_output:
                     with gzip.GzipFile(fileobj=raw_output, mode="wb", filename="", mtime=0) as output:
