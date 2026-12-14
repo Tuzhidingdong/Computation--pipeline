@@ -367,15 +367,12 @@ def _parsed(task: Mapping[str, Any]) -> Mapping[str, Any]:
 def _task_artifact_ids(task: Mapping[str, Any]) -> list[str]:
     found: list[str] = []
     for source in (task, _parsed(task)):
-        for key in ("result_artifact_ids", "artifact_ids", "source_artifact_ids", "artifact_id", "optimized_structure_artifact_id", "coordinate_artifact_id", "result_artifacts", "derived_artifacts", "artifacts"):
+        for key in ("result_artifact_ids", "artifact_ids", "source_artifact_ids", "artifact_id", "optimized_structure_artifact_id", "coordinate_artifact_id"):
             value = source.get(key)
             if isinstance(value, str) and value:
                 found.append(value)
             elif isinstance(value, Mapping):
                 candidate = value.get("artifact_id") or value.get("object_id")
-                object_ref = value.get("object_ref")
-                if not candidate and isinstance(object_ref, Mapping):
-                    candidate = object_ref.get("object_id") or object_ref.get("artifact_id")
                 if candidate:
                     found.append(str(candidate))
             elif isinstance(value, (list, tuple)):
@@ -384,13 +381,9 @@ def _task_artifact_ids(task: Mapping[str, Any]) -> list[str]:
                         found.append(item)
                     elif isinstance(item, Mapping):
                         candidate = item.get("artifact_id") or item.get("object_id")
-                        object_ref = item.get("object_ref")
-                        if not candidate and isinstance(object_ref, Mapping):
-                            candidate = object_ref.get("object_id") or object_ref.get("artifact_id")
                         if candidate:
                             found.append(str(candidate))
     return list(dict.fromkeys(found))
-
 
 def _task_status(task: Mapping[str, Any]) -> str:
     return str(_first_value((task,), ("status", "task_status", "state", "slurm_terminal_state")) or "").strip().upper()
@@ -2535,6 +2528,30 @@ def _cube_academic_label(
     return f"Volumetric grid {index}"
 
 
+def _cube_task_artifact_ids(task: Mapping[str, Any]) -> list[str]:
+    """Read artifact references for volumetric export without changing structure lineage."""
+    found: list[str] = []
+    aliases = (
+        "result_artifact_ids", "artifact_ids", "source_artifact_ids", "artifact_id",
+        "result_artifacts", "derived_artifacts", "artifacts",
+    )
+    for source in (task, _parsed(task)):
+        for key in aliases:
+            value = source.get(key)
+            items = value if isinstance(value, (list, tuple)) else [value]
+            for item in items:
+                if isinstance(item, str) and item:
+                    found.append(item)
+                elif isinstance(item, Mapping):
+                    candidate = item.get("artifact_id") or item.get("object_id")
+                    object_ref = item.get("object_ref")
+                    if not candidate and isinstance(object_ref, Mapping):
+                        candidate = object_ref.get("object_id") or object_ref.get("artifact_id")
+                    if candidate:
+                        found.append(str(candidate))
+    return list(dict.fromkeys(found))
+
+
 def _export_volumetric_artifacts(
     request: FinalProjectReportRequest,
     *,
@@ -2561,7 +2578,7 @@ def _export_volumetric_artifacts(
 
     task_by_artifact: dict[str, Mapping[str, Any]] = {}
     for task in request.subtasks:
-        for artifact_id in _task_artifact_ids(task):
+        for artifact_id in _cube_task_artifact_ids(task):
             if artifact_id in known_ids:
                 descriptors.setdefault(artifact_id, {"artifact_id": artifact_id})
                 task_by_artifact.setdefault(artifact_id, task)
