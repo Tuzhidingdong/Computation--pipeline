@@ -10,6 +10,19 @@ from typing import Any
 
 
 
+class _UnitPrefixedFloat(float):
+    """Numeric AST value retaining the lexical unit prefix for serialization."""
+
+    def __new__(cls, value: float, unit: str, lexical_value: str):
+        instance = super().__new__(cls, value)
+        instance.unit = str(unit)
+        instance.lexical_value = str(lexical_value)
+        return instance
+
+    def __str__(self) -> str:
+        return f"[{self.unit}] {self.lexical_value}"
+
+
 class CP2KASTError(ValueError):
     """Raised when a structured CP2K tree edit is ambiguous or malformed."""
 
@@ -418,7 +431,8 @@ def _restore_explicit_vibrational_units(tree: dict[str, Any], deck_text: str) ->
             if name not in {"DX", "TC_TEMPERATURE", "TC_PRESSURE"}:
                 continue
             match = re.match(
-                r"^\s*(?:DX|TC_TEMPERATURE|TC_PRESSURE)\s+\[([^\]]+)\]\s+(.+?)\s*$",
+                r"^\\s*(?:DX|TC_TEMPERATURE|TC_PRESSURE)\\s+\\[([^\\]]+)\\]\\s+"
+                r"([-+]?(?:\\d+(?:\\.\\d*)?|\\.\\d+)(?:[Ee][-+]?\\d+)?)\\s*$",
                 deck_text.splitlines()[int(item["index"])],
                 re.IGNORECASE,
             )
@@ -426,7 +440,11 @@ def _restore_explicit_vibrational_units(tree: dict[str, Any], deck_text: str) ->
                 continue
             key = _key(node, name)
             if key is not None:
-                node[key] = f"[{match.group(1)}] {match.group(2).split('!', 1)[0].strip()}"
+                # Keep the explicit lexical value/unit while retaining a real
+                # numeric object for float(), comparisons and arithmetic.
+                node[key] = _UnitPrefixedFloat(
+                    float(match.group(2)), match.group(1), match.group(2)
+                )
 
 
 def _restore_explicit_aliases(tree: dict[str, Any], deck_text: str) -> None:
