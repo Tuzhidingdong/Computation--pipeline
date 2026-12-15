@@ -11,10 +11,7 @@
   "geometry_types": [
     "periodic_slab_adsorption"
   ],
-  "supported_formats": [
-    "cif",
-    "poscar"
-  ],
+  "supported_formats": [],
   "parameter_schema": {
     "type": "object",
     "properties": {
