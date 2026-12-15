@@ -431,24 +431,16 @@ def _validate_fragment_indices(
     return sorted(a), sorted(b)
 
 
-def _set_dft_state(deck: str, charge: int, multiplicity: int) -> str:
-    tree = parse_to_ast(deck)
-    dft = _ast_mutable_section(tree, "force_eval.dft")
+def _set_dft_state_ast(tree: dict[str, Any], charge: int, multiplicity: int) -> None:
+    _ast_mutable_section(tree, "force_eval.dft")
     upsert_keyword(tree, "force_eval.dft", "charge", charge)
     upsert_keyword(tree, "force_eval.dft", "multiplicity", multiplicity)
     if multiplicity > 1:
         upsert_keyword(tree, "force_eval.dft", "uks", True)
-    return _serialize_workflow_ast(tree, "DFT electronic-state update")
 
 
-def _set_project(deck: str, project: str) -> str:
-    """Replace CP2K GLOBAL/PROJECT using the XML default keyword name.
-
-    PROJECT and PROJECT_NAME are aliases in CP2K input XML.  The simplified
-    parser stores only the canonical PROJECT_NAME key, so inserting PROJECT
-    as a second dictionary key would serialize two aliases of one keyword.
-    """
-    tree = parse_to_ast(deck)
+def _set_project_ast(tree: dict[str, Any], project: str) -> None:
+    """Set canonical CP2K GLOBAL/PROJECT_NAME without creating an alias duplicate."""
     global_section = _ast_mutable_section(tree, "global")
     aliases = [
         key for key in global_section
@@ -462,11 +454,9 @@ def _set_project(deck: str, project: str) -> str:
         global_section[aliases[0]] = project
     else:
         global_section["project_name"] = project
-    return _serialize_workflow_ast(tree, "GLOBAL/PROJECT_NAME update")
 
 
-def _subset_coordinates(deck: str, indices: Sequence[int]) -> str:
-    tree = parse_to_ast(deck)
+def _subset_coordinates_ast(tree: dict[str, Any], indices: Sequence[int]) -> None:
     coord = _ast_mutable_section(tree, "force_eval.subsys.coord")
     raw = coord.get("*", coord.get("+*"))
     rows = (
@@ -478,22 +468,42 @@ def _subset_coordinates(deck: str, indices: Sequence[int]) -> str:
         raise CP2KElectronicWorkflowError("fragment atom index is outside the coordinate range")
     if any(len(row.split()) < 4 for row in rows):
         raise CP2KElectronicWorkflowError("CP2K AST coordinate records require element plus three coordinates")
-    selected = set(indices)
-    coord["*"] = [row for position, row in enumerate(rows) if position in selected]
+    coord["*"] = [row for position, row in enumerate(rows) if position in set(indices)]
+
+
+def _strip_fragment_unsafe_print_sections_ast(tree: dict[str, Any]) -> None:
+    """Remove AB-scoped orbital/property requests from fragment decks via AST."""
+    force_eval = tree.get("force_eval")
+    dft = _ast_section(force_eval, "dft") if isinstance(force_eval, Mapping) else None
+    if dft is None:
+        raise CP2KElectronicWorkflowError("fragment deck is missing FORCE_EVAL/DFT")
+    if _ast_section(dft, "print") is None:
+        return
+    for name in ("PDOS", "LDOS", "MO_MOLDEN", "V_HARTREE_CUBE", "MO_CUBES"):
+        remove_section(tree, f"force_eval.dft.print.{name}")
+
+
+def _set_dft_state(deck: str, charge: int, multiplicity: int) -> str:
+    tree = parse_to_ast(deck)
+    _set_dft_state_ast(tree, charge, multiplicity)
+    return _serialize_workflow_ast(tree, "DFT electronic-state update")
+
+
+def _set_project(deck: str, project: str) -> str:
+    tree = parse_to_ast(deck)
+    _set_project_ast(tree, project)
+    return _serialize_workflow_ast(tree, "GLOBAL/PROJECT_NAME update")
+
+
+def _subset_coordinates(deck: str, indices: Sequence[int]) -> str:
+    tree = parse_to_ast(deck)
+    _subset_coordinates_ast(tree, indices)
     return _serialize_workflow_ast(tree, "fragment coordinate selection")
 
 
 def _strip_fragment_unsafe_print_sections(deck: str) -> str:
-    """Remove AB-scoped orbital/property requests from fragment decks via AST."""
     tree = parse_to_ast(deck)
-    dft = _ast_section(tree.get("force_eval", {}), "dft") if isinstance(tree.get("force_eval"), Mapping) else None
-    if dft is None:
-        raise CP2KElectronicWorkflowError("fragment deck is missing FORCE_EVAL/DFT")
-    print_section = _ast_section(dft, "print")
-    if print_section is None:
-        return deck
-    for name in ("PDOS", "LDOS", "MO_MOLDEN", "V_HARTREE_CUBE", "MO_CUBES"):
-        remove_section(tree, f"force_eval.dft.print.{name}")
+    _strip_fragment_unsafe_print_sections_ast(tree)
     return _serialize_workflow_ast(tree, "fragment PRINT cleanup")
 
 
@@ -1067,6 +1077,27 @@ def _bind_optional_wfn(
         expected_parent_run_id=expected_parent_run_id,
     )
     return revised, receipt
+
+
+def _bind_optional_wfn_ast(
+    tree: dict[str, Any],
+    key: str,
+    wfn_bindings: Mapping[str, Mapping[str, Any]] | None,
+    local_wfn_paths: Mapping[str, str | Path] | None,
+    expected_parent_run_id: str | None,
+) -> dict[str, Any] | None:
+    binding = (wfn_bindings or {}).get(key)
+    if binding is None:
+        return None
+    _unchanged_deck, receipt = bind_restart_artifacts(
+        "",
+        wfn_binding=binding,
+        local_paths={"wfn": (local_wfn_paths or {}).get(key)} if key in (local_wfn_paths or {}) else None,
+        expected_parent_run_id=expected_parent_run_id,
+        _ast_tree=tree,
+        _serialize=False,
+    )
+    return receipt
 
 
 def _manifest_fukui_defaults(
