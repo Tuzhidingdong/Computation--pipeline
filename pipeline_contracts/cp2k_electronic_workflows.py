@@ -117,6 +117,23 @@ def _remove_center_coordinates(deck: str) -> str:
     try:
         tree = parse_to_ast(deck)
         remove_section(tree, "center_coordinates")
+        # Frozen electronic-workflow artifacts use the canonical schema name
+        # even when the source deck used CP2K's accepted PSOLVER alias.
+        try:
+            poisson = _ast_mutable_section(tree, "force_eval.dft.poisson")
+        except CP2KElectronicWorkflowError:
+            poisson = None
+        if poisson is not None:
+            alias = next(
+                (key for key in poisson if str(key).casefold().lstrip("+") == "psolver"),
+                None,
+            )
+            canonical = next(
+                (key for key in poisson if str(key).casefold().lstrip("+") == "poisson_solver"),
+                None,
+            )
+            if alias is not None and canonical is None:
+                poisson["poisson_solver"] = poisson.pop(alias)
         return _serialize_workflow_ast(tree, "CENTER_COORDINATES removal")
     except CP2KElectronicWorkflowError:
         raise
