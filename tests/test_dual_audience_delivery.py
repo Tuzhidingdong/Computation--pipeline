@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import csv
+import gzip
 import hashlib
 import json
 import struct
@@ -821,6 +822,160 @@ def test_coordinate_export_fails_closed_on_invalid_charge_or_multiplicity(
             project_root=root,
             known_ids={"RESULT-001", "COORD-001"},
         )
+
+
+
+
+def _empty_journal_package(path: Path) -> Path:
+    path.mkdir()
+    for name in (
+        "README.md", "computational_methods_manuscript.md", "figure_captions.md",
+        "Results_and_Discussion.md", "DELIVERY_INDEX.md", "SI_optimized_coordinates.xyz",
+    ):
+        (path / name).write_text("Publication package.\n", encoding="utf-8")
+    from openpyxl import Workbook
+    book = Workbook()
+    book.save(path / "SI_tables.xlsx")
+    book.close()
+    for name in ("figures", "source_data", "structures"):
+        (path / name).mkdir()
+    return path
+
+
+def _cube_payload(first: str = "synthetic volumetric grid", second: str = "synthetic comment") -> bytes:
+    return (
+        first + "\n" + second + "\n"
+        "2 0.0 0.0 0.0\n"
+        "1 1.0 0.0 0.0\n"
+        "0.0 0.0 0.0 0.0\n"
+        "0.0 1.0 0.0 0.0\n"
+    ).encode("utf-8")
+
+
+def test_cube_assets_are_whitelisted_and_only_title_comments_are_scanned(tmp_path: Path):
+    journal = _empty_journal_package(tmp_path / "cube-package")
+    cubes = journal / "cubes"
+    cubes.mkdir()
+    (cubes / "grid.cube").write_bytes(_cube_payload())
+    with gzip.open(cubes / "grid.cube.gz", "wb") as stream:
+        stream.write(_cube_payload())
+    (cubes / "INDEX.csv").write_text(
+        "File,Academic_Label,Format,Size_Bytes\ngrid.cube,Grid,cube,100\n",
+        encoding="utf-8",
+    )
+    _assert_journal_package_whitelist(journal)
+    _scan_for_leaks(journal)
+
+
+@pytest.mark.parametrize("compressed", (False, True))
+@pytest.mark.parametrize("marker", (r"input=C:\private\run\grid.cube", "JobID: 12345", "ART-12345"))
+def test_cube_title_comments_with_internal_identifiers_fail_closed(
+    tmp_path: Path, compressed: bool, marker: str,
+):
+    journal = tmp_path / f"cube-leak-{int(compressed)}-{len(marker)}"
+    journal.mkdir()
+    cubes = journal / "cubes"
+    cubes.mkdir()
+    payload = _cube_payload("synthetic title", marker)
+    path = cubes / ("grid.cube.gz" if compressed else "grid.cube")
+    if compressed:
+        with gzip.open(path, "wb") as stream:
+            stream.write(payload)
+    else:
+        path.write_bytes(payload)
+    with pytest.raises(DualAudienceDeliveryError, match="internal engineering metadata or local paths"):
+        _scan_for_leaks(journal)
+
+
+def test_journal_package_without_optional_cubes_directory_remains_compatible(tmp_path: Path):
+    journal = _empty_journal_package(tmp_path / "legacy-journal-package")
+    _assert_journal_package_whitelist(journal)
+    _scan_for_leaks(journal)
+    assert not (journal / "cubes").exists()
+
+
+def test_cubes_whitelist_rejects_unlisted_suffixes(tmp_path: Path):
+    journal = _empty_journal_package(tmp_path / "unsafe-cube-package")
+    cubes = journal / "cubes"
+    cubes.mkdir()
+    (cubes / "unexpected.bin").write_bytes(b"not allowed")
+    with pytest.raises(DualAudienceDeliveryError, match="non-whitelisted file"):
+        _assert_journal_package_whitelist(journal)
+
+
+def test_cubes_whitelist_rejects_symlink_entries(tmp_path: Path):
+    journal = _empty_journal_package(tmp_path / "symlink-cube-package")
+    cubes = journal / "cubes"
+    cubes.mkdir()
+    target = cubes / "target.txt"
+    target.write_text("safe explanatory text", encoding="utf-8")
+    link = cubes / "linked.txt"
+    try:
+        link.symlink_to(target.name)
+    except (NotImplementedError, OSError):
+        pytest.skip("symlink creation is unavailable on this platform")
+    with pytest.raises(DualAudienceDeliveryError, match="unexpected nested entry"):
+        _assert_journal_package_whitelist(journal)
+
+
+def test_registered_cube_artifacts_are_exported_with_clean_headers_and_index(tmp_path: Path):
+    root, api, request = _fixture(tmp_path)
+    cube = _cube_payload(
+        r"internal source C:\private\run\grid.cube",
+        "JobID: 12345; internal run metadata",
+    )
+    compressed = gzip.compress(_cube_payload(
+        r"internal source /home/agent/private/grid.cube",
+        "ART-12345; internal artifact metadata",
+    ))
+    cube_ref = api.add_artifact(
+        "GRID-CUBE-001", cube, format_id="cube", role="derived_volumetric_grid",
+        original_name="raw_grid.cube", parents=("RESULT-001",),
+    )
+    compressed_ref = api.add_artifact(
+        "GRID-CUBE-002", compressed, format_id="cube_gz", role="derived_volumetric_grid",
+        original_name="raw_grid_compressed.cube.gz", parents=("RESULT-001",),
+    )
+    api.records["GRID-CUBE-001"]["academic_label"] = "Charge-density difference"
+    api.records["GRID-CUBE-002"]["academic_label"] = "Fukui function"
+    request["analysis_receipt"]["derived_artifacts"].extend((cube_ref, compressed_ref))
+    request["subtasks"][0]["derived_artifacts"] = ["GRID-CUBE-001", "GRID-CUBE-002"]
+
+    result = build_dual_audience_delivery(
+        request,
+        data_analysis_api=api,
+        project_root=root,
+        delivery_root=tmp_path / "cube-export-delivery",
+        visualization_executor=SyntheticFigureRenderer(api),
+        visual_qa_reports=[{
+            "schema_version": "visual_qa_report.v1.0.0",
+            "passed": True,
+            "collision_count": 0,
+            "clipping_count": 0,
+            "dpi": 300,
+        }],
+    )
+    journal = Path(result.journal_submission_directory)
+    cubes_dir = journal / "cubes"
+    cube_file = next(cubes_dir.glob("*.cube"))
+    compressed_file = next(cubes_dir.glob("*.cube.gz"))
+    assert b"Charge-density difference" in cube_file.read_bytes().splitlines()[0]
+    with gzip.open(compressed_file, "rb") as compressed_stream:
+        assert b"Fukui function" in compressed_stream.readline()
+    for exported in (cube_file, compressed_file):
+        opener = gzip.open if exported.name.endswith(".gz") else open
+        with opener(exported, "rb") as stream:
+            headers = (stream.readline(), stream.readline())
+        assert all(b"JobID" not in line and b"ART-" not in line for line in headers)
+        assert all(b"private" not in line.lower() and b"internal" not in line.lower() for line in headers)
+    with (cubes_dir / "INDEX.csv").open(encoding="utf-8", newline="") as stream:
+        rows = list(csv.DictReader(stream))
+    assert {row["Academic_Label"] for row in rows} == {"Charge-density difference", "Fukui function"}
+    readme = (journal / "README.md").read_text(encoding="utf-8")
+    assert "cubes/" in readme and "three-dimensional volumetric grids" in readme
+    _assert_journal_package_whitelist(journal)
+    _scan_for_leaks(journal)
+
 
 
 def test_academic_text_normalizes_or_rejects_ascii_arrow_and_ddg(tmp_path: Path):
