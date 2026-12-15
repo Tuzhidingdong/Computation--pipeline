@@ -187,7 +187,11 @@ def _rewrite_cp2k_coordinate_kind_labels_ast(
 ) -> None:
     coord = _cp2k_ast_mapping_at(tree, "force_eval.subsys.coord")
     raw_rows = coord.get("*", coord.get("+*"))
-    rows = [str(row) for row in raw_rows] if isinstance(raw_rows, (list, tuple)) else []
+    rows = (
+        [raw_rows] if isinstance(raw_rows, str)
+        else [str(row) for row in raw_rows] if isinstance(raw_rows, (list, tuple))
+        else []
+    )
     if len(rows) != len(atoms):
         raise _cp2k_bs_error(
             "generated &COORD must contain exactly one string record per resolved structure atom"
