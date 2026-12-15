@@ -95,27 +95,26 @@ H 6.740000 6.000000 6.000000
 
 def _broken_symmetry_deck() -> str:
     """Create a two-site UKS/BS syntax case with separate H KIND records."""
-    first = """  &KIND H
-    ELEMENT H
-    BASIS_SET DZVP-MOLOPT-SR-GTH
-    POTENTIAL GTH-PBE-q1
-    &BS
-      &ALPHA
-        NEL 1
-        L 0
-        N 1
-      &END ALPHA
-      &BETA
-        NEL 0
-        L 0
-        N 1
-      &END BETA
-    &END BS
-  &END KIND
+    first = """    &KIND H
+      ELEMENT H
+      BASIS_SET DZVP-MOLOPT-SR-GTH
+      POTENTIAL GTH-PBE-q1
+      &BS
+        &ALPHA
+          NEL 1
+          L 0
+          N 1
+        &END ALPHA
+        &BETA
+          NEL 0
+          L 0
+          N 1
+        &END BETA
+      &END BS
+    &END KIND
 """
     second = first.replace("&KIND H", "&KIND H_B", 1)
-    second = second.replace("NEL 1", "NEL 0", 1).replace("NEL 0", "NEL 1", 1) if False else second
-    # Explicitly invert the alpha/beta occupations for the second magnetic site.
+    # Invert alpha/beta occupations for the second magnetic site.
     second = second.replace("NEL 1", "NEL X", 1).replace("NEL 0", "NEL 1", 1).replace("NEL X", "NEL 0", 1)
     deck = ENERGY_DECK.replace(
         "      H 6.000000 6.000000 6.000000",
@@ -124,7 +123,7 @@ def _broken_symmetry_deck() -> str:
         "      H 6.740000 6.000000 6.000000",
         "      H_B 6.740000 6.000000 6.000000",
     )
-    original = """  &KIND H
+    original = """    &KIND H
       ELEMENT H
       BASIS_SET DZVP-MOLOPT-SR-GTH
       POTENTIAL GTH-PBE-q1
