@@ -13,6 +13,26 @@ import tempfile
 from pathlib import Path
 from typing import Any
 
+def _strip_cp2k_comments(text: str) -> str:
+    """Remove CP2K inline comments while preserving quoted include filenames."""
+    cleaned: list[str] = []
+    for raw_line in text.splitlines():
+        quoted = False
+        quote_char = ""
+        line = raw_line
+        for index, char in enumerate(raw_line):
+            if char in {"'", '"'}:
+                if not quoted:
+                    quoted, quote_char = True, char
+                elif char == quote_char:
+                    quoted, quote_char = False, ""
+            elif char in {"!", "#"} and not quoted:
+                line = raw_line[:index]
+                break
+        cleaned.append(line.rstrip())
+    return "\n".join(cleaned) + ("\n" if text.endswith(("\n", "\r")) else "")
+
+
 
 def validate_cp2k_deck_syntax(
     deck_text: str,
@@ -38,9 +58,11 @@ def validate_cp2k_deck_syntax(
         }
 
     parser = CP2KInputParserSimplified()
+    normalized_text = _strip_cp2k_comments(deck_text)
     try:
-        # parse() consumes a text stream and returns the schema-backed AST.
-        ast = parser.parse(io.StringIO(deck_text))
+        # The CP2K XML parser expects comment-free statements. Normalize both
+        # inline comment markers without touching quoted filenames.
+        ast = parser.parse(io.StringIO(normalized_text))
     except Exception as exc:  # upstream parser exceptions carry line/context details
         return {
             "status": "FAIL",
@@ -61,7 +83,7 @@ def validate_cp2k_deck_syntax(
 
     with tempfile.TemporaryDirectory(prefix="cp2k-ast-guard-") as directory:
         deck_path = Path(directory) / "input.inp"
-        deck_path.write_text(deck_text, encoding="utf-8", newline="\n")
+        deck_path.write_text(normalized_text, encoding="utf-8", newline="\n")
         try:
             completed = subprocess.run(
                 [linter, str(deck_path)],
