@@ -152,7 +152,19 @@ def test_builder_freezes_final_geometry_removes_centering_and_preserves_physics(
     assert "&VIBRATIONAL_ANALYSIS" in deck
     assert "LIST 2 4" in deck
     assert "COMPONENTS_TO_FIX XYZ" in deck
-    assert "0.100000000000  0.200000000000  0.300000000000" in deck
+    emitted_coordinates = [
+        [float(value) for value in row.split()[1:4]]
+        for row in _coordinate_rows(deck)
+    ]
+    expected_coordinates = [
+        [0.100, 0.200, 0.300],
+        [1.250, 0.200, 0.300],
+        [0.100, 1.100, 0.300],
+        [0.100, 0.200, 1.100],
+    ]
+    assert len(emitted_coordinates) == len(expected_coordinates)
+    for emitted, expected in zip(emitted_coordinates, expected_coordinates):
+        assert emitted == pytest.approx(expected)
     assert receipt["mode"] == "partial_hessian"
     assert receipt["active_atom_count"] == 2
     assert receipt["fixed_atom_count"] == 2
