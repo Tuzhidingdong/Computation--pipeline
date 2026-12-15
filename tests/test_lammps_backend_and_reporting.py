@@ -189,6 +189,7 @@ def test_molecule_kspace_npt_generates_full_atom_style_data(tmp_path):
         "force_field": {
             "family": "molecular",
             "pair_style": "lj/cut/coul/long",
+            "pair_style_arguments": ["10.0", "10.0"],
             "pair_coeff": ["1 1 0.0103 3.4"],
             "required_packages": ["MOLECULE", "KSPACE"],
             "files": [],
