@@ -538,3 +538,29 @@ def test_cp2k_ast_builder_is_idempotent_and_serializes_valid_tree_once():
     upsert_section(reparsed, "force_eval.dft.print.pdos", {"components": True, "nlumo": 4})
     second = serialize_ast(reparsed)
     assert _section_count(second, "PDOS") == 1
+
+
+
+def test_cp2k_ast_roundtrip_is_byte_stable_after_canonical_section_order():
+    tree = parse_to_ast(SYNTHETIC_ENERGY_DECK)
+    rendered = serialize_ast(tree)
+    reparsed = parse_to_ast(rendered)
+    assert serialize_ast(reparsed) == rendered
+
+
+def test_cp2k_ast_builder_normalizes_legacy_cell_units_and_d3bj_enum():
+    from pipeline_contracts.cp2k_ast_builder import CP2KASTError
+
+    legacy = SYNTHETIC_ENERGY_DECK.replace(
+        "      ABC 30 30 30\n",
+        "      UNIT BOHR\n"
+        "      A 56.6918 0 0\n"
+        "      B 0 56.6918 0\n"
+        "      C 0 0 56.6918\n",
+    ).replace("TYPE DFTD3(BJ)", "TYPE D3(BJ)")
+    tree = parse_to_ast(legacy)
+    rendered = serialize_ast(tree)
+    assert "UNIT BOHR" not in rendered
+    assert "TYPE DFTD3(BJ)" in rendered
+    assert "TYPE D3(BJ)" not in rendered
+    assert re.search(r"(?im)^\s*A\s+10(?:\.0+)?\s+0(?:\.0+)?\s+0(?:\.0+)?$", rendered)
