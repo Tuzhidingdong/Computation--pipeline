@@ -109,6 +109,23 @@ def _normalize_legacy_cell_units(deck_text: str) -> str:
                         replacement += "\n"
                     output.append(replacement)
                     continue
+        # CP2K 2025.2's XML enum uses DFTD3(BJ). Normalize the legacy
+        # shorthand while parsing older decks so the AST never contains an
+        # enum value rejected by the target schema.
+        if section_stack and section_stack[-1] == "pair_potential":
+            commentless, marker, comment = line.partition("!")
+            fields = commentless.split()
+            if len(fields) >= 2 and fields[0].casefold() == "type" and fields[1].casefold() == "d3(bj)":
+                indent = line[:len(line) - len(line.lstrip())]
+                replacement = f"{indent}{fields[0]} DFTD3(BJ)"
+                if len(fields) > 2:
+                    replacement += " " + " ".join(fields[2:])
+                if marker:
+                    replacement += "!" + comment
+                elif line.endswith(("\n", "\r")):
+                    replacement += "\n"
+                output.append(replacement)
+                continue
         output.append(line)
     return "".join(output)
 
