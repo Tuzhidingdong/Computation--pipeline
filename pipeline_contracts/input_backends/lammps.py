@@ -787,6 +787,21 @@ class LAMMPSCalculationInputBackend:
         )
         builder = LammpsInputBuilder(normalized, force_field, structure, profile, str(target_version or ""))
         data_text = builder.render_data()
+        data_name = "structure.data"
+        # Render and validate the complete command tree before creating sidecar
+        # files, so a rejected force-field mapping cannot leave partial artifacts.
+        script = builder.render_script(data_name)
+        syntax = validate_lammps_input_syntax(
+            script,
+            target_version=target_version,
+            runtime_packages=_runtime_packages(plan, selected_context),
+        )
+        if syntax.get("status") != "PASS":
+            raise _error(
+                "generated LAMMPS script failed strict command/schema validation: "
+                + "; ".join(syntax.get("errors") or [str(syntax.get("status"))]),
+                "LAMMPS_SYNTAX_INVALID" if syntax.get("status") == "FAIL" else "LAMMPS_SYNTAX_BLOCKED",
+            )
         output_value = selected_context.get("output_path")
         if not isinstance(output_value, str) or not output_value.strip():
             raise _error("input-generation context.output_path is required to place the paired .data file", "LAMMPS_OUTPUT_PATH_REQUIRED")
@@ -794,7 +809,6 @@ class LAMMPSCalculationInputBackend:
         if output_path.exists() or output_path.is_symlink():
             raise _error(f"refusing to overwrite existing LAMMPS input: {output_path}", "INPUT_OUTPUT_ALREADY_EXISTS")
         parent = output_path.parent
-        data_name = "structure.data"
         data_path = parent / data_name
         artifacts: list[dict[str, Any]] = []
         created: list[Path] = []
@@ -830,20 +844,6 @@ class LAMMPSCalculationInputBackend:
                 path.unlink(missing_ok=True)
             raise
 
-        script = builder.render_script(data_name)
-        syntax = validate_lammps_input_syntax(
-            script,
-            target_version=target_version,
-            runtime_packages=_runtime_packages(plan, selected_context),
-        )
-        if syntax.get("status") != "PASS":
-            for path in reversed(created):
-                path.unlink(missing_ok=True)
-            raise _error(
-                "generated LAMMPS script failed strict command/schema validation: "
-                + "; ".join(syntax.get("errors") or [str(syntax.get("status"))]),
-                "LAMMPS_SYNTAX_INVALID" if syntax.get("status") == "FAIL" else "LAMMPS_SYNTAX_BLOCKED",
-            )
         return _GeneratedLammpsInput(script, artifacts)
 
     def parse_input(self, input_path: Path, *, format_id: str, context: Mapping[str, Any]) -> Mapping[str, Any]:
