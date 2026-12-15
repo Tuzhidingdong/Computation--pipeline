@@ -109,11 +109,8 @@ def _fmt(value: float) -> str:
     return f"{value:.8f}".rstrip("0").rstrip(".")
 
 
-def center_cp2k_coordinates(text: str, cell: Sequence[float]) -> str:
-    """Translate COORD atoms to the cell center through a CP2K AST edit."""
-    if not isinstance(text, str) or not text.strip():
-        return text
-    tree = parse_to_ast(text)
+def center_cp2k_coordinates_ast(tree: dict[str, Any], cell: Sequence[float]) -> bool:
+    """Center CP2K AST COORD token rows in-place; return whether rows changed."""
     force_eval = tree.get("force_eval")
     subsys = force_eval.get("subsys") if isinstance(force_eval, Mapping) else None
     coord = subsys.get("coord") if isinstance(subsys, Mapping) else None
@@ -122,7 +119,7 @@ def center_cp2k_coordinates(text: str, cell: Sequence[float]) -> str:
             raise ValueError("ambiguous repeated CP2K SUBSYS/COORD sections")
         coord = coord[0]
     if not isinstance(coord, dict):
-        return text
+        return False
     raw_rows = coord.get("*", coord.get("+*"))
     if isinstance(raw_rows, (list, tuple)):
         if raw_rows and not isinstance(raw_rows[0], (list, tuple)):
@@ -132,7 +129,7 @@ def center_cp2k_coordinates(text: str, cell: Sequence[float]) -> str:
     else:
         rows = []
     if not rows:
-        return text
+        return False
     coordinates: list[list[float]] = []
     for index, row in enumerate(rows):
         if len(row) < 4:
@@ -150,7 +147,19 @@ def center_cp2k_coordinates(text: str, cell: Sequence[float]) -> str:
         for row, xyz in zip(rows, centered)
     ]
     key = "*" if "*" in coord else "+*"
+    if coord.get(key) == next_rows:
+        return False
     coord[key] = next_rows
+    return True
+
+
+def center_cp2k_coordinates(text: str, cell: Sequence[float]) -> str:
+    """Translate COORD atoms to the cell center through a CP2K AST edit."""
+    if not isinstance(text, str) or not text.strip():
+        return text
+    tree = parse_to_ast(text)
+    if not center_cp2k_coordinates_ast(tree, cell):
+        return text
     return serialize_ast(tree)
 
 
@@ -248,15 +257,34 @@ def has_topology_center_coordinates(text: str) -> bool:
         return False
 
 
+def ensure_center_coordinates_ast(tree: dict[str, Any]) -> bool:
+    """Add SUBSYS/TOPOLOGY/CENTER_COORDINATES through the AST in-place."""
+    force_eval = tree.get("force_eval")
+    if not isinstance(force_eval, Mapping):
+        return False
+    subsys = force_eval.get("subsys")
+    if not isinstance(subsys, Mapping):
+        return False
+    topology = subsys.get("topology")
+    if isinstance(topology, list):
+        if len(topology) != 1 or not isinstance(topology[0], dict):
+            raise ValueError("ambiguous repeated CP2K SUBSYS/TOPOLOGY sections")
+        topology = topology[0]
+    if isinstance(topology, Mapping) and any(
+        str(key).casefold().lstrip("+") == "center_coordinates" for key in topology
+    ):
+        return False
+    upsert_section(tree, "force_eval.subsys.topology.center_coordinates")
+    return True
+
+
 def ensure_center_coordinates(text: str) -> str:
     """Add SUBSYS/TOPOLOGY/CENTER_COORDINATES using a typed AST section."""
     if not isinstance(text, str) or not text.strip():
         return text
     tree = parse_to_ast(text)
-    force_eval = tree.get("force_eval")
-    if not isinstance(force_eval, Mapping):
+    if not ensure_center_coordinates_ast(tree):
         return text
-    upsert_section(tree, "force_eval.subsys.topology.center_coordinates")
     return serialize_ast(tree)
 
 
