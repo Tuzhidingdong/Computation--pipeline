@@ -892,7 +892,10 @@ def _is_geo_opt_deck(deck: str) -> bool:
     return bool(run_type and _TASK_TOKENS.get(_token(run_type.group(1)).upper()) == "GEO_OPT")
 
 
-def apply_cp2k_runtime_overrides(deck: str, overrides: Mapping[str, Any]) -> str:
+def apply_cp2k_runtime_overrides(
+    deck: str, overrides: Mapping[str, Any], *,
+    _ast_tree: dict[str, Any] | None = None, _serialize: bool = True,
+) -> str:
     """Apply allow-listed SCF overrides as one deterministic AST update."""
     if not isinstance(deck, str):
         raise CP2KInputPolicyError("deck must be a string")
@@ -972,7 +975,9 @@ def apply_cp2k_runtime_overrides(deck: str, overrides: Mapping[str, Any]) -> str
     if _block(deck, "SCF") is None:
         raise CP2KInputPolicyError("runtime overrides require an existing &SCF section")
 
-    tree = parse_to_ast(deck)
+    tree = _ast_tree if _ast_tree is not None else parse_to_ast(deck)
+    if not isinstance(tree, dict):
+        raise CP2KInputPolicyError("_ast_tree must be a mutable CP2K AST dictionary")
     scf = _ast_section_at(tree, "force_eval.dft.scf")
     if solver == "OT":
         remove_section(tree, "force_eval.dft.scf.diagonalization")
@@ -1015,7 +1020,7 @@ def apply_cp2k_runtime_overrides(deck: str, overrides: Mapping[str, Any]) -> str
         upsert_keyword(tree, "force_eval.dft.scf.outer_scf", "eps_scf", values["outer_scf_eps_scf"])
     if "outer_scf_max_scf" in values:
         upsert_keyword(tree, "force_eval.dft.scf.outer_scf", "max_scf", values["outer_scf_max_scf"])
-    return _ast_serialize(tree, "runtime SCF overrides")
+    return _ast_serialize(tree, "runtime SCF overrides") if _serialize else deck
 
 
 def molecular_envelope(coords: Any) -> dict[str, Any]:
