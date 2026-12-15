@@ -200,8 +200,8 @@ def test_molecule_kspace_npt_generates_full_atom_style_data(tmp_path):
     }
     structure = {
         "atoms": [
-            {"element": "Ar", "position": [1, 1, 1], "charge": 0.0, "molecule_id": 1},
-            {"element": "Ar", "position": [2, 2, 2], "charge": 0.0, "molecule_id": 1},
+            {"element": "Ar", "position": [1, 1, 1], "charge": 0.5, "molecule_id": 1},
+            {"element": "Ar", "position": [2, 2, 2], "charge": -0.5, "molecule_id": 1},
         ],
         "cell": {"bounds": [[0, 15], [0, 15], [0, 15]]},
     }
