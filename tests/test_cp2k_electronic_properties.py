@@ -152,6 +152,9 @@ def test_energy_policy_preserves_absolute_geometry_and_never_centers():
     assert "TYPE DFTD3(BJ)" in deck
     assert result["energy_geometry_lock"]["center_coordinates"] is False
     assert result["energy_geometry_lock"]["cell_and_grid_recalculation"] == "SKIPPED"
+    emitted_tree = parse_to_ast(deck)
+    assert isinstance(emitted_tree["global"]["walltime"], str)
+    assert int(emitted_tree["global"]["walltime"]) > 0
 
 
 def test_electronic_property_print_sections_are_complete_and_idempotent():
