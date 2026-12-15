@@ -22,6 +22,10 @@ class _UnitPrefixedFloat(float):
     def __str__(self) -> str:
         return f"[{self.unit}] {self.lexical_value}"
 
+    def __reduce__(self):
+        """Preserve the explicit unit when AST trees are copied or deep-copied."""
+        return (type(self), (float(self), self.unit, self.lexical_value))
+
 
 class CP2KASTError(ValueError):
     """Raised when a structured CP2K tree edit is ambiguous or malformed."""
