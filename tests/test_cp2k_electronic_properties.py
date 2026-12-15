@@ -287,7 +287,7 @@ def test_cdd_fragment_workflow_builds_three_frozen_energy_decks_and_manifest():
         assert _cell_lengths(deck) == pytest.approx((30.0, 30.0, 30.0))
         assert "CUTOFF 500" in deck
         assert "REL_CUTOFF 60" in deck
-        assert "PSOLVER WAVELET" in deck
+        assert "POISSON_SOLVER WAVELET" in deck
         assert "TYPE DFTD3(BJ)" in deck
 
     assert result["valence_electrons"] == {
@@ -419,7 +419,7 @@ def test_fukui_workflow_freezes_coordinates_and_marks_boundary_charge_monitor():
         assert _cell_lengths(deck) == pytest.approx((30.0, 30.0, 30.0))
         assert "CUTOFF 500" in deck
         assert "REL_CUTOFF 60" in deck
-        assert "PSOLVER WAVELET" in deck
+        assert "POISSON_SOLVER WAVELET" in deck
         assert not re.search(r"(?im)^[ \t]*&CENTER_COORDINATES\b", deck)
         assert "TYPE DFTD3(BJ)" in deck
 
