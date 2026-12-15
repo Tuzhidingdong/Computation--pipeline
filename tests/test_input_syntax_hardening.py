@@ -63,7 +63,7 @@ def test_orca_valid_orca5_and_orca6_routes():
 
 
 def test_orca_rejects_unclosed_block_unknown_field_and_bad_keyword():
-    broken = ORCA_GOOD.replace("  nprocs 2", "  nproc 0").replace("end\\n", "", 1).replace("Grid5", "Grid99")
+    broken = ORCA_GOOD.replace("  nprocs 2", "  nproc 0").replace("end\n", "", 1).replace("Grid5", "Grid99")
     result = validate_orca_input_syntax(broken, version_dialect="orca_5")
     assert result["status"] == "FAIL"
     assert result["errors"]
