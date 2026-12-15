@@ -40,8 +40,8 @@ def generate(output_dir: Path, potential_path: Path) -> list[Path]:
             "atom_masses": {"Cu": 63.546},
             "force_field": {
                 "family": "eam",
-                "pair_style": "eam",
-                "pair_coeff": [f"* * {potential_path.name}"],
+                "pair_style": "eam/alloy",
+                "pair_coeff": [f"* * {potential_path.name} Cu"],
                 "required_packages": ["MANYBODY"],
                 "files": [potential],
             },
