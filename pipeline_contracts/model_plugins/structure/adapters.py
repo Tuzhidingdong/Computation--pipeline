@@ -1280,80 +1280,29 @@ def generate_slabs(
     source: Mapping[str, Any],
     recipe: Mapping[str, Any],
 ) -> dict[str, Any]:
-    """Generate symmetry-distinct surfaces via pymatgen SlabGenerator."""
-    required = (
-        "miller_index", "min_slab_size_angstrom", "min_vacuum_size_angstrom",
-        "center_slab", "primitive", "lll_reduce", "reorient_lattice",
-        "symmetrically_distinct",
-    )
-    missing = [key for key in required if key not in recipe]
-    if missing:
-        return decision_result(
-            "slab recipe lacks explicit settings: " + ", ".join(missing),
-            plugin="pymatgen_slab_generator",
-        )
-    try:
-        miller = recipe["miller_index"]
-        if not isinstance(miller, (list, tuple)) or len(miller) != 3 or any(
-            isinstance(x, bool) or not isinstance(x, int) for x in miller
-        ):
-            return decision_result("miller_index must be an explicit three-integer list", plugin="pymatgen_slab_generator")
-        if not isinstance(recipe["center_slab"], bool) or not isinstance(recipe["primitive"], bool) or not isinstance(recipe["lll_reduce"], bool) or not isinstance(recipe["reorient_lattice"], bool) or not isinstance(recipe["symmetrically_distinct"], bool):
-            return decision_result("slab boolean settings must be explicitly true/false", plugin="pymatgen_slab_generator")
-        if float(recipe["min_slab_size_angstrom"]) <= 0 or float(recipe["min_vacuum_size_angstrom"]) < 0:
-            return decision_result("slab and vacuum sizes must be positive/non-negative explicit values", plugin="pymatgen_slab_generator")
-        structure, source_record = _read_pymatgen_structure(source, "bulk_structure")
-        from pymatgen.core.surface import SlabGenerator
-        generator = SlabGenerator(
-            initial_structure=structure,
-            miller_index=tuple(miller),
-            min_slab_size=float(recipe["min_slab_size_angstrom"]),
-            min_vacuum_size=float(recipe["min_vacuum_size_angstrom"]),
-            lll_reduce=recipe["lll_reduce"],
-            center_slab=recipe["center_slab"],
-            primitive=recipe["primitive"],
-            reorient_lattice=recipe["reorient_lattice"],
-        )
-        slabs = generator.get_slabs(symmetrically_distinct=recipe["symmetrically_distinct"])
-        candidates = []
-        for index, slab in enumerate(slabs):
-            atoms = pymatgen_to_ase(slab)
-            candidates.append(ase_structure_mapping(
-                atoms,
-                structure_type="slab/surface",
-                source=source_record,
-                metadata={
-                    "builder": "pymatgen.SlabGenerator",
-                    "candidate_index": index,
-                    "miller_index": list(miller),
-                    "min_slab_size_angstrom": float(recipe["min_slab_size_angstrom"]),
-                    "min_vacuum_size_angstrom": float(recipe["min_vacuum_size_angstrom"]),
-                    "center_slab": recipe["center_slab"],
-                    "primitive": recipe["primitive"],
-                    "lll_reduce": recipe["lll_reduce"],
-                    "reorient_lattice": recipe["reorient_lattice"],
-                    "symmetrically_distinct": recipe["symmetrically_distinct"],
-                },
-            ))
-        return {
-            "schema_version": PLUGIN_SCHEMA_VERSION,
-            "plugin": "pymatgen_slab_generator",
-            "status": "CANDIDATES_READY_FOR_REVIEW" if candidates else "NO_CANDIDATES",
-            "source": source_record,
-            "candidates": candidates,
-            "provenance": {
-                "pymatgen_version": dependency_version("pymatgen", "pymatgen"),
-                "ase_version": dependency_version("ase", "ase"),
-            },
-        }
-    except Exception as exc:
-        return {
-            "schema_version": PLUGIN_SCHEMA_VERSION,
-            "plugin": "pymatgen_slab_generator",
-            "status": "FAILED",
-            "errors": [f"{type(exc).__name__}: {exc}"],
-        }
+    """Compatibility bridge to the registered crystallographic slab builder."""
+    from .crystal_slab import build_crystal_slab
 
+    result = build_crystal_slab(source, recipe)
+    status = result.get("status")
+    return {
+        "schema_version": PLUGIN_SCHEMA_VERSION,
+        "plugin": "pymatgen_slab_generator",
+        "status": (
+            "CANDIDATES_READY_FOR_REVIEW" if status == "SLABS_READY"
+            else status if status in {"NEEDS_DECISION", "FAILED", "NO_CANDIDATES"}
+            else "FAILED"
+        ),
+        "source": result.get("source"),
+        "candidates": [
+            row["structure"] for row in result.get("candidates", [])
+            if isinstance(row, Mapping) and "structure" in row
+        ],
+        "rejected_terminations": result.get("rejected_terminations", []),
+        "provenance": result.get("provenance", {}),
+        **({"errors": result["errors"]} if result.get("errors") else {}),
+        **({"decision_required": result["decision_required"]} if result.get("decision_required") else {}),
+    }
 
 def find_adsorption_sites(
     slab_source: Mapping[str, Any],
@@ -1421,97 +1370,35 @@ def build_adsorbate_candidates(
     adsorbate_mapping: Mapping[str, Any],
     recipe: Mapping[str, Any],
 ) -> dict[str, Any]:
-    """Place an explicit adsorbate at pymatgen-enumerated sites.
+    """Compatibility bridge to the registered periodic-slab adsorbate builder."""
+    from .crystal_slab import adsorb_on_crystal_slab
 
-    No adsorption height, orientation, repeat, or site selection is guessed.
-    The input adsorbate must already have explicit species and Cartesian
-    coordinates in Angstrom.
-    """
-    required = (
-        "height_angstrom", "distance_angstrom", "positions", "symm_reduce",
-        "near_reduce", "translate", "reorient", "repeat",
-    )
-    missing = [key for key in required if key not in recipe]
-    if missing:
-        return decision_result(
-            "adsorbate recipe lacks explicit settings: " + ", ".join(missing),
-            plugin="pymatgen_adsorbate_builder",
-        )
-    if not isinstance(adsorbate_mapping, Mapping):
-        return decision_result("adsorbate_mapping must be an explicit structure Mapping", plugin="pymatgen_adsorbate_builder")
-    species = adsorbate_mapping.get("species")
-    coordinates = adsorbate_mapping.get("positions_angstrom")
-    if not isinstance(species, list) or not species or not isinstance(coordinates, list) or len(coordinates) != len(species):
-        return decision_result("adsorbate_mapping requires matching non-empty species and positions_angstrom arrays", plugin="pymatgen_adsorbate_builder")
-    if type(recipe["translate"]) is not bool or type(recipe["reorient"]) is not bool:
-        return decision_result("translate and reorient must be explicit booleans", plugin="pymatgen_adsorbate_builder")
-    repeat = recipe["repeat"]
-    if repeat is not None and (
-        not isinstance(repeat, (list, tuple)) or len(repeat) != 3
-        or any(isinstance(value, bool) or not isinstance(value, int) or value < 1 for value in repeat)
-    ):
-        return decision_result("repeat must be null or an explicit three-positive-integer list", plugin="pymatgen_adsorbate_builder")
-    try:
-        slab, source_record = _read_pymatgen_structure(slab_source, "slab_source")
-        from pymatgen.core import Molecule
-        from pymatgen.core.adsorption import AdsorbateSiteFinder
-        molecule = Molecule(species, coordinates)
-        finder = AdsorbateSiteFinder(slab, height=float(recipe["height_angstrom"]))
-        sites = finder.find_adsorption_sites(
-            distance=float(recipe["distance_angstrom"]),
-            positions=list(recipe["positions"]),
-            symm_reduce=float(recipe["symm_reduce"]),
-            near_reduce=float(recipe["near_reduce"]),
-        )
-        candidates = []
-        for site_type, coordinates_list in sites.items():
-            for site_index, coordinate in enumerate(coordinates_list):
-                adsorbed = finder.add_adsorbate(
-                    molecule,
-                    coordinate,
-                    repeat=repeat,
-                    translate=recipe["translate"],
-                    reorient=recipe["reorient"],
-                )
-                atoms = pymatgen_to_ase(adsorbed)
-                metadata = {
-                    "builder": "pymatgen.AdsorbateSiteFinder.add_adsorbate",
-                    "site_type": site_type,
-                    "site_index": site_index,
-                    "adsorption_coordinate_angstrom": [float(x) for x in coordinate],
-                    "adsorbate_structure": jsonable(adsorbate_mapping),
-                    "settings": jsonable(recipe),
-                    "source_sha256": source_record["sha256"],
-                }
-                structure_mapping = ase_structure_mapping(
-                    atoms,
-                    structure_type="adsorption",
-                    source=source_record,
-                    metadata=metadata,
-                )
-                candidate_id = hashlib.sha256(
-                    json.dumps(structure_mapping, sort_keys=True).encode("utf-8")
-                ).hexdigest()[:16]
-                candidates.append({"candidate_id": candidate_id, "structure": structure_mapping})
-        return {
-            "schema_version": PLUGIN_SCHEMA_VERSION,
-            "plugin": "pymatgen_adsorbate_builder",
-            "status": "CANDIDATES_READY_FOR_REVIEW" if candidates else "NO_CANDIDATES",
-            "source": source_record,
-            "candidates": candidates,
-            "provenance": {
-                "pymatgen_version": dependency_version("pymatgen", "pymatgen"),
-                "ase_version": dependency_version("ase", "ase"),
-            },
-        }
-    except Exception as exc:
-        return {
-            "schema_version": PLUGIN_SCHEMA_VERSION,
-            "plugin": "pymatgen_adsorbate_builder",
-            "status": "FAILED",
-            "errors": [f"{type(exc).__name__}: {exc}"],
-        }
-
+    legacy_recipe = dict(recipe)
+    if "binding_height_angstrom" not in legacy_recipe:
+        legacy_recipe["binding_height_angstrom"] = 0.0
+    if "anchor_index" not in legacy_recipe:
+        legacy_recipe["anchor_index"] = 0
+    if "supercell_repeat" not in legacy_recipe and legacy_recipe.get("repeat") is not None:
+        repeat = legacy_recipe["repeat"]
+        if isinstance(repeat, (list, tuple)) and len(repeat) == 3:
+            legacy_recipe["supercell_repeat"] = [int(repeat[0]), int(repeat[1]), 1]
+    result = adsorb_on_crystal_slab(slab_source, adsorbate_mapping, legacy_recipe)
+    status = result.get("status")
+    return {
+        "schema_version": PLUGIN_SCHEMA_VERSION,
+        "plugin": "pymatgen_adsorbate_builder",
+        "status": (
+            "CANDIDATES_READY_FOR_REVIEW" if status == "ADSORPTION_CANDIDATES_READY"
+            else status if status in {"NEEDS_DECISION", "FAILED", "NO_CANDIDATES"}
+            else "FAILED"
+        ),
+        "source": result.get("source"),
+        "candidates": result.get("candidates", []),
+        "rejected_sites": result.get("rejected_sites", []),
+        "provenance": result.get("provenance", {}),
+        **({"errors": result["errors"]} if result.get("errors") else {}),
+        **({"decision_required": result["decision_required"]} if result.get("decision_required") else {}),
+    }
 
 def build_finite_metal_cluster(
     recipe: Mapping[str, Any],

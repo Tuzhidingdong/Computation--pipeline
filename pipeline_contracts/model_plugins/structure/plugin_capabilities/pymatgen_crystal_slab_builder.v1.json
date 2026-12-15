@@ -1,0 +1,133 @@
+{
+  "schema_version": "structure_plugin_capability/1.0.0",
+  "plugin_id": "pymatgen_crystal_slab_builder",
+  "plugin_type": "BUILDER",
+  "capability_id": "structure.periodic_slab.crystal_builder",
+  "capability_version": "1.0.0",
+  "model_type_scope": "MODEL_NEUTRAL",
+  "model_types": [],
+  "supported_elements": [
+    "*"
+  ],
+  "supported_compositions": [],
+  "geometry_types": [
+    "periodic_crystal_surface"
+  ],
+  "supported_formats": [
+    "cif",
+    "poscar",
+    "ase_atoms",
+    "pymatgen_structure",
+    "cod_structure",
+    "structure_mapping"
+  ],
+  "output_format": "application/vnd.pipeline.ase-structure+json",
+  "parameter_schema": {
+    "type": "object",
+    "properties": {
+      "miller_index": {
+        "type": "array",
+        "minItems": 3,
+        "maxItems": 3,
+        "items": {
+          "type": "integer"
+        }
+      },
+      "n_layers": {
+        "type": "integer",
+        "minimum": 2
+      },
+      "min_slab_size_angstrom": {
+        "type": "number",
+        "exclusiveMinimum": 0
+      },
+      "vacuum_angstrom": {
+        "type": "number",
+        "exclusiveMinimum": 0
+      },
+      "min_vacuum_size_angstrom": {
+        "type": "number",
+        "exclusiveMinimum": 0
+      },
+      "primitive": {
+        "type": "boolean"
+      },
+      "lll_reduce": {
+        "type": "boolean"
+      },
+      "reorient_lattice": {
+        "type": "boolean"
+      },
+      "symmetrically_distinct": {
+        "type": "boolean"
+      },
+      "require_symmetric": {
+        "type": "boolean"
+      },
+      "reject_polar": {
+        "type": "boolean"
+      },
+      "layer_tolerance_angstrom": {
+        "type": "number",
+        "exclusiveMinimum": 0
+      },
+      "fixed_bottom_layers": {
+        "type": "integer",
+        "minimum": 0
+      },
+      "supercell_repeat": {
+        "type": "array",
+        "minItems": 3,
+        "maxItems": 3,
+        "items": {
+          "type": "integer",
+          "minimum": 1
+        }
+      },
+      "min_lateral_length_angstrom": {
+        "type": "number",
+        "exclusiveMinimum": 0
+      }
+    },
+    "required": [
+      "miller_index"
+    ],
+    "oneOf": [
+      {
+        "required": [
+          "n_layers"
+        ],
+        "not": {
+          "required": [
+            "min_slab_size_angstrom"
+          ]
+        }
+      },
+      {
+        "required": [
+          "min_slab_size_angstrom"
+        ],
+        "not": {
+          "required": [
+            "n_layers"
+          ]
+        }
+      }
+    ],
+    "additionalProperties": false
+  },
+  "platforms": [
+    "linux",
+    "win32",
+    "darwin"
+  ],
+  "applicability_status": "VERIFIED_FOR_SCOPE",
+  "execution_status": "AVAILABLE",
+  "entrypoint": "pipeline_contracts.model_plugins.structure.adapters:generate_slabs",
+  "description": "Model-neutral pymatgen SlabGenerator and ASE builder. Produces periodic slab mappings with exact observed layer counts, termination metadata, lateral repeats, orthogonal c axis and FixAtoms bottom masks; the ASE structure representation is usable by CP2K and LAMMPS adapters.",
+  "supported_calculation_operations": [
+    "lammps.minimize",
+    "lammps.nvt",
+    "lammps.npt"
+  ]
+}
