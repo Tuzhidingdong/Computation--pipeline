@@ -20,7 +20,7 @@ def test_builtin_input_registry_exposes_cp2k_orca_and_lammps_without_aliasing() 
     assert {"cp2k", "orca", "lammps"} <= set(backends)
     assert get_calculation_input_backend("CP2K").capability.backend_id == "cp2k"
     assert get_calculation_input_backend("orca").capability.operations == (
-        "orca.sp", "orca.opt", "orca.freq"
+        "orca.sp", "orca.opt", "orca.freq", "orca.opt_freq"
     )
     assert get_calculation_input_backend("lammps").capability.operations == (
         "lammps.minimize", "lammps.nvt", "lammps.npt"
