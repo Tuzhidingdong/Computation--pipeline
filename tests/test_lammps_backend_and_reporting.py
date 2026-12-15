@@ -87,7 +87,7 @@ def _prepare(tmp_path: Path, profile: dict, operation: str, structure: dict, pac
         context={
             "runtime_packages": packages,
             "dry_run": True,
-            **({"runtime_version": runtime_version} if runtime_version else {}),
+            "runtime_version": runtime_version or "22 Jul 2025",
             **({"model_family": model_family} if model_family else {}),
         },
     )
