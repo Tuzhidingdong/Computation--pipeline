@@ -214,60 +214,75 @@ def _support_surface_normal(
     support: np.ndarray,
     cluster: np.ndarray | None = None,
 ) -> tuple[np.ndarray, float]:
-    """Estimate the local outward carrier normal and its top-surface height."""
+    """Estimate the outward carrier normal from its exposed local surface.
+
+    A thick support is not a single PCA plane: a whole-structure PCA can
+    mistake the stack direction for an in-plane axis.  When the supported
+    cluster is available, its centroid identifies which carrier face is
+    exposed.  We select atoms on that face first, then fit the local surface
+    plane.  This also fixes the otherwise arbitrary sign of the fitted normal.
+    """
     support = np.asarray(support, dtype=float)
     if support.ndim != 2 or support.shape[1] != 3 or len(support) < 3:
         raise ValueError("at least three finite support coordinates are required")
+    if not np.isfinite(support).all():
+        raise ValueError("support coordinates must be finite")
+
     origin = support.mean(axis=0)
     centered = support - origin
-    _, singular_values, vh = np.linalg.svd(centered, full_matrices=False)
-    if len(singular_values) < 2 or singular_values[1] <= 1.0e-8:
-        raise ValueError("support atoms do not define a stable surface plane")
-    normal = _normalise(vh[-1], "support surface normal")
 
-    # Use the topmost support layer to distinguish the physical outside from
-    # the arbitrary sign returned by SVD.  A local PCA on that layer improves
-    # stability for supports with finite thickness or gentle curvature.
-    preliminary_projection = centered @ normal
-    top_cutoff = float(np.quantile(preliminary_projection, 0.75))
-    top_mask = preliminary_projection >= top_cutoff - 1.0e-10
-    top_layer = support[top_mask]
-    if len(top_layer) >= 3:
+    if cluster is not None:
+        cluster = np.asarray(cluster, dtype=float)
+        if cluster.ndim != 2 or cluster.shape[1] != 3 or len(cluster) == 0:
+            raise ValueError("cluster coordinates must be a non-empty N x 3 array")
+        if not np.isfinite(cluster).all():
+            raise ValueError("cluster coordinates must be finite")
+        outward = cluster.mean(axis=0) - origin
+        outward_norm = float(np.linalg.norm(outward))
+        if outward_norm <= 1.0e-8:
+            raise ValueError("cluster centroid does not identify an outward support direction")
+        outward_direction = outward / outward_norm
+
+        # Select the outermost quarter in the cluster-facing direction.  This
+        # identifies the exposed layer before PCA, even when the support has
+        # several stacked layers and is thicker than its lateral dimensions.
+        projections = centered @ outward_direction
+        top_count = min(len(support), max(3, int(math.ceil(0.25 * len(support)))))
+        top_indices = np.argsort(projections, kind="stable")[-top_count:]
+        top_layer = support[top_indices]
+        local_centered = top_layer - top_layer.mean(axis=0)
+        _, local_singular, local_vh = np.linalg.svd(local_centered, full_matrices=False)
+        if len(local_singular) < 2 or local_singular[1] <= 1.0e-8:
+            raise ValueError("cluster-facing support atoms do not define a stable surface plane")
+        normal = _normalise(local_vh[-1], "top-layer surface normal")
+        alignment = float(np.dot(normal, outward_direction))
+        if abs(alignment) <= 0.12:
+            raise ValueError("support surface normal is ambiguous relative to the cluster centroid")
+        if alignment < 0.0:
+            normal = -normal
+    else:
+        # Without a cluster or an explicit outward vector the exposed side is
+        # unknowable for a thick support.  Retain a deterministic PCA fallback
+        # for thin, approximately planar supports.
+        _, singular_values, vh = np.linalg.svd(centered, full_matrices=False)
+        if len(singular_values) < 2 or singular_values[1] <= 1.0e-8:
+            raise ValueError("support atoms do not define a stable surface plane")
+        normal = _normalise(vh[-1], "support surface normal")
+        projections = centered @ normal
+        top_count = min(len(support), max(3, int(math.ceil(0.25 * len(support)))))
+        top_indices = np.argsort(projections, kind="stable")[-top_count:]
+        top_layer = support[top_indices]
         local_centered = top_layer - top_layer.mean(axis=0)
         _, local_singular, local_vh = np.linalg.svd(local_centered, full_matrices=False)
         if len(local_singular) >= 2 and local_singular[1] > 1.0e-8:
             local_normal = _normalise(local_vh[-1], "top-layer surface normal")
-            # Prefer the locally fitted surface when it is defined; the
-            # centroid-to-surface vector below supplies its physical sign.
-            normal = local_normal
+            outward = top_layer.mean(axis=0) - origin
+            alignment = float(np.dot(outward, local_normal))
+            if abs(alignment) > 1.0e-8:
+                normal = local_normal if alignment > 0.0 else -local_normal
 
-    outward = top_layer.mean(axis=0) - origin
-    outward_norm = float(np.linalg.norm(outward))
-    alignment = float(np.dot(outward, normal))
-    if outward_norm <= 1.0e-8 or abs(alignment) <= 0.08 * outward_norm:
-        cluster_vector = (
-            np.asarray(cluster, dtype=float).mean(axis=0) - origin
-            if cluster is not None and len(cluster) else np.zeros(3, dtype=float)
-        )
-        cluster_norm = float(np.linalg.norm(cluster_vector))
-        cluster_alignment = float(np.dot(cluster_vector, normal))
-        if cluster_norm <= 1.0e-8 or abs(cluster_alignment) <= 0.12 * cluster_norm:
-            raise ValueError("support surface normal is unstable: top-surface outward direction is ambiguous")
-        outward = cluster_vector
-        alignment = cluster_alignment
-    if alignment < 0.0:
-        normal = -normal
-
-    # The top-surface direction is the primary orientation reference.  A
-    # cluster below the carrier indicates a non-adsorption geometry, so it is
-    # not allowed to silently flip the outward normal.
-    if cluster is not None and len(cluster):
-        cluster_vector = np.asarray(cluster, dtype=float).mean(axis=0) - origin
-        if float(np.dot(cluster_vector, normal)) < -0.25 * max(float(np.linalg.norm(cluster_vector)), 1.0e-12):
-            raise ValueError("cluster centroid lies opposite the calibrated carrier outward normal")
     surface_projection = float(np.quantile(support @ normal, 0.95))
     return normal, surface_projection
-
 
 def classify_cluster_sites(
     structure: Any,
