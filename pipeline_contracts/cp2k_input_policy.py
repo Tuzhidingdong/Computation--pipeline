@@ -787,12 +787,12 @@ def bind_restart_artifacts(
         "bindings": [],
     }
     source_scf = _block(deck, "SCF")
-    source_wfn_count = len(re.findall(r"(?im)^[ \\t]*WFN_RESTART_FILE_NAME\\b", deck))
+    source_wfn_count = len(re.findall(r"(?im)^[ \t]*WFN_RESTART_FILE_NAME\b", deck))
     misplaced_wfn_source = False
     if source_scf is not None and source_wfn_count == 1:
         direct_indent = source_scf.group("indent") + "  "
         misplaced_wfn_source = any(
-            line.startswith(direct_indent)
+            len(line) - len(line.lstrip(" \t")) == len(direct_indent)
             and line.strip().upper().startswith("WFN_RESTART_FILE_NAME")
             for line in source_scf.group("body").splitlines()
         )
@@ -1242,20 +1242,20 @@ def ensure_nonperiodic_box(
             if topology_block else None
         )
         abc_match = (
-            re.search(r"(?im)^[ \\t]*ABC\\s+(\\S+)\\s+(\\S+)\\s+(\\S+)", cell_block.group("body"))
+            re.search(r"(?im)^[ \t]*ABC\s+(\S+)\s+(\S+)\s+(\S+)", cell_block.group("body"))
             if cell_block else None
         )
         abc_values = [_number(value) for value in abc_match.groups()] if abc_match else []
         cell_periodic = (
-            re.search(r"(?im)^[ \\t]*PERIODIC\\s+(\\S+)", cell_block.group("body"))
+            re.search(r"(?im)^[ \t]*PERIODIC\s+(\S+)", cell_block.group("body"))
             if cell_block else None
         )
         poisson_solver_match = (
-            re.search(r"(?im)^[ \\t]*(?:POISSON_SOLVER|PSOLVER)\\s+(\\S+)", poisson_block.group("body"))
+            re.search(r"(?im)^[ \t]*(?:POISSON_SOLVER|PSOLVER)\s+(\S+)", poisson_block.group("body"))
             if poisson_block else None
         )
         poisson_periodic = (
-            re.search(r"(?im)^[ \\t]*PERIODIC\\s+(\\S+)", poisson_block.group("body"))
+            re.search(r"(?im)^[ \t]*PERIODIC\s+(\S+)", poisson_block.group("body"))
             if poisson_block else None
         )
         box_already_satisfied = (
