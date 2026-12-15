@@ -172,10 +172,28 @@ def validate_orca_input_syntax(deck_text: str, *, version_dialect: str) -> dict[
             continue
 
         if blocks:
+            current = blocks[-1]
+            if current.startswith("geom/"):
+                child = current.split("/", 1)[1]
+                if not (line.startswith("{") and line.endswith("}")):
+                    errors.append(f"line {lineno}: %{child} entries in %geom must use a complete brace-delimited record")
+                    continue
+                fields = line[1:-1].split()
+                allowed_kinds = {"B", "A", "D"}
+                if len(fields) < 3 or fields[0].upper() not in allowed_kinds:
+                    errors.append(f"line {lineno}: invalid %{child} geometry record")
+                elif child == "scan" and "=" not in fields:
+                    errors.append(f"line {lineno}: %scan record must declare an explicit '=' scan range")
+                continue
             key_value = line.split(None, 1)
             key = key_value[0].casefold()
             value = key_value[1].strip() if len(key_value) > 1 else ""
-            current = blocks[-1]
+            if current == "geom" and key in {"constraints", "scan"} and not value:
+                if any(item[0] == key for item in block_fields.get("geom", [])):
+                    errors.append(f"line {lineno}: duplicate %{key} sub-block in %geom")
+                block_fields.setdefault("geom", []).append((key, value, lineno))
+                blocks.append(f"geom/{key}")
+                continue
             if key not in _BLOCK_FIELDS[current]:
                 errors.append(f"line {lineno}: unknown field {key_value[0]!r} in %{current}")
                 continue
