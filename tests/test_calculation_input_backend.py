@@ -5,6 +5,7 @@ from pathlib import Path
 
 import pytest
 
+from pipeline_contracts.input_backends.cp2k import _parse_cp2k_text
 from pipeline_contracts.calculation_input import (
     CalculationInputError,
     calculation_input_from_user_supplied_handoff,
@@ -17,7 +18,60 @@ def _handoff(root: Path, *, project="project-a", run="run-a", target="target-a",
              case="case-a", package="package-a", package_digest="a" * 64):
     root.mkdir(parents=True, exist_ok=True)
     deck = root / "case α.inp"
-    payload = b"&GLOBAL\n  RUN_TYPE ENERGY\n&END GLOBAL\n"
+    payload = b"""&GLOBAL
+  PROJECT user_supplied_fixture
+  RUN_TYPE ENERGY
+&END GLOBAL
+&FORCE_EVAL
+  METHOD QS
+  &DFT
+    BASIS_SET_FILE_NAME BASIS_MOLOPT
+    POTENTIAL_FILE_NAME GTH_POTENTIALS
+    CHARGE 0
+    MULTIPLICITY 1
+    &MGRID
+      CUTOFF 400
+      REL_CUTOFF 60
+    &END MGRID
+    &QS
+      METHOD GPW
+    &END QS
+    &SCF
+      SCF_GUESS ATOMIC
+      EPS_SCF 1.0E-6
+      MAX_SCF 80
+      &OT
+        MINIMIZER DIIS
+        PRECONDITIONER FULL_ALL
+      &END OT
+    &END SCF
+    &POISSON
+      POISSON_SOLVER WAVELET
+      PERIODIC NONE
+    &END POISSON
+    &XC
+      &XC_FUNCTIONAL PBE
+      &END XC_FUNCTIONAL
+    &END XC
+  &END DFT
+  &SUBSYS
+    &CELL
+      ABC 14.0 14.0 14.0
+      PERIODIC NONE
+    &END CELL
+    &COORD
+      UNIT ANGSTROM
+      H 6.000000 6.000000 6.000000
+      H 6.740000 6.000000 6.000000
+    &END COORD
+    &KIND H
+      ELEMENT H
+      BASIS_SET DZVP-MOLOPT-SR-GTH
+      POTENTIAL GTH-PBE-q1
+    &END KIND
+  &END SUBSYS
+&END FORCE_EVAL
+"""
     deck.write_bytes(payload)
     return {
         "source_kind": "USER_SUPPLIED",
@@ -87,8 +141,10 @@ def test_cp2k_parser_recognizes_both_comment_markers_without_truncating_quoted_p
         '&END FORCE_EVAL\n',
         encoding="utf-8",
     )
-    backend = get_calculation_input_backend("cp2k")
-    parsed = backend.parse_input(deck, format_id="cp2k_input", context={})
+    # Exercise the lexical CP2K parser here; the deliberately minimal deck is
+    # not a complete schema-valid ENERGY calculation and must not be sent
+    # through the strict cp2klint execution gate.
+    parsed = _parse_cp2k_text(deck.read_text(encoding="utf-8"))
     assert parsed["status"] == "PASS"
     assert parsed["run_type"] == "ENERGY"
     assert parsed["includes"] == ["relative/include!#name.inc"]

@@ -21,6 +21,7 @@ from ..calculation_input import (
 from ..cp2k_input_advisor import refine_cp2k_draft_once
 from ..cp2k_input_policy import apply_cp2k_input_policy
 from ..cp2k_coordinate_guard import validate_cp2k_coordinate_bounds
+from ..cp2k_ast_guard import validate_cp2k_deck_syntax
 
 
 def _cp2k_file_name_tokens(value: Any, label: str) -> list[str]:
@@ -1345,6 +1346,15 @@ class CP2KCalculationInputBackend:
         except OSError as exc:
             return {"status": "BLOCKED", "reason": f"CP2K input cannot be read: {exc}"}
         parsed = _parse_cp2k_text(text)
+        syntax = validate_cp2k_deck_syntax(
+            text,
+            cp2k_version=context.get("cp2k_version") or context.get("runtime_version") or context.get("tool_version"),
+            strict=True,
+        )
+        parsed["syntax_validation"] = {key: value for key, value in syntax.items() if key != "ast"}
+        if syntax.get("status") != "PASS":
+            parsed["status"] = syntax.get("status", "FAIL")
+            parsed.setdefault("errors", []).extend(syntax.get("errors") or ["CP2K AST syntax validation did not pass"])
         parsed["format_id"] = format_id
         parsed["input_path"] = str(input_path)
         return parsed
@@ -1370,11 +1380,17 @@ class CP2KCalculationInputBackend:
                 "reason": f"CP2K validator does not support format {format_id!r}",
             }
         if str(parsed.get("status", "")).upper() != "PASS":
-            return {"status": "FAIL", "reason": "CP2K parser did not pass"}
+            return {"status": parsed.get("status", "FAIL"), "reason": "CP2K parser or AST syntax validation did not pass", "errors": parsed.get("errors", [])}
         try:
-            coordinate_check = validate_cp2k_coordinate_bounds(
-                Path(input_path).read_text(encoding="utf-8")
+            final_text = Path(input_path).read_text(encoding="utf-8")
+            syntax = validate_cp2k_deck_syntax(
+                final_text,
+                cp2k_version=context.get("cp2k_version") or context.get("runtime_version") or context.get("tool_version"),
+                strict=True,
             )
+            if syntax.get("status") != "PASS":
+                return {"status": syntax.get("status", "FAIL"), "reason": "CP2K XML-schema AST/cp2klint validation did not pass", "errors": syntax.get("errors", [])}
+            coordinate_check = validate_cp2k_coordinate_bounds(final_text)
         except (OSError, UnicodeError, ValueError) as exc:
             return {"status": "FAIL", "reason": f"CP2K finite-cell coordinate check failed: {type(exc).__name__}: {exc}"}
         if not coordinate_check.get("passed", False):
@@ -1857,6 +1873,17 @@ class CP2KCalculationInputBackend:
         final_draft = str(advised["draft"])
         if run_type == "ENERGY":
             final_draft = _remove_cp2k_center_coordinates(final_draft)
+        syntax = validate_cp2k_deck_syntax(
+            final_draft,
+            cp2k_version=context.get("cp2k_version") or context.get("runtime_version") or next((item.get("tool_version") for item in (getattr(plan, "calculations", ()) or ()) if item.get("id") == stage.get("id")), None),
+            strict=True,
+        )
+        if syntax.get("status") != "PASS":
+            raise CalculationInputError(
+                "final CP2K deck failed strict XML-schema AST/cp2klint gate: "
+                + "; ".join(syntax.get("errors") or [str(syntax.get("status"))]),
+                code=("CP2K_AST_SYNTAX_BLOCKED" if syntax.get("status") == "BLOCKED" else "CP2K_AST_SYNTAX_INVALID"),
+            )
         return CP2KGeneratedDraft(
             final_draft,
             generation_status=advised["status"],

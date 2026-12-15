@@ -6,8 +6,9 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from pipeline_contracts.cp2k_electronic_workflows import prepare_cdd_fragment_inputs
+from pipeline_contracts.cp2k_electronic_workflows import prepare_cdd_fragment_inputs, prepare_fukui_single_points
 from pipeline_contracts.cp2k_input_policy import apply_cp2k_electronic_properties_policy
+from pipeline_contracts.cp2k_ast_guard import validate_cp2k_deck_syntax
 from pipeline_contracts.cp2k_vibrational_workflows import build_cp2k_vibrational_input
 
 
@@ -92,9 +93,53 @@ H 6.740000 6.000000 6.000000
 """
 
 
+def _broken_symmetry_deck() -> str:
+    """Create a two-site UKS/BS syntax case with separate H KIND records."""
+    first = """    &KIND H
+      ELEMENT H
+      BASIS_SET DZVP-MOLOPT-SR-GTH
+      POTENTIAL GTH-PBE-q1
+      &BS
+        &ALPHA
+          NEL 1
+          L 0
+          N 1
+        &END ALPHA
+        &BETA
+          NEL 0
+          L 0
+          N 1
+        &END BETA
+      &END BS
+    &END KIND
+"""
+    second = first.replace("&KIND H", "&KIND H_B", 1)
+    # Invert alpha/beta occupations for the second magnetic site.
+    second = second.replace("NEL 1", "NEL X", 1).replace("NEL 0", "NEL 1", 1).replace("NEL X", "NEL 0", 1)
+    deck = ENERGY_DECK.replace(
+        "      H 6.000000 6.000000 6.000000",
+        "      H_A 6.000000 6.000000 6.000000",
+    ).replace(
+        "      H 6.740000 6.000000 6.000000",
+        "      H_B 6.740000 6.000000 6.000000",
+    )
+    original = """    &KIND H
+      ELEMENT H
+      BASIS_SET DZVP-MOLOPT-SR-GTH
+      POTENTIAL GTH-PBE-q1
+    &END KIND
+"""
+    if original not in deck:
+        raise RuntimeError("reference KIND block was not found in CP2K syntax fixture")
+    return deck.replace(original, first + second)
+
+
 def generate(output_dir: Path) -> list[Path]:
     output_dir.mkdir(parents=True, exist_ok=True)
-    generated: dict[str, str] = {}
+    generated: dict[str, str] = {
+        "energy.inp": ENERGY_DECK,
+        "geo-opt.inp": GEO_OPT_DECK,
+    }
 
     electronic = apply_cp2k_electronic_properties_policy(
         ENERGY_DECK,
@@ -139,13 +184,30 @@ def generate(output_dir: Path) -> list[Path]:
     generated["vibrational-full-hessian.inp"] = full_vibration
     generated["vibrational-partial-hessian.inp"] = partial_vibration
 
+    # Independent broken-symmetry KIND/BS parsing case.
+    generated["broken-symmetry-energy.inp"] = _broken_symmetry_deck()
+
+    # Fukui N/N-1/N+1 frozen-coordinate set; H2 has electron counts 2/1/3.
+    fukui = prepare_fukui_single_points(
+        {"elements": ["H", "H"], "positions": [[6.0, 6.0, 6.0], [6.74, 6.0, 6.0]]},
+        ENERGY_DECK,
+        system_label="cp2k_2025_2_fukui",
+        electronic_properties={"e_density_cube": True, "v_hartree_cube": True, "molden": True},
+    )
+    for role, deck in fukui["inputs"].items():
+        generated[f"fukui-{role}.inp"] = deck
+
     paths: list[Path] = []
     for filename, deck in generated.items():
+        syntax = validate_cp2k_deck_syntax(deck, cp2k_version="2025.2", strict=True)
+        if syntax.get("status") != "PASS":
+            detail = "; ".join(syntax.get("errors") or [str(syntax.get("status"))])
+            raise RuntimeError(f"{filename} failed CP2K 2025.2 AST/cp2klint gate: {detail}")
         path = output_dir / filename
         path.write_text(deck, encoding="utf-8", newline="\n")
         paths.append(path)
-    if len(paths) != 6:
-        raise RuntimeError(f"expected six CP2K syntax decks, generated {len(paths)}")
+    if len(paths) != 12:
+        raise RuntimeError(f"expected twelve CP2K syntax decks, generated {len(paths)}")
     return paths
 
 

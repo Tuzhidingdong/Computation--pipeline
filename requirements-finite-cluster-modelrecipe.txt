@@ -6,3 +6,4 @@ pytest>=8.0
 openpyxl>=3.1
 rdkit>=2024.3
 stk==2026.10.25.0
+cp2k-input-tools==0.9.3

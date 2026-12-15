@@ -6,6 +6,7 @@ import re
 from pathlib import Path
 from typing import Any, Mapping, Sequence
 
+from .cp2k_ast_guard import validate_cp2k_deck_syntax
 from .cp2k_input_policy import (
     CP2KInputPolicyError,
     apply_cp2k_electronic_properties_policy,
@@ -20,6 +21,15 @@ _FLOAT_RE = re.compile(r"^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[Ee][+-]?\d+)?$")
 
 class CP2KElectronicWorkflowError(CP2KInputPolicyError):
     """Raised when a frozen electronic-property workflow is unsafe or incomplete."""
+
+
+def _require_cp2k_ast(deck: str, label: str) -> None:
+    result = validate_cp2k_deck_syntax(deck, strict=True)
+    if result.get("status") != "PASS":
+        detail = "; ".join(result.get("errors") or [str(result.get("status"))])
+        raise CP2KElectronicWorkflowError(
+            f"{label} failed strict CP2K XML-schema AST/cp2klint validation: {detail}"
+        )
 
 
 def _section_matches(text: str, name: str) -> list[re.Match[str]]:
@@ -1171,6 +1181,7 @@ def prepare_cdd_fragment_inputs(
             restart_receipts[role] = restart_receipt
         if re.search(r"(?im)^[ \t]*&CENTER_COORDINATES\b", clone):
             raise CP2KElectronicWorkflowError("ENERGY fragment deck still contains CENTER_COORDINATES")
+        _require_cp2k_ast(clone, f"CDD {role}")
         decks[role] = clone
 
     cdd_records = {
@@ -1306,6 +1317,7 @@ def prepare_fukui_single_points(
             restart_receipts[role] = restart_receipt
         if re.search(r"(?im)^[ \t]*&CENTER_COORDINATES\b", clone):
             raise CP2KElectronicWorkflowError("Fukui ENERGY deck still contains CENTER_COORDINATES")
+        _require_cp2k_ast(clone, f"Fukui {role}")
         decks[role] = clone
 
     fukui_records = {
