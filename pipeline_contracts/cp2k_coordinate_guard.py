@@ -124,40 +124,31 @@ def center_cp2k_coordinates(text: str, cell: Sequence[float]) -> str:
     if not isinstance(coord, dict):
         return text
     raw_rows = coord.get("*", coord.get("+*"))
-    rows = raw_rows if isinstance(raw_rows, list) else [raw_rows] if isinstance(raw_rows, str) else []
-    records: list[tuple[str, list[float]]] = []
-    for row in rows:
-        if not isinstance(row, str):
-            continue
-        match = _ATOM_LINE.match(row)
-        if match is None:
-            continue
-        try:
-            xyz = [float(match.group(axis)) for axis in ("x", "y", "z")]
-        except (TypeError, ValueError):
-            continue
-        if all(math.isfinite(value) for value in xyz):
-            records.append((row, xyz))
-    if not records:
+    if isinstance(raw_rows, (list, tuple)):
+        if raw_rows and not isinstance(raw_rows[0], (list, tuple)):
+            rows = [tuple(raw_rows)]
+        else:
+            rows = [tuple(row) for row in raw_rows if isinstance(row, (list, tuple))]
+    else:
+        rows = []
+    if not rows:
         return text
-    centered = iter(_center([item[1] for item in records], cell))
-    next_rows: list[str] = []
-    for row in rows:
-        if not isinstance(row, str):
-            continue
-        match = _ATOM_LINE.match(row)
-        if match is None:
-            next_rows.append(row)
-            continue
+    coordinates: list[list[float]] = []
+    for index, row in enumerate(rows):
+        if len(row) < 4:
+            raise ValueError(f"malformed CP2K AST coordinate record {index}")
         try:
-            [float(match.group(axis)) for axis in ("x", "y", "z")]
-            xyz = next(centered)
-            next_rows.append(
-                match.group("prefix") + match.group("label") + " "
-                + " ".join(_fmt(value) for value in xyz) + match.group("tail")
-            )
-        except (ValueError, StopIteration):
-            next_rows.append(row)
+            xyz = [float(value) for value in row[1:4]]
+        except (TypeError, ValueError) as exc:
+            raise ValueError(f"non-numeric CP2K AST coordinate record {index}") from exc
+        if not all(math.isfinite(value) for value in xyz):
+            raise ValueError(f"non-finite CP2K AST coordinate record {index}")
+        coordinates.append(xyz)
+    centered = _center(coordinates, cell)
+    next_rows = [
+        (str(row[0]), *(_fmt(value) for value in xyz), *row[4:])
+        for row, xyz in zip(rows, centered)
+    ]
     key = "*" if "*" in coord else "+*"
     coord[key] = next_rows
     return serialize_ast(tree)
