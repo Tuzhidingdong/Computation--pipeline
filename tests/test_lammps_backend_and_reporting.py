@@ -423,6 +423,7 @@ def test_bscc_a_2019_runtime_supports_eam_and_molecular_but_fails_closed_for_mis
         "force_field": {
             "family": "molecular",
             "pair_style": "lj/cut/coul/long",
+            "pair_style_arguments": ["10.0", "10.0"],
             "pair_coeff": ["1 1 0.0103 3.4"],
             "required_packages": ["MOLECULE", "KSPACE"],
             "files": [],
