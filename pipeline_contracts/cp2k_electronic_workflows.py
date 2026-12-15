@@ -1172,16 +1172,20 @@ def prepare_cdd_fragment_inputs(
     decks: dict[str, str] = {}
     restart_receipts: dict[str, Any] = {}
     for role, (source, charge, multiplicity, selected) in roles.items():
-        clone = source if selected is None else _subset_coordinates(source, selected)
-        clone = _set_dft_state(clone, charge, multiplicity)
-        clone = _set_project(clone, f"{label}-{role.replace('_', '-')}")
+        # One tree per role. Geometry, DFT state, PROJECT_NAME, PRINT sections
+        # and optional WFN binding are all merged before the single emitter call.
+        tree = parse_to_ast(source)
+        if selected is not None:
+            _subset_coordinates_ast(tree, selected)
+        _set_dft_state_ast(tree, charge, multiplicity)
+        _set_project_ast(tree, f"{label}-{role.replace('_', '-')}")
         if selected is None:
             role_properties = properties
         else:
             # Parent PRINT sections may contain atom indices and orbital requests
             # that are invalid for the smaller fragment. Keep only the density
             # cube and explicitly requested LDOS groups remapped to local indices.
-            clone = _strip_fragment_unsafe_print_sections(clone)
+            _strip_fragment_unsafe_print_sections_ast(tree)
             mapped_ldos = _map_fragment_ldos_groups(
                 properties.get("ldos_groups"), selected, len(atoms)
             )
@@ -1195,15 +1199,19 @@ def prepare_cdd_fragment_inputs(
         policy_options = {
             key: value for key, value in role_properties.items() if key != "mo_indices"
         }
-        property_receipt = apply_cp2k_electronic_properties_policy(clone, **policy_options)
-        clone = property_receipt["deck"]
+        property_receipt = apply_cp2k_electronic_properties_policy(
+            source, _ast_tree=tree, _serialize=False, **policy_options
+        )
+        wfn_receipt = _bind_optional_wfn_ast(
+            tree, role, wfn_bindings, local_wfn_paths, expected_parent_run_id
+        )
+        if wfn_receipt is not None:
+            restart_receipts[role] = {
+                key: value for key, value in wfn_receipt.items() if key != "_ast_tree"
+            }
+        clone = serialize_ast(tree)
         if selected is not None:
             _validate_fragment_ldos_indices(clone, len(selected))
-        clone, restart_receipt = _bind_optional_wfn(
-            clone, role, wfn_bindings, local_wfn_paths, expected_parent_run_id
-        )
-        if restart_receipt is not None:
-            restart_receipts[role] = restart_receipt
         if re.search(r"(?im)^[ \t]*&CENTER_COORDINATES\b", clone):
             raise CP2KElectronicWorkflowError("ENERGY fragment deck still contains CENTER_COORDINATES")
         _require_cp2k_ast(clone, f"CDD {role}")
@@ -1330,16 +1338,21 @@ def prepare_fukui_single_points(
     decks: dict[str, str] = {}
     restart_receipts: dict[str, Any] = {}
     for role, (charge, multiplicity) in states.items():
-        clone = _set_dft_state(base, charge, multiplicity)
-        clone = _set_project(clone, f"{label}-{role.replace('_', '-')}")
+        tree = parse_to_ast(base)
+        _set_dft_state_ast(tree, charge, multiplicity)
+        _set_project_ast(tree, f"{label}-{role.replace('_', '-')}")
         policy_options = {key: value for key, value in properties.items() if key != "mo_indices"}
-        property_receipt = apply_cp2k_electronic_properties_policy(clone, **policy_options)
-        clone = property_receipt["deck"]
-        clone, restart_receipt = _bind_optional_wfn(
-            clone, role, wfn_bindings, local_wfn_paths, expected_parent_run_id
+        apply_cp2k_electronic_properties_policy(
+            base, _ast_tree=tree, _serialize=False, **policy_options
         )
-        if restart_receipt is not None:
-            restart_receipts[role] = restart_receipt
+        wfn_receipt = _bind_optional_wfn_ast(
+            tree, role, wfn_bindings, local_wfn_paths, expected_parent_run_id
+        )
+        if wfn_receipt is not None:
+            restart_receipts[role] = {
+                key: value for key, value in wfn_receipt.items() if key != "_ast_tree"
+            }
+        clone = serialize_ast(tree)
         if re.search(r"(?im)^[ \t]*&CENTER_COORDINATES\b", clone):
             raise CP2KElectronicWorkflowError("Fukui ENERGY deck still contains CENTER_COORDINATES")
         _require_cp2k_ast(clone, f"Fukui {role}")
