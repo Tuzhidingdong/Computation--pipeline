@@ -453,7 +453,7 @@ def _restore_explicit_vibrational_units(tree: dict[str, Any], deck_text: str) ->
 
 def _restore_explicit_aliases(tree: dict[str, Any], deck_text: str) -> None:
     """Preserve explicit CP2K keyword aliases across parser/serializer round-trips."""
-    if re.search(r"(?im)^[ \\t]*PSOLVER\\b", deck_text):
+    if re.search(r"(?im)^[ \t]*PSOLVER\b", deck_text):
         try:
             poisson = _mapping_at(tree, ("force_eval", "dft", "poisson"), create=False)
         except CP2KASTError:
@@ -467,7 +467,7 @@ def _restore_explicit_aliases(tree: dict[str, Any], deck_text: str) -> None:
     # CP2K 2025.2 names this keyword NBUFFER and lists NBROYDEN as an alias.
     # Preserve caller spelling so an AST reparse does not create both fields
     # when the runtime policy upserts the explicitly requested NBROYDEN value.
-    if re.search(r"(?im)^[ \\t]*NBROYDEN\\b", deck_text):
+    if re.search(r"(?im)^[ \t]*NBROYDEN\b", deck_text):
         try:
             mixing = _mapping_at(tree, ("force_eval", "dft", "scf", "mixing"), create=False)
         except CP2KASTError:
