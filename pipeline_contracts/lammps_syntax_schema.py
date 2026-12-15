@@ -126,16 +126,42 @@ def validate_lammps_input_syntax(
                 required_packages = set(spec["packages"])
                 if required_packages and packages and not required_packages.issubset(packages):
                     errors.append(f"pair_style {selected_style!r} requires package(s) {sorted(required_packages)}")
+                expected_args = {
+                    "eam": (0, 0), "eam/alloy": (0, 0), "eam/fs": (0, 0),
+                    "lj/cut": (1, 1), "lj/cut/coul/long": (2, 2),
+                    "zero": (1, 2), "mace": (0, 8), "reax/c": (1, 4),
+                    "reaxff": (1, 4), "tersoff": (0, 0), "meam": (0, 2),
+                }.get(selected_style)
+                if expected_args and not expected_args[0] <= len(args[1:]) <= expected_args[1]:
+                    errors.append(f"pair_style {selected_style!r} has an invalid argument count")
+                if selected_style in {"lj/cut", "lj/cut/coul/long"} and any(
+                    not _positive_float(value) for value in args[1:]
+                ):
+                    errors.append(f"pair_style {selected_style!r} cutoffs must be positive finite numbers")
     if entries("pair_coeff"):
         for lineno, args in entries("pair_coeff"):
             if len(args) < 3:
-                errors.append(f"line {lineno}: pair_coeff requires at least I J and one style argument")
+                errors.append(f"line {lineno}: pair_coeff requires I J and style arguments")
+                continue
+            if selected_style in {"eam/alloy", "eam/fs", "meam", "tersoff", "reax/c", "reaxff", "mace"} and len(args) < 4:
+                errors.append(f"line {lineno}: pair_coeff for {selected_style} requires file/model and type mapping arguments")
+            elif selected_style == "eam" and len(args) != 3:
+                errors.append(f"line {lineno}: eam pair_coeff syntax is I J file")
+            elif selected_style in {"lj/cut", "lj/cut/coul/long"}:
+                if len(args) not in ({4, 5} if selected_style == "lj/cut" else {4, 5, 6}):
+                    errors.append(f"line {lineno}: pair_coeff for {selected_style} has an invalid argument count")
+                if len(args) >= 4 and any(not _positive_float(value) for value in args[2:4]):
+                    errors.append(f"line {lineno}: Lennard-Jones epsilon and sigma must be positive finite numbers")
     if entries("kspace_style"):
         args = entries("kspace_style")[0][1]
-        if not args or (args[0].casefold() == "none" and len(args) != 1) or (args[0].casefold() != "none" and len(args) < 2):
-            errors.append("kspace_style requires 'none' or a style and accuracy")
-        if args and args[0].casefold() != "none" and packages and "KSPACE" not in packages:
-            errors.append("kspace_style requires the KSPACE package")
+        supported_kspace = {"pppm", "ewald", "msm"}
+        if not args or (args[0].casefold() == "none" and len(args) != 1):
+            errors.append("kspace_style requires 'none' or a supported style and accuracy")
+        elif args[0].casefold() != "none":
+            if args[0].casefold() not in supported_kspace or len(args) != 2 or not _positive_float(args[1]):
+                errors.append("kspace_style requires a supported style (pppm/ewald/msm) and positive accuracy")
+            if packages and "KSPACE" not in packages:
+                errors.append("kspace_style requires the KSPACE package")
         if selected_style and "coul" in selected_style and not entries("kspace_style"):
             errors.append("Coulomb long-range pair_style requires an explicit kspace_style")
 
@@ -162,6 +188,9 @@ def validate_lammps_input_syntax(
             errors.append(f"line {lineno}: duplicate fix ID {args[0]!r}")
         fix_ids.add(args[0])
         style = args[2].casefold()
+        if style not in {"nvt", "npt"}:
+            errors.append(f"line {lineno}: unsupported fix style {style!r}; only audited nvt/npt styles are accepted")
+            continue
         if style in {"nvt", "npt"}:
             expected = 6 if style == "nvt" else 10
             if len(args) != expected:
@@ -189,6 +218,10 @@ def validate_lammps_input_syntax(
                 errors.append(f"line {lineno}: run requires exactly one non-negative integer step count")
     if not entries("run") and not entries("minimize"):
         errors.append("LAMMPS script must contain run or minimize")
+    positions = {name: [line for line, _args in entries(name)] for name in ("units", "dimension", "boundary", "atom_style", "read_data", "pair_style", "pair_coeff")}
+    for before, after in (("units", "read_data"), ("dimension", "read_data"), ("boundary", "read_data"), ("atom_style", "read_data"), ("read_data", "pair_style"), ("pair_style", "pair_coeff")):
+        if positions[before] and positions[after] and positions[before][0] > positions[after][0]:
+            errors.append(f"LAMMPS command order requires {before} before {after}")
     if entries("dimension") and entries("boundary"):
         dim_args, boundary_args = entries("dimension")[0][1], entries("boundary")[0][1]
         if dim_args and dim_args[0] == "2" and boundary_args and boundary_args[2].casefold() not in {"p", "f", "s", "m"}:
