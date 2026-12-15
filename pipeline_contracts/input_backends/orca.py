@@ -464,7 +464,7 @@ _CAPABILITY = BackendCapability(
     backend_id="orca",
     backend_version="1.0.0",
     input_formats=("orca_input",),
-    operations=("orca.sp", "orca.opt", "orca.freq"),
+    operations=("orca.sp", "orca.opt", "orca.freq", "orca.opt_freq"),
     capabilities=(
         "parse_input", "validate_input", "generate_input",
         "optional_orca_2mkl_output", "optional_gbw_output",
