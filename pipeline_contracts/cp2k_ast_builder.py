@@ -361,7 +361,24 @@ def normalize_legacy_cp2k_deck(deck_text: str) -> str:
         for item in sorted(direct, key=lambda value: int(value["index"]), reverse=True):
             lines.pop(int(item["index"]))
         if mgrid:
-            target = mgrid[0]
+            # Re-scan after deleting the misplaced DFT-level keyword lines so
+            # the MGRID end index remains correct even when those lines came
+            # before the existing MGRID section.
+            sections_after, _ = _scan_cp2k_structure(lines)
+            dft_after = next(
+                (candidate for candidate in sections_after
+                 if candidate["name"] == "DFT" and candidate["start"] == dft_start
+                 and candidate.get("end") is not None),
+                None,
+            )
+            targets_after = [
+                candidate for candidate in sections_after
+                if dft_after is not None and candidate["name"] == "MGRID"
+                and candidate["parent"] is dft_after and candidate.get("end") is not None
+            ]
+            if len(targets_after) != 1:
+                continue
+            target = targets_after[0]
             target_indent = len(lines[int(target["start"])]) - len(lines[int(target["start"])].lstrip(" \t")) + 2
             moved = _reindent_block(raw_lines, target_indent)
             end_index = int(target["end"])
@@ -378,7 +395,7 @@ def normalize_legacy_cp2k_deck(deck_text: str) -> str:
             dft_after = next(
                 (candidate for candidate in sections_after
                  if candidate["name"] == "DFT" and candidate.get("end") is not None
-                 and candidate["start"] <= dft_start),
+                 and candidate["start"] == dft_start),
                 None,
             )
             if dft_after is not None:
