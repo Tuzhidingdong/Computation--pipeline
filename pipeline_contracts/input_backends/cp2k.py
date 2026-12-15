@@ -326,11 +326,25 @@ def _inject_cp2k_d3bj(text: str, configuration: Mapping[str, Any]) -> str:
 
 
 def _remove_cp2k_center_coordinates(text: str) -> str:
-    """Remove unsupported CENTER_COORDINATES sections through the AST."""
+    """Remove CENTER_COORDINATES only when present, preserving an already-final deck.
+
+    The main generator removes this section in its initial AST merge. The
+    Advisor's default ENERGY rewrite also preserves absolute coordinates, so
+    the common path should not parse and re-emit an unchanged deck a second
+    time. A custom Advisor rewrite that reintroduces the section is still
+    cleaned structurally here.
+    """
+    if not isinstance(text, str):
+        raise CalculationInputError(
+            "CP2K deck must be text before CENTER_COORDINATES cleanup",
+            code="CP2K_BUILDER_RESULT_INVALID",
+        )
+    if not re.search(r"(?im)^[ \\t]*&CENTER_COORDINATES\\b", text):
+        return text
     try:
         tree = parse_to_ast(text)
-        _remove_cp2k_center_coordinates_ast(tree)
-        return serialize_ast(tree)
+        removed = _remove_cp2k_center_coordinates_ast(tree)
+        return serialize_ast(tree) if removed else text
     except Exception as exc:
         raise CalculationInputError(
             f"CENTER_COORDINATES AST removal failed: {type(exc).__name__}: {exc}",
