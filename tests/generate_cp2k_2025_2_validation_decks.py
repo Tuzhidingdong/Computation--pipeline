@@ -8,6 +8,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from pipeline_contracts.cp2k_electronic_workflows import prepare_cdd_fragment_inputs, prepare_fukui_single_points
 from pipeline_contracts.cp2k_input_policy import apply_cp2k_electronic_properties_policy
+from pipeline_contracts.cp2k_ast_guard import validate_cp2k_deck_syntax
 from pipeline_contracts.cp2k_vibrational_workflows import build_cp2k_vibrational_input
 
 
@@ -136,7 +137,10 @@ def _broken_symmetry_deck() -> str:
 
 def generate(output_dir: Path) -> list[Path]:
     output_dir.mkdir(parents=True, exist_ok=True)
-    generated: dict[str, str] = {}
+    generated: dict[str, str] = {
+        "energy.inp": ENERGY_DECK,
+        "geo-opt.inp": GEO_OPT_DECK,
+    }
 
     electronic = apply_cp2k_electronic_properties_policy(
         ENERGY_DECK,
@@ -196,11 +200,15 @@ def generate(output_dir: Path) -> list[Path]:
 
     paths: list[Path] = []
     for filename, deck in generated.items():
+        syntax = validate_cp2k_deck_syntax(deck, cp2k_version="2025.2", strict=True)
+        if syntax.get("status") != "PASS":
+            detail = "; ".join(syntax.get("errors") or [str(syntax.get("status"))])
+            raise RuntimeError(f"{filename} failed CP2K 2025.2 AST/cp2klint gate: {detail}")
         path = output_dir / filename
         path.write_text(deck, encoding="utf-8", newline="\n")
         paths.append(path)
-    if len(paths) != 10:
-        raise RuntimeError(f"expected ten CP2K syntax decks, generated {len(paths)}")
+    if len(paths) != 12:
+        raise RuntimeError(f"expected twelve CP2K syntax decks, generated {len(paths)}")
     return paths
 
 
