@@ -47,8 +47,9 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          potential="$(find /usr/share/lammps /usr/share -type f \( -iname 'Cu_u3.eam' -o -iname 'Cu.eam' -o -iname 'Cu*.eam.alloy' \) -print -quit 2>/dev/null || true)"
+          potential="$(find /usr/share/lammps /usr/share -type f -iname 'Cu*.eam.alloy' -print -quit 2>/dev/null || true)"
           test -n "$potential"
+          echo "Using Cu EAM/alloy setfl potential: $potential"
           python tests/generate_lammps_input_syntax_decks.py \
             --output-dir "$RUNNER_TEMP/lammps-syntax" \
             --potential-file "$potential"
