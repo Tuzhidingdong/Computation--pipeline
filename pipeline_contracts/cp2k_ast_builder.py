@@ -55,6 +55,64 @@ def _mapping_at(tree: MutableMapping[str, Any], path: Sequence[str], *, create: 
     return node
 
 
+def _normalize_legacy_cell_units(deck_text: str) -> str:
+    """Translate legacy CELL/UNIT syntax to CP2K 2025.2 per-keyword units.
+
+    CP2K 2025.2 input XML declares CELL/A, B and C with angstrom defaults
+    and no CELL/UNIT keyword. Older decks used a section-level UNIT token.
+    Moving that unit onto A/B/C preserves the physical vectors and lets the
+    strict 2025.2 parser validate the normalized input.
+    """
+    lines = deck_text.splitlines(keepends=True)
+    section_stack: list[str] = []
+    cell_unit: str | None = None
+    output: list[str] = []
+    for line in lines:
+        stripped = line.strip()
+        if stripped.startswith("&"):
+            tokens = stripped[1:].split()
+            if tokens and tokens[0].casefold() == "end":
+                closing = tokens[1].casefold() if len(tokens) > 1 else None
+                if section_stack and (closing is None or section_stack[-1] == closing):
+                    section_stack.pop()
+                    if not any(name == "cell" for name in section_stack):
+                        cell_unit = None
+                output.append(line)
+                continue
+            section_name = tokens[0].casefold() if tokens else ""
+            section_stack.append(section_name)
+            if section_name == "cell":
+                cell_unit = None
+            output.append(line)
+            continue
+
+        if section_stack and section_stack[-1] == "cell":
+            commentless, marker, comment = line.partition("!")
+            fields = commentless.split()
+            if fields and fields[0].casefold() == "unit":
+                if len(fields) != 2 or not fields[1]:
+                    raise CP2KASTError("legacy CELL/UNIT must declare exactly one unit token")
+                cell_unit = fields[1]
+                continue
+            if cell_unit and fields and fields[0].casefold() in {"a", "b", "c"}:
+                has_inline_unit = any(
+                    token.startswith("[") and token.endswith("]") for token in fields[1:]
+                )
+                if not has_inline_unit:
+                    indent = line[:len(line) - len(line.lstrip())]
+                    remainder = commentless.lstrip().split(None, 1)
+                    values = remainder[1] if len(remainder) > 1 else ""
+                    replacement = f"{indent}{fields[0]} [{cell_unit}] {values}".rstrip()
+                    if marker:
+                        replacement += "!" + comment
+                    elif line.endswith(("\n", "\r")):
+                        replacement += "\n"
+                    output.append(replacement)
+                    continue
+        output.append(line)
+    return "".join(output)
+
+
 def parse_to_ast(deck_text: str) -> dict[str, Any]:
     """Parse a CP2K input deck into the cp2k-input-tools simplified AST."""
     if not isinstance(deck_text, str) or not deck_text.strip():
@@ -64,7 +122,7 @@ def parse_to_ast(deck_text: str) -> dict[str, Any]:
         # pipeline package must not make ORCA/LAMMPS users install CP2K tools.
         from cp2k_input_tools.parser import CP2KInputParserSimplified
 
-        tree = CP2KInputParserSimplified().parse(io.StringIO(deck_text))
+        tree = CP2KInputParserSimplified().parse(io.StringIO(_normalize_legacy_cell_units(deck_text)))
     except Exception as exc:
         raise CP2KASTError(f"CP2K AST parse failed: {type(exc).__name__}: {exc}") from exc
     if not isinstance(tree, Mapping):
