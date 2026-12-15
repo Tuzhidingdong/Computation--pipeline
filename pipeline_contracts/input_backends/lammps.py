@@ -16,6 +16,7 @@ from pathlib import Path, PurePosixPath
 from typing import Any, Mapping
 
 from ..calculation_input import BackendCapability, CalculationInputError
+from ..lammps_syntax_schema import validate_lammps_input_syntax
 
 
 _SHA256 = re.compile(r"^[0-9a-f]{64}$")
@@ -700,6 +701,20 @@ class LAMMPSCalculationInputBackend:
             lines.append("run 0" if normalized["dry_run"] else f"run {values['steps']}")
             lines.append("unfix __pipeline_integrator")
         script = "\n".join(lines) + "\n"
+        target_version = (selected_context.get("target_lammps_version") or selected_context.get("runtime_version") or stage.get("tool_version"))
+        syntax = validate_lammps_input_syntax(
+            script,
+            target_version=target_version,
+            runtime_packages=selected_context.get("runtime_packages"),
+        )
+        if syntax.get("status") != "PASS":
+            for path in reversed(created):
+                path.unlink(missing_ok=True)
+            raise _error(
+                "generated LAMMPS script failed strict command/schema validation: "
+                + "; ".join(syntax.get("errors") or [str(syntax.get("status"))]),
+                "LAMMPS_SYNTAX_INVALID" if syntax.get("status") == "FAIL" else "LAMMPS_SYNTAX_BLOCKED",
+            )
         return _GeneratedLammpsInput(script, artifacts)
 
     def parse_input(self, input_path: Path, *, format_id: str, context: Mapping[str, Any]) -> Mapping[str, Any]:
@@ -709,6 +724,13 @@ class LAMMPSCalculationInputBackend:
             text = input_path.read_text(encoding="utf-8")
         except (OSError, UnicodeError) as exc:
             return {"status": "FAIL", "reason": f"LAMMPS input cannot be read: {exc}"}
+        syntax = validate_lammps_input_syntax(
+            text,
+            target_version=context.get("target_lammps_version") or context.get("runtime_version"),
+            runtime_packages=context.get("runtime_packages"),
+        )
+        if syntax.get("status") != "PASS":
+            return {"status": syntax.get("status", "FAIL"), "reason": "LAMMPS strict command/schema validation did not pass", "errors": syntax.get("errors", [])}
         commands = []
         for number, line in enumerate(text.splitlines(), start=1):
             command = line.split("#", 1)[0].strip()
@@ -773,6 +795,17 @@ class LAMMPSCalculationInputBackend:
     ) -> Mapping[str, Any]:
         if format_id != "lammps_input" or str(parsed.get("status") or "").upper() != "PASS":
             return {"status": "FAIL", "reason": "LAMMPS static parser did not pass"}
+        try:
+            final_script = Path(input_path).read_text(encoding="utf-8")
+        except (OSError, UnicodeError) as exc:
+            return {"status": "FAIL", "reason": f"LAMMPS input cannot be read for schema validation: {exc}"}
+        syntax = validate_lammps_input_syntax(
+            final_script,
+            target_version=context.get("target_lammps_version") or context.get("runtime_version"),
+            runtime_packages=context.get("runtime_packages"),
+        )
+        if syntax.get("status") != "PASS":
+            return {"status": syntax.get("status", "FAIL"), "reason": "LAMMPS strict command/schema validation did not pass", "errors": syntax.get("errors", [])}
         plan = context.get("calculation_plan")
         method, profile = _method_and_profile(plan, context)
         try:
