@@ -23,6 +23,10 @@ class _UnitPrefixedFloat(float):
         return f"[{self.unit}] {self.lexical_value}"
 
     def __reduce__(self):
+        """Preserve explicit units when AST trees are copied or deep-copied."""
+        return (type(self), (float(self), self.unit, self.lexical_value))
+
+    def __reduce__(self):
         """Preserve the explicit unit when AST trees are copied or deep-copied."""
         return (type(self), (float(self), self.unit, self.lexical_value))
 
