@@ -355,6 +355,7 @@ class UserSuppliedPackageTests(unittest.TestCase):
             deck = source / "decks" / "case-alpha.inp"
             generated = apply_cp2k_electronic_properties_policy(
                 CP2K_DECK.format(case_name="alpha"),
+                base_dir=deck.parent,
                 pdos=True,
                 pdos_nlumo=4,
                 ldos_groups=[

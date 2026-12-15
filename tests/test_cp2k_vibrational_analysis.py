@@ -162,7 +162,7 @@ def test_vibrational_section_uses_explicit_angstrom_dx_and_thermochemistry_metad
     assert "&VIBRATIONAL_ANALYSIS" in deck
     assert "DX [angstrom] 0.01" in deck
     assert "DX 0.01 [angstrom]" not in deck
-    assert "THERMOCHEMISTRY T" in deck
+    assert any(line.strip() in {"THERMOCHEMISTRY", "THERMOCHEMISTRY .TRUE.", "THERMOCHEMISTRY TRUE"} for line in deck.splitlines())
     assert "TC_TEMPERATURE [K] 298.15" in deck
     assert "TC_PRESSURE [Pa] 101325" in deck
     assert "&PRINT" in deck

@@ -7,6 +7,7 @@ from pathlib import Path
 from typing import Any, Mapping, Sequence
 
 from .cp2k_ast_guard import validate_cp2k_deck_syntax
+from .cp2k_ast_builder import parse_to_ast, upsert_keyword, remove_section, serialize_ast
 from .cp2k_input_policy import (
     CP2KInputPolicyError,
     apply_cp2k_electronic_properties_policy,
@@ -30,6 +31,49 @@ def _require_cp2k_ast(deck: str, label: str) -> None:
         raise CP2KElectronicWorkflowError(
             f"{label} failed strict CP2K XML-schema AST/cp2klint validation: {detail}"
         )
+
+
+def _ast_section(tree: Mapping[str, Any], name: str) -> Mapping[str, Any] | None:
+    wanted = name.casefold().lstrip("+")
+    matches = [value for key, value in tree.items() if str(key).casefold().lstrip("+") == wanted]
+    if len(matches) > 1:
+        raise CP2KElectronicWorkflowError(f"ambiguous CP2K AST section {name!r}")
+    if not matches:
+        return None
+    value = matches[0]
+    if isinstance(value, list):
+        if len(value) != 1 or not isinstance(value[0], Mapping):
+            raise CP2KElectronicWorkflowError(f"repeated CP2K AST section {name!r} is ambiguous")
+        value = value[0]
+    if not isinstance(value, Mapping):
+        raise CP2KElectronicWorkflowError(f"CP2K AST node {name!r} is not a section")
+    return value
+
+
+def _ast_mutable_section(tree: dict[str, Any], path: str) -> dict[str, Any]:
+    node: dict[str, Any] = tree
+    for name in path.split("."):
+        key = next((candidate for candidate in node if str(candidate).casefold().lstrip("+") == name.casefold()), None)
+        if key is None:
+            node[name.casefold()] = {}
+            key = name.casefold()
+        value = node[key]
+        if isinstance(value, list):
+            if len(value) != 1 or not isinstance(value[0], dict):
+                raise CP2KElectronicWorkflowError(f"ambiguous CP2K AST section {path!r}")
+            value = value[0]
+        if not isinstance(value, dict):
+            raise CP2KElectronicWorkflowError(f"CP2K AST path {path!r} collides with a keyword")
+        node = value
+    return node
+
+
+def _serialize_workflow_ast(tree: Mapping[str, Any], label: str) -> str:
+    try:
+        rendered = serialize_ast(tree)
+    except Exception as exc:
+        raise CP2KElectronicWorkflowError(f"{label} AST serialization failed: {type(exc).__name__}: {exc}") from exc
+    return rendered
 
 
 def _section_matches(text: str, name: str) -> list[re.Match[str]]:
@@ -68,47 +112,35 @@ def _direct_value(body: str, parent_indent: str, name: str) -> str | None:
     return matches[0] if matches else None
 
 
-def _set_direct_keywords(body: str, parent_indent: str, values: Mapping[str, str]) -> str:
-    keyword_indent = parent_indent + "  "
-    output: list[str] = []
-    seen: set[str] = set()
-    for line in body.splitlines(keepends=True):
-        match = re.match(
-            r"^([ \t]*)([A-Za-z_][A-Za-z0-9_]*)\b(.*?)(\r?\n)?$",
-            line,
-        )
-        if match and match.group(1) == keyword_indent and match.group(2).upper() in values:
-            key = match.group(2).upper()
-            if key not in seen:
-                output.append(f"{keyword_indent}{key} {values[key]}{match.group(4) or chr(10)}")
-                seen.add(key)
-        else:
-            output.append(line)
-    for key, value in values.items():
-        if key.upper() not in seen:
-            if output and not output[-1].endswith(("\n", "\r")):
-                output[-1] += "\n"
-            output.append(f"{keyword_indent}{key.upper()} {value}\n")
-    return "".join(output)
-
-
-def _replace_section_body(text: str, match: re.Match[str], body: str) -> str:
-    return text[:match.start("body")] + body + text[match.end("body"):]
-
-
 def _remove_center_coordinates(deck: str) -> str:
-    """Remove all CENTER_COORDINATES blocks without altering coordinate or cell values."""
-    revised = re.sub(
-        r"(?ims)^[ \t]*&CENTER_COORDINATES\b[^\r\n]*(?:\r?\n)"
-        r".*?^[ \t]*&END\s+CENTER_COORDINATES\b[^\r\n]*(?:\r?\n|$)",
-        "",
-        deck,
-    )
-    if re.search(r"(?im)^[ \t]*&CENTER_COORDINATES\b", revised):
+    """Remove all CENTER_COORDINATES sections through the parsed input tree."""
+    try:
+        tree = parse_to_ast(deck)
+        remove_section(tree, "center_coordinates")
+        # Frozen electronic-workflow artifacts use the canonical schema name
+        # even when the source deck used CP2K's accepted PSOLVER alias.
+        try:
+            poisson = _ast_mutable_section(tree, "force_eval.dft.poisson")
+        except CP2KElectronicWorkflowError:
+            poisson = None
+        if poisson is not None:
+            alias = next(
+                (key for key in poisson if str(key).casefold().lstrip("+") == "psolver"),
+                None,
+            )
+            canonical = next(
+                (key for key in poisson if str(key).casefold().lstrip("+") == "poisson_solver"),
+                None,
+            )
+            if alias is not None and canonical is None:
+                poisson["poisson_solver"] = poisson.pop(alias)
+        return _serialize_workflow_ast(tree, "CENTER_COORDINATES removal")
+    except CP2KElectronicWorkflowError:
+        raise
+    except Exception as exc:
         raise CP2KElectronicWorkflowError(
-            "unable to remove every CENTER_COORDINATES section from frozen ENERGY deck"
-        )
-    return revised
+            f"CENTER_COORDINATES AST removal failed: {type(exc).__name__}: {exc}"
+        ) from exc
 
 
 def _freeze_energy_deck(deck: str) -> tuple[str, dict[str, Any]]:
@@ -416,91 +448,80 @@ def _validate_fragment_indices(
     return sorted(a), sorted(b)
 
 
-def _set_dft_state(deck: str, charge: int, multiplicity: int) -> str:
-    dft = _one_section(deck, "DFT")
-    values = {"CHARGE": str(charge), "MULTIPLICITY": str(multiplicity)}
+def _set_dft_state_ast(tree: dict[str, Any], charge: int, multiplicity: int) -> None:
+    _ast_mutable_section(tree, "force_eval.dft")
+    upsert_keyword(tree, "force_eval.dft", "charge", charge)
+    upsert_keyword(tree, "force_eval.dft", "multiplicity", multiplicity)
     if multiplicity > 1:
-        values["UKS"] = ".TRUE."
-    updated = _set_direct_keywords(dft.group("body"), dft.group("indent"), values)
-    return _replace_section_body(deck, dft, updated)
+        upsert_keyword(tree, "force_eval.dft", "uks", True)
+
+
+def _set_project_ast(tree: dict[str, Any], project: str) -> None:
+    """Set canonical CP2K GLOBAL/PROJECT_NAME without creating an alias duplicate."""
+    global_section = _ast_mutable_section(tree, "global")
+    aliases = [
+        key for key in global_section
+        if str(key).casefold().lstrip("+") in {"project", "project_name"}
+    ]
+    if len(aliases) > 1:
+        raise CP2KElectronicWorkflowError(
+            "CP2K GLOBAL contains ambiguous duplicate PROJECT/PROJECT_NAME aliases"
+        )
+    if aliases:
+        global_section[aliases[0]] = project
+    else:
+        global_section["project_name"] = project
+
+
+def _subset_coordinates_ast(tree: dict[str, Any], indices: Sequence[int]) -> None:
+    coord = _ast_mutable_section(tree, "force_eval.subsys.coord")
+    raw = coord.get("*", coord.get("+*"))
+    rows = (
+        [raw] if isinstance(raw, str)
+        else [str(row) for row in raw] if isinstance(raw, (list, tuple))
+        else []
+    )
+    if not indices or max(indices) >= len(rows):
+        raise CP2KElectronicWorkflowError("fragment atom index is outside the coordinate range")
+    if any(len(row.split()) < 4 for row in rows):
+        raise CP2KElectronicWorkflowError("CP2K AST coordinate records require element plus three coordinates")
+    coord["*"] = [row for position, row in enumerate(rows) if position in set(indices)]
+
+
+def _strip_fragment_unsafe_print_sections_ast(tree: dict[str, Any]) -> None:
+    """Remove AB-scoped orbital/property requests from fragment decks via AST."""
+    force_eval = tree.get("force_eval")
+    dft = _ast_section(force_eval, "dft") if isinstance(force_eval, Mapping) else None
+    if dft is None:
+        raise CP2KElectronicWorkflowError("fragment deck is missing FORCE_EVAL/DFT")
+    if _ast_section(dft, "print") is None:
+        return
+    for name in ("PDOS", "LDOS", "MO_MOLDEN", "V_HARTREE_CUBE", "MO_CUBES"):
+        remove_section(tree, f"force_eval.dft.print.{name}")
+
+
+def _set_dft_state(deck: str, charge: int, multiplicity: int) -> str:
+    tree = parse_to_ast(deck)
+    _set_dft_state_ast(tree, charge, multiplicity)
+    return _serialize_workflow_ast(tree, "DFT electronic-state update")
 
 
 def _set_project(deck: str, project: str) -> str:
-    global_block = _one_section(deck, "GLOBAL")
-    updated = _set_direct_keywords(
-        global_block.group("body"), global_block.group("indent"), {"PROJECT": project}
-    )
-    return _replace_section_body(deck, global_block, updated)
+    tree = parse_to_ast(deck)
+    _set_project_ast(tree, project)
+    return _serialize_workflow_ast(tree, "GLOBAL/PROJECT_NAME update")
 
 
 def _subset_coordinates(deck: str, indices: Sequence[int]) -> str:
-    coord, lines = _parse_coord_lines(deck)
-    if not indices or max(indices) >= len(lines):
-        raise CP2KElectronicWorkflowError("fragment atom index is outside the coordinate range")
-    selected_indices = set(indices)
-    output: list[str] = []
-    atom_index = 0
-    for line in coord.group("body").splitlines(keepends=True):
-        stripped = line.split("!", 1)[0].strip()
-        if not stripped:
-            output.append(line)
-            continue
-        fields = stripped.split()
-        is_coordinate = (
-            len(fields) >= 4
-            and all(_FLOAT_RE.fullmatch(value) for value in fields[1:4])
-        )
-        if not is_coordinate:
-            output.append(line)
-            continue
-        if atom_index in selected_indices:
-            output.append(line)
-        atom_index += 1
-    if atom_index != len(lines):
-        raise CP2KElectronicWorkflowError("coordinate block changed while selecting fragment atoms")
-    return _replace_section_body(deck, coord, "".join(output))
+    tree = parse_to_ast(deck)
+    _subset_coordinates_ast(tree, indices)
+    return _serialize_workflow_ast(tree, "fragment coordinate selection")
 
 
 def _strip_fragment_unsafe_print_sections(deck: str) -> str:
-    """Remove AB-scoped orbital/property print blocks from a fragment deck."""
-    dft = _one_section(deck, "DFT")
-    dft_body = dft.group("body")
-    print_blocks = _child_sections(dft_body, dft.group("indent"), "PRINT")
-    if len(print_blocks) > 1:
-        raise CP2KElectronicWorkflowError(
-            "fragment deck has ambiguous duplicate direct &DFT/&PRINT sections"
-        )
-    if not print_blocks:
-        return deck
-
-    print_match = print_blocks[0]
-    print_body = print_match.group("body")
-    unsafe_names = ("PDOS", "LDOS", "MO_MOLDEN", "V_HARTREE_CUBE", "MO_CUBES")
-    spans = [
-        (match.start(), match.end())
-        for name in unsafe_names
-        for match in _section_matches(print_body, name)
-    ]
-    merged_spans: list[list[int]] = []
-    for start, end in sorted(spans):
-        if merged_spans and start <= merged_spans[-1][1]:
-            merged_spans[-1][1] = max(merged_spans[-1][1], end)
-        else:
-            merged_spans.append([start, end])
-
-    cleaned_body = print_body
-    for start, end in reversed(merged_spans):
-        cleaned_body = cleaned_body[:start] + cleaned_body[end:]
-    if re.search(
-        r"(?im)^[ \t]*&(PDOS|LDOS|MO_MOLDEN|V_HARTREE_CUBE|MO_CUBES)\b",
-        cleaned_body,
-    ):
-        raise CP2KElectronicWorkflowError(
-            "unable to safely remove AB-scoped print sections from fragment deck"
-        )
-
-    cleaned_dft_body = _replace_section_body(dft_body, print_match, cleaned_body)
-    return _replace_section_body(deck, dft, cleaned_dft_body)
+    tree = parse_to_ast(deck)
+    _strip_fragment_unsafe_print_sections_ast(tree)
+    return _serialize_workflow_ast(tree, "fragment PRINT cleanup")
 
 
 def _map_fragment_ldos_groups(
@@ -1075,6 +1096,27 @@ def _bind_optional_wfn(
     return revised, receipt
 
 
+def _bind_optional_wfn_ast(
+    tree: dict[str, Any],
+    key: str,
+    wfn_bindings: Mapping[str, Mapping[str, Any]] | None,
+    local_wfn_paths: Mapping[str, str | Path] | None,
+    expected_parent_run_id: str | None,
+) -> dict[str, Any] | None:
+    binding = (wfn_bindings or {}).get(key)
+    if binding is None:
+        return None
+    _unchanged_deck, receipt = bind_restart_artifacts(
+        "",
+        wfn_binding=binding,
+        local_paths={"wfn": (local_wfn_paths or {}).get(key)} if key in (local_wfn_paths or {}) else None,
+        expected_parent_run_id=expected_parent_run_id,
+        _ast_tree=tree,
+        _serialize=False,
+    )
+    return receipt
+
+
 def _manifest_fukui_defaults(
     label: str, charge: int, multiplicity: int
 ) -> dict[str, dict[str, Any]]:
@@ -1147,16 +1189,20 @@ def prepare_cdd_fragment_inputs(
     decks: dict[str, str] = {}
     restart_receipts: dict[str, Any] = {}
     for role, (source, charge, multiplicity, selected) in roles.items():
-        clone = source if selected is None else _subset_coordinates(source, selected)
-        clone = _set_dft_state(clone, charge, multiplicity)
-        clone = _set_project(clone, f"{label}-{role.replace('_', '-')}")
+        # One tree per role. Geometry, DFT state, PROJECT_NAME, PRINT sections
+        # and optional WFN binding are all merged before the single emitter call.
+        tree = parse_to_ast(source)
+        if selected is not None:
+            _subset_coordinates_ast(tree, selected)
+        _set_dft_state_ast(tree, charge, multiplicity)
+        _set_project_ast(tree, f"{label}-{role.replace('_', '-')}")
         if selected is None:
             role_properties = properties
         else:
             # Parent PRINT sections may contain atom indices and orbital requests
             # that are invalid for the smaller fragment. Keep only the density
             # cube and explicitly requested LDOS groups remapped to local indices.
-            clone = _strip_fragment_unsafe_print_sections(clone)
+            _strip_fragment_unsafe_print_sections_ast(tree)
             mapped_ldos = _map_fragment_ldos_groups(
                 properties.get("ldos_groups"), selected, len(atoms)
             )
@@ -1170,15 +1216,19 @@ def prepare_cdd_fragment_inputs(
         policy_options = {
             key: value for key, value in role_properties.items() if key != "mo_indices"
         }
-        property_receipt = apply_cp2k_electronic_properties_policy(clone, **policy_options)
-        clone = property_receipt["deck"]
+        property_receipt = apply_cp2k_electronic_properties_policy(
+            source, _ast_tree=tree, _serialize=False, **policy_options
+        )
+        wfn_receipt = _bind_optional_wfn_ast(
+            tree, role, wfn_bindings, local_wfn_paths, expected_parent_run_id
+        )
+        if wfn_receipt is not None:
+            restart_receipts[role] = {
+                key: value for key, value in wfn_receipt.items() if key != "_ast_tree"
+            }
+        clone = serialize_ast(tree)
         if selected is not None:
             _validate_fragment_ldos_indices(clone, len(selected))
-        clone, restart_receipt = _bind_optional_wfn(
-            clone, role, wfn_bindings, local_wfn_paths, expected_parent_run_id
-        )
-        if restart_receipt is not None:
-            restart_receipts[role] = restart_receipt
         if re.search(r"(?im)^[ \t]*&CENTER_COORDINATES\b", clone):
             raise CP2KElectronicWorkflowError("ENERGY fragment deck still contains CENTER_COORDINATES")
         _require_cp2k_ast(clone, f"CDD {role}")
@@ -1305,16 +1355,21 @@ def prepare_fukui_single_points(
     decks: dict[str, str] = {}
     restart_receipts: dict[str, Any] = {}
     for role, (charge, multiplicity) in states.items():
-        clone = _set_dft_state(base, charge, multiplicity)
-        clone = _set_project(clone, f"{label}-{role.replace('_', '-')}")
+        tree = parse_to_ast(base)
+        _set_dft_state_ast(tree, charge, multiplicity)
+        _set_project_ast(tree, f"{label}-{role.replace('_', '-')}")
         policy_options = {key: value for key, value in properties.items() if key != "mo_indices"}
-        property_receipt = apply_cp2k_electronic_properties_policy(clone, **policy_options)
-        clone = property_receipt["deck"]
-        clone, restart_receipt = _bind_optional_wfn(
-            clone, role, wfn_bindings, local_wfn_paths, expected_parent_run_id
+        apply_cp2k_electronic_properties_policy(
+            base, _ast_tree=tree, _serialize=False, **policy_options
         )
-        if restart_receipt is not None:
-            restart_receipts[role] = restart_receipt
+        wfn_receipt = _bind_optional_wfn_ast(
+            tree, role, wfn_bindings, local_wfn_paths, expected_parent_run_id
+        )
+        if wfn_receipt is not None:
+            restart_receipts[role] = {
+                key: value for key, value in wfn_receipt.items() if key != "_ast_tree"
+            }
+        clone = serialize_ast(tree)
         if re.search(r"(?im)^[ \t]*&CENTER_COORDINATES\b", clone):
             raise CP2KElectronicWorkflowError("Fukui ENERGY deck still contains CENTER_COORDINATES")
         _require_cp2k_ast(clone, f"Fukui {role}")

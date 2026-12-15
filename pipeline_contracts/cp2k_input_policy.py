@@ -11,12 +11,15 @@ restart lineage or missing target sections.
 """
 from __future__ import annotations
 
+import copy
 import hashlib
 import json
 import math
 import re
 from pathlib import Path, PurePosixPath
 from typing import Any, Mapping, Sequence
+
+from .cp2k_ast_builder import parse_to_ast, upsert_section, upsert_keyword, remove_section, serialize_ast
 
 RULES_PATH = (
     Path(__file__).resolve().parent
@@ -154,6 +157,42 @@ def _safe_shared_cp2k_path(value: Any, *, role: str) -> str:
         )
     _safe_file_name(path.name, role=role)
     return str(path)
+
+
+def _ast_direct_key(section: Mapping[str, Any], name: str) -> str | None:
+    matches = [key for key in section if str(key).casefold().lstrip("+") == name.casefold()]
+    if len(matches) > 1:
+        raise CP2KInputPolicyError(f"ambiguous CP2K AST keyword/section {name!r}")
+    return matches[0] if matches else None
+
+
+def _ast_section_at(tree: dict[str, Any], path: str, *, create: bool = False) -> dict[str, Any]:
+    node = tree
+    for name in path.split("."):
+        key = _ast_direct_key(node, name)
+        if key is None:
+            if not create:
+                raise CP2KInputPolicyError(f"CP2K AST section {path!r} is missing")
+            key = name.casefold()
+            node[key] = {}
+        value = node[key]
+        if isinstance(value, list):
+            if len(value) != 1 or not isinstance(value[0], dict):
+                raise CP2KInputPolicyError(f"CP2K AST section {path!r} is repeated ambiguously")
+            value = value[0]
+        if not isinstance(value, dict):
+            raise CP2KInputPolicyError(f"CP2K AST path {path!r} collides with a keyword")
+        node = value
+    return node
+
+
+def _ast_serialize(tree: Mapping[str, Any], operation: str) -> str:
+    try:
+        return serialize_ast(tree)
+    except Exception as exc:
+        raise CP2KInputPolicyError(
+            f"{operation} AST serialization failed: {type(exc).__name__}: {exc}"
+        ) from exc
 
 
 def _block(text: str, name: str) -> re.Match[str] | None:
@@ -440,111 +479,109 @@ def resolve_scf_strategy(system: Mapping[str, Any] | None = None,
     }
 
 
-def ensure_ot_solver(deck: str, strategy: Mapping[str, Any]) -> tuple[str, bool]:
-    """Apply a resolved OT strategy using fresh section offsets for every edit."""
+def ensure_ot_solver(
+    deck: str, strategy: Mapping[str, Any], *,
+    _ast_tree: dict[str, Any] | None = None, _serialize: bool = True,
+) -> tuple[str, bool]:
+    """Apply the resolved OT strategy with typed CP2K AST nodes."""
     if not isinstance(deck, str) or not isinstance(strategy, Mapping):
         raise CP2KInputPolicyError("deck and strategy are required")
     if str(strategy.get("solver") or "").upper() != "OT":
         return deck, False
-    scf = _block(deck, "SCF")
-    if scf is None:
+    if _block(deck, "SCF") is None:
         raise CP2KInputPolicyError("OT strategy requires an existing &SCF section")
-
-    values = {
-        "MINIMIZER": str(strategy.get("minimizer") or "DIIS").strip().upper(),
-        "PRECONDITIONER": str(strategy.get("preconditioner") or "FULL_ALL").strip().upper(),
+    values: dict[str, Any] = {
+        "minimizer": str(strategy.get("minimizer") or "DIIS").strip().upper(),
+        "preconditioner": str(strategy.get("preconditioner") or "FULL_ALL").strip().upper(),
     }
-    if values["MINIMIZER"] not in set(_section_policy("molecular_solver_policy").get("minimizers") or ["CG", "DIIS"]):
+    if values["minimizer"] not in set(_section_policy("molecular_solver_policy").get("minimizers") or ["CG", "DIIS"]):
         raise CP2KInputPolicyError("unsupported OT MINIMIZER")
-    if not re.fullmatch(r"[A-Z0-9_]+", values["PRECONDITIONER"]):
+    if not re.fullmatch(r"[A-Z0-9_]+", values["preconditioner"]):
         raise CP2KInputPolicyError("unsupported OT PRECONDITIONER")
-    energy_gap = strategy.get("energy_gap")
-    if energy_gap is not None:
-        parsed_gap = _number(energy_gap)
+    if strategy.get("energy_gap") is not None:
+        parsed_gap = _number(strategy["energy_gap"])
         if parsed_gap is None or parsed_gap <= 0:
             raise CP2KInputPolicyError("OT ENERGY_GAP must be a positive finite number")
-        values["ENERGY_GAP"] = format(parsed_gap, ".12g")
-    line_search = strategy.get("linesearch")
-    if line_search is not None:
-        token = str(line_search).strip().upper()
+        values["energy_gap"] = parsed_gap
+    if strategy.get("linesearch") is not None:
+        token = str(strategy["linesearch"]).strip().upper()
         if token not in {"2PNT", "3PNT", "GOLD"}:
             raise CP2KInputPolicyError("unsupported OT LINESEARCH")
-        values["LINESEARCH"] = token
-
-    body = scf.group("body")
-    indent = scf.group("indent")
-    body = _remove_scf_child(body, "DIAGONALIZATION")
-    body = _upsert_scf_child(body, indent, "OT", values)
-    body = _remove_scf_child(body, "SMEAR")
-    body = _remove_scf_child(body, "MIXING")
-    body = re.sub(r"(?im)^([ \t]*)(?:SMEAR\s+ON|ADDED_MOS\s+\d+)\s*(?:\n|$)", "", body)
-
+        values["linesearch"] = token
+    tree = _ast_tree if _ast_tree is not None else parse_to_ast(deck)
+    if not isinstance(tree, dict):
+        raise CP2KInputPolicyError("_ast_tree must be a mutable CP2K AST dictionary")
+    before = copy.deepcopy(tree)
+    remove_section(tree, "force_eval.dft.scf.diagonalization")
+    upsert_section(tree, "force_eval.dft.scf.ot", values, replace=True)
+    remove_section(tree, "force_eval.dft.scf.smear")
+    remove_section(tree, "force_eval.dft.scf.mixing")
+    scf = _ast_section_at(tree, "force_eval.dft.scf")
+    for name in ("smear", "added_mos"):
+        key = _ast_direct_key(scf, name)
+        if key is not None:
+            del scf[key]
     if strategy.get("outer_scf", True):
-        outer_values = {
-            "EPS_SCF": "1.0E-6",
-            "MAX_SCF": str(_positive_int(strategy.get("outer_scf_max_scf"), 20) or 20),
-        }
-        body = _upsert_scf_child(body, indent, "OUTER_SCF", outer_values)
+        upsert_section(tree, "force_eval.dft.scf.outer_scf", {
+            "eps_scf": 1.0e-6,
+            "max_scf": _positive_int(strategy.get("outer_scf_max_scf"), 20) or 20,
+        }, replace=True)
     else:
-        body = _remove_scf_child(body, "OUTER_SCF")
+        remove_section(tree, "force_eval.dft.scf.outer_scf")
+    changed = tree != before
+    revised = _ast_serialize(tree, "OT solver update") if changed and _serialize else deck
+    return revised, changed
 
-    updated = (
-        deck[:scf.start("body")] + body + deck[scf.end("body"):]
-    )
-    return updated, updated != deck
-
-
-def ensure_spin_population_print(deck: str, *, uks: bool, sections: list[str] | None = None) -> tuple[str, list[str]]:
-    """Enable MULLIKEN/HIRSHFELD population analysis under FORCE_EVAL/DFT/PRINT."""
+def ensure_spin_population_print(
+    deck: str, *, uks: bool, sections: list[str] | None = None,
+    _ast_tree: dict[str, Any] | None = None, _serialize: bool = True,
+) -> tuple[str, list[str]]:
+    """Enable spin-population sections under FORCE_EVAL/DFT/PRINT using AST."""
     if not isinstance(deck, str):
         raise CP2KInputPolicyError("deck must be a string")
     if not uks:
         return deck, []
     if sections is None:
-        sections = list(_section_policy("spin_population_policy").get("print_sections")
-                        or ["MULLIKEN", "HIRSHFELD"])
-    dft = _block(deck, "DFT")
-    if dft is None:
-        raise CP2KInputPolicyError("cannot enable spin population prints: &DFT section is missing")
-    body = dft.group("body")
+        sections = list(_section_policy("spin_population_policy").get("print_sections") or ["MULLIKEN", "HIRSHFELD"])
+    tree = _ast_tree if _ast_tree is not None else parse_to_ast(deck)
+    if not isinstance(tree, dict):
+        raise CP2KInputPolicyError("_ast_tree must be a mutable CP2K AST dictionary")
+    if not isinstance(tree.get("force_eval"), Mapping):
+        raise CP2KInputPolicyError("cannot enable spin population prints: &FORCE_EVAL is missing")
+    dft = _ast_section_at(tree, "force_eval.dft")
+    current_print = _ast_direct_key(dft, "print")
+    existing = dft[current_print] if current_print is not None else {}
+    if not isinstance(existing, dict):
+        raise CP2KInputPolicyError("FORCE_EVAL/DFT/PRINT is not a unique section")
     added: list[str] = []
     for name in sections:
         token = str(name).strip().upper()
-        if not token or re.search(rf"(?im)^[ \t]*&{token}\b", body):
-            continue
-        added.append(token)
-    if not added:
-        return deck, []
-    dft_indent = dft.group("indent")
-    dft_print_start: int | None = None
-    print_indent = ""
-    for candidate in re.finditer(r"(?im)^(?P<indent>[ \t]*)&PRINT\b[^\n]*\n", body):
-        # &MULLIKEN/&HIRSHFELD belong to &DFT/&PRINT, never to a nested
-        # &SCF/&PRINT. Only accept a direct DFT child by indentation depth.
-        if len(candidate.group("indent")) != len(dft_indent) + 2:
-            continue
-        end_match = re.search(r"(?im)^[ \t]*&END\s+PRINT\b", body[candidate.end():])
-        if end_match:
-            dft_print_start = dft.start("body") + candidate.end()
-            print_indent = candidate.group("indent")
-            break
-    if dft_print_start is not None:
-        indented = "".join(
-            f"{print_indent}  &{name}\n{print_indent}  &END {name}\n" for name in added
-        )
-        revised = deck[:dft_print_start] + indented + deck[dft_print_start:]
-    else:
-        indent = dft.group("indent")
-        indented = "".join(
-            f"{indent}  &{name}\n{indent}  &END {name}\n" for name in added
-        )
-        revised = (
-            deck[:dft.start("body")]
-            + f"{indent}  &PRINT\n{indented}{indent}  &END PRINT\n"
-            + deck[dft.start("body"):]
-        )
-    return revised, added
+        if not re.fullmatch(r"[A-Z][A-Z0-9_]*", token):
+            raise CP2KInputPolicyError(f"invalid CP2K population section {name!r}")
+        if _ast_direct_key(existing, token) is None:
+            added.append(token)
+            upsert_section(tree, f"force_eval.dft.print.{token.casefold()}")
+    # CP2K DFT-level PRINT is emitted before SCF. A new PRINT section is
+    # commonly appended to an existing AST after SCF; move the section key
+    # ahead of SCF so deterministic serialization preserves the legal order.
+    print_key = _ast_direct_key(dft, "print")
+    scf_key = _ast_direct_key(dft, "scf")
+    order_changed = False
+    if print_key is not None and scf_key is not None:
+        keys = list(dft)
+        if keys.index(print_key) > keys.index(scf_key):
+            ordered_items = [(print_key, dft[print_key])]
+            ordered_items.extend(
+                (key, value) for key, value in dft.items() if key != print_key
+            )
+            dft.clear()
+            dft.update(ordered_items)
+            order_changed = True
 
+    if not added and not order_changed:
+        return deck, []
+    revised = _ast_serialize(tree, "spin population PRINT update") if _serialize else deck
+    return revised, added
 
 def estimate_cp2k_walltime(
     atom_count: Any, task_type: Any, *, uks: bool = False,
@@ -600,26 +637,31 @@ def estimate_cp2k_walltime(
     }
 
 
-def ensure_global_walltime(deck: str, seconds: Any) -> tuple[str, bool]:
-    """Insert or replace ``WALLTIME`` inside ``&GLOBAL`` (idempotent)."""
+def ensure_global_walltime(
+    deck: str, seconds: Any, *,
+    _ast_tree: dict[str, Any] | None = None, _serialize: bool = True,
+) -> tuple[str, bool]:
+    """Insert or replace GLOBAL/WALLTIME as a typed AST keyword."""
     value = _positive_int(seconds)
     if value is None:
         raise CP2KInputPolicyError("WALLTIME requires a positive integer number of seconds")
-    global_block = _block(deck, "GLOBAL")
-    if global_block is None:
+    tree = _ast_tree if _ast_tree is not None else parse_to_ast(deck)
+    if not isinstance(tree, dict):
+        raise CP2KInputPolicyError("_ast_tree must be a mutable CP2K AST dictionary")
+    global_key = _ast_direct_key(tree, "global")
+    if global_key is None:
         raise CP2KInputPolicyError("cannot emit WALLTIME: &GLOBAL section is missing")
-    indent = global_block.group("indent")
-    body = global_block.group("body")
-    line = f"{indent}  WALLTIME {value}\n"
-    if re.search(rf"(?im)^[ \t]*WALLTIME\s+{value}\b", body):
-        return deck, False
-    if re.search(r"(?im)^[ \t]*WALLTIME\b", body):
-        revised_body = re.sub(r"(?im)^([ \t]*)WALLTIME\s+\d+", rf"\1WALLTIME {value}", body, count=1)
-    else:
-        revised_body = body + line
-    revised = deck[:global_block.start("body")] + revised_body + deck[global_block.end("body"):]
-    return revised, revised != deck
-
+    global_section = tree[global_key]
+    if not isinstance(global_section, dict):
+        raise CP2KInputPolicyError("GLOBAL is not a unique CP2K AST section")
+    old_key = _ast_direct_key(global_section, "walltime")
+    changed = old_key is None or _positive_int(global_section[old_key]) != value
+    if changed:
+        # CP2K 2025.2 declares GLOBAL/WALLTIME as DATA_TYPE=string
+        # (seconds or HH:MM:SS), not an integer keyword.
+        upsert_keyword(tree, "global", "walltime", str(value))
+    revised = _ast_serialize(tree, "GLOBAL/WALLTIME update") if changed and _serialize else deck
+    return revised, changed
 
 def prepare_restart_binding(
     binding: Mapping[str, Any], *, role: str,
@@ -731,8 +773,10 @@ def bind_restart_artifacts(
     wfn_binding: Mapping[str, Any] | None = None,
     local_paths: Mapping[str, str | Path] | None = None,
     expected_parent_run_id: str | None = None,
+    _ast_tree: dict[str, Any] | None = None,
+    _serialize: bool = True,
 ) -> tuple[str, dict[str, Any]]:
-    """Bind immutable parent artifacts into a new deck via EXT_RESTART / SCF RESTART."""
+    """Bind verified parent artifacts by editing one CP2K AST and serializing once."""
     if not isinstance(deck, str):
         raise CP2KInputPolicyError("deck must be a string")
     paths = dict(local_paths) if isinstance(local_paths, Mapping) else {}
@@ -742,102 +786,121 @@ def bind_restart_artifacts(
         "scientific_approval": "NOT_CLAIMED",
         "bindings": [],
     }
-    revised = deck
-    if restart_binding is not None:
-        bound = prepare_restart_binding(
-            restart_binding, role="restart", local_path=paths.get("restart"),
-            expected_parent_run_id=expected_parent_run_id,
+    source_scf = _block(deck, "SCF")
+    source_wfn_count = len(re.findall(r"(?im)^[ \t]*WFN_RESTART_FILE_NAME\b", deck))
+    misplaced_wfn_source = False
+    if source_scf is not None and source_wfn_count == 1:
+        direct_indent = source_scf.group("indent") + "  "
+        misplaced_wfn_source = any(
+            len(line) - len(line.lstrip(" \t")) == len(direct_indent)
+            and line.strip().upper().startswith("WFN_RESTART_FILE_NAME")
+            for line in source_scf.group("body").splitlines()
         )
-        global_block = _block(revised, "GLOBAL")
-        if global_block is None:
-            raise RestartBindingError("cannot bind restart artifact: &GLOBAL section is missing")
-        ext_matches = list(re.finditer(
-            r"(?ims)^(?P<indent>[ \t]*)&EXT_RESTART\b[^\n]*\n"
-            r"(?P<body>.*?)^[ \t]*&END\s+EXT_RESTART\b[^\n]*(?:\n|$)",
-            revised,
-        ))
-        if len(ext_matches) > 1:
-            raise RestartBindingError("ambiguous duplicate &EXT_RESTART sections")
-        ext = ext_matches[0] if ext_matches else None
-        restart_reference = bound.get("shared_filesystem_path", bound["file_name"])
-        line = f"{global_block.group('indent')}  RESTART_FILE_NAME {restart_reference}"
-        if ext is not None:
-            existing_names = re.findall(
-                r"(?im)^[ \t]*RESTART_FILE_NAME[ \t]+(\S+)", ext.group("body"),
+    tree = _ast_tree if _ast_tree is not None else parse_to_ast(deck)
+    if not isinstance(tree, dict):
+        raise RestartBindingError("_ast_tree must be a mutable CP2K AST dictionary")
+    changed = False
+    try:
+        if restart_binding is not None:
+            bound = prepare_restart_binding(
+                restart_binding, role="restart", local_path=paths.get("restart"),
+                expected_parent_run_id=expected_parent_run_id,
             )
-            if any(name != restart_reference for name in existing_names):
-                raise RestartBindingError("existing EXT_RESTART RESTART_FILE_NAME conflicts with binding")
-            if ext.group("indent") != global_block.group("indent"):
-                # Move a legacy nested section to the top level.
-                revised = revised[:ext.start()] + revised[ext.end():]
-                ext = None
-        if ext is None:
-            global_block = _block(revised, "GLOBAL")
-            assert global_block is not None
-            insert_at = global_block.end(0) + 1
-            block = (
-                f"{global_block.group('indent')}&EXT_RESTART\n{line}\n"
-                f"{global_block.group('indent')}&END EXT_RESTART\n"
-            )
-            revised = revised[:insert_at] + block + revised[insert_at:]
-        else:
-            ext_body = re.sub(
-                r"(?im)^[ \t]*RESTART_FILE_NAME\b[^\r\n]*(?:\r?\n|$)", "",
-                ext.group("body"),
-            )
-            ext_body = _set_scf_keywords(
-                ext_body, ext.group("indent"),
-                {"RESTART_FILE_NAME": restart_reference},
-            )
-            revised = revised[:ext.start("body")] + ext_body + revised[ext.end("body"):]
-        receipt["bindings"].append(bound)
-    if wfn_binding is not None:
-        bound = prepare_restart_binding(
-            wfn_binding, role="wfn", local_path=paths.get("wfn"),
-            expected_parent_run_id=expected_parent_run_id,
-        )
-        scf = _block(revised, "SCF")
-        if scf is None:
-            raise RestartBindingError("cannot bind wfn artifact: &SCF section is missing")
-        dft = _block(revised, "DFT")
-        if dft is None:
-            raise RestartBindingError("cannot bind wfn artifact: &DFT section is missing")
+            global_key = _ast_direct_key(tree, "global")
+            if global_key is None:
+                raise RestartBindingError("cannot bind restart artifact: &GLOBAL section is missing")
+            global_node = tree[global_key]
+            if not isinstance(global_node, dict):
+                raise RestartBindingError("CP2K &GLOBAL is not a unique section")
+            reference = bound.get("shared_filesystem_path", bound["file_name"])
+            existing_key = _ast_direct_key(tree, "ext_restart")
+            legacy_key = _ast_direct_key(global_node, "ext_restart")
+            if existing_key is not None and legacy_key is not None:
+                raise RestartBindingError("ambiguous duplicate &EXT_RESTART sections at different levels")
+            if existing_key is None and legacy_key is not None:
+                legacy_section = global_node[legacy_key]
+                if isinstance(legacy_section, list):
+                    if len(legacy_section) != 1 or not isinstance(legacy_section[0], dict):
+                        raise RestartBindingError("ambiguous repeated legacy &EXT_RESTART sections")
+                    legacy_section = legacy_section[0]
+                if not isinstance(legacy_section, Mapping):
+                    raise RestartBindingError("legacy nested &EXT_RESTART is malformed")
+                legacy_file = _ast_direct_key(legacy_section, "restart_file_name")
+                if legacy_file is not None and str(legacy_section[legacy_file]) != reference:
+                    raise RestartBindingError("existing EXT_RESTART RESTART_FILE_NAME conflicts with binding")
+                # CP2K accepts EXT_RESTART at the top level. Move the complete
+                # legacy section so any restart controls other than the file
+                # name survive the normalization.
+                del global_node[legacy_key]
+                tree["ext_restart"] = dict(legacy_section)
+                existing_key = "ext_restart"
+            if existing_key is not None:
+                existing_section = tree[existing_key]
+                if isinstance(existing_section, list):
+                    if len(existing_section) != 1 or not isinstance(existing_section[0], dict):
+                        raise RestartBindingError("ambiguous duplicate &EXT_RESTART sections")
+                    existing_section = existing_section[0]
+                if not isinstance(existing_section, dict):
+                    raise RestartBindingError("existing &EXT_RESTART is malformed")
+                file_key = _ast_direct_key(existing_section, "restart_file_name")
+                if file_key is not None and str(existing_section[file_key]) != reference:
+                    raise RestartBindingError("existing EXT_RESTART RESTART_FILE_NAME conflicts with binding")
+            upsert_keyword(tree, "ext_restart", "restart_file_name", reference)
+            receipt["bindings"].append(bound)
+            changed = True
 
-        # WFN_RESTART_FILE_NAME is a direct &DFT keyword, never an &SCF keyword.
-        # Remove legacy misplaced copies before rebuilding the DFT-level binding.
-        scf_body = re.sub(
-            r"(?im)^[ \t]*WFN_RESTART_FILE_NAME\b[^\r\n]*(?:\r?\n|$)", "",
-            scf.group("body"),
-        )
-        scf_body = _set_scf_keywords(
-            scf_body, scf.group("indent"), {"SCF_GUESS": "RESTART"},
-        )
-        revised = revised[:scf.start("body")] + scf_body + revised[scf.end("body"):]
+        if wfn_binding is not None:
+            bound = prepare_restart_binding(
+                wfn_binding, role="wfn", local_path=paths.get("wfn"),
+                expected_parent_run_id=expected_parent_run_id,
+            )
+            try:
+                dft = _ast_section_at(tree, "force_eval.dft")
+            except CP2KInputPolicyError as exc:
+                raise RestartBindingError(
+                    "cannot bind WFN artifact: &SCF section is missing"
+                ) from exc
+            if _ast_direct_key(dft, "scf") is None:
+                raise RestartBindingError(
+                    "cannot bind WFN artifact: &SCF section is missing"
+                )
+            try:
+                scf = _ast_section_at(tree, "force_eval.dft.scf")
+            except CP2KInputPolicyError as exc:
+                raise RestartBindingError(f"cannot bind WFN artifact: {exc}") from exc
 
-        dft = _block(revised, "DFT")
-        assert dft is not None
-        dft_body = dft.group("body")
-        existing = list(re.finditer(
-            r"(?im)^[ \t]*WFN_RESTART_FILE_NAME[ \t]+(\S+)", dft_body,
-        ))
-        wfn_reference = bound.get("shared_filesystem_path", bound["file_name"])
-        if any(match.group(1) != wfn_reference for match in existing):
-            raise RestartBindingError("existing WFN_RESTART_FILE_NAME conflicts with binding")
-        dft_body = re.sub(
-            r"(?im)^[ \t]*WFN_RESTART_FILE_NAME\b[^\r\n]*(?:\r?\n|$)", "",
-            dft_body,
-        )
-        dft_body = _set_scf_keywords(
-            dft_body, dft.group("indent"),
-            {"WFN_RESTART_FILE_NAME": wfn_reference},
-        )
-        revised = revised[:dft.start("body")] + dft_body + revised[dft.end("body"):]
-        receipt["bindings"].append(bound)
+            # WFN_RESTART_FILE_NAME belongs directly under DFT, never SCF.
+            misplaced_key = _ast_direct_key(scf, "wfn_restart_file_name")
+            if misplaced_key is not None:
+                del scf[misplaced_key]
+            reference = bound.get("shared_filesystem_path", bound["file_name"])
+            existing_key = _ast_direct_key(dft, "wfn_restart_file_name")
+            if existing_key is not None and str(dft[existing_key]) != reference:
+                if not misplaced_wfn_source:
+                    raise RestartBindingError("existing WFN_RESTART_FILE_NAME conflicts with binding")
+                # The sole source keyword was in the invalid SCF location;
+                # an explicitly SHA-verified parent binding supersedes it.
+                dft[existing_key] = reference
+            upsert_keyword(tree, "force_eval.dft.scf", "scf_guess", "RESTART")
+            upsert_keyword(tree, "force_eval.dft", "wfn_restart_file_name", reference)
+            receipt["bindings"].append(bound)
+            changed = True
+    except RestartBindingError:
+        raise
+    except Exception as exc:
+        raise RestartBindingError(
+            f"CP2K restart artifact AST binding failed: {type(exc).__name__}: {exc}"
+        ) from exc
+
     receipt["parent_binding_sha256"] = [
         item["binding_sha256"] for item in receipt["bindings"]
     ]
     receipt["bound_sections"] = sorted({item["role"] for item in receipt["bindings"]})
-    return revised, receipt
+    if changed and _serialize:
+        return _ast_serialize(tree, "restart artifact binding"), receipt
+    if not _serialize:
+        receipt["_ast_tree"] = tree
+    return deck, receipt
 
 
 _RUNTIME_OVERRIDE_KEYS = frozenset({
@@ -871,94 +934,11 @@ def _is_geo_opt_deck(deck: str) -> bool:
     return bool(run_type and _TASK_TOKENS.get(_token(run_type.group(1)).upper()) == "GEO_OPT")
 
 
-def _set_scf_keywords(body: str, section_indent: str, values: Mapping[str, str],
-                      *, minimum_keys: frozenset[str] = frozenset()) -> str:
-    """Replace direct SCF keywords, de-duplicate them and append missing keys."""
-    if not values:
-        return body
-    indent = section_indent + "  "
-    output: list[str] = []
-    seen: set[str] = set()
-    for line in body.splitlines(keepends=True):
-        match = re.match(r"^([ \t]*)([A-Za-z_][A-Za-z0-9_]*)\b(.*?)(\r?\n)?$", line)
-        if match and match.group(1) == indent and match.group(2).upper() in values:
-            key = match.group(2).upper()
-            if key in seen:
-                continue
-            value = values[key]
-            if key in minimum_keys:
-                existing = re.search(r"[-+]?\d+", match.group(3))
-                if existing:
-                    try:
-                        value = str(max(int(existing.group(0)), int(value)))
-                    except ValueError:
-                        raise CP2KInputPolicyError(f"cannot safely compare existing {key}")
-            output.append(f"{indent}{key} {value}{match.group(4) or chr(10)}")
-            seen.add(key)
-        else:
-            output.append(line)
-    for key, value in values.items():
-        if key not in seen:
-            if output and not output[-1].endswith(("\n", "\r")):
-                output[-1] += "\n"
-            output.append(f"{indent}{key} {value}\n")
-    return "".join(output)
-
-
-def _scf_child_matches(body: str, name: str) -> list[re.Match[str]]:
-    return list(re.finditer(
-        rf"(?ims)^(?P<indent>[ \t]*)&{re.escape(name)}\b[^\n]*\n"
-        rf"(?P<body>.*?)^[ \t]*&END\s+{re.escape(name)}\b[^\n]*(?:\n|$)",
-        body,
-    ))
-
-
-def _upsert_scf_child(body: str, parent_indent: str, name: str,
-                      values: Mapping[str, str], *, open_suffix: str = "") -> str:
-    matches = _scf_child_matches(body, name)
-    if len(matches) > 1:
-        raise CP2KInputPolicyError(f"ambiguous duplicate &{name} sections in &SCF")
-    if matches:
-        match = matches[0]
-        section_indent = match.group("indent")
-        header = body[match.start():match.start("body")]
-        if open_suffix and not re.search(rf"\b{re.escape(open_suffix)}\b", header, re.I):
-            header = re.sub(rf"(&{re.escape(name)}\b)", rf"\1 {open_suffix}", header, count=1, flags=re.I)
-        section_body = _set_scf_keywords(match.group("body"), section_indent, values)
-        return body[:match.start()] + header + section_body + body[match.end("body"):]
-    section_indent = parent_indent + "  "
-    keyword_indent = section_indent + "  "
-    header = f"{section_indent}&{name}{(' ' + open_suffix) if open_suffix else ''}\n"
-    entries = "".join(f"{keyword_indent}{key} {value}\n" for key, value in values.items())
-    return body + ("" if not body or body.endswith(("\n", "\r")) else "\n") + (
-        header + entries + f"{section_indent}&END {name}\n"
-    )
-
-
-def _remove_scf_child(body: str, name: str) -> str:
-    matches = _scf_child_matches(body, name)
-    if len(matches) > 1:
-        raise CP2KInputPolicyError(f"ambiguous duplicate &{name} sections in &SCF")
-    if not matches:
-        return body
-    match = matches[0]
-    return body[:match.start()] + body[match.end():]
-
-
-def _runtime_solver(body: str, indent: str, solver: str) -> str:
-    if solver == "OT":
-        body = _remove_scf_child(body, "DIAGONALIZATION")
-        return _upsert_scf_child(body, indent, "OT", {
-            "PRECONDITIONER": "FULL_ALL",
-        })
-    body = _remove_scf_child(body, "OT")
-    return _upsert_scf_child(body, indent, "DIAGONALIZATION", {
-        "ALGORITHM": "STANDARD",
-    })
-
-
-def apply_cp2k_runtime_overrides(deck: str, overrides: Mapping[str, Any]) -> str:
-    """Apply allow-listed SCF recovery overrides idempotently; never authorizes execution."""
+def apply_cp2k_runtime_overrides(
+    deck: str, overrides: Mapping[str, Any], *,
+    _ast_tree: dict[str, Any] | None = None, _serialize: bool = True,
+) -> str:
+    """Apply allow-listed SCF overrides as one deterministic AST update."""
     if not isinstance(deck, str):
         raise CP2KInputPolicyError("deck must be a string")
     if not isinstance(overrides, Mapping):
@@ -988,14 +968,14 @@ def apply_cp2k_runtime_overrides(deck: str, overrides: Mapping[str, Any]) -> str
     if diag_keys and solver == "OT":
         raise CP2KInputPolicyError("smearing/ADDED_MOS conflict with OT")
 
-    values: dict[str, str] = {}
+    values: dict[str, Any] = {}
     if "preconditioner" in supplied:
         token = str(supplied["preconditioner"]).strip().upper()
         if not re.fullmatch(r"[A-Z0-9_]+", token):
             raise CP2KInputPolicyError("preconditioner must be a CP2K keyword token")
         values["preconditioner"] = token
     if "energy_gap" in supplied:
-        values["energy_gap"] = format(_runtime_number(supplied["energy_gap"], "energy_gap"), ".12g")
+        values["energy_gap"] = _runtime_number(supplied["energy_gap"], "energy_gap")
     line_search_value = supplied.get("ot_linesearch", supplied.get("linesearch"))
     if line_search_value is not None:
         token = str(line_search_value).strip().upper()
@@ -1008,13 +988,11 @@ def apply_cp2k_runtime_overrides(deck: str, overrides: Mapping[str, Any]) -> str
             raise CP2KInputPolicyError(
                 "GEO_OPT eps_scf must be <= 5.0e-5 to protect geometry-optimization force convergence"
             )
-        values["eps_scf"] = format(epsilon, ".12g")
+        values["eps_scf"] = epsilon
     if "outer_scf_eps_scf" in supplied:
-        values["outer_scf_eps_scf"] = format(
-            _runtime_number(supplied["outer_scf_eps_scf"], "outer_scf_eps_scf"), ".12g"
-        )
+        values["outer_scf_eps_scf"] = _runtime_number(supplied["outer_scf_eps_scf"], "outer_scf_eps_scf")
     if "outer_scf_max_scf" in supplied:
-        values["outer_scf_max_scf"] = str(_runtime_integer(supplied["outer_scf_max_scf"], "outer_scf_max_scf"))
+        values["outer_scf_max_scf"] = _runtime_integer(supplied["outer_scf_max_scf"], "outer_scf_max_scf")
     if any(key in supplied for key in ("broyden_alpha", "broyden_beta", "nbroyden")):
         if not {"broyden_alpha", "broyden_beta", "nbroyden"}.issubset(supplied):
             raise CP2KInputPolicyError("BROYDEN_MIXING requires alpha, beta and nbroyden together")
@@ -1023,75 +1001,70 @@ def apply_cp2k_runtime_overrides(deck: str, overrides: Mapping[str, Any]) -> str
         if alpha > 1:
             raise CP2KInputPolicyError("broyden_alpha must be <= 1")
         values.update({
-            "broyden_alpha": format(alpha, ".12g"),
-            "broyden_beta": format(beta, ".12g"),
-            "nbroyden": str(_runtime_integer(supplied["nbroyden"], "nbroyden")),
+            "broyden_alpha": alpha,
+            "broyden_beta": beta,
+            "nbroyden": _runtime_integer(supplied["nbroyden"], "nbroyden"),
         })
     if "smear_temperature_k" in supplied:
-        values["smear_temperature_k"] = format(
-            _runtime_number(supplied["smear_temperature_k"], "smear_temperature_k"), ".12g"
-        )
+        values["smear_temperature_k"] = _runtime_number(supplied["smear_temperature_k"], "smear_temperature_k")
     if "added_mos" in supplied:
-        values["added_mos"] = str(_runtime_integer(supplied["added_mos"], "added_mos"))
+        values["added_mos"] = _runtime_integer(supplied["added_mos"], "added_mos")
     if "max_scf" in supplied:
-        values["max_scf"] = str(_runtime_integer(supplied["max_scf"], "max_scf"))
+        values["max_scf"] = _runtime_integer(supplied["max_scf"], "max_scf")
 
     if solver is None:
         solver = "OT" if ot_keys else "DIAGONALIZATION" if diag_keys else None
-
-    def edit(body: str, indent: str) -> str:
-        revised = body
-        if solver:
-            revised = _runtime_solver(revised, indent, solver)
-        if solver == "OT" or ot_keys:
-            ot_values = {
-                key.upper(): values[key]
-                for key in ("preconditioner", "energy_gap", "linesearch")
-                if key in values
-            }
-            if ot_values:
-                revised = _upsert_scf_child(revised, indent, "OT", ot_values)
-        if solver == "OT":
-            revised = _remove_scf_child(revised, "SMEAR")
-            revised = _remove_scf_child(revised, "MIXING")
-            revised = re.sub(r"(?im)^([ \t]*)(?:SMEAR\s+ON|ADDED_MOS\s+\d+)\s*(?:\n|$)", "", revised)
-        if solver == "DIAGONALIZATION" or diag_keys:
-            if "smear_temperature_k" in values:
-                revised = _upsert_scf_child(revised, indent, "SMEAR", {
-                    "METHOD": "FERMI_DIRAC",
-                    "ELECTRONIC_TEMPERATURE": f"[K] {values['smear_temperature_k']}",
-                }, open_suffix="ON")
-            if "added_mos" in values:
-                revised = _set_scf_keywords(
-                    revised, indent, {"ADDED_MOS": values["added_mos"]},
-                    minimum_keys=frozenset({"ADDED_MOS"}),
-                )
-        if "broyden_alpha" in values:
-            revised = _upsert_scf_child(revised, indent, "MIXING", {
-                "METHOD": "BROYDEN_MIXING",
-                "ALPHA": values["broyden_alpha"],
-                "BETA": values["broyden_beta"],
-                "NBROYDEN": values["nbroyden"],
-            })
-        if "max_scf" in values:
-            revised = _set_scf_keywords(revised, indent, {"MAX_SCF": values["max_scf"]})
-        if "eps_scf" in values:
-            revised = _set_scf_keywords(revised, indent, {"EPS_SCF": values["eps_scf"]})
-        if "outer_scf_eps_scf" in values:
-            revised = _upsert_scf_child(revised, indent, "OUTER_SCF", {
-                "EPS_SCF": values["outer_scf_eps_scf"],
-            })
-        if "outer_scf_max_scf" in values:
-            revised = _upsert_scf_child(revised, indent, "OUTER_SCF", {
-                "MAX_SCF": values["outer_scf_max_scf"],
-            })
-        return revised
-
-    scf = _block(deck, "SCF")
-    if scf is None:
+    if _block(deck, "SCF") is None:
         raise CP2KInputPolicyError("runtime overrides require an existing &SCF section")
-    revised_body = edit(scf.group("body"), scf.group("indent"))
-    return deck[:scf.start("body")] + revised_body + deck[scf.end("body"):]
+
+    tree = _ast_tree if _ast_tree is not None else parse_to_ast(deck)
+    if not isinstance(tree, dict):
+        raise CP2KInputPolicyError("_ast_tree must be a mutable CP2K AST dictionary")
+    scf = _ast_section_at(tree, "force_eval.dft.scf")
+    if solver == "OT":
+        remove_section(tree, "force_eval.dft.scf.diagonalization")
+        remove_section(tree, "force_eval.dft.scf.smear")
+        remove_section(tree, "force_eval.dft.scf.mixing")
+        ot_values = {
+            key: values[key] for key in ("preconditioner", "energy_gap", "linesearch")
+            if key in values
+        }
+        # Keep the selected solver explicit even when the runtime policy
+        # does not need to override any OT sub-parameters. CP2K's defaults
+        # remain in force for an otherwise empty &OT section.
+        upsert_section(tree, "force_eval.dft.scf.ot", ot_values)
+        for name in ("smear", "added_mos"):
+            key = _ast_direct_key(scf, name)
+            if key is not None:
+                del scf[key]
+    elif solver == "DIAGONALIZATION":
+        remove_section(tree, "force_eval.dft.scf.ot")
+        upsert_section(tree, "force_eval.dft.scf.diagonalization", {"algorithm": "STANDARD"})
+        if "smear_temperature_k" in values:
+            upsert_section(tree, "force_eval.dft.scf.smear", {
+                "_": "ON",
+                "method": "FERMI_DIRAC",
+                "electronic_temperature": f"[K] {values['smear_temperature_k']:.12g}",
+            }, replace=True)
+        if "added_mos" in values:
+            upsert_keyword(tree, "force_eval.dft.scf", "added_mos", values["added_mos"])
+
+    if "broyden_alpha" in values:
+        upsert_section(tree, "force_eval.dft.scf.mixing", {
+            "method": "BROYDEN_MIXING",
+            "alpha": values["broyden_alpha"],
+            "beta": values["broyden_beta"],
+            "nbroyden": values["nbroyden"],
+        })
+    if "max_scf" in values:
+        upsert_keyword(tree, "force_eval.dft.scf", "max_scf", values["max_scf"])
+    if "eps_scf" in values:
+        upsert_keyword(tree, "force_eval.dft.scf", "eps_scf", values["eps_scf"])
+    if "outer_scf_eps_scf" in values:
+        upsert_keyword(tree, "force_eval.dft.scf.outer_scf", "eps_scf", values["outer_scf_eps_scf"])
+    if "outer_scf_max_scf" in values:
+        upsert_keyword(tree, "force_eval.dft.scf.outer_scf", "max_scf", values["outer_scf_max_scf"])
+    return _ast_serialize(tree, "runtime SCF overrides") if _serialize else deck
 
 
 def molecular_envelope(coords: Any) -> dict[str, Any]:
@@ -1233,17 +1206,19 @@ def resolve_nonperiodic_box(coords: Any, *, poisson_solver: Any = None,
     }
 
 
-def ensure_nonperiodic_box(deck: str, coords: Any, *,
-                           poisson_solver: Any = None,
-                           current_length: Any = None,
-                           wavelet_padding: float = _WAVELET_VACUUM_PADDING,
-                           mt_padding: float = _MT_HALF_SPAN_PADDING) -> tuple[str, dict[str, Any]]:
-    """Apply the resolved adaptive box to a CP2K deck (idempotent)."""
+def ensure_nonperiodic_box(
+    deck: str, coords: Any, *,
+    poisson_solver: Any = None,
+    current_length: Any = None,
+    wavelet_padding: float = _WAVELET_VACUUM_PADDING,
+    mt_padding: float = _MT_HALF_SPAN_PADDING,
+    _ast_tree: dict[str, Any] | None = None,
+    _serialize: bool = True,
+) -> tuple[str, dict[str, Any]]:
+    """Apply the adaptive non-periodic box as CELL/POISSON AST nodes."""
     if not isinstance(deck, str):
         raise CP2KInputPolicyError("deck must be a string")
     if current_length is None:
-        # Never shrink an already-sufficient caller box, even when the solver
-        # changes between repeated (idempotent) applications.
         cell = _block(deck, "CELL")
         if cell is not None:
             existing = re.search(r"(?im)^[ \t]*ABC\s+(\S+)\s+(\S+)\s+(\S+)", cell.group("body"))
@@ -1256,99 +1231,86 @@ def ensure_nonperiodic_box(deck: str, coords: Any, *,
         wavelet_padding=wavelet_padding, mt_padding=mt_padding,
     )
     length = float(resolved["cell_length_angstrom"])
-    revised = deck
-    abc_line = f"ABC {length:g} {length:g} {length:g}"
-    cell = _block(revised, "CELL")
-    if cell is None:
-        subsys = _block(revised, "SUBSYS")
-        if subsys is None:
-            force_eval = _block(revised, "FORCE_EVAL")
-            if force_eval is None:
-                raise CP2KInputPolicyError("cannot insert adaptive box: no FORCE_EVAL section")
-            insert_at = force_eval.start("body")
-            revised = revised[:insert_at] + "  &SUBSYS\n  &END SUBSYS\n" + revised[insert_at:]
-            subsys = _block(revised, "SUBSYS")
-            assert subsys is not None
-        indent = subsys.group("indent") + "  "
-        block = (
-            f"{indent}&CELL\n{indent}  {abc_line}\n{indent}  PERIODIC NONE\n"
-            f"{indent}  &CENTER_COORDINATES\n{indent}  &END CENTER_COORDINATES\n"
-            f"{indent}&END CELL\n"
-        )
-        revised = revised[:subsys.start("body")] + block + revised[subsys.start("body"):]
-        cell = _block(revised, "CELL")
-        assert cell is not None
-    cell_body = cell.group("body")
-    cell_indent = cell.group("indent")
-    if re.search(r"(?im)^[ \t]*ABC\b", cell_body):
-        cell_body = re.sub(r"(?im)^([ \t]*)ABC[^\n]*", rf"\1{abc_line}", cell_body, count=1)
-    else:
-        cell_body = f"{cell_indent}  {abc_line}\n" + cell_body
-    if re.search(r"(?im)^[ \t]*PERIODIC\b", cell_body):
-        cell_body = re.sub(r"(?im)^([ \t]*)PERIODIC\s+\S+", r"\1PERIODIC NONE", cell_body, count=1)
-    else:
-        cell_body = f"{cell_indent}  PERIODIC NONE\n" + cell_body
-    if not re.search(r"(?im)^[ \t]*&CENTER_COORDINATES\b", cell_body):
-        cell_body = (
-            f"{cell_indent}  &CENTER_COORDINATES\n"
-            f"{cell_indent}  &END CENTER_COORDINATES\n" + cell_body
-        )
-    revised = revised[:cell.start("body")] + cell_body + revised[cell.end("body"):]
 
-    poisson = _block(revised, "POISSON")
-    solver_line = f"POISSON_SOLVER {resolved['poisson_solver']}"
-    if poisson is None:
-        dft = _block(revised, "DFT")
-        if dft is None:
-            raise CP2KInputPolicyError("cannot insert adaptive Poisson solver: no DFT section")
-        indent = dft.group("indent") + "  "
-        block = (
-            f"{indent}&POISSON\n{indent}  {solver_line}\n"
-            f"{indent}  PERIODIC NONE\n{indent}&END POISSON\n"
+    # Avoid round-tripping a deck that already satisfies this policy. The
+    # simplified parser represents some logical/enum values differently from
+    # the input generator, so AST equality alone can report a false mutation.
+    if _ast_tree is None:
+        cell_block = _block(deck, "CELL")
+        poisson_block = _block(deck, "POISSON")
+        topology_block = _block(deck, "TOPOLOGY")
+        center_block = (
+            _block(topology_block.group("body"), "CENTER_COORDINATES")
+            if topology_block else None
         )
-        revised = revised[:dft.start("body")] + block + revised[dft.start("body"):]
-        poisson = _block(revised, "POISSON")
-        assert poisson is not None
-    poisson_body = poisson.group("body")
-    poisson_indent = poisson.group("indent")
-    if re.search(r"(?im)^[ \t]*POISSON_SOLVER\b", poisson_body):
-        poisson_body = re.sub(
-            r"(?im)^([ \t]*)POISSON_SOLVER\s+\S+",
-            lambda match: f"{match.group(1)}{solver_line}", poisson_body, count=1,
+        abc_match = (
+            re.search(r"(?im)^[ \t]*ABC\s+(\S+)\s+(\S+)\s+(\S+)", cell_block.group("body"))
+            if cell_block else None
         )
-    else:
-        poisson_body = f"{poisson_indent}  {solver_line}\n" + poisson_body
-    if re.search(r"(?im)^[ \t]*PERIODIC\b", poisson_body):
-        poisson_body = re.sub(r"(?im)^([ \t]*)PERIODIC\s+\S+", r"\1PERIODIC NONE", poisson_body, count=1)
-    else:
-        poisson_body = f"{poisson_indent}  PERIODIC NONE\n" + poisson_body
-    # CP2K decks in this repository also use the PSOLVER alias; keep it in sync
-    # so a stale MT alias cannot contradict the resolved adaptive solver.
-    poisson_body = re.sub(
-        r"(?im)^([ \t]*)PSOLVER\s+\S+",
-        lambda match: f"{match.group(1)}PSOLVER {resolved['poisson_solver']}",
-        poisson_body,
-    )
-    revised = revised[:poisson.start("body")] + poisson_body + revised[poisson.end("body"):]
+        abc_values = [_number(value) for value in abc_match.groups()] if abc_match else []
+        cell_periodic = (
+            re.search(r"(?im)^[ \t]*PERIODIC\s+(\S+)", cell_block.group("body"))
+            if cell_block else None
+        )
+        poisson_solver_match = (
+            re.search(r"(?im)^[ \t]*(?:POISSON_SOLVER|PSOLVER)\s+(\S+)", poisson_block.group("body"))
+            if poisson_block else None
+        )
+        poisson_periodic = (
+            re.search(r"(?im)^[ \t]*PERIODIC\s+(\S+)", poisson_block.group("body"))
+            if poisson_block else None
+        )
+        box_already_satisfied = (
+            len(abc_values) == 3
+            and all(value is not None and abs(value - length) <= 1.0e-8 for value in abc_values)
+            and cell_periodic is not None and cell_periodic.group(1).upper() == "NONE"
+            and center_block is not None
+            and poisson_solver_match is not None
+            and poisson_solver_match.group(1).upper() == str(resolved["poisson_solver"]).upper()
+            and poisson_periodic is not None and poisson_periodic.group(1).upper() == "NONE"
+        )
+        if box_already_satisfied:
+            receipt = dict(resolved)
+            receipt["changed"] = False
+            receipt["deck"] = deck
+            return deck, receipt
+
+    tree = _ast_tree if _ast_tree is not None else parse_to_ast(deck)
+    if not isinstance(tree, dict):
+        raise CP2KInputPolicyError("_ast_tree must be a mutable CP2K AST dictionary")
+    before = copy.deepcopy(tree)
+    if _ast_direct_key(tree, "force_eval") is None:
+        raise CP2KInputPolicyError("cannot insert adaptive box: no FORCE_EVAL section")
+    upsert_section(tree, "force_eval.subsys")
+    upsert_section(tree, "force_eval.subsys.cell", {
+        "abc": [length, length, length],
+        "periodic": "NONE",
+    })
+    # Preserve the original topology-centering policy used for optimizations;
+    # ENERGY workflows remove this section before final serialization.
+    upsert_section(tree, "force_eval.subsys.topology.center_coordinates")
+    poisson = upsert_section(tree, "force_eval.dft.poisson", {
+        "poisson_solver": str(resolved["poisson_solver"]),
+        "periodic": "NONE",
+    })
+    alias = _ast_direct_key(poisson, "psolver")
+    if alias is not None:
+        poisson[alias] = str(resolved["poisson_solver"])
+    changed = tree != before
+    revised = _ast_serialize(tree, "adaptive nonperiodic CELL/POISSON update") if changed and _serialize else deck
     receipt = dict(resolved)
-    receipt["changed"] = revised != deck
+    receipt["changed"] = changed
     receipt["deck"] = revised
     return revised, receipt
 
 
-
 def _remove_center_coordinates_from_deck(deck: str) -> tuple[str, bool]:
-    """Remove every CENTER_COORDINATES section from an ENERGY input deck."""
-    revised, count = re.subn(
-        r"(?ims)^[ \t]*&CENTER_COORDINATES\b[^\r\n]*(?:\r?\n).*?^[ \t]*&END\s+CENTER_COORDINATES\b[^\r\n]*(?:\r?\n|$)",
-        "",
-        deck,
-    )
-    if re.search(r"(?im)^[ \t]*&CENTER_COORDINATES\b", revised):
-        raise CP2KInputPolicyError(
-            "ENERGY single-point decks must not contain any CENTER_COORDINATES section"
-        )
-    return revised, count > 0
+    """Remove every CENTER_COORDINATES section from an ENERGY deck through AST."""
+    tree = parse_to_ast(deck)
+    count = remove_section(tree, "center_coordinates")
+    if not count:
+        return deck, False
+    return _ast_serialize(tree, "CENTER_COORDINATES removal"), True
 
 
 def _declares_energy_run(deck: str, task_type: Any = None) -> bool:
@@ -1373,23 +1335,22 @@ def apply_cp2k_input_policy(
     runtime_overrides: Mapping[str, Any] | None = None,
     coordinates: Any = None, poisson_solver: Any = None,
 ) -> dict[str, Any]:
-    """Apply generic generation, runtime remediation, restart and box policies.
+    """Apply all CP2K generation/runtime/restart/box policies in one AST pass.
 
-    The write order is deterministic and sections are disjoint: SCF strategy
-    (OT/spin/walltime) first, then runtime SCF remediation overrides, then
-    restart/wfn bindings, then the adaptive non-periodic cell and Poisson
-    solver. The optional ``coordinates``/``poisson_solver`` arguments only add
-    the box step; omitting them preserves the pre-existing behaviour exactly.
-    The two remediation sources never overwrite each other's keywords.
+    The deterministic editor order is preserved, but every step mutates the
+    same parsed tree. The deck is serialized once after all edits are merged.
     """
+    if not isinstance(deck, str) or not deck.strip():
+        raise CP2KInputPolicyError("deck must be non-empty CP2K input text")
     sys_map = dict(system) if isinstance(system, Mapping) else {}
     met_map = dict(method) if isinstance(method, Mapping) else {}
     res_map = dict(resources) if isinstance(resources, Mapping) else {}
-    revised = deck
-    energy_single_point = _declares_energy_run(revised, task_type)
+    tree = parse_to_ast(deck)
+    energy_single_point = _declares_energy_run(deck, task_type)
     center_coordinates_removed = False
     if energy_single_point:
-        revised, center_coordinates_removed = _remove_center_coordinates_from_deck(revised)
+        center_coordinates_removed = bool(remove_section(tree, "center_coordinates"))
+
     receipt: dict[str, Any] = {
         "schema_version": "1.0.0", "applied": [], "scientific_approval": "NOT_CLAIMED",
         "execution_authorization": "NOT_GRANTED_BY_INPUT_POLICY",
@@ -1403,152 +1364,91 @@ def apply_cp2k_input_policy(
         }
         if center_coordinates_removed:
             receipt["applied"].append("remove_energy_center_coordinates")
+
     strategy = resolve_scf_strategy(sys_map, met_map, group_policy=group_policy)
     receipt["scf_strategy"] = strategy
-    revised, solver_changed = ensure_ot_solver(revised, strategy)
+    _unchanged, solver_changed = ensure_ot_solver(
+        deck, strategy, _ast_tree=tree, _serialize=False
+    )
     if solver_changed:
         receipt["applied"].append("ot_solver")
+
     uks = bool(
         met_map.get("uks") is True or sys_map.get("uks") is True
         or sys_map.get("open_shell") is True
-        or re.search(r"(?im)^\s*UKS\s+\.TRUE\.", revised)
+        or re.search(r"(?im)^\s*UKS\s+\.TRUE\.", deck)
     )
-    revised, spin_sections = ensure_spin_population_print(
-        revised, uks=bool(uks or met_map.get("broken_symmetry"))
+    _unchanged, spin_sections = ensure_spin_population_print(
+        deck,
+        uks=bool(uks or met_map.get("broken_symmetry")),
+        _ast_tree=tree,
+        _serialize=False,
     )
     receipt["spin_population_sections"] = spin_sections
     if spin_sections:
         receipt["applied"].append("spin_population_print")
+
     authoritative = res_map.get("walltime_seconds", res_map.get("walltime"))
     estimate = estimate_cp2k_walltime(
         sys_map.get("atom_count", met_map.get("atom_count")),
         task_type, uks=bool(uks), slurm_walltime_seconds=authoritative,
     )
     receipt["walltime"] = estimate
-    revised, walltime_changed = ensure_global_walltime(
-        revised, estimate["cp2k_walltime_seconds"]
+    _unchanged, walltime_changed = ensure_global_walltime(
+        deck, estimate["cp2k_walltime_seconds"], _ast_tree=tree, _serialize=False
     )
     if walltime_changed:
         receipt["applied"].append("global_walltime")
+
     if runtime_overrides:
-        revised = apply_cp2k_runtime_overrides(revised, runtime_overrides)
+        apply_cp2k_runtime_overrides(
+            deck, runtime_overrides, _ast_tree=tree, _serialize=False
+        )
         receipt["runtime_overrides"] = dict(runtime_overrides)
         receipt["applied"].append("runtime_overrides")
+
     if restart_binding is not None or wfn_binding is not None:
-        revised, restart_receipt = bind_restart_artifacts(
-            revised, restart_binding=restart_binding, wfn_binding=wfn_binding,
-            local_paths=local_paths, expected_parent_run_id=expected_parent_run_id,
+        _unchanged, restart_receipt = bind_restart_artifacts(
+            deck,
+            restart_binding=restart_binding,
+            wfn_binding=wfn_binding,
+            local_paths=local_paths,
+            expected_parent_run_id=expected_parent_run_id,
+            _ast_tree=tree,
+            _serialize=False,
         )
+        # Do not expose the mutable in-memory AST as a durable receipt field.
+        restart_receipt.pop("_ast_tree", None)
         receipt["restart"] = restart_receipt
         receipt["applied"].append("restart_binding")
+
     if energy_single_point:
-        # An ENERGY single point must reuse the converged absolute coordinates,
-        # cell and grid. Recentring or resizing would change the evaluated state.
+        # ENERGY single points reuse the converged absolute geometry, cell and grid.
         receipt["nonperiodic_box"] = {
             "center_coordinates": False,
             "cell_and_grid_recalculation": "SKIPPED",
         }
     elif coordinates is not None:
-        revised, box_receipt = ensure_nonperiodic_box(
-            revised, coordinates, poisson_solver=poisson_solver,
-            current_length=(res_map.get("cell_length")
-                            or res_map.get("box_length")
-                            or met_map.get("cell_length")),
+        _unchanged, box_receipt = ensure_nonperiodic_box(
+            deck,
+            coordinates,
+            poisson_solver=poisson_solver,
+            current_length=(
+                res_map.get("cell_length")
+                or res_map.get("box_length")
+                or met_map.get("cell_length")
+            ),
+            _ast_tree=tree,
+            _serialize=False,
         )
         receipt["nonperiodic_box"] = {
             key: value for key, value in box_receipt.items() if key != "deck"
         }
         if box_receipt["changed"]:
             receipt["applied"].append("nonperiodic_adaptive_box")
-    receipt["deck"] = revised
+
+    receipt["deck"] = _ast_serialize(tree, "combined CP2K input policy")
     return receipt
-
-
-def _direct_print_section_matches(body: str, parent_indent: str, name: str) -> list[re.Match[str]]:
-    pattern = re.compile(
-        rf"(?ims)^(?P<indent>[ \t]*)&{re.escape(name)}\b(?P<header>[^\r\n]*)\r?\n"
-        rf"(?P<body>.*?)^[ \t]*&END\s+{re.escape(name)}\b[^\r\n]*(?:\r?\n|$)"
-    )
-    return [
-        match for match in pattern.finditer(body)
-        if len(match.group("indent")) == len(parent_indent) + 2
-    ]
-
-
-def _set_direct_print_keywords(
-    body: str, section_indent: str, values: Mapping[str, str]
-) -> str:
-    if not values:
-        return body
-    keyword_indent = section_indent + "  "
-    output: list[str] = []
-    seen: set[str] = set()
-    for line in body.splitlines(keepends=True):
-        match = re.match(
-            r"^([ \t]*)([A-Za-z_][A-Za-z0-9_]*)\b(.*?)(\r?\n)?$",
-            line,
-        )
-        if (
-            match
-            and match.group(1) == keyword_indent
-            and match.group(2).upper() in values
-        ):
-            key = match.group(2).upper()
-            if key not in seen:
-                output.append(f"{keyword_indent}{key} {values[key]}{match.group(4) or chr(10)}")
-                seen.add(key)
-        else:
-            output.append(line)
-    for key, value in values.items():
-        if key not in seen:
-            if output and not output[-1].endswith(("\n", "\r")):
-                output[-1] += "\n"
-            output.append(f"{keyword_indent}{key} {value}\n")
-    return "".join(output)
-
-
-def _upsert_direct_print_section(
-    body: str, print_indent: str, name: str, values: Mapping[str, str]
-) -> str:
-    matches = _direct_print_section_matches(body, print_indent, name)
-    if len(matches) > 1:
-        raise CP2KInputPolicyError(f"ambiguous duplicate &{name} sections in &DFT/&PRINT")
-    if matches:
-        match = matches[0]
-        section_indent = match.group("indent")
-        section_body = _set_direct_print_keywords(match.group("body"), section_indent, values)
-        updated_block = (
-            body[match.start():match.start("body")]
-            + section_body
-            + body[match.end("body"):match.end()]
-        )
-        return body[:match.start()] + updated_block + body[match.end():]
-    section_indent = print_indent + "  "
-    keyword_indent = section_indent + "  "
-    keywords = "".join(
-        f"{keyword_indent}{key} {value}\n" for key, value in values.items()
-    )
-    block = (
-        f"{section_indent}&{name}\n"
-        + keywords
-        + f"{section_indent}&END {name}\n"
-    )
-    return body + ("" if not body or body.endswith(("\n", "\r")) else "\n") + block
-
-
-def _replace_direct_print_sections(
-    body: str, print_indent: str, name: str, blocks: Sequence[str]
-) -> str:
-    matches = _direct_print_section_matches(body, print_indent, name)
-    for match in reversed(matches):
-        body = body[:match.start()] + body[match.end():]
-    label_indent = print_indent + "  "
-    body = re.sub(
-        rf"(?im)^{re.escape(label_indent)}! GROUP_LABEL[^\r\n]*(?:\r?\n|$)",
-        "",
-        body,
-    )
-    return body + ("" if not body or body.endswith(("\n", "\r")) else "\n") + "".join(blocks)
 
 
 def _positive_int_policy(value: Any, name: str, *, allow_zero: bool = False) -> int:
@@ -1580,51 +1480,46 @@ def apply_cp2k_electronic_properties_policy(
     mo_cubes: bool = False,
     mo_cubes_nhomo: int | None = None,
     mo_cubes_nlumo: int | None = None,
+    base_dir: str | Path | None = None,
+    _ast_tree: dict[str, Any] | None = None,
+    _serialize: bool = True,
 ) -> dict[str, Any]:
-    """Idempotently add electronic-property PRINT sections under &DFT.
-
-    Existing MULLIKEN, HIRSHFELD and unrelated PRINT content are preserved.
-    The returned receipt never writes a file or authorizes a calculation.
-    """
+    """Build electronic-property PRINT trees and serialize once."""
     if not isinstance(deck, str):
         raise CP2KInputPolicyError("deck must be a string")
     if ldos_groups is not None and (
-        not isinstance(ldos_groups, Sequence)
-        or isinstance(ldos_groups, (str, bytes))
+        not isinstance(ldos_groups, Sequence) or isinstance(ldos_groups, (str, bytes))
     ):
         raise CP2KInputPolicyError("ldos_groups must be a sequence of mappings")
 
-    # E_DENSITY_CUBE also emits spin density for LSD/UKS calculations.
-    # Keep e_density_spin as a compatibility alias, but never write the
-    # non-existent E_DENSITY_SPIN section.
     e_density_cube_enabled = bool(e_density_cube or e_density_spin)
     pdos_enabled = bool(pdos or pdos_nlumo is not None or bool(ldos_groups))
-    mo_cubes_enabled = bool(
-        mo_cubes or mo_cubes_nhomo is not None or mo_cubes_nlumo is not None
-    )
-    requested = any((
-        pdos_enabled, e_density_cube_enabled, v_hartree_cube, molden,
-        mo_cubes_enabled,
-    ))
-    legacy_spin_section_present = bool(
-        re.search(r"(?im)^[ \t]*&E_DENSITY_SPIN\b", deck)
-    )
-    if not requested and not legacy_spin_section_present:
+    mo_cubes_enabled = bool(mo_cubes or mo_cubes_nhomo is not None or mo_cubes_nlumo is not None)
+    requested = any((pdos_enabled, e_density_cube_enabled, v_hartree_cube, molden, mo_cubes_enabled))
+    # A legacy invalid E_DENSITY_SPIN request is scrubbed even if no new output was requested.
+    tree = _ast_tree if _ast_tree is not None else parse_to_ast(deck, base_dir=base_dir)
+    if not isinstance(tree, dict):
+        raise CP2KInputPolicyError("_ast_tree must be a mutable CP2K AST dictionary")
+    try:
+        dft = _ast_section_at(tree, "force_eval.dft")
+    except CP2KInputPolicyError:
+        raise CP2KInputPolicyError("cannot enable electronic properties: &DFT section is missing")
+    existing_print_key = _ast_direct_key(dft, "print")
+    if not requested and existing_print_key is None:
         return {"deck": deck, "applied": [], "changed": False}
 
     stride = tuple(cube_stride)
     if len(stride) != 3:
         raise CP2KInputPolicyError("cube_stride must contain exactly three positive integers")
-    stride_values = [
-        _positive_int_policy(value, "cube_stride item") for value in stride
-    ]
-    stride_text = " ".join(str(value) for value in stride_values)
-
-    pdos_keywords: dict[str, str] = {"COMPONENTS": "T"}
+    stride_values = [_positive_int_policy(value, "cube_stride item") for value in stride]
+    pdos_values: dict[str, Any] = {"components": True}
     if pdos_nlumo is not None:
-        pdos_keywords["NLUMO"] = str(_positive_int_policy(
-            pdos_nlumo, "pdos_nlumo", allow_zero=True
-        ))
+        pdos_values["nlumo"] = _positive_int_policy(pdos_nlumo, "pdos_nlumo", allow_zero=True)
+    mo_values: dict[str, Any] = {}
+    if mo_cubes_nhomo is not None:
+        mo_values["nhomo"] = _positive_int_policy(mo_cubes_nhomo, "mo_cubes_nhomo", allow_zero=True)
+    if mo_cubes_nlumo is not None:
+        mo_values["nlumo"] = _positive_int_policy(mo_cubes_nlumo, "mo_cubes_nlumo", allow_zero=True)
 
     normalized_ldos: list[tuple[str, list[int]]] = []
     for index, group in enumerate(ldos_groups or ()):
@@ -1636,142 +1531,36 @@ def apply_cp2k_electronic_properties_policy(
         raw_indices = group.get("atom_indices_1based", group.get("indices"))
         if not isinstance(raw_indices, Sequence) or isinstance(raw_indices, (str, bytes)):
             raise CP2KInputPolicyError("LDOS atom_indices_1based must be a sequence")
-        indices = [
-            _positive_int_policy(item, "LDOS atom index") for item in raw_indices
-        ]
+        indices = [_positive_int_policy(item, "LDOS atom index") for item in raw_indices]
         if not indices or len(indices) != len(set(indices)):
-            raise CP2KInputPolicyError(
-                "each LDOS group requires unique positive 1-based atom indices"
-            )
+            raise CP2KInputPolicyError("each LDOS group requires unique positive 1-based atom indices")
         normalized_ldos.append((label, indices))
 
-    mo_keywords: dict[str, str] = {}
-    if mo_cubes_nhomo is not None:
-        mo_keywords["NHOMO"] = str(_positive_int_policy(
-            mo_cubes_nhomo, "mo_cubes_nhomo", allow_zero=True
-        ))
-    if mo_cubes_nlumo is not None:
-        mo_keywords["NLUMO"] = str(_positive_int_policy(
-            mo_cubes_nlumo, "mo_cubes_nlumo", allow_zero=True
-        ))
-
-    dft = _block(deck, "DFT")
-    if dft is None:
-        raise CP2KInputPolicyError("cannot enable electronic properties: &DFT section is missing")
-    dft_body = dft.group("body")
-    print_matches = [
-        match for match in re.finditer(
-            r"(?im)^(?P<indent>[ \t]*)&PRINT\b[^\r\n]*\r?\n",
-            dft_body,
-        )
-        if len(match.group("indent")) == len(dft.group("indent")) + 2
-    ]
-    if len(print_matches) > 1:
-        raise CP2KInputPolicyError("ambiguous duplicate direct &PRINT sections in &DFT")
-
-    if print_matches:
-        print_match = print_matches[0]
-        print_indent = print_match.group("indent")
-        end_match = re.search(
-            r"(?im)^[ \t]*&END\s+PRINT\b[^\r\n]*(?:\r?\n|$)",
-            dft_body[print_match.end():],
-        )
-        if end_match is None:
-            raise CP2KInputPolicyError("unterminated &DFT/&PRINT section")
-        body_start = print_match.end()
-        body_end = body_start + end_match.start()
-        print_body = dft_body[body_start:body_end]
-        prefix = dft_body[:print_match.start()]
-        suffix = dft_body[body_end:]
-    else:
-        print_indent = dft.group("indent") + "  "
-        print_body = ""
-        prefix = dft_body
-        suffix = ""
-
-    # Remove the invalid section from older generated inputs as well.
-    print_body = _replace_direct_print_sections(
-        print_body, print_indent, "E_DENSITY_SPIN", []
-    )
-    if pdos_enabled:
-        print_body = _upsert_direct_print_section(
-            print_body, print_indent, "PDOS", pdos_keywords
-        )
+    print_section = upsert_section(tree, "force_eval.dft.print")
+    remove_section(tree, "force_eval.dft.print.e_density_spin")
+    if pdos_enabled or normalized_ldos:
+        upsert_section(tree, "force_eval.dft.print.pdos", pdos_values)
+        # LDOS is a repeated section nested in PDOS on CP2K 2025.2. Use the
+        # explicit '+' section marker to disambiguate it from same-name keywords.
+        pdos_section = _ast_section_at(tree, "force_eval.dft.print.pdos")
+        ldos_key = _ast_direct_key(pdos_section, "ldos")
+        if normalized_ldos:
+            # Reuse a parsed spelling if present rather than adding a second
+            # alias key ("ldos" and "+ldos" resolve to the same CP2K section).
+            pdos_section[ldos_key or "+ldos"] = [
+                {"list": indices} for _label, indices in normalized_ldos
+            ]
+        elif ldos_key is not None:
+            del pdos_section[ldos_key]
     if e_density_cube_enabled:
-        print_body = _upsert_direct_print_section(
-            print_body, print_indent, "E_DENSITY_CUBE", {"STRIDE": stride_text}
-        )
+        upsert_section(tree, "force_eval.dft.print.e_density_cube", {"stride": stride_values})
     if v_hartree_cube:
-        print_body = _upsert_direct_print_section(
-            print_body, print_indent, "V_HARTREE_CUBE", {}
-        )
+        upsert_section(tree, "force_eval.dft.print.v_hartree_cube")
     if molden:
-        print_body = _upsert_direct_print_section(
-            print_body, print_indent, "MO_MOLDEN", {"NDIGITS": "8"}
-        )
+        upsert_section(tree, "force_eval.dft.print.mo_molden", {"ndigits": 8})
     if mo_cubes_enabled:
-        print_body = _upsert_direct_print_section(
-            print_body, print_indent, "MO_CUBES", mo_keywords
-        )
-    # CP2K 2025.2 requires atom-list LDOS blocks inside DFT/PRINT/PDOS.
-    # Scrub invalid LDOS siblings that may exist in older generated decks.
-    print_body = _replace_direct_print_sections(
-        print_body, print_indent, "LDOS", []
-    )
-    if normalized_ldos:
-        pdos_matches = _direct_print_section_matches(
-            print_body, print_indent, "PDOS"
-        )
-        if len(pdos_matches) != 1:
-            raise CP2KInputPolicyError(
-                "LDOS groups require exactly one direct &PDOS section under &DFT/&PRINT"
-            )
-        pdos_match = pdos_matches[0]
-        pdos_indent = pdos_match.group("indent")
-        pdos_body = pdos_match.group("body")
-        ldos_blocks: list[str] = []
-        child_indent = pdos_indent + "  "
-        keyword_indent = child_indent + "  "
-        for label, indices in normalized_ldos:
-            ldos_blocks.append(
-                f"{child_indent}! GROUP_LABEL {label}\n"
-                f"{child_indent}&LDOS\n"
-                f"{keyword_indent}LIST {' '.join(str(item) for item in indices)}\n"
-                f"{child_indent}&END LDOS\n"
-            )
-        pdos_body = _replace_direct_print_sections(
-            pdos_body, pdos_indent, "LDOS", ldos_blocks
-        )
-        updated_pdos = (
-            print_body[pdos_match.start():pdos_match.start("body")]
-            + pdos_body
-            + print_body[pdos_match.end("body"):pdos_match.end()]
-        )
-        print_body = (
-            print_body[:pdos_match.start()]
-            + updated_pdos
-            + print_body[pdos_match.end():]
-        )
-    if print_matches:
-        updated_print = (
-            dft_body[print_match.start():print_match.end()]
-            + print_body
-            + suffix
-        )
-        updated_dft_body = prefix + updated_print
-    else:
-        print_block = (
-            f"{print_indent}&PRINT\n"
-            + print_body
-            + f"{print_indent}&END PRINT\n"
-        )
-        updated_dft_body = (
-            prefix
-            + ("" if not prefix or prefix.endswith(("\n", "\r")) else "\n")
-            + print_block
-        )
-
-    updated = deck[:dft.start("body")] + updated_dft_body + deck[dft.end("body"):]
+        upsert_section(tree, "force_eval.dft.print.mo_cubes", mo_values)
+    updated = _ast_serialize(tree, "electronic-properties PRINT construction") if _serialize else deck
     applied = [
         name for name, enabled in (
             ("PDOS", pdos_enabled), ("LDOS", bool(normalized_ldos)),
@@ -1786,6 +1575,7 @@ def apply_cp2k_electronic_properties_policy(
         "changed": updated != deck,
         "bader_input_section": "E_DENSITY_CUBE" if e_density_cube_enabled else None,
         "bader_eligible_sections": ["E_DENSITY_CUBE"] if e_density_cube_enabled else [],
+        **({"_ast_tree": tree} if not _serialize else {}),
     }
 
 

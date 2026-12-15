@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import math
 import re
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Mapping
 
@@ -52,7 +53,9 @@ def _method_for(plan: Any, stage: Mapping[str, Any]) -> dict[str, Any]:
     allowed = {
         "functional", "xc", "electronic_method", "basis_set", "basis", "charge", "multiplicity",
         "solvent", "solvation_model", "orca_version_dialect", "version_dialect",
-        "maxcore_mb", "max_scf_iterations",
+        "maxcore_mb", "max_scf_iterations", "dispersion", "dispersion_model",
+        "ri", "ri_type", "aux_basis", "auxiliary_basis", "grid", "integration_grid",
+        "blocks", "scf", "geom", "freq", "cpcm", "elprop",
     }
     unknown = sorted(set(overrides) - allowed)
     if unknown:
@@ -245,7 +248,7 @@ def _resources(plan: Any, context: Mapping[str, Any]) -> tuple[int, int | None]:
 def _solvent_clause(method: Mapping[str, Any]) -> str | None:
     if "solvent" not in method and "solvation_model" not in method:
         raise _error(
-            "method.solvent must be explicitly declared (use 'none' for gas phase or a solvent with CPCM)",
+            "method.solvent must be explicitly declared (use 'none' for gas phase or a solvent)",
             "ORCA_SOLVENT_CONFIGURATION_REQUIRED",
         )
     supplied = method.get("solvent")
@@ -259,21 +262,215 @@ def _solvent_clause(method: Mapping[str, Any]) -> str | None:
         if model is not None and str(model).strip().upper() not in {"NONE", "GAS", "GAS_PHASE"}:
             raise _error("a solvent model was declared without a solvent name", "ORCA_SOLVENT_CONFIGURATION_INVALID")
         return None
-    if str(model or "").strip().upper() != "CPCM":
-        raise _error(
-            "an explicit solvent requires method.solvation_model='CPCM' (no implicit solvation model)",
-            "ORCA_SOLVENT_CONFIGURATION_INVALID",
-        )
+    model_token = str(model or "CPCM").strip().upper()
+    if model_token not in {"CPCM", "SMD"}:
+        raise _error("method.solvation_model must be CPCM or SMD", "ORCA_SOLVENT_CONFIGURATION_INVALID")
     name = _text_token(name, "method.solvent")
-    return f"CPCM({name})"
+    return f"CPCM({name})" if model_token == "CPCM" else f"SMD({name})"
 
 
 def _task_keyword(operation: str) -> str:
-    mapping = {"orca.sp": "SP", "orca.opt": "Opt", "orca.freq": "Freq"}
+    mapping = {
+        "orca.sp": "SP",
+        "orca.opt": "Opt",
+        "orca.freq": "Freq",
+        "orca.opt_freq": "Opt Freq",
+    }
     try:
         return mapping[operation.casefold()]
     except KeyError as exc:
         raise _error(f"unsupported ORCA operation {operation!r}", "UNSUPPORTED_ENGINE_CAPABILITY") from exc
+
+
+def _merge_typed_fields(
+    target: Mapping[str, Any] | None, incoming: Mapping[str, Any], label: str
+) -> dict[str, Any]:
+    """Merge typed block fields case-insensitively without duplicate keywords."""
+    merged: dict[str, Any] = {}
+    for source in (target or {}, incoming):
+        for raw_name, value in source.items():
+            name = str(raw_name)
+            if not re.fullmatch(r"[A-Za-z][A-Za-z0-9_]*", name):
+                raise _error(f"invalid ORCA {label} field name {name!r}", "ORCA_METHOD_INVALID")
+            existing = next(
+                (key for key in merged if key.casefold() == name.casefold()), None
+            )
+            merged[existing or name] = value
+    return merged
+
+
+def _render_geom_records(name: str, value: Any, indent: int) -> list[str]:
+    """Render typed ORCA GEOM Constraints/Scan records as native brace statements."""
+    records = value.get("records") if isinstance(value, Mapping) else value
+    if not isinstance(records, (list, tuple)) or not records:
+        raise _error(
+            f"ORCA %geom {name} requires a non-empty records list",
+            "ORCA_METHOD_INVALID",
+        )
+    lines = [" " * indent + name]
+    for index, record in enumerate(records):
+        if isinstance(record, str):
+            raw = record.strip()
+            if not raw or any(character in raw for character in "\r\n"):
+                raise _error(f"ORCA %geom {name}[{index}] must be a single-line record", "ORCA_METHOD_INVALID")
+            if name.casefold() == "constraints":
+                raw = raw if raw.startswith("{") and raw.endswith("}") else "{ " + raw + " }"
+            elif not raw.endswith(";"):
+                raw += ";"
+            lines.append(" " * (indent + 2) + raw)
+            continue
+        if not isinstance(record, Mapping):
+            raise _error(f"ORCA %geom {name}[{index}] must be a typed object or record string", "ORCA_METHOD_INVALID")
+        kind = _text_token(record.get("type", record.get("kind")), f"geom.{name}[{index}].type")
+        atoms = record.get("atoms")
+        if not isinstance(atoms, (list, tuple)) or not atoms:
+            raise _error(f"ORCA %geom {name}[{index}].atoms must be a non-empty integer list", "ORCA_METHOD_INVALID")
+        atom_tokens = [str(_integer(atom, f"geom.{name}[{index}].atoms[]", 0)) for atom in atoms]
+        if name.casefold() == "constraints":
+            action = _text_token(record.get("action", record.get("constraint")), f"geom.constraints[{index}].action")
+            raw = "{ " + " ".join([kind, *atom_tokens, action]) + " }"
+        else:
+            start, stop, steps = record.get("start"), record.get("stop"), record.get("steps")
+            if start is None or stop is None:
+                raise _error(f"ORCA %geom Scan[{index}] needs start and stop", "ORCA_METHOD_INVALID")
+            raw = (
+                " ".join([kind, *atom_tokens]) + " = "
+                + cls_value(start, "geom.scan.start") + ", "
+                + cls_value(stop, "geom.scan.stop")
+            )
+            if steps is not None:
+                raw += ", " + str(_integer(steps, "geom.scan.steps", 1))
+            raw += ";"
+        lines.append(" " * (indent + 2) + raw)
+    lines.append(" " * indent + "end")
+    return lines
+
+
+def cls_value(value: Any, label: str) -> str:
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(float(value)):
+        raise _error(f"{label} must be a finite number", "ORCA_METHOD_INVALID")
+    return f"{float(value):.12g}"
+
+
+@dataclass
+class OrcaInputBuilder:
+    """Typed ORCA 5.0.1/6.1.0 input emitter with conflict-aware route assembly."""
+
+    dialect: str
+    functional: str
+    basis_set: str
+    task: str
+    charge: int
+    multiplicity: int
+    atoms: list[tuple[str, float, float, float]]
+    nprocs: int
+    maxcore_mb: int | None = None
+    route_options: list[str] = field(default_factory=list)
+    blocks: dict[str, dict[str, Any]] = field(default_factory=dict)
+
+    _BLOCKS = {"pal", "scf", "geom", "freq", "cpcm", "elprop"}
+
+    @staticmethod
+    def _value(value: Any, label: str) -> str:
+        if isinstance(value, bool):
+            return "true" if value else "false"
+        if isinstance(value, (int, float)):
+            number = float(value)
+            if not math.isfinite(number):
+                raise _error(f"{label} must be finite", "ORCA_METHOD_INVALID")
+            return f"{value:g}" if isinstance(value, float) else str(value)
+        if isinstance(value, str) and value == value.strip() and value and not any(ch in value for ch in "\r\n"):
+            return value
+        raise _error(f"{label} contains an unsupported value type", "ORCA_METHOD_INVALID")
+
+    @classmethod
+    def _render_fields(cls, fields: Mapping[str, Any], indent: int = 2) -> list[str]:
+        lines: list[str] = []
+        for name in sorted(fields, key=lambda value: str(value).casefold()):
+            key = str(name)
+            if not re.fullmatch(r"[A-Za-z][A-Za-z0-9_]*", key):
+                raise _error(f"invalid ORCA block field name {key!r}", "ORCA_METHOD_INVALID")
+            value = fields[name]
+            if isinstance(value, Mapping):
+                lines.append(" " * indent + key)
+                lines.extend(cls._render_fields(value, indent + 2))
+                lines.append(" " * indent + "end")
+            elif key.casefold() in {"constraints", "scan"}:
+                lines.extend(_render_geom_records(key, value, indent))
+            elif isinstance(value, (list, tuple)):
+                if not value:
+                    raise _error(f"ORCA block field {key} cannot be an empty list", "ORCA_METHOD_INVALID")
+                values = " ".join(cls._value(item, f"{key}[]") for item in value)
+                lines.append(" " * indent + key + " " + values)
+            else:
+                lines.append(" " * indent + key + " " + cls._value(value, key))
+        return lines
+
+    def render(self) -> str:
+        if self.dialect not in {"orca_5", "orca_6"}:
+            raise _error("ORCA builder requires explicit orca_5/orca_6 dialect", "ORCA_VERSION_DIALECT_REQUIRED")
+        if self.task not in {"SP", "Opt", "Freq", "Opt Freq"}:
+            raise _error(f"unsupported ORCA task {self.task!r}", "ORCA_METHOD_INVALID")
+        if isinstance(self.charge, bool) or not isinstance(self.charge, int):
+            raise _error("ORCA charge must be an integer", "ORCA_CHARGE_MULTIPLICITY_INVALID")
+        if isinstance(self.multiplicity, bool) or not isinstance(self.multiplicity, int) or self.multiplicity < 1:
+            raise _error("ORCA multiplicity must be a positive integer", "ORCA_CHARGE_MULTIPLICITY_INVALID")
+        if isinstance(self.nprocs, bool) or not isinstance(self.nprocs, int) or self.nprocs < 1:
+            raise _error("ORCA nprocs must be a positive integer", "ORCA_RESOURCES_INVALID")
+        if self.maxcore_mb is not None and (
+            isinstance(self.maxcore_mb, bool) or not isinstance(self.maxcore_mb, int) or self.maxcore_mb < 1
+        ):
+            raise _error("ORCA maxcore must be a positive integer in MB", "ORCA_RESOURCES_INVALID")
+
+        tokens = [self.functional, self.basis_set, *self.task.split(), "TightSCF", *self.route_options]
+        upper = [token.upper() for token in tokens]
+        ri_tokens = [token for token in upper if token in {"RI", "RIJCOSX"}]
+        if len(ri_tokens) > 1 or len(set(ri_tokens)) > 1:
+            raise _error("RI and RIJCOSX are mutually exclusive ORCA route options", "ORCA_METHOD_CONFLICT")
+        solvent_tokens = [token for token in upper if token.startswith("CPCM(") or token.startswith("SMD(")]
+        if len(solvent_tokens) > 1:
+            raise _error("CPCM and SMD solvent routes are mutually exclusive", "ORCA_SOLVENT_CONFIGURATION_INVALID")
+        if len(set(upper)) != len(upper):
+            raise _error("ORCA route contains duplicate or conflicting keywords", "ORCA_METHOD_CONFLICT")
+
+        lines = [
+            f"# pipeline_orca_version_dialect={self.dialect}",
+            "! " + " ".join(tokens),
+            "%pal",
+            f"  nprocs {self.nprocs}",
+        ]
+        pal_fields = self.blocks.get("pal", {})
+        if not isinstance(pal_fields, Mapping):
+            raise _error("ORCA %pal must be a typed mapping", "ORCA_METHOD_INVALID")
+        for key in sorted(pal_fields, key=lambda value: str(value).casefold()):
+            if str(key).casefold() == "nprocs":
+                if self._value(pal_fields[key], "pal.nprocs") != str(self.nprocs):
+                    raise _error("%pal nprocs conflicts with execution resources", "ORCA_RESOURCES_INVALID")
+                continue
+            lines.append(f"  {key} {self._value(pal_fields[key], 'pal.' + str(key))}")
+        lines.append("end")
+        if self.maxcore_mb is not None:
+            lines.append(f"%maxcore {self.maxcore_mb}")
+        for name in ("scf", "geom", "freq", "cpcm", "elprop"):
+            fields = self.blocks.get(name)
+            if fields is None:
+                continue
+            if not isinstance(fields, Mapping):
+                raise _error(f"ORCA %{name} must be a typed mapping", "ORCA_METHOD_INVALID")
+            lines.append(f"%{name}")
+            lines.extend(self._render_fields(fields))
+            lines.append("end")
+        if not self.atoms:
+            raise _error("ORCA coordinate block must contain at least one atom", "ORCA_COORDINATES_MISSING")
+        lines.append(f"* xyz {self.charge} {self.multiplicity}")
+        for element, x, y, z in self.atoms:
+            if not re.fullmatch(r"[A-Z][a-z]?", element):
+                raise _error(f"invalid ORCA coordinate element {element!r}", "ORCA_COORDINATES_INVALID")
+            if not all(math.isfinite(float(value)) for value in (x, y, z)):
+                raise _error("ORCA coordinates must be finite", "ORCA_COORDINATES_INVALID")
+            lines.append(f"{element:<3s} {float(x): .12f} {float(y): .12f} {float(z): .12f}")
+        lines.append("*")
+        return "\n".join(lines) + "\n"
 
 
 def _parse_orca_text(text: str) -> dict[str, Any]:
@@ -317,10 +514,10 @@ def _parse_orca_text(text: str) -> dict[str, Any]:
     basis = next((token for token in tokens if _BASIS.fullmatch(token)), None)
     functional = next((token for token in tokens if _FUNCTIONAL.fullmatch(token)), None)
     route_upper = route.upper()
-    operation = "orca.freq" if re.search(r"\bFREQ\b", route_upper) else (
+    operation = "orca.opt_freq" if re.search(r"\bOPT\b", route_upper) and re.search(r"\bFREQ\b", route_upper) else ("orca.freq" if re.search(r"\bFREQ\b", route_upper) else (
         "orca.opt" if re.search(r"\bOPT\b", route_upper) else (
             "orca.sp" if re.search(r"\bSP\b", route_upper) else None
-        )
+        ))
     )
     if functional is None or basis is None:
         return {"status": "FAIL", "reason": "ORCA ! route must explicitly declare a recognized functional and basis set"}
@@ -340,7 +537,7 @@ def _parse_orca_text(text: str) -> dict[str, Any]:
         "elements": [atom[0] for atom in coordinates],
         "coordinates": [list(atom[1:]) for atom in coordinates],
         "nprocs": int(nprocs_match.group(1)),
-        "cpcm": bool(re.search(r"\bCPCM(?:\s*\(|\b)", route, re.I) or re.search(r"(?im)^\s*%cpcm\b", text)),
+        "cpcm": bool(re.search(r"\b(?:CPCM|SMD)(?:\s*\(|\b)", route, re.I) or re.search(r"(?im)^\s*%cpcm\b", text)),
     }
 
 
@@ -348,7 +545,7 @@ _CAPABILITY = BackendCapability(
     backend_id="orca",
     backend_version="1.0.0",
     input_formats=("orca_input",),
-    operations=("orca.sp", "orca.opt", "orca.freq"),
+    operations=("orca.sp", "orca.opt", "orca.freq", "orca.opt_freq"),
     capabilities=(
         "parse_input", "validate_input", "generate_input",
         "optional_orca_2mkl_output", "optional_gbw_output",
@@ -515,33 +712,122 @@ class OrcaCalculationInputBackend:
         if dialect is None:
             raise _error("ORCA generation requires explicit orca_version_dialect='orca_5' or 'orca_6'", "ORCA_VERSION_DIALECT_REQUIRED")
         structure, atoms = _coordinates(plan, context)
-        model_family = _model_family(plan, structure)
+        _model_family(plan, structure)
         periodicity = _periodicity_issue(structure)
         if periodicity:
             raise _error(periodicity, "ORCA_PERIODIC_COORDINATES_UNSUPPORTED")
         functional, basis = _functional(method), _basis(method)
         charge, multiplicity = _charge_and_multiplicity(method)
-        electrons = _check_electron_parity([atom[0] for atom in atoms], charge, multiplicity)
+        _check_electron_parity([atom[0] for atom in atoms], charge, multiplicity)
         nprocs, maxcore = _resources(plan, context)
         operation = str(stage.get("operation") or "").casefold()
-        keyword = _task_keyword(operation)
+        task = _task_keyword(operation)
         solvent = _solvent_clause(method)
-        lines = [
-            f"# pipeline_orca_version_dialect={dialect}",
-            f"! {functional} {basis} {keyword} TightSCF" + (f" {solvent}" if solvent else ""),
-            "%pal",
-            f"  nprocs {nprocs}",
-            "end",
-        ]
-        if maxcore is not None:
-            lines.append(f"%maxcore {maxcore}")
+        route_options: list[str] = []
+        dispersion = method.get("dispersion_model", method.get("dispersion"))
+        if isinstance(dispersion, Mapping):
+            dispersion = dispersion.get("model") or dispersion.get("type")
+        if dispersion:
+            dispersion_token = _text_token(str(dispersion), "method.dispersion")
+            route_options.append(dispersion_token)
+        ri_value = method.get("ri_type", method.get("ri"))
+        if ri_value:
+            if isinstance(ri_value, bool):
+                raise _error("method.ri=true requires explicit method.ri_type", "ORCA_METHOD_INVALID")
+            ri_token = _text_token(str(ri_value), "method.ri_type").upper()
+            if ri_token not in {"RI", "RIJCOSX"}:
+                raise _error("method.ri_type must be RI or RIJCOSX", "ORCA_METHOD_INVALID")
+            route_options.append(ri_token)
+        aux_basis = method.get("auxiliary_basis", method.get("aux_basis"))
+        if aux_basis:
+            route_options.append(_text_token(str(aux_basis), "method.auxiliary_basis"))
+        grid = method.get("integration_grid", method.get("grid"))
+        if grid is not None:
+            if isinstance(grid, int) and not isinstance(grid, bool):
+                if grid < 1 or grid > 9:
+                    raise _error("ORCA integration grid must be between 1 and 9", "ORCA_METHOD_INVALID")
+                grid = f"Grid{grid}"
+            grid_token = _text_token(str(grid), "method.integration_grid")
+            if not re.fullmatch(r"(?:DefGrid[1-9]|Grid[1-9])", grid_token, re.I):
+                raise _error("ORCA integration_grid must be an explicit GridN or DefGridN token", "ORCA_METHOD_INVALID")
+            route_options.append(grid_token)
+        if solvent and solvent.upper().startswith("CPCM("):
+            route_options.append(solvent)
+        blocks: dict[str, dict[str, Any]] = {}
+        raw_blocks = method.get("blocks")
+        if raw_blocks is not None:
+            if not isinstance(raw_blocks, Mapping):
+                raise _error("method.blocks must be a mapping of typed ORCA blocks", "ORCA_METHOD_INVALID")
+            for name, fields in raw_blocks.items():
+                block_name = str(name).strip().casefold()
+                if block_name not in OrcaInputBuilder._BLOCKS or not isinstance(fields, Mapping):
+                    raise _error(f"unsupported or malformed ORCA block {name!r}", "ORCA_METHOD_INVALID")
+                blocks[block_name] = _merge_typed_fields(blocks.get(block_name), fields, block_name)
+        for name in ("pal", "scf", "geom", "freq", "cpcm", "elprop"):
+            value = method.get(name)
+            if value is not None:
+                if not isinstance(value, Mapping):
+                    raise _error(f"method.{name} must be a mapping", "ORCA_METHOD_INVALID")
+                blocks[name] = _merge_typed_fields(blocks.get(name), value, name)
         max_scf = method.get("max_scf_iterations")
         if max_scf is not None:
-            lines.extend(("%scf", f"  MaxIter {_integer(max_scf, 'method.max_scf_iterations', 1)}", "end"))
-        lines.extend((f"* xyz {charge} {multiplicity}",))
-        lines.extend(f"{element:<3s} {x: .12f} {y: .12f} {z: .12f}" for element, x, y, z in atoms)
-        lines.append("*")
-        output = "\n".join(lines) + "\n"
+            blocks["scf"] = _merge_typed_fields(
+                blocks.get("scf"),
+                {"MaxIter": _integer(max_scf, "method.max_scf_iterations", 1)},
+                "scf",
+            )
+        cpcm_fields = blocks.get("cpcm", {})
+        smd_key = next((key for key in cpcm_fields if str(key).casefold() == "smd"), None)
+        smd_enabled = str(cpcm_fields[smd_key]).strip().casefold() in {
+            "true", "t", ".true.", "yes", "on", "1"
+        } if smd_key is not None else False
+        smd_disabled = str(cpcm_fields[smd_key]).strip().casefold() in {
+            "false", "f", ".false.", "no", "off", "0"
+        } if smd_key is not None else False
+        solvent_is_smd = bool(solvent and solvent.upper().startswith("SMD("))
+        if solvent_is_smd:
+            if smd_disabled:
+                raise _error(
+                    "method.solvation_model='SMD' conflicts with an explicit false %cpcm smd field",
+                    "ORCA_SOLVENT_CONFIGURATION_INVALID",
+                )
+            solvent_name = solvent[4:-1]
+            existing_smd_solvent = next(
+                (value for key, value in cpcm_fields.items() if str(key).casefold() == "smdsolvent"),
+                None,
+            )
+            if existing_smd_solvent is not None and str(existing_smd_solvent).casefold() != solvent_name.casefold():
+                raise _error(
+                    "method.solvent conflicts with %cpcm smdsolvent",
+                    "ORCA_SOLVENT_CONFIGURATION_INVALID",
+                )
+            cpcm_fields[smd_key or "smd"] = True
+            cpcm_fields["smdsolvent"] = solvent_name
+            blocks["cpcm"] = cpcm_fields
+        elif smd_enabled:
+            if solvent is None:
+                raise _error(
+                    "%cpcm smd=true requires an explicit method.solvent with solvation_model='SMD'",
+                    "ORCA_SOLVENT_CONFIGURATION_INVALID",
+                )
+            raise _error(
+                "method.solvation_model='CPCM' conflicts with %cpcm smd=true",
+                "ORCA_SOLVENT_CONFIGURATION_INVALID",
+            )
+        builder = OrcaInputBuilder(
+            dialect=dialect,
+            functional=functional,
+            basis_set=basis,
+            task=task,
+            charge=charge,
+            multiplicity=multiplicity,
+            atoms=atoms,
+            nprocs=nprocs,
+            maxcore_mb=maxcore,
+            route_options=route_options,
+            blocks=blocks,
+        )
+        output = builder.render()
         # Round-trip through the strict versioned schema before returning a deck.
         parsed = _parse_orca_text(output)
         syntax = validate_orca_input_syntax(output, version_dialect=dialect)

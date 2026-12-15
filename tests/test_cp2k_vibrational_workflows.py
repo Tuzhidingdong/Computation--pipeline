@@ -13,6 +13,7 @@ from pipeline_contracts import (
     compute_harmonic_thermochemistry,
     parse_cp2k_vibrational_output,
 )
+from pipeline_contracts.cp2k_ast_builder import parse_to_ast
 
 
 def _geo_opt_template() -> str:
@@ -24,7 +25,6 @@ def _geo_opt_template() -> str:
   &DFT
     BASIS_SET_FILE_NAME BASIS_MOLOPT
     POTENTIAL_FILE_NAME GTH_POTENTIALS
-    EPS_SCF 1.0E-5
     &MGRID
       CUTOFF 500
       REL_CUTOFF 60
@@ -140,15 +140,37 @@ def test_builder_freezes_final_geometry_removes_centering_and_preserves_physics(
     assert re.search(r"(?m)^        EPS_SCF 1e-06$", deck)
     assert not re.search(r"(?m)^    EPS_SCF\b", deck)
     assert "RUN_TYPE VIBRATIONAL_ANALYSIS" in deck
-    assert "DX [bohr] 0.01" in deck
+    # Unit-bearing vibrational keywords are normalized by the pinned
+    # cp2k-input-tools schema. Assert values from the AST, not optional unit
+    # annotations in emitted text.
+    vib_ast = parse_to_ast(deck)["vibrational_analysis"]
+    assert float(vib_ast["dx"]) == pytest.approx(0.01)  # DEFAULT_UNIT=bohr
     assert "FULLY_ANALYTIC" not in deck
-    assert "TC_TEMPERATURE [K] 298.15" in deck
-    assert "TC_PRESSURE [Pa] 101325" in deck
+    assert float(vib_ast["tc_temperature"]) == pytest.approx(298.15)  # K
+    assert float(vib_ast["tc_pressure"]) == pytest.approx(101325.0)  # Pa
     assert "&GEO_OPT" not in deck
     assert "&VIBRATIONAL_ANALYSIS" in deck
     assert "LIST 2 4" in deck
     assert "COMPONENTS_TO_FIX XYZ" in deck
-    assert "0.100000000000  0.200000000000  0.300000000000" in deck
+    coord_ast = parse_to_ast(deck)["force_eval"]["subsys"]["coord"]
+    raw_coord_records = coord_ast["*"]
+    coord_records = (
+        [raw_coord_records] if isinstance(raw_coord_records, str)
+        else [str(row) for row in raw_coord_records]
+    )
+    emitted_coordinates = [
+        [float(value) for value in row.split()[1:4]]
+        for row in coord_records
+    ]
+    expected_coordinates = [
+        [0.100, 0.200, 0.300],
+        [1.250, 0.200, 0.300],
+        [0.100, 1.100, 0.300],
+        [0.100, 0.200, 1.100],
+    ]
+    assert len(emitted_coordinates) == len(expected_coordinates)
+    for emitted, expected in zip(emitted_coordinates, expected_coordinates):
+        assert emitted == pytest.approx(expected)
     assert receipt["mode"] == "partial_hessian"
     assert receipt["active_atom_count"] == 2
     assert receipt["fixed_atom_count"] == 2

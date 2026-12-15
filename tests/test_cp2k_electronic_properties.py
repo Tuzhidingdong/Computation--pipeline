@@ -8,6 +8,14 @@ from pathlib import Path
 
 import pytest
 
+from pipeline_contracts.cp2k_ast_builder import (
+    parse_to_ast,
+    upsert_section,
+    upsert_keyword,
+    upsert_kind_bs,
+    remove_section,
+    serialize_ast,
+)
 from pipeline_contracts.cp2k_input_policy import (
     CP2KInputPolicyError,
     apply_cp2k_electronic_properties_policy,
@@ -100,6 +108,19 @@ def _section_count(deck: str, name: str) -> int:
     return len(re.findall(rf"(?im)^[ \t]*&{re.escape(name)}\b", deck))
 
 
+def _cell_lengths(deck: str) -> tuple[float, float, float]:
+    """Return physical cell-vector lengths from the CP2K 2025.2 AST."""
+    tree = parse_to_ast(deck)
+    cell = tree["force_eval"]["subsys"]["cell"]
+    if "abc" in cell:
+        return tuple(float(value) for value in cell["abc"])
+    vectors = [cell[axis] for axis in ("a", "b", "c")]
+    return tuple(
+        sum(float(component) ** 2 for component in vector) ** 0.5
+        for vector in vectors
+    )
+
+
 def _ldos_atom_lists(deck: str) -> list[list[int]]:
     blocks = re.findall(
         r"(?ims)^[ \t]*&LDOS\b[^\r\n]*\r?\n(.*?)^[ \t]*&END\s+LDOS\b",
@@ -124,13 +145,16 @@ def test_energy_policy_preserves_absolute_geometry_and_never_centers():
     deck = result["deck"]
 
     assert not re.search(r"(?im)^[ \t]*&CENTER_COORDINATES\b", deck)
-    assert "ABC 30 30 30" in deck
+    assert _cell_lengths(deck) == pytest.approx((30.0, 30.0, 30.0))
     assert "CUTOFF 500" in deck
     assert "REL_CUTOFF 60" in deck
     assert _coordinate_rows(deck) == _coordinate_rows(SYNTHETIC_ENERGY_DECK)
     assert "TYPE DFTD3(BJ)" in deck
     assert result["energy_geometry_lock"]["center_coordinates"] is False
     assert result["energy_geometry_lock"]["cell_and_grid_recalculation"] == "SKIPPED"
+    emitted_tree = parse_to_ast(deck)
+    assert isinstance(emitted_tree["global"]["walltime"], str)
+    assert int(emitted_tree["global"]["walltime"]) > 0
 
 
 def test_electronic_property_print_sections_are_complete_and_idempotent():
@@ -160,7 +184,14 @@ def test_electronic_property_print_sections_are_complete_and_idempotent():
     ):
         assert _section_count(deck, name) == 1
     assert _section_count(deck, "LDOS") == 2
-    assert "COMPONENTS T" in deck
+    pdos_ast = parse_to_ast(deck)["force_eval"]["dft"]["print"]["pdos"]
+    ldos_keys = [
+        key for key in pdos_ast
+        if str(key).casefold().lstrip("+") == "ldos"
+    ]
+    assert len(ldos_keys) == 1
+    assert len(pdos_ast[ldos_keys[0]]) == 2
+    assert re.search(r"(?m)^\s*COMPONENTS\s+\.TRUE\.$", deck)
     assert "NLUMO 4" in deck
     pdos_match = re.search(
         r"(?ims)^[ \t]*&PDOS\b[^\r\n]*\r?\n(?P<body>.*?)^[ \t]*&END\s+PDOS\b",
@@ -253,10 +284,10 @@ def test_cdd_fragment_workflow_builds_three_frozen_energy_decks_and_manifest():
     for deck in decks.values():
         assert "RUN_TYPE ENERGY" in deck
         assert not re.search(r"(?im)^[ \t]*&CENTER_COORDINATES\b", deck)
-        assert "ABC 30 30 30" in deck
+        assert _cell_lengths(deck) == pytest.approx((30.0, 30.0, 30.0))
         assert "CUTOFF 500" in deck
         assert "REL_CUTOFF 60" in deck
-        assert "PSOLVER WAVELET" in deck
+        assert "POISSON_SOLVER WAVELET" in deck
         assert "TYPE DFTD3(BJ)" in deck
 
     assert result["valence_electrons"] == {
@@ -385,10 +416,10 @@ def test_fukui_workflow_freezes_coordinates_and_marks_boundary_charge_monitor():
     assert set(decks) == {"neutral_n", "cation_n_minus_1", "anion_n_plus_1"}
     assert _coordinate_rows(decks["neutral_n"]) == _coordinate_rows(SYNTHETIC_ENERGY_DECK)
     for deck in decks.values():
-        assert "ABC 30 30 30" in deck
+        assert _cell_lengths(deck) == pytest.approx((30.0, 30.0, 30.0))
         assert "CUTOFF 500" in deck
         assert "REL_CUTOFF 60" in deck
-        assert "PSOLVER WAVELET" in deck
+        assert "POISSON_SOLVER WAVELET" in deck
         assert not re.search(r"(?im)^[ \t]*&CENTER_COORDINATES\b", deck)
         assert "TYPE DFTD3(BJ)" in deck
 
@@ -502,3 +533,55 @@ def test_handoff_json_schema_is_parseable_and_freezes_bader_input():
     e_density = schema["properties"]["artifacts"]["properties"]["cubes"]["properties"]["e_density"]
     assert e_density["properties"]["bader_eligible"]["const"] is True
     assert "tot_density" not in schema["properties"]["artifacts"]["properties"]["cubes"]["properties"]
+
+
+
+def test_cp2k_ast_builder_is_idempotent_and_serializes_valid_tree_once():
+    tree = parse_to_ast(SYNTHETIC_ENERGY_DECK)
+    upsert_keyword(tree, "global", "project_name", "ast-roundtrip")
+    upsert_keyword(tree, "force_eval.dft", "charge", 0)
+    upsert_section(tree, "force_eval.dft.print.pdos", {"components": True, "nlumo": 4})
+    upsert_section(tree, "force_eval.dft.print.mo_molden", {"ndigits": 8})
+    upsert_kind_bs(tree, "H", {
+        "alpha": {"nel": 1, "l": 0, "n": 1},
+        "beta": {"nel": 0, "l": 0, "n": 1},
+    })
+    assert remove_section(tree, "center_coordinates") == 1
+
+    rendered = serialize_ast(tree)
+    reparsed = parse_to_ast(rendered)
+    assert "ast-roundtrip" in rendered
+    assert re.search(r"(?im)^\s*COMPONENTS\s+\.TRUE\.\s*$", rendered)
+    assert "NLUMO 4" in rendered
+    assert "NDIGITS 8" in rendered
+    assert "NEL 1" in rendered and "NEL 0" in rendered
+    assert not re.search(r"(?im)^\s*&CENTER_COORDINATES\b", rendered)
+    assert reparsed
+    # Idempotent upserts replace rather than duplicate existing sections.
+    upsert_section(reparsed, "force_eval.dft.print.pdos", {"components": True, "nlumo": 4})
+    second = serialize_ast(reparsed)
+    assert _section_count(second, "PDOS") == 1
+
+
+
+def test_cp2k_ast_roundtrip_is_byte_stable_after_canonical_section_order():
+    tree = parse_to_ast(SYNTHETIC_ENERGY_DECK)
+    rendered = serialize_ast(tree)
+    reparsed = parse_to_ast(rendered)
+    assert serialize_ast(reparsed) == rendered
+
+
+def test_cp2k_ast_builder_normalizes_legacy_cell_units_and_d3bj_enum():
+    legacy = SYNTHETIC_ENERGY_DECK.replace(
+        "      ABC 30 30 30\n",
+        "      UNIT BOHR\n"
+        "      A 18.897261246 0 0\n"
+        "      B 0 18.897261246 0\n"
+        "      C 0 0 18.897261246\n",
+    ).replace("TYPE DFTD3(BJ)", "TYPE D3(BJ)")
+    tree = parse_to_ast(legacy)
+    rendered = serialize_ast(tree)
+    assert "UNIT BOHR" not in rendered
+    assert "TYPE DFTD3(BJ)" in rendered
+    assert "TYPE D3(BJ)" not in rendered
+    assert _cell_lengths(rendered) == pytest.approx((10.0, 10.0, 10.0))

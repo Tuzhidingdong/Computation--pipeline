@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import argparse
+import copy
 import sys
 from pathlib import Path
 
@@ -94,28 +95,9 @@ H 6.740000 6.000000 6.000000
 
 
 def _broken_symmetry_deck() -> str:
-    """Create a two-site UKS/BS syntax case with separate H KIND records."""
-    first = """    &KIND H
-      ELEMENT H
-      BASIS_SET DZVP-MOLOPT-SR-GTH
-      POTENTIAL GTH-PBE-q1
-      &BS
-        &ALPHA
-          NEL 1
-          L 0
-          N 1
-        &END ALPHA
-        &BETA
-          NEL 0
-          L 0
-          N 1
-        &END BETA
-      &END BS
-    &END KIND
-"""
-    second = first.replace("&KIND H", "&KIND H_B", 1)
-    # Invert alpha/beta occupations for the second magnetic site.
-    second = second.replace("NEL 1", "NEL X", 1).replace("NEL 0", "NEL 1", 1).replace("NEL X", "NEL 0", 1)
+    """Build a two-site UKS/BS syntax case entirely on a parsed CP2K AST."""
+    from pipeline_contracts.cp2k_ast_builder import parse_to_ast, upsert_kind_bs, serialize_ast
+
     deck = ENERGY_DECK.replace(
         "      H 6.000000 6.000000 6.000000",
         "      H_A 6.000000 6.000000 6.000000",
@@ -123,15 +105,31 @@ def _broken_symmetry_deck() -> str:
         "      H 6.740000 6.000000 6.000000",
         "      H_B 6.740000 6.000000 6.000000",
     )
-    original = """    &KIND H
-      ELEMENT H
-      BASIS_SET DZVP-MOLOPT-SR-GTH
-      POTENTIAL GTH-PBE-q1
-    &END KIND
-"""
-    if original not in deck:
-        raise RuntimeError("reference KIND block was not found in CP2K syntax fixture")
-    return deck.replace(original, first + second)
+    tree = parse_to_ast(deck)
+    subsys = tree["force_eval"]["subsys"]
+    kind = subsys["kind"]
+    if not isinstance(kind, dict):
+        raise RuntimeError("expected one simplified KIND section in CP2K syntax fixture")
+    if "H" in kind and isinstance(kind["H"], dict):
+        kind_values = copy.deepcopy(kind["H"])
+    else:
+        kind_values = {key: copy.deepcopy(value) for key, value in kind.items() if key != "_"}
+    # Repeated KIND sections are represented by the simplified parser as
+    # a section-parameter mapping; keep that shape rather than nesting H
+    # as a keyword inside each KIND record.
+    subsys["kind"] = {
+        "H_A": copy.deepcopy(kind_values),
+        "H_B": copy.deepcopy(kind_values),
+    }
+    upsert_kind_bs(tree, "H_A", {
+        "alpha": {"nel": 1, "l": 0, "n": 1},
+        "beta": {"nel": 0, "l": 0, "n": 1},
+    })
+    upsert_kind_bs(tree, "H_B", {
+        "alpha": {"nel": 0, "l": 0, "n": 1},
+        "beta": {"nel": 1, "l": 0, "n": 1},
+    })
+    return serialize_ast(tree)
 
 
 def generate(output_dir: Path) -> list[Path]:
