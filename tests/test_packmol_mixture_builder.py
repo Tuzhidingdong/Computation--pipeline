@@ -246,3 +246,38 @@ def test_default_structure_registry_discovers_packmol_capability_and_operation()
     assert descriptor["output_contract"][0]["validator_status"] == "NOT_REGISTERED"
     assert "CP2K" in descriptor["reason"]
     assert "LAMMPS" in descriptor["reason"]
+
+
+def test_packmol_native_tolerance_field_is_honoured_and_alias_conflicts_fail(tmp_path):
+    runner = MockPackmolRunner(["Ar"], [[1.0, 1.0, 1.0]])
+    result = build_packed_mixture(
+        {
+            "components": [
+                {"id": "argon", "structure": Atoms("Ar"), "molecule_count": 1}
+            ],
+            "box_lengths_angstrom": [8.0, 8.0, 8.0],
+            "tolerance": 2.4,
+        },
+        tmp_path / "native-tolerance",
+        packmol_executable="packmol",
+        runner=runner,
+    )
+    assert result["status"] == "VALIDATED_INITIAL_STRUCTURE"
+    assert result["packmol"]["tolerance_angstrom"] == pytest.approx(2.4)
+    assert "tolerance 2.4" in runner.calls[0]["script"]
+
+    conflict = build_packed_mixture(
+        {
+            "components": [
+                {"id": "argon", "structure": Atoms("Ar"), "molecule_count": 1}
+            ],
+            "box_lengths_angstrom": [8.0, 8.0, 8.0],
+            "tolerance": 2.2,
+            "tolerance_angstrom": 2.4,
+        },
+        tmp_path / "conflicting-tolerance",
+        packmol_executable="packmol",
+        runner=runner,
+    )
+    assert conflict["status"] == "NEEDS_DECISION"
+    assert any("different values" in row for row in conflict["decision_required"])

@@ -21,6 +21,11 @@
       "unit": "angstrom",
       "semantics": "Explicit orthorhombic simulation-box edge lengths; mutually exclusive with target_density_g_cm3."
     },
+    "tolerance": {
+      "builder_parameter": "tolerance",
+      "unit": "angstrom",
+      "semantics": "Packmol-native minimum inter-molecular atom separation; default 2.0 Å and values below 2.0 Å are rejected."
+    },
     "tolerance_angstrom": {
       "builder_parameter": "tolerance_angstrom",
       "unit": "angstrom",
@@ -33,7 +38,7 @@
     }
   },
   "default_parameters": {
-    "tolerance_angstrom": {
+    "tolerance": {
       "default_id": "packmol_mixture_tolerance_2_angstrom.v1",
       "value": 2.0,
       "unit": "angstrom",
@@ -99,7 +104,7 @@
       "required": false
     },
     {
-      "input_name": "tolerance_angstrom",
+      "input_name": "tolerance",
       "data_type": "positive_number",
       "accepted_data_types": [
         "positive_number"

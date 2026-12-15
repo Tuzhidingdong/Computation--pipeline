@@ -148,6 +148,11 @@
           "type": "boolean"
         }
       },
+      "tolerance": {
+        "type": "number",
+        "minimum": 2.0,
+        "default": 2.0
+      },
       "tolerance_angstrom": {
         "type": "number",
         "minimum": 2.0,

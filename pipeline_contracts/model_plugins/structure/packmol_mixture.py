@@ -218,11 +218,15 @@ def _region(
             return [], [], [
                 "slab_or_solute_fixed.fill_region_angstrom must be [[xmin,ymin,zmin],[xmax,ymax,zmax]]"
             ]
-        try:
-            lower = [float(value) for value in explicit[0]]
-            upper = [float(value) for value in explicit[1]]
-        except (TypeError, ValueError):
-            return [], [], ["fixed fill-region bounds must be numeric"]
+        raw_bounds = list(explicit[0]) + list(explicit[1])
+        if any(
+            isinstance(value, bool) or not isinstance(value, (int, float))
+            or not math.isfinite(float(value))
+            for value in raw_bounds
+        ):
+            return [], [], ["fixed fill-region bounds must be finite numeric values"]
+        lower = [float(value) for value in explicit[0]]
+        upper = [float(value) for value in explicit[1]]
     elif str(fixed.get("kind", "solute")).casefold() == "slab":
         lower = [0.0, 0.0, float(fixed_atoms.get_positions()[:, 2].max()) + tolerance]
         upper = list(lengths)
@@ -373,13 +377,22 @@ def build_packed_mixture(
         return _needs_decision(*box_issues)
     assert lengths is not None
 
-    tolerance = recipe.get("tolerance_angstrom", DEFAULT_TOLERANCE_ANGSTROM)
+    if (
+        "tolerance" in recipe and "tolerance_angstrom" in recipe
+        and recipe["tolerance"] != recipe["tolerance_angstrom"]
+    ):
+        return _needs_decision(
+            "tolerance and tolerance_angstrom were both supplied with different values"
+        )
+    tolerance = recipe.get(
+        "tolerance", recipe.get("tolerance_angstrom", DEFAULT_TOLERANCE_ANGSTROM)
+    )
     if (
         not _finite_positive(tolerance)
         or float(tolerance) < DEFAULT_TOLERANCE_ANGSTROM
     ):
         return _needs_decision(
-            f"tolerance_angstrom must be finite and at least {DEFAULT_TOLERANCE_ANGSTROM:.1f} Å"
+            f"tolerance must be finite and at least {DEFAULT_TOLERANCE_ANGSTROM:.1f} Å"
         )
     tolerance = float(tolerance)
     seed = recipe.get("random_seed", DEFAULT_RANDOM_SEED)
@@ -423,9 +436,9 @@ def build_packed_mixture(
         "packmol.inp", "packmol.log", "packed.xyz", "mixture.xyz",
         "mixture.extxyz", "cell_metadata.json", "run_manifest.json",
     )
-    if target.exists() and any((target / name).exists() for name in expected_outputs):
+    if target.exists() and any(target.iterdir()):
         return _needs_decision(
-            "output_dir already contains a Packmol mixture artifact; refusing to overwrite it"
+            "output_dir must be empty; refusing to overwrite pre-existing files"
         )
 
     executable = packmol_executable or shutil.which("packmol")
