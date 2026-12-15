@@ -245,3 +245,47 @@ def test_orca_sp_ignores_reference_banner_when_using_echoed_input_file_route():
     assert report.completion_marker_seen is True
     assert report.converged is True
     assert report.status == "COMPLETED_CONVERGED"
+
+
+
+@pytest.mark.parametrize("dialect", ["orca_5", "orca_6"])
+def test_structured_orca_builder_emits_opt_freq_ri_grid_blocks_and_smd(tmp_path, dialect):
+    backend = OrcaCalculationInputBackend()
+    plan = _plan(dialect=dialect)
+    plan.method.update({
+        "dispersion": "D3BJ",
+        "ri_type": "RIJCOSX",
+        "auxiliary_basis": "def2/J",
+        "integration_grid": 5,
+        "solvent": {"name": "water", "model": "SMD"},
+        "scf": {"maxiter": 80, "guess": "PAtom"},
+        "geom": {"maxiter": 180, "tolenergy": 1.0e-7},
+        "freq": {"temperature": 298.15},
+    })
+    plan.calculations[0]["operation"] = "orca.opt_freq"
+    deck = backend.generate_input(plan, plan.calculations[0], context={})
+
+    assert "! B3LYP def2-SVP Opt Freq TightSCF D3BJ RIJCOSX def2/J Grid5" in deck
+    assert "%scf" in deck and "MaxIter 80" in deck
+    assert "%geom" in deck and "MaxIter 180" in deck
+    assert "%freq" in deck and "temperature 298.15" in deck
+    assert "%cpcm" in deck and "smd true" in deck and "smdsolvent water" in deck
+    assert "SMD(water)" not in deck
+
+    path = tmp_path / "orca-opt-freq.inp"
+    path.write_text(deck, encoding="utf-8")
+    context = {
+        "orca_version_dialect": dialect,
+        "method": plan.method,
+        "structure": plan.structure,
+        "model_family": "MOLECULE",
+        "resources": {"nprocs": 2},
+        "operation": "orca.opt_freq",
+    }
+    parsed = backend.parse_input(path, format_id="orca_input", context=context)
+    assert parsed["status"] == "PASS"
+    assert parsed["operation"] == "orca.opt_freq"
+    validated = backend.validate_input(
+        path, format_id="orca_input", parsed=parsed, context=context
+    )
+    assert validated["status"] == "PASS"
