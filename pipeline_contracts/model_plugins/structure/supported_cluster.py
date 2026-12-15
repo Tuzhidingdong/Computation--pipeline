@@ -231,6 +231,24 @@ def _support_surface_normal(
     origin = support.mean(axis=0)
     centered = support - origin
 
+    def outermost_surface_indices(projections: np.ndarray) -> np.ndarray:
+        """Prefer a discrete outer atomic layer; fall back for continuous surfaces."""
+        order = np.argsort(projections, kind="stable")
+        sorted_values = projections[order]
+        gaps = np.diff(sorted_values)
+        if len(gaps) >= 2:
+            gap_index = int(np.argmax(gaps))
+            positive_gaps = gaps[gaps > 1.0e-8]
+            typical_gap = float(np.median(positive_gaps)) if len(positive_gaps) else 0.0
+            upper_layer = order[gap_index + 1:]
+            # Inter-layer spacing is normally much larger than the within-layer
+            # projected spacing.  Detect it explicitly so thick slabs with many
+            # layers do not mix the exposed face with the subsurface.
+            if len(upper_layer) >= 3 and gaps[gap_index] > max(0.15, 3.0 * typical_gap):
+                return upper_layer
+        top_count = min(len(support), max(3, int(math.ceil(0.25 * len(support)))))
+        return order[-top_count:]
+
     if cluster is not None:
         cluster = np.asarray(cluster, dtype=float)
         if cluster.ndim != 2 or cluster.shape[1] != 3 or len(cluster) == 0:
@@ -247,8 +265,7 @@ def _support_surface_normal(
         # identifies the exposed layer before PCA, even when the support has
         # several stacked layers and is thicker than its lateral dimensions.
         projections = centered @ outward_direction
-        top_count = min(len(support), max(3, int(math.ceil(0.25 * len(support)))))
-        top_indices = np.argsort(projections, kind="stable")[-top_count:]
+        top_indices = outermost_surface_indices(projections)
         top_layer = support[top_indices]
         local_centered = top_layer - top_layer.mean(axis=0)
         _, local_singular, local_vh = np.linalg.svd(local_centered, full_matrices=False)
@@ -269,8 +286,7 @@ def _support_surface_normal(
             raise ValueError("support atoms do not define a stable surface plane")
         normal = _normalise(vh[-1], "support surface normal")
         projections = centered @ normal
-        top_count = min(len(support), max(3, int(math.ceil(0.25 * len(support)))))
-        top_indices = np.argsort(projections, kind="stable")[-top_count:]
+        top_indices = outermost_surface_indices(projections)
         top_layer = support[top_indices]
         local_centered = top_layer - top_layer.mean(axis=0)
         _, local_singular, local_vh = np.linalg.svd(local_centered, full_matrices=False)
