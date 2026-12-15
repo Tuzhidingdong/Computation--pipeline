@@ -431,8 +431,8 @@ def _restore_explicit_vibrational_units(tree: dict[str, Any], deck_text: str) ->
             if name not in {"DX", "TC_TEMPERATURE", "TC_PRESSURE"}:
                 continue
             match = re.match(
-                r"^\\s*(?:DX|TC_TEMPERATURE|TC_PRESSURE)\\s+\\[([^\\]]+)\\]\\s+"
-                r"([-+]?(?:\\d+(?:\\.\\d*)?|\\.\\d+)(?:[Ee][-+]?\\d+)?)\\s*$",
+                r"^\s*(?:DX|TC_TEMPERATURE|TC_PRESSURE)\s+\[([^\]]+)\]\s+"
+                r"([-+]?(?:\d+(?:\.\d*)?|\.\d+)(?:[Ee][-+]?\d+)?)\s*$",
                 deck_text.splitlines()[int(item["index"])],
                 re.IGNORECASE,
             )
