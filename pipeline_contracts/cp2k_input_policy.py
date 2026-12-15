@@ -561,22 +561,25 @@ def ensure_spin_population_print(
         if _ast_direct_key(existing, token) is None:
             added.append(token)
             upsert_section(tree, f"force_eval.dft.print.{token.casefold()}")
-    if not added:
-        return deck, []
-
     # CP2K DFT-level PRINT is emitted before SCF. A new PRINT section is
     # commonly appended to an existing AST after SCF; move the section key
     # ahead of SCF so deterministic serialization preserves the legal order.
     print_key = _ast_direct_key(dft, "print")
     scf_key = _ast_direct_key(dft, "scf")
+    order_changed = False
     if print_key is not None and scf_key is not None:
-        ordered_items = [(print_key, dft[print_key])]
-        ordered_items.extend(
-            (key, value) for key, value in dft.items() if key != print_key
-        )
-        dft.clear()
-        dft.update(ordered_items)
+        keys = list(dft)
+        if keys.index(print_key) > keys.index(scf_key):
+            ordered_items = [(print_key, dft[print_key])]
+            ordered_items.extend(
+                (key, value) for key, value in dft.items() if key != print_key
+            )
+            dft.clear()
+            dft.update(ordered_items)
+            order_changed = True
 
+    if not added and not order_changed:
+        return deck, []
     revised = _ast_serialize(tree, "spin population PRINT update") if _serialize else deck
     return revised, added
 
