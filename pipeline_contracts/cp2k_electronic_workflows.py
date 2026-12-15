@@ -469,7 +469,11 @@ def _subset_coordinates(deck: str, indices: Sequence[int]) -> str:
     tree = parse_to_ast(deck)
     coord = _ast_mutable_section(tree, "force_eval.subsys.coord")
     raw = coord.get("*", coord.get("+*"))
-    rows = [str(row) for row in raw] if isinstance(raw, (list, tuple)) else []
+    rows = (
+        [raw] if isinstance(raw, str)
+        else [str(row) for row in raw] if isinstance(raw, (list, tuple))
+        else []
+    )
     if not indices or max(indices) >= len(rows):
         raise CP2KElectronicWorkflowError("fragment atom index is outside the coordinate range")
     if any(len(row.split()) < 4 for row in rows):
