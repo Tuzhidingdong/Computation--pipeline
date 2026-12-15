@@ -162,8 +162,16 @@ def _apply_cp2k_d3bj_ast(tree: dict[str, Any], configuration: Mapping[str, Any])
     upsert_section(tree, "force_eval.dft.xc.vdw_potential", {
         "potential_type": "PAIR_POTENTIAL",
     })
+    declared_type = str(configuration["cp2k_type"]).strip().upper()
+    if declared_type in {"D3(BJ)", "DFTD3(BJ)"}:
+        declared_type = "DFTD3(BJ)"
+    else:
+        raise CalculationInputError(
+            f"unsupported CP2K D3(BJ) TYPE token {declared_type!r}",
+            code="CP2K_DISPERSION_CONFIGURATION_INVALID",
+        )
     upsert_section(tree, "force_eval.dft.xc.vdw_potential.pair_potential", {
-        "type": configuration["cp2k_type"],
+        "type": declared_type,
         "reference_functional": configuration["reference_functional"],
         "parameter_file_name": configuration["parameter_file"],
         "r_cutoff": float(configuration["r_cutoff_angstrom"]),
@@ -179,25 +187,17 @@ def _rewrite_cp2k_coordinate_kind_labels_ast(
 ) -> None:
     coord = _cp2k_ast_mapping_at(tree, "force_eval.subsys.coord")
     raw_rows = coord.get("*", coord.get("+*"))
-    if isinstance(raw_rows, (list, tuple)):
-        if raw_rows and not isinstance(raw_rows[0], (list, tuple)):
-            rows = [tuple(raw_rows)]
-        else:
-            rows = [tuple(row) for row in raw_rows if isinstance(row, (list, tuple))]
-    else:
-        rows = []
-    if len(rows) != len(atoms) or any(len(row) < 4 for row in rows):
+    rows = [str(row) for row in raw_rows] if isinstance(raw_rows, (list, tuple)) else []
+    if len(rows) != len(atoms):
         raise _cp2k_bs_error(
-            "generated &COORD must contain exactly one four-field token row per resolved structure atom"
+            "generated &COORD must contain exactly one string record per resolved structure atom"
         )
-    rewritten: list[tuple[Any, ...]] = []
+    rewritten: list[str] = []
     for index, (row, atom) in enumerate(zip(rows, atoms)):
-        if not str(row[0]).strip():
+        fields = row.split()
+        if len(fields) < 4:
             raise _cp2k_bs_error(f"malformed generated &COORD row {index + 1}")
-        # The simplified CP2K AST represents repeated COORD records as a
-        # sequence of token tuples; preserve parsed numeric tokens and any
-        # optional trailing molecule label.
-        rewritten.append((str(atom[0]), *row[1:]))
+        rewritten.append(" ".join((str(atom[0]), *fields[1:])))
     coord["*"] = rewritten
 
 
