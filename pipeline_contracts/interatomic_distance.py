@@ -127,7 +127,7 @@ def minimum_interatomic_distance_report(
     *,
     species: Sequence[str] | None = None,
     atom_ids: Sequence[str] | None = None,
-    min_interatomic_distance_angstrom: float = DEFAULT_MIN_INTERATOMIC_DISTANCE_ANGSTROM,
+    min_interatomic_distance_angstrom: float | None = None,
     cell: Sequence[Sequence[float]] | None = None,
     pbc: Sequence[bool] | None = None,
     covalent_scale: float | None = None,
@@ -138,11 +138,14 @@ def minimum_interatomic_distance_report(
     covalent_scale is supplied, pair thresholds are scale * (r_i + r_j).
     """
     threshold = min_interatomic_distance_angstrom
-    if isinstance(threshold, bool) or not isinstance(threshold, (int, float)):
+    if threshold is None:
+        threshold = DEFAULT_MIN_INTERATOMIC_DISTANCE_ANGSTROM if covalent_scale is None else None
+    elif isinstance(threshold, bool) or not isinstance(threshold, (int, float)):
         raise ValueError("min_interatomic_distance_angstrom must be a positive finite number")
-    threshold = float(threshold)
-    if not math.isfinite(threshold) or threshold <= 0:
-        raise ValueError("min_interatomic_distance_angstrom must be a positive finite number")
+    if threshold is not None:
+        threshold = float(threshold)
+        if not math.isfinite(threshold) or threshold <= 0:
+            raise ValueError("min_interatomic_distance_angstrom must be a positive finite number")
     if covalent_scale is not None:
         if isinstance(covalent_scale, bool) or not isinstance(covalent_scale, (int, float)):
             raise ValueError("covalent_scale must be a positive finite number")
@@ -166,10 +169,11 @@ def minimum_interatomic_distance_report(
                 np.asarray(positions[right]) - np.asarray(positions[left]), lattice, periodic
             )
             distance = float(np.linalg.norm(displacement))
-            pair_threshold = (
-                float(covalent_scale) * float(radii[left] + radii[right])
-                if covalent_scale is not None and radii is not None else threshold
-            )
+            if covalent_scale is not None and radii is not None:
+                dynamic_threshold = float(covalent_scale) * float(radii[left] + radii[right])
+                pair_threshold = max(threshold, dynamic_threshold) if threshold is not None else dynamic_threshold
+            else:
+                pair_threshold = float(threshold)
             pair = {
                 "atom_indices": [left, right],
                 "atom_ids": [labels[left], labels[right]],
