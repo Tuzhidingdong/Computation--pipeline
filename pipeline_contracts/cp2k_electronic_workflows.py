@@ -469,17 +469,11 @@ def _subset_coordinates(deck: str, indices: Sequence[int]) -> str:
     tree = parse_to_ast(deck)
     coord = _ast_mutable_section(tree, "force_eval.subsys.coord")
     raw = coord.get("*", coord.get("+*"))
-    if isinstance(raw, (list, tuple)):
-        if raw and not isinstance(raw[0], (list, tuple)):
-            rows = [tuple(raw)]
-        else:
-            rows = [tuple(row) for row in raw if isinstance(row, (list, tuple))]
-    else:
-        rows = []
+    rows = [str(row) for row in raw] if isinstance(raw, (list, tuple)) else []
     if not indices or max(indices) >= len(rows):
         raise CP2KElectronicWorkflowError("fragment atom index is outside the coordinate range")
-    if any(len(row) < 4 for row in rows):
-        raise CP2KElectronicWorkflowError("CP2K AST coordinate rows require element plus three coordinates")
+    if any(len(row.split()) < 4 for row in rows):
+        raise CP2KElectronicWorkflowError("CP2K AST coordinate records require element plus three coordinates")
     selected = set(indices)
     coord["*"] = [row for position, row in enumerate(rows) if position in selected]
     return _serialize_workflow_ast(tree, "fragment coordinate selection")
