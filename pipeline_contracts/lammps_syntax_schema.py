@@ -126,6 +126,9 @@ def validate_lammps_input_syntax(
                 required_packages = set(spec["packages"])
                 if required_packages and packages and not required_packages.issubset(packages):
                     errors.append(f"pair_style {selected_style!r} requires package(s) {sorted(required_packages)}")
+                metal_only = {"eam", "eam/alloy", "eam/fs", "meam", "tersoff", "mace"}
+                if selected_style in metal_only and units and units != "metal":
+                    errors.append(f"pair_style {selected_style!r} requires units metal")
                 expected_args = {
                     "eam": (0, 0), "eam/alloy": (0, 0), "eam/fs": (0, 0),
                     "lj/cut": (1, 1), "lj/cut/coul/long": (2, 2),
@@ -173,6 +176,14 @@ def validate_lammps_input_syntax(
         # unit cannot be accepted as a command signature success.
         elif units == "lj" and float(args[0]) <= 0:
             errors.append("timestep must be positive in lj units")
+    for lineno, args in entries("velocity"):
+        if (
+            len(args) != 8 or args[1].casefold() != "create"
+            or not _positive_float(args[2]) or not args[3].isdigit() or int(args[3]) <= 0
+            or args[4].casefold() != "mom" or args[5].casefold() not in {"yes", "no"}
+            or args[6].casefold() != "dist" or args[7].casefold() != "gaussian"
+        ):
+            errors.append(f"line {lineno}: generated velocity syntax must be all create T seed mom yes/no dist gaussian")
     for lineno, args in entries("thermo"):
         if len(args) != 1 or not args[0].isdigit() or int(args[0]) <= 0:
             errors.append(f"line {lineno}: thermo requires one positive integer interval")
