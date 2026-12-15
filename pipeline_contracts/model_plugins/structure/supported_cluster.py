@@ -15,6 +15,8 @@ from typing import Any, Mapping, Sequence
 
 import numpy as np
 
+from pipeline_contracts.interatomic_distance import covalent_radii_for_species
+
 
 def _ase_atoms_type():
     try:
@@ -137,13 +139,10 @@ def _template_data(
 
 def _covalent_radii(numbers: Sequence[int]) -> np.ndarray:
     try:
-        from ase.data import covalent_radii
+        from ase.data import chemical_symbols
     except ImportError as exc:
-        raise RuntimeError("ASE covalent radii are required for collision checking") from exc
-    result = np.asarray([covalent_radii[int(number)] for number in numbers], dtype=float)
-    # ASE uses zero for elements without a tabulated covalent radius.  A generic
-    # fallback keeps the collision test conservative without element-specific rules.
-    return np.where(result > 0.0, result, 0.8)
+        raise RuntimeError("ASE element data are required for collision checking") from exc
+    return covalent_radii_for_species([chemical_symbols[int(number)] for number in numbers])
 
 
 def _collision_margins(
