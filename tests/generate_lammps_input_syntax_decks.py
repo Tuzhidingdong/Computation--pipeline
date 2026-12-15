@@ -49,7 +49,8 @@ def generate(output_dir: Path, potential_path: Path) -> list[Path]:
             "dry_run": True,
         }
         result = _prepare(
-            output_dir / kind, profile, f"lammps.{kind}", structure_eam, ["MANYBODY"]
+            output_dir / kind, profile, f"lammps.{kind}", structure_eam, ["MANYBODY"],
+            runtime_version="7 Aug 2019" if kind == "minimize" else "22 Jul 2025",
         )
         input_path = Path(result["input_path"])
         paths.append(input_path)
@@ -87,6 +88,41 @@ def generate(output_dir: Path, potential_path: Path) -> list[Path]:
     )
     input_path = Path(result["input_path"])
     paths.append(input_path)
+
+    # Multi-element, charge-style real-unit regression: type indices must
+    # follow the same sorted element mapping as the emitted Masses section.
+    multi_structure = {
+        "atoms": [
+            {"element": "Ne", "position": [2, 2, 2], "charge": 0.0},
+            {"element": "Ar", "position": [1, 1, 1], "charge": 0.0},
+        ],
+        "cell": {"bounds": [[0, 14], [0, 14], [0, 14]]},
+    }
+    multi_profile = {
+        "units": "real",
+        "atom_style": "charge",
+        "boundary": ["p", "p", "p"],
+        "atom_masses": {"Ne": 20.1797, "Ar": 39.948},
+        "force_field": {
+            "family": "molecular",
+            "pair_style": "lj/cut",
+            "pair_style_arguments": ["10.0"],
+            "pair_coeff": ["1 1 0.005 3.1", "2 2 0.0103 3.4"],
+            "required_packages": ["MOLECULE", "KSPACE"],
+            "files": [],
+        },
+        "ensemble": {"kind": "nvt", "parameters": _nvt_parameters()},
+        "dry_run": True,
+    }
+    multi_result = _prepare(
+        output_dir / "multi-element-charge",
+        multi_profile,
+        "lammps.nvt",
+        multi_structure,
+        ["MOLECULE", "KSPACE"],
+        runtime_version="22 Jul 2025",
+    )
+    paths.append(Path(multi_result["input_path"]))
     return paths
 
 
