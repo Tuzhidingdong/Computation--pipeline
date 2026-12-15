@@ -339,7 +339,7 @@ def _remove_cp2k_center_coordinates(text: str) -> str:
             "CP2K deck must be text before CENTER_COORDINATES cleanup",
             code="CP2K_BUILDER_RESULT_INVALID",
         )
-    if not re.search(r"(?im)^[ \\t]*&CENTER_COORDINATES\\b", text):
+    if not re.search(r"(?im)^[ \t]*&CENTER_COORDINATES\b", text):
         return text
     try:
         tree = parse_to_ast(text)
