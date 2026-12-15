@@ -53,13 +53,13 @@ jobs:
             --output-dir "$RUNNER_TEMP/lammps-syntax" \
             --potential-file "$potential"
           mapfile -t scripts < <(find "$RUNNER_TEMP/lammps-syntax" -type f -name 'in.lammps' -print | sort)
-          test "\${#scripts[@]}" -eq 4
+          test "${#scripts[@]}" -eq 4
       - name: Parse production-generated scripts with real LAMMPS -skiprun
         shell: bash
         run: |
           set -euo pipefail
           mapfile -t scripts < <(find "$RUNNER_TEMP/lammps-syntax" -type f -name 'in.lammps' -print | sort)
-          for script in "\${scripts[@]}"; do
+          for script in "${scripts[@]}"; do
             echo "Checking $(realpath --relative-to="$RUNNER_TEMP/lammps-syntax" "$script")"
             (
               cd "$(dirname "$script")"
