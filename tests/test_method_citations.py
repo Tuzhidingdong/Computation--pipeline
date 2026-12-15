@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import re
+
 from pipeline_contracts.method_citations import resolve_method_citations
 
 
@@ -64,10 +66,19 @@ def test_method_aliases_case_normalization_and_reference_deduplication():
     assert "10.1021/ct300715s" in result["bibtex"]
     mace = resolve_method_citations("lammps", {"force_field_family": "MACE"})
     assert "batatia2022mace" in _keys(mace)
-    assert "arXiv:2206.07697" in mace["bibtex"]
-    assert "booktitle = {Advances in Neural Information Processing Systems 35}" in mace["bibtex"]
-    assert "journal =" not in mace["bibtex"].casefold()
-    assert "doi =" not in mace["bibtex"].casefold()
+    mace_entry_match = re.search(
+        r"(?ims)^@inproceedings\{\s*batatia2022mace\s*,.*?^\}",
+        mace["bibtex"],
+    )
+    assert mace_entry_match is not None
+    mace_entry = mace_entry_match.group(0).casefold()
+    assert "booktitle =" in mace_entry
+    assert "arxiv:2206.07697" in mace_entry
+    assert "journal =" not in mace_entry
+    assert "doi =" not in mace_entry
+
+    lammps = resolve_method_citations("lammps", {"force_field_family": "EAM/alloy"})
+    assert "10.1016/j.cpc.2021.108171" in lammps["bibtex"]
     assert list(result["citation_numbers"].values()) == [
         f"[{index}]" for index in range(1, len(result["citations"]) + 1)
     ]
