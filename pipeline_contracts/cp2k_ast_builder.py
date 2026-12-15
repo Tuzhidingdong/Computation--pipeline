@@ -225,8 +225,11 @@ def serialize_ast(ast: Mapping[str, Any]) -> str:
     try:
         from cp2k_input_tools.generator import CP2KInputGenerator
 
+        # Existing pipeline consumers and CP2K deck fixtures use a 2-space
+        # section nesting convention; cp2k-input-tools defaults to 3.
         rendered = "\n".join(
-            str(line).rstrip() for line in CP2KInputGenerator().line_iter(copy.deepcopy(dict(ast)))
+            str(line).rstrip()
+            for line in CP2KInputGenerator(indent_shift=2).line_iter(copy.deepcopy(dict(ast)))
         ).rstrip() + "\n"
     except Exception as exc:
         raise CP2KASTError(f"CP2K AST serialization failed: {type(exc).__name__}: {exc}") from exc
