@@ -844,7 +844,9 @@ def bind_restart_artifacts(
             try:
                 dft = _ast_section_at(tree, "force_eval.dft")
             except CP2KInputPolicyError as exc:
-                raise RestartBindingError(f"cannot bind WFN artifact: {exc}") from exc
+                raise RestartBindingError(
+                    "cannot bind WFN artifact: &SCF section is missing"
+                ) from exc
             if _ast_direct_key(dft, "scf") is None:
                 raise RestartBindingError(
                     "cannot bind WFN artifact: &SCF section is missing"
