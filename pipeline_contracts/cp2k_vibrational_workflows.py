@@ -382,7 +382,7 @@ def _validated_coordinate_tree(
         )
     subsys = _one_section(deck, "SUBSYS")
     kinds = _kind_to_element(deck, subsys)
-    output_rows: list[str] = []
+    output_rows: list[tuple[str, str, str, str]] = []
     factor = 1.0 if template_unit == "ANGSTROM" else 1.0 / _BOHR_ANGSTROM
     for index, ((old_label, _old_xyz), (final_label, xyz_angstrom)) in enumerate(zip(current_rows, final_rows)):
         expected_element = kinds[old_label] if old_label in kinds else _normalize_element(old_label)
@@ -392,7 +392,7 @@ def _validated_coordinate_tree(
                 f"{expected_element}, final-frame element {final_label}"
             )
         x, y, z = (component * factor for component in xyz_angstrom)
-        output_rows.append(f"{old_label} {x:.12f} {y:.12f} {z:.12f}")
+        output_rows.append((old_label, f"{x:.12f}", f"{y:.12f}", f"{z:.12f}"))
     tree = parse_to_ast(deck)
     coord = _ast_mutable_section(tree, "force_eval.subsys.coord")
     coord["*"] = output_rows
