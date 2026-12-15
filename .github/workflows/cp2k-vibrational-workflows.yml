@@ -5,6 +5,8 @@ on:
     paths:
       - "pipeline_contracts/cp2k_vibrational_workflows.py"
       - "pipeline_contracts/cp2k_ast_guard.py"
+      - "pipeline_contracts/cp2k_ast_builder.py"
+      - "pipeline_contracts/cp2k_coordinate_guard.py"
       - "pipeline_contracts/__init__.py"
       - "tests/test_cp2k_vibrational_workflows.py"
       - "docs/architecture/CP2K_VIBRATIONAL_WORKFLOWS.md"
