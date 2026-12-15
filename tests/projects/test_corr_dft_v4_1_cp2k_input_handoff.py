@@ -72,7 +72,6 @@ class _MockCP2KBuilder:
             "    &CELL\n"
             f"      ABC {self.cell_size:g} {self.cell_size:g} {self.cell_size:g}\n"
             "      PERIODIC NONE\n"
-            "      CENTER_COORDINATES F\n"
             "    &END CELL\n"
             "    &COORD\n"
             f"{atom_lines}\n"
