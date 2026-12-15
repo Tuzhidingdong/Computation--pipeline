@@ -112,34 +112,6 @@ def _direct_value(body: str, parent_indent: str, name: str) -> str | None:
     return matches[0] if matches else None
 
 
-def _set_direct_keywords(body: str, parent_indent: str, values: Mapping[str, str]) -> str:
-    keyword_indent = parent_indent + "  "
-    output: list[str] = []
-    seen: set[str] = set()
-    for line in body.splitlines(keepends=True):
-        match = re.match(
-            r"^([ \t]*)([A-Za-z_][A-Za-z0-9_]*)\b(.*?)(\r?\n)?$",
-            line,
-        )
-        if match and match.group(1) == keyword_indent and match.group(2).upper() in values:
-            key = match.group(2).upper()
-            if key not in seen:
-                output.append(f"{keyword_indent}{key} {values[key]}{match.group(4) or chr(10)}")
-                seen.add(key)
-        else:
-            output.append(line)
-    for key, value in values.items():
-        if key.upper() not in seen:
-            if output and not output[-1].endswith(("\n", "\r")):
-                output[-1] += "\n"
-            output.append(f"{keyword_indent}{key.upper()} {value}\n")
-    return "".join(output)
-
-
-def _replace_section_body(text: str, match: re.Match[str], body: str) -> str:
-    return text[:match.start("body")] + body + text[match.end("body"):]
-
-
 def _remove_center_coordinates(deck: str) -> str:
     """Remove all CENTER_COORDINATES sections through the parsed input tree."""
     try:
