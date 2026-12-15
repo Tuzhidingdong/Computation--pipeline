@@ -5,7 +5,9 @@ import hashlib
 import sys
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tests"))
+REPO_ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(REPO_ROOT))
+sys.path.insert(0, str(REPO_ROOT / "tests"))
 from test_lammps_backend_and_reporting import _minimize_parameters, _npt_parameters, _nvt_parameters, _prepare
 
 
