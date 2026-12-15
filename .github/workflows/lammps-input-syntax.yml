@@ -41,68 +41,26 @@ jobs:
           lmp -h | head -n 12
       - name: Static signatures and generated-script contracts
         run: python -m pytest -q tests/test_input_syntax_hardening.py tests/test_lammps_backend_and_reporting.py
-      - name: Parse representative real input scripts with LAMMPS -skiprun
+      - name: Generate representative inputs with the production LAMMPS backend
         shell: bash
         run: |
           set -euo pipefail
-          mkdir -p "$RUNNER_TEMP/lammps-syntax"
-          cat > "$RUNNER_TEMP/lammps-syntax/minimize.in" <<'EOF'
-          clear
-          units metal
-          atom_style atomic
-          boundary p p p
-          lattice fcc 3.615
-          region box block 0 2 0 2 0 2
-          create_box 1 box
-          create_atoms 1 box
-          mass 1 63.546
-          pair_style zero 5.0
-          pair_coeff * *
-          thermo 10
-          thermo_style custom step temp pe etotal press vol
-          minimize 1e-8 1e-8 100 200
-          EOF
-          cat > "$RUNNER_TEMP/lammps-syntax/nvt.in" <<'EOF'
-          clear
-          units metal
-          atom_style atomic
-          boundary p p p
-          lattice fcc 3.615
-          region box block 0 2 0 2 0 2
-          create_box 1 box
-          create_atoms 1 box
-          mass 1 63.546
-          pair_style zero 5.0
-          pair_coeff * *
-          timestep 0.001
-          velocity all create 300.0 12345 mom yes dist gaussian
-          fix integrator all nvt temp 300.0 300.0 0.1
-          thermo 10
-          thermo_style custom step temp pe etotal press vol
-          run 0
-          unfix integrator
-          EOF
-          cat > "$RUNNER_TEMP/lammps-syntax/npt.in" <<'EOF'
-          clear
-          units metal
-          atom_style atomic
-          boundary p p p
-          lattice fcc 3.615
-          region box block 0 2 0 2 0 2
-          create_box 1 box
-          create_atoms 1 box
-          mass 1 63.546
-          pair_style zero 5.0
-          pair_coeff * *
-          timestep 0.001
-          velocity all create 300.0 12345 mom yes dist gaussian
-          fix integrator all npt temp 300.0 300.0 0.1 iso 0.0 0.0 1.0
-          thermo 10
-          thermo_style custom step temp pe etotal press vol
-          run 0
-          unfix integrator
-          EOF
-          for script in "$RUNNER_TEMP"/lammps-syntax/*.in; do
-            echo "Checking $(basename "$script")"
-            lmp -log none -screen none -skiprun -in "$script"
+          potential="$(find /usr/share/lammps /usr/share -type f \( -iname 'Cu_u3.eam' -o -iname 'Cu.eam' -o -iname 'Cu*.eam.alloy' \) -print -quit 2>/dev/null || true)"
+          test -n "$potential"
+          python tests/generate_lammps_input_syntax_decks.py \
+            --output-dir "$RUNNER_TEMP/lammps-syntax" \
+            --potential-file "$potential"
+          mapfile -t scripts < <(find "$RUNNER_TEMP/lammps-syntax" -type f -name 'in.lammps' -print | sort)
+          test "\${#scripts[@]}" -eq 4
+      - name: Parse production-generated scripts with real LAMMPS -skiprun
+        shell: bash
+        run: |
+          set -euo pipefail
+          mapfile -t scripts < <(find "$RUNNER_TEMP/lammps-syntax" -type f -name 'in.lammps' -print | sort)
+          for script in "\${scripts[@]}"; do
+            echo "Checking $(realpath --relative-to="$RUNNER_TEMP/lammps-syntax" "$script")"
+            (
+              cd "$(dirname "$script")"
+              lmp -log none -screen none -skiprun -in "$(basename "$script")"
+            )
           done
