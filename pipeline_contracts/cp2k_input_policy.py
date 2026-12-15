@@ -18,6 +18,8 @@ import re
 from pathlib import Path, PurePosixPath
 from typing import Any, Mapping, Sequence
 
+from .cp2k_ast_builder import parse_to_ast, upsert_section, upsert_keyword, remove_section, serialize_ast
+
 RULES_PATH = (
     Path(__file__).resolve().parent
     / "scientific_planning"
@@ -154,6 +156,42 @@ def _safe_shared_cp2k_path(value: Any, *, role: str) -> str:
         )
     _safe_file_name(path.name, role=role)
     return str(path)
+
+
+def _ast_direct_key(section: Mapping[str, Any], name: str) -> str | None:
+    matches = [key for key in section if str(key).casefold().lstrip("+") == name.casefold()]
+    if len(matches) > 1:
+        raise CP2KInputPolicyError(f"ambiguous CP2K AST keyword/section {name!r}")
+    return matches[0] if matches else None
+
+
+def _ast_section_at(tree: dict[str, Any], path: str, *, create: bool = False) -> dict[str, Any]:
+    node = tree
+    for name in path.split("."):
+        key = _ast_direct_key(node, name)
+        if key is None:
+            if not create:
+                raise CP2KInputPolicyError(f"CP2K AST section {path!r} is missing")
+            key = name.casefold()
+            node[key] = {}
+        value = node[key]
+        if isinstance(value, list):
+            if len(value) != 1 or not isinstance(value[0], dict):
+                raise CP2KInputPolicyError(f"CP2K AST section {path!r} is repeated ambiguously")
+            value = value[0]
+        if not isinstance(value, dict):
+            raise CP2KInputPolicyError(f"CP2K AST path {path!r} collides with a keyword")
+        node = value
+    return node
+
+
+def _ast_serialize(tree: Mapping[str, Any], operation: str) -> str:
+    try:
+        return serialize_ast(tree)
+    except Exception as exc:
+        raise CP2KInputPolicyError(
+            f"{operation} AST serialization failed: {type(exc).__name__}: {exc}"
+        ) from exc
 
 
 def _block(text: str, name: str) -> re.Match[str] | None:
@@ -441,109 +479,79 @@ def resolve_scf_strategy(system: Mapping[str, Any] | None = None,
 
 
 def ensure_ot_solver(deck: str, strategy: Mapping[str, Any]) -> tuple[str, bool]:
-    """Apply a resolved OT strategy using fresh section offsets for every edit."""
+    """Apply the resolved OT strategy with typed CP2K AST nodes."""
     if not isinstance(deck, str) or not isinstance(strategy, Mapping):
         raise CP2KInputPolicyError("deck and strategy are required")
     if str(strategy.get("solver") or "").upper() != "OT":
         return deck, False
-    scf = _block(deck, "SCF")
-    if scf is None:
+    if _block(deck, "SCF") is None:
         raise CP2KInputPolicyError("OT strategy requires an existing &SCF section")
-
-    values = {
-        "MINIMIZER": str(strategy.get("minimizer") or "DIIS").strip().upper(),
-        "PRECONDITIONER": str(strategy.get("preconditioner") or "FULL_ALL").strip().upper(),
+    values: dict[str, Any] = {
+        "minimizer": str(strategy.get("minimizer") or "DIIS").strip().upper(),
+        "preconditioner": str(strategy.get("preconditioner") or "FULL_ALL").strip().upper(),
     }
-    if values["MINIMIZER"] not in set(_section_policy("molecular_solver_policy").get("minimizers") or ["CG", "DIIS"]):
+    if values["minimizer"] not in set(_section_policy("molecular_solver_policy").get("minimizers") or ["CG", "DIIS"]):
         raise CP2KInputPolicyError("unsupported OT MINIMIZER")
-    if not re.fullmatch(r"[A-Z0-9_]+", values["PRECONDITIONER"]):
+    if not re.fullmatch(r"[A-Z0-9_]+", values["preconditioner"]):
         raise CP2KInputPolicyError("unsupported OT PRECONDITIONER")
-    energy_gap = strategy.get("energy_gap")
-    if energy_gap is not None:
-        parsed_gap = _number(energy_gap)
+    if strategy.get("energy_gap") is not None:
+        parsed_gap = _number(strategy["energy_gap"])
         if parsed_gap is None or parsed_gap <= 0:
             raise CP2KInputPolicyError("OT ENERGY_GAP must be a positive finite number")
-        values["ENERGY_GAP"] = format(parsed_gap, ".12g")
-    line_search = strategy.get("linesearch")
-    if line_search is not None:
-        token = str(line_search).strip().upper()
+        values["energy_gap"] = parsed_gap
+    if strategy.get("linesearch") is not None:
+        token = str(strategy["linesearch"]).strip().upper()
         if token not in {"2PNT", "3PNT", "GOLD"}:
             raise CP2KInputPolicyError("unsupported OT LINESEARCH")
-        values["LINESEARCH"] = token
-
-    body = scf.group("body")
-    indent = scf.group("indent")
-    body = _remove_scf_child(body, "DIAGONALIZATION")
-    body = _upsert_scf_child(body, indent, "OT", values)
-    body = _remove_scf_child(body, "SMEAR")
-    body = _remove_scf_child(body, "MIXING")
-    body = re.sub(r"(?im)^([ \t]*)(?:SMEAR\s+ON|ADDED_MOS\s+\d+)\s*(?:\n|$)", "", body)
-
+        values["linesearch"] = token
+    tree = parse_to_ast(deck)
+    remove_section(tree, "force_eval.dft.scf.diagonalization")
+    upsert_section(tree, "force_eval.dft.scf.ot", values, replace=True)
+    remove_section(tree, "force_eval.dft.scf.smear")
+    remove_section(tree, "force_eval.dft.scf.mixing")
+    scf = _ast_section_at(tree, "force_eval.dft.scf")
+    for name in ("smear", "added_mos"):
+        key = _ast_direct_key(scf, name)
+        if key is not None:
+            del scf[key]
     if strategy.get("outer_scf", True):
-        outer_values = {
-            "EPS_SCF": "1.0E-6",
-            "MAX_SCF": str(_positive_int(strategy.get("outer_scf_max_scf"), 20) or 20),
-        }
-        body = _upsert_scf_child(body, indent, "OUTER_SCF", outer_values)
+        upsert_section(tree, "force_eval.dft.scf.outer_scf", {
+            "eps_scf": 1.0e-6,
+            "max_scf": _positive_int(strategy.get("outer_scf_max_scf"), 20) or 20,
+        }, replace=True)
     else:
-        body = _remove_scf_child(body, "OUTER_SCF")
-
-    updated = (
-        deck[:scf.start("body")] + body + deck[scf.end("body"):]
-    )
-    return updated, updated != deck
+        remove_section(tree, "force_eval.dft.scf.outer_scf")
+    revised = _ast_serialize(tree, "OT solver update")
+    return revised, revised != deck
 
 
 def ensure_spin_population_print(deck: str, *, uks: bool, sections: list[str] | None = None) -> tuple[str, list[str]]:
-    """Enable MULLIKEN/HIRSHFELD population analysis under FORCE_EVAL/DFT/PRINT."""
+    """Enable spin-population sections under FORCE_EVAL/DFT/PRINT using AST."""
     if not isinstance(deck, str):
         raise CP2KInputPolicyError("deck must be a string")
     if not uks:
         return deck, []
     if sections is None:
-        sections = list(_section_policy("spin_population_policy").get("print_sections")
-                        or ["MULLIKEN", "HIRSHFELD"])
-    dft = _block(deck, "DFT")
-    if dft is None:
-        raise CP2KInputPolicyError("cannot enable spin population prints: &DFT section is missing")
-    body = dft.group("body")
+        sections = list(_section_policy("spin_population_policy").get("print_sections") or ["MULLIKEN", "HIRSHFELD"])
+    tree = parse_to_ast(deck)
+    if not isinstance(tree.get("force_eval"), Mapping):
+        raise CP2KInputPolicyError("cannot enable spin population prints: &FORCE_EVAL is missing")
+    dft = _ast_section_at(tree, "force_eval.dft")
+    current_print = _ast_direct_key(dft, "print")
+    existing = dft[current_print] if current_print is not None else {}
+    if not isinstance(existing, dict):
+        raise CP2KInputPolicyError("FORCE_EVAL/DFT/PRINT is not a unique section")
     added: list[str] = []
     for name in sections:
         token = str(name).strip().upper()
-        if not token or re.search(rf"(?im)^[ \t]*&{token}\b", body):
-            continue
-        added.append(token)
+        if not re.fullmatch(r"[A-Z][A-Z0-9_]*", token):
+            raise CP2KInputPolicyError(f"invalid CP2K population section {name!r}")
+        if _ast_direct_key(existing, token) is None:
+            added.append(token)
+            upsert_section(tree, f"force_eval.dft.print.{token.casefold()}")
     if not added:
         return deck, []
-    dft_indent = dft.group("indent")
-    dft_print_start: int | None = None
-    print_indent = ""
-    for candidate in re.finditer(r"(?im)^(?P<indent>[ \t]*)&PRINT\b[^\n]*\n", body):
-        # &MULLIKEN/&HIRSHFELD belong to &DFT/&PRINT, never to a nested
-        # &SCF/&PRINT. Only accept a direct DFT child by indentation depth.
-        if len(candidate.group("indent")) != len(dft_indent) + 2:
-            continue
-        end_match = re.search(r"(?im)^[ \t]*&END\s+PRINT\b", body[candidate.end():])
-        if end_match:
-            dft_print_start = dft.start("body") + candidate.end()
-            print_indent = candidate.group("indent")
-            break
-    if dft_print_start is not None:
-        indented = "".join(
-            f"{print_indent}  &{name}\n{print_indent}  &END {name}\n" for name in added
-        )
-        revised = deck[:dft_print_start] + indented + deck[dft_print_start:]
-    else:
-        indent = dft.group("indent")
-        indented = "".join(
-            f"{indent}  &{name}\n{indent}  &END {name}\n" for name in added
-        )
-        revised = (
-            deck[:dft.start("body")]
-            + f"{indent}  &PRINT\n{indented}{indent}  &END PRINT\n"
-            + deck[dft.start("body"):]
-        )
-    return revised, added
+    return _ast_serialize(tree, "spin population PRINT update"), added
 
 
 def estimate_cp2k_walltime(
@@ -601,23 +609,15 @@ def estimate_cp2k_walltime(
 
 
 def ensure_global_walltime(deck: str, seconds: Any) -> tuple[str, bool]:
-    """Insert or replace ``WALLTIME`` inside ``&GLOBAL`` (idempotent)."""
+    """Insert or replace GLOBAL/WALLTIME as a typed AST keyword."""
     value = _positive_int(seconds)
     if value is None:
         raise CP2KInputPolicyError("WALLTIME requires a positive integer number of seconds")
-    global_block = _block(deck, "GLOBAL")
-    if global_block is None:
+    tree = parse_to_ast(deck)
+    if _ast_direct_key(tree, "global") is None:
         raise CP2KInputPolicyError("cannot emit WALLTIME: &GLOBAL section is missing")
-    indent = global_block.group("indent")
-    body = global_block.group("body")
-    line = f"{indent}  WALLTIME {value}\n"
-    if re.search(rf"(?im)^[ \t]*WALLTIME\s+{value}\b", body):
-        return deck, False
-    if re.search(r"(?im)^[ \t]*WALLTIME\b", body):
-        revised_body = re.sub(r"(?im)^([ \t]*)WALLTIME\s+\d+", rf"\1WALLTIME {value}", body, count=1)
-    else:
-        revised_body = body + line
-    revised = deck[:global_block.start("body")] + revised_body + deck[global_block.end("body"):]
+    upsert_keyword(tree, "global", "walltime", value)
+    revised = _ast_serialize(tree, "GLOBAL/WALLTIME update")
     return revised, revised != deck
 
 
@@ -1338,17 +1338,12 @@ def ensure_nonperiodic_box(deck: str, coords: Any, *,
 
 
 def _remove_center_coordinates_from_deck(deck: str) -> tuple[str, bool]:
-    """Remove every CENTER_COORDINATES section from an ENERGY input deck."""
-    revised, count = re.subn(
-        r"(?ims)^[ \t]*&CENTER_COORDINATES\b[^\r\n]*(?:\r?\n).*?^[ \t]*&END\s+CENTER_COORDINATES\b[^\r\n]*(?:\r?\n|$)",
-        "",
-        deck,
-    )
-    if re.search(r"(?im)^[ \t]*&CENTER_COORDINATES\b", revised):
-        raise CP2KInputPolicyError(
-            "ENERGY single-point decks must not contain any CENTER_COORDINATES section"
-        )
-    return revised, count > 0
+    """Remove every CENTER_COORDINATES section from an ENERGY deck through AST."""
+    tree = parse_to_ast(deck)
+    count = remove_section(tree, "center_coordinates")
+    if not count:
+        return deck, False
+    return _ast_serialize(tree, "CENTER_COORDINATES removal"), True
 
 
 def _declares_energy_run(deck: str, task_type: Any = None) -> bool:
