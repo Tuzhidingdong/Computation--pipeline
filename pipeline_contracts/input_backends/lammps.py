@@ -654,13 +654,11 @@ class LammpsInputBuilder:
             lines.append(LammpsCommand("timestep", (
                 _format_number(float(values["timestep"])),
             )).render())
-            lines.append(
-                "velocity all create "
-                + " ".join((
-                    _format_number(float(values["temp_start"])),
-                    str(values["velocity_seed"]), "mom", "yes", "dist", "gaussian",
-                ))
-            )
+            lines.append(LammpsCommand("velocity", (
+                "all", "create",
+                _format_number(float(values["temp_start"])),
+                str(values["velocity_seed"]), "mom", "yes", "dist", "gaussian",
+            )).render())
             if self.normalized["kind"] == "nvt":
                 fix_values = (
                     "__pipeline_integrator", "all", "nvt", "temp",
