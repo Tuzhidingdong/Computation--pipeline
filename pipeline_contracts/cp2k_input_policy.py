@@ -1215,6 +1215,50 @@ def ensure_nonperiodic_box(
         wavelet_padding=wavelet_padding, mt_padding=mt_padding,
     )
     length = float(resolved["cell_length_angstrom"])
+
+    # Avoid round-tripping a deck that already satisfies this policy. The
+    # simplified parser represents some logical/enum values differently from
+    # the input generator, so AST equality alone can report a false mutation.
+    if _ast_tree is None:
+        cell_block = _block(deck, "CELL")
+        poisson_block = _block(deck, "POISSON")
+        topology_block = _block(deck, "TOPOLOGY")
+        center_block = (
+            _block(topology_block.group("body"), "CENTER_COORDINATES")
+            if topology_block else None
+        )
+        abc_match = (
+            re.search(r"(?im)^[ \\t]*ABC\\s+(\\S+)\\s+(\\S+)\\s+(\\S+)", cell_block.group("body"))
+            if cell_block else None
+        )
+        abc_values = [_number(value) for value in abc_match.groups()] if abc_match else []
+        cell_periodic = (
+            re.search(r"(?im)^[ \\t]*PERIODIC\\s+(\\S+)", cell_block.group("body"))
+            if cell_block else None
+        )
+        poisson_solver_match = (
+            re.search(r"(?im)^[ \\t]*(?:POISSON_SOLVER|PSOLVER)\\s+(\\S+)", poisson_block.group("body"))
+            if poisson_block else None
+        )
+        poisson_periodic = (
+            re.search(r"(?im)^[ \\t]*PERIODIC\\s+(\\S+)", poisson_block.group("body"))
+            if poisson_block else None
+        )
+        box_already_satisfied = (
+            len(abc_values) == 3
+            and all(value is not None and abs(value - length) <= 1.0e-8 for value in abc_values)
+            and cell_periodic is not None and cell_periodic.group(1).upper() == "NONE"
+            and center_block is not None
+            and poisson_solver_match is not None
+            and poisson_solver_match.group(1).upper() == str(resolved["poisson_solver"]).upper()
+            and poisson_periodic is not None and poisson_periodic.group(1).upper() == "NONE"
+        )
+        if box_already_satisfied:
+            receipt = dict(resolved)
+            receipt["changed"] = False
+            receipt["deck"] = deck
+            return deck, receipt
+
     tree = _ast_tree if _ast_tree is not None else parse_to_ast(deck)
     if not isinstance(tree, dict):
         raise CP2KInputPolicyError("_ast_tree must be a mutable CP2K AST dictionary")
