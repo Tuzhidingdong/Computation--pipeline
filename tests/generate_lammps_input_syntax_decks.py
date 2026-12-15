@@ -67,6 +67,7 @@ def generate(output_dir: Path, potential_path: Path) -> list[Path]:
         "force_field": {
             "family": "molecular",
             "pair_style": "lj/cut/coul/long",
+            "pair_style_arguments": ["10.0", "10.0"],
             "pair_coeff": ["1 1 0.0103 3.4"],
             "required_packages": ["MOLECULE", "KSPACE"],
             "files": [],
