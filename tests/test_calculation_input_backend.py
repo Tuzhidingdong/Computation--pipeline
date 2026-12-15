@@ -5,6 +5,7 @@ from pathlib import Path
 
 import pytest
 
+from pipeline_contracts.input_backends.cp2k import _parse_cp2k_text
 from pipeline_contracts.calculation_input import (
     CalculationInputError,
     calculation_input_from_user_supplied_handoff,
@@ -87,8 +88,10 @@ def test_cp2k_parser_recognizes_both_comment_markers_without_truncating_quoted_p
         '&END FORCE_EVAL\n',
         encoding="utf-8",
     )
-    backend = get_calculation_input_backend("cp2k")
-    parsed = backend.parse_input(deck, format_id="cp2k_input", context={})
+    # Exercise the lexical CP2K parser here; the deliberately minimal deck is
+    # not a complete schema-valid ENERGY calculation and must not be sent
+    # through the strict cp2klint execution gate.
+    parsed = _parse_cp2k_text(deck.read_text(encoding="utf-8"))
     assert parsed["status"] == "PASS"
     assert parsed["run_type"] == "ENERGY"
     assert parsed["includes"] == ["relative/include!#name.inc"]
