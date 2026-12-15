@@ -270,7 +270,7 @@ def _inject_cp2k_vibrational_analysis_ast(
         directives.append(f"  DX [angstrom] {settings['dx_angstrom']:.12g}")
     if settings["thermochemistry"]:
         directives.extend([
-            "  THERMOCHEMISTRY T",
+            "  THERMOCHEMISTRY",
             f"  TC_TEMPERATURE [K] {settings['temperature_k']:.12g}",
             f"  TC_PRESSURE [Pa] {settings['pressure_pa']:.12g}",
         ])
