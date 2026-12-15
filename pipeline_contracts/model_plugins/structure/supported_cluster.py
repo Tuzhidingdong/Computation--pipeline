@@ -237,15 +237,17 @@ def _support_surface_normal(
         sorted_values = projections[order]
         gaps = np.diff(sorted_values)
         if len(gaps) >= 2:
-            gap_index = int(np.argmax(gaps))
             positive_gaps = gaps[gaps > 1.0e-8]
             typical_gap = float(np.median(positive_gaps)) if len(positive_gaps) else 0.0
-            upper_layer = order[gap_index + 1:]
-            # Inter-layer spacing is normally much larger than the within-layer
-            # projected spacing.  Detect it explicitly so thick slabs with many
-            # layers do not mix the exposed face with the subsurface.
-            if len(upper_layer) >= 3 and gaps[gap_index] > max(0.15, 3.0 * typical_gap):
-                return upper_layer
+            layer_gap_indices = np.flatnonzero(gaps > max(0.15, 3.0 * typical_gap))
+            # Repeated atomic layers have comparable gaps.  Choose the last
+            # significant gap, nearest the cluster-facing side, rather than
+            # the first (lowest) inter-layer gap.
+            if len(layer_gap_indices):
+                gap_index = int(layer_gap_indices[-1])
+                upper_layer = order[gap_index + 1:]
+                if len(upper_layer) >= 3:
+                    return upper_layer
         top_count = min(len(support), max(3, int(math.ceil(0.25 * len(support)))))
         return order[-top_count:]
 
