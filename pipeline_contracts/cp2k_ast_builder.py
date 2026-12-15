@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import copy
 import io
+import re
 from pathlib import Path
 from collections.abc import Mapping, MutableMapping, Sequence
 from typing import Any
@@ -238,7 +239,7 @@ def normalize_legacy_cp2k_deck(deck_text: str) -> str:
         sections_now, _ = _scan_cp2k_structure(lines)
         current = next(
             (candidate for candidate in sections_now
-             if candidate["name"] == "EXT_RESTART"
+             if candidate["name"] == "EXT_RESTART" and candidate["parent"] is not None
              and candidate.get("end") is not None
              and candidate["start"] < len(lines)
              and lines[int(candidate["start"])].lstrip().upper().startswith("&EXT_RESTART")),
