@@ -81,66 +81,6 @@ def _direct_value(body: str, parent_indent: str, name: str) -> str | None:
     return values[0] if values else None
 
 
-def _set_direct_keywords(body: str, parent_indent: str, values: Mapping[str, str]) -> str:
-    keyword_indent = parent_indent + "  "
-    output: list[str] = []
-    seen: set[str] = set()
-    for line in body.splitlines(keepends=True):
-        match = re.match(
-            r"^([ \t]*)([A-Za-z_][A-Za-z0-9_]*)\b(.*?)(\r?\n)?$",
-            line,
-        )
-        if match and match.group(1) == keyword_indent and match.group(2).upper() in values:
-            key = match.group(2).upper()
-            if key in seen:
-                continue
-            output.append(f"{keyword_indent}{key} {values[key]}{match.group(4) or chr(10)}")
-            seen.add(key)
-        else:
-            output.append(line)
-    for key, value in values.items():
-        normalized = key.upper()
-        if normalized not in seen:
-            if output and not output[-1].endswith(("\n", "\r")):
-                output[-1] += "\n"
-            output.append(f"{keyword_indent}{normalized} {value}\n")
-    return "".join(output)
-
-
-def _replace_section_body(text: str, match: re.Match[str], body: str) -> str:
-    return text[:match.start("body")] + body + text[match.end("body"):]
-
-
-def _remove_direct_keywords(
-    body: str, parent_indent: str, names: Sequence[str],
-) -> str:
-    """Remove only direct keywords, preserving same-named nested values."""
-    keyword_indent = parent_indent + "  "
-    selected = {str(name).upper() for name in names}
-    kept: list[str] = []
-    for line in body.splitlines(keepends=True):
-        match = re.match(r"^([ \t]*)([A-Za-z_][A-Za-z0-9_]*)\b", line)
-        if (
-            match
-            and match.group(1) == keyword_indent
-            and match.group(2).upper() in selected
-        ):
-            continue
-        kept.append(line)
-    return "".join(kept)
-
-
-def _remove_sections(text: str, name: str) -> str:
-    pattern = re.compile(
-        rf"(?ims)^[ \t]*&{re.escape(name)}\b[^\r\n]*(?:\r?\n)"
-        rf".*?^[ \t]*&END\s+{re.escape(name)}\b[^\r\n]*(?:\r?\n|$)"
-    )
-    revised = pattern.sub("", text)
-    if re.search(rf"(?im)^[ \t]*&{re.escape(name)}\b", revised):
-        raise CP2KVibrationalWorkflowError(f"unable to remove every &{name} section")
-    return revised
-
-
 def _finite_number(value: Any, name: str) -> float:
     if isinstance(value, bool):
         raise CP2KVibrationalWorkflowError(f"{name} must be a finite number")
@@ -304,51 +244,6 @@ def _parse_final_structure(value: Any) -> list[tuple[str | None, tuple[float, fl
     if not records:
         raise CP2KVibrationalWorkflowError("final-frame structure contains no atom coordinates")
     return records
-
-
-def _validate_and_replace_coordinates(deck: str, final_structure: Any) -> tuple[str, int]:
-    coord, current_rows, template_unit = _coordinate_section(deck)
-    final_rows = _parse_final_structure(final_structure)
-    if len(final_rows) != len(current_rows):
-        raise CP2KVibrationalWorkflowError(
-            f"coordinate mismatch: optimized template has {len(current_rows)} atoms, "
-            f"final frame has {len(final_rows)}"
-        )
-    subsys = _one_section(deck, "SUBSYS")
-    kinds = _kind_to_element(deck, subsys)
-    new_lines: list[str] = []
-    seen_atom = 0
-    for line in coord.group("body").splitlines(keepends=True):
-        content = line.split("!", 1)[0].strip()
-        if not content:
-            new_lines.append(line)
-            continue
-        fields = content.split()
-        if fields[0].upper() == "UNIT":
-            new_lines.append(line)
-            continue
-        if len(fields) >= 4 and all(_FLOAT_TOKEN.fullmatch(token) for token in fields[1:4]):
-            old_label = current_rows[seen_atom][0]
-            final_label, xyz_angstrom = final_rows[seen_atom]
-            expected_element = kinds[old_label] if old_label in kinds else _normalize_element(old_label)
-            if final_label is not None and final_label != expected_element:
-                raise CP2KVibrationalWorkflowError(
-                    f"coordinate mismatch at atom {seen_atom}: template element "
-                    f"{expected_element}, final-frame element {final_label}"
-                )
-            factor = 1.0 if template_unit == "ANGSTROM" else 1.0 / _BOHR_ANGSTROM
-            xyz = tuple(component * factor for component in xyz_angstrom)
-            indent = re.match(r"^[ \t]*", line).group(0)
-            ending = "\r\n" if line.endswith("\r\n") else "\n" if line.endswith("\n") else ""
-            new_lines.append(
-                f"{indent}{old_label:<6s} {xyz[0]: .12f} {xyz[1]: .12f} {xyz[2]: .12f}{ending}"
-            )
-            seen_atom += 1
-        else:
-            new_lines.append(line)
-    if seen_atom != len(current_rows):
-        raise CP2KVibrationalWorkflowError("coordinate replacement did not consume the complete template geometry")
-    return _replace_section_body(deck, coord, "".join(new_lines)), len(current_rows)
 
 
 def _ast_mutable_section(tree: dict[str, Any], path: str) -> dict[str, Any]:
