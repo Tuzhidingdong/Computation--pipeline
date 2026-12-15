@@ -192,17 +192,16 @@ def validate_lammps_input_syntax(
             errors.append(f"line {lineno}: unsupported fix style {style!r}; only audited nvt/npt styles are accepted")
             continue
         if style in {"nvt", "npt"}:
-            expected = 6 if style == "nvt" else 10
+            expected = 7 if style == "nvt" else 11
             if len(args) != expected:
                 errors.append(f"line {lineno}: fix {style} requires {expected} arguments after the command")
-            if len(args) >= 6:
-                numbers = args[3:6]
-                if any(not _positive_float(value) for value in numbers):
-                    errors.append(f"line {lineno}: fix {style} temperature and damping values must be positive")
-            if style == "npt" and len(args) >= 10:
-                if args[6].casefold() not in {"iso", "aniso", "tri", "x", "y", "z", "xy", "xz", "yz"}:
+            if len(args) >= 7:
+                if args[3].casefold() != "temp" or any(not _positive_float(value) for value in args[4:7]):
+                    errors.append(f"line {lineno}: fix {style} requires temp Tstart Tstop Tdamp with positive values")
+            if style == "npt" and len(args) >= 11:
+                if args[7].casefold() not in {"iso", "aniso", "tri", "x", "y", "z", "xy", "xz", "yz"}:
                     errors.append(f"line {lineno}: unsupported fix npt pressure mode")
-                if any(not _positive_float(value) for value in args[7:10]):
+                if any(not _positive_float(value) for value in args[8:11]):
                     errors.append(f"line {lineno}: fix npt pressure/damping values must be positive")
     for lineno, args in entries("unfix"):
         if len(args) != 1 or (args and args[0] not in fix_ids):
