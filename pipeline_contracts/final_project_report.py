@@ -274,6 +274,102 @@ def _normalise_key(value: str) -> str:
     return "".join(character.lower() for character in value if character.isalnum())
 
 
+_CP2K_METHOD_FIELDS: tuple[tuple[str, tuple[str, ...]], ...] = (
+    ("软件及版本", ("cp2k_version", "software_version", "program_version", "version")),
+    ("DFT 泛函", ("functional", "xc_functional", "exchange_correlation", "xc")),
+    ("色散校正", ("dispersion_correction", "dispersion", "vdw_method", "vdw")),
+    ("基组", ("basis_set", "basis_sets", "orbital_basis", "basis")),
+    ("赝势", ("pseudopotential", "pseudo_potential", "potential_file", "potential")),
+    ("平面波截断能 CUTOFF", ("cutoff", "cutoff_ry", "cutoff_ev", "plane_wave_cutoff")),
+    ("相对截断能 REL_CUTOFF", ("rel_cutoff", "relative_cutoff", "rel_cutoff_ry")),
+    ("SCF 收敛判据", ("eps_scf", "scf_tolerance", "scf_convergence", "convergence_criteria")),
+    ("展宽参数", ("smearing", "smearing_width", "electronic_temperature", "fermi_dirac")),
+    ("混合参数", ("mixing", "mixing_parameter", "alpha", "broyden_mixing")),
+    ("晶胞参数", ("cell", "cell_parameters", "lattice", "lattice_vectors", "abc")),
+    ("边界条件与 Poisson 求解器", ("periodicity", "boundary_conditions", "poisson_solver", "poisson", "mt")),
+    ("几何优化器设置", ("optimizer", "optimization", "geometry_optimizer", "geo_opt")),
+)
+_ORCA_METHOD_FIELDS: tuple[tuple[str, tuple[str, ...]], ...] = (
+    ("软件及版本", ("software_version", "program_version", "version")),
+    ("任务类型", ("task_type", "operation", "calculation_type")),
+    ("分子电荷", ("charge", "molecular_charge")),
+    ("自旋多重度", ("multiplicity", "spin_multiplicity")),
+    ("DFT 泛函", ("functional", "xc_functional", "exchange_correlation", "xc")),
+    ("色散校正", ("dispersion_correction", "dispersion", "dispersion_model")),
+    ("基组", ("basis_set", "basis", "orbital_basis")),
+    ("溶剂化模型", ("solvation_model", "solvation", "solvent_model")),
+    ("积分网格", ("grid", "defgrid", "integration_grid")),
+    ("RI/RIJCOSX 近似", ("ri_approximation", "ri", "rijcosx", "ri_jk")),
+    ("辅助基组", ("aux_basis", "auxiliary_basis", "jaux_basis", "caux_basis")),
+    ("收敛判据", ("convergence_criteria", "convergence")),
+    ("热化学温度", ("temperature", "thermochemistry_temperature")),
+    ("热化学压力", ("pressure", "thermochemistry_pressure")),
+    ("准谐低频截断", ("low_frequency_cutoff", "quasi_harmonic_cutoff")),
+    ("波函数导出与电子结构分析", ("orca_2mkl", "molden_export", "population_analysis", "bond_order_analysis", "analysis_modules")),
+)
+_LAMMPS_METHOD_FIELDS: tuple[tuple[str, tuple[str, ...]], ...] = (
+    ("软件及版本", ("software_version", "version", "lammps_version")),
+    ("力场家族", ("force_field_family", "family")),
+    ("势函数文件", ("potential_files", "potential_file_hashes", "files")),
+    ("LAMMPS 单位制", ("units", "unit_style")),
+    ("原子类型与边界条件", ("atom_style", "boundary", "periodicity", "boundary_conditions")),
+    ("模拟盒尺寸", ("box_dimensions", "simulation_box", "box_size", "cell")),
+    ("系综与控温/控压", ("ensemble", "thermostat", "barostat")),
+    ("时间步长", ("timestep",)),
+    ("截断半径", ("pair_cutoff", "pair_style_cutoff")),
+    ("长程静电求解器", ("kspace_style", "long_range_solver")),
+    ("长程求解精度", ("kspace_accuracy", "kspace_tolerance", "ewald_accuracy")),
+    ("能量最小化能量容差", ("etol", "energy_tolerance")),
+    ("能量最小化力容差", ("ftol", "force_tolerance")),
+    ("最大迭代数/评估数", ("maxiter", "maxeval", "maximum_iterations", "maximum_evaluations")),
+    ("模拟总步数", ("run_steps", "steps", "total_steps")),
+    ("平衡步数", ("equilibration_steps", "equil_steps")),
+    ("生产/采样步数", ("production_steps", "sampling_steps")),
+    ("编译包", ("required_packages", "packages")),
+)
+
+
+def _detect_methods_engine(plan: Mapping[str, Any], sources: Sequence[Mapping[str, Any]]) -> str:
+    method = plan.get("method") if isinstance(plan.get("method"), Mapping) else {}
+    execution = plan.get("execution") if isinstance(plan.get("execution"), Mapping) else {}
+    metadata = plan.get("metadata") if isinstance(plan.get("metadata"), Mapping) else {}
+    explicit_values = [
+        method.get("engine_name"),
+        plan.get("engine_name"),
+        execution.get("engine_name"),
+        metadata.get("engine_name"),
+        *(source.get("engine_name") for source in sources),
+    ]
+    for candidate in explicit_values:
+        value = str(candidate or "").strip().casefold()
+        if not value:
+            continue
+        if "orca" in value:
+            return "orca"
+        if "lammps" in value:
+            return "lammps"
+        if "cp2k" in value:
+            return "cp2k"
+        raise FinalProjectReportError(
+            f"unsupported engine_name {candidate!r}; refusing CP2K field-table fallback"
+        )
+
+    # Legacy CP2K plans may identify the executable using software/backend fields.
+    candidates: list[Any] = []
+    for source in sources:
+        for key in ("engine", "software", "software_name", "program"):
+            candidates.append(source.get(key))
+    candidates.extend((execution.get("backend"), plan.get("software"), plan.get("software_name")))
+    for candidate in candidates:
+        value = str(candidate or "").casefold()
+        if "orca" in value:
+            return "orca"
+        if "lammps" in value:
+            return "lammps"
+        if "cp2k" in value:
+            return "cp2k"
+    return "cp2k"
+
 _METHOD_FIELDS: tuple[tuple[str, tuple[str, ...]], ...] = (
     ("软件及版本", ("cp2k_version", "software_version", "program_version", "version")),
     ("DFT 泛函", ("functional", "xc_functional", "exchange_correlation", "xc")),
@@ -332,10 +428,17 @@ def _build_methods_markdown(
     missing_subtasks: Sequence[Mapping[str, Any]],
 ) -> str:
     title_suffix = f" — {PARTIAL_INTERIM_REPORT}" if report_mode == PARTIAL_INTERIM_REPORT else ""
+    engine_name = _detect_methods_engine(plan, sources)
+    fields = {
+        "cp2k": _CP2K_METHOD_FIELDS,
+        "orca": _ORCA_METHOD_FIELDS,
+        "lammps": _LAMMPS_METHOD_FIELDS,
+    }[engine_name]
     lines = [
         f"# 计算方法章节草稿{title_suffix}",
         "",
         f"- Report mode: {report_mode}",
+        f"- Engine: {engine_name.upper()}",
         f"- Calculation plan: {plan.get('plan_id') or _UNDECLARED}",
         f"- Scientific review: {SCIENTIFIC_REVIEW_STATUS}",
         "",
@@ -344,23 +447,34 @@ def _build_methods_markdown(
         "| 方法项目 | 已验证记录中的值 |",
         "|---|---|",
     ]
-    for label, aliases in _METHOD_FIELDS:
+    for label, aliases in fields:
         value = _extract_method_value(sources, aliases)
         lines.append(f"| {label} | {_json_value(value) if value is not None else _UNDECLARED} |")
     if missing_subtasks:
         lines += ["", "## 缺失子任务", ""]
         for item in missing_subtasks:
-            lines.append(
-                f"- {item.get('task_id')}: {item.get('reason')}"
-            )
+            lines.append(f"- {item.get('task_id')}: {item.get('reason')}")
     lines += [
         "",
         "## 方法信息边界",
         "",
         "本章节是基于已验证元数据形成的草稿。缺失字段表示当前输入/记录未声明，不代表采用任何软件默认值。",
-        "",
     ]
+    citation_spec: dict[str, Any] = {}
+    for source in sources:
+        citation_spec.update(source)
+    citation_spec["engine_name"] = engine_name
+    from .method_citations import resolve_method_citations
+    resolved = resolve_method_citations(engine_name, citation_spec)
+    if resolved["citation_numbers"]:
+        lines += ["", "已解析的软件与方法学文献编号：" + ", ".join(resolved["citation_numbers"].values()) + "。"]
+    lines += ["", resolved["references_markdown"].rstrip()]
+    if resolved["unresolved_citations"]:
+        lines += ["", "## Citations requiring author action", ""]
+        lines.extend(f"- {item}" for item in resolved["unresolved_citations"])
+    lines.append("")
     return "\n".join(lines)
+
 
 
 def _parsed_result(task: Mapping[str, Any]) -> Mapping[str, Any]:

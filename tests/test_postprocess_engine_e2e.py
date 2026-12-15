@@ -340,9 +340,17 @@ def test_postprocess_project_run_executes_all_five_engine_stages_with_real_outpu
 
     report = postprocessed["stages"][4]["reports"][0]
     assert Path(report["methods_path"]).is_file()
+    assert Path(report["references_path"]).is_file()
+    assert {"computational_methods.md", "references.bib", "structured_summary.json"} <= {
+        item["name"] for item in report["report_artifacts"]
+    }
     summary = json.loads(Path(report["structured_summary_path"]).read_text(encoding="utf-8"))
     assert summary["engine_name"] == engine
     assert summary["source_artifact"]["artifact_id"] == artifact_id
+    assert summary["references_bib_path"] == report["references_path"]
+    assert summary["citations_resolved_count"] > 0
+    assert isinstance(summary["unresolved_citations"], list)
+    assert "## References" in Path(report["methods_path"]).read_text(encoding="utf-8")
 
 
 def test_project_postprocess_fails_closed_when_engine_name_is_missing_or_unknown(tmp_path):

@@ -18,6 +18,7 @@ from typing import Any, Callable, Mapping, Sequence
 from .project_result_delivery import VisualizationRequest
 
 from .final_project_report import (
+    FinalProjectReportError,
     FinalProjectReportRequest,
     FinalProjectReportResult,
     _parsed_result,
@@ -1091,42 +1092,128 @@ def _method_narrative(request: FinalProjectReportRequest) -> str:
         )
         return f"{label}：{rendered}"
 
+    candidates: list[Any] = []
+    for source in sources:
+        candidates.extend(source.get(key) for key in ("engine_name", "engine", "software", "program"))
+    execution = request.calculation_plan.get("execution")
+    if isinstance(execution, Mapping):
+        candidates.extend((execution.get("engine_name"), execution.get("backend")))
+    method = request.calculation_plan.get("method") if isinstance(request.calculation_plan.get("method"), Mapping) else {}
+    execution = request.calculation_plan.get("execution") if isinstance(request.calculation_plan.get("execution"), Mapping) else {}
+    metadata = request.calculation_plan.get("metadata") if isinstance(request.calculation_plan.get("metadata"), Mapping) else {}
+    explicit_engine_values = [
+        method.get("engine_name"),
+        request.calculation_plan.get("engine_name"),
+        execution.get("engine_name"),
+        metadata.get("engine_name"),
+        *(source.get("engine_name") for source in sources),
+    ]
+    explicit_engine = next((value for value in explicit_engine_values if value not in (None, "")), None)
+    if explicit_engine is not None:
+        explicit_token = str(explicit_engine).casefold()
+        if "orca" in explicit_token:
+            engine_name = "orca"
+        elif "lammps" in explicit_token:
+            engine_name = "lammps"
+        elif "cp2k" in explicit_token:
+            engine_name = "cp2k"
+        else:
+            raise FinalProjectReportError(
+                f"unsupported engine_name {explicit_engine!r}; refusing CP2K narrative fallback"
+            )
+    else:
+        for candidate in candidates:
+            token = str(candidate or "").casefold()
+            if "orca" in token:
+                engine_name = "orca"
+                break
+            if "lammps" in token:
+                engine_name = "lammps"
+                break
+            if "cp2k" in token:
+                engine_name = "cp2k"
+                break
+        else:
+            engine_name = "cp2k"
+
     plan_id = request.calculation_plan.get("plan_id") or _UNDECLARED
     sentences = [
         "本研究的计算任务依据已冻结的计算方案 "
         + json.dumps(plan_id, ensure_ascii=False, default=str)
         + " 组织和执行。以下方法叙述仅复述冻结方案、显式输入参数及已验真结果记录中能够追溯的信息。",
-        "软件及计算环境记录为"
-        + show("软件及版本", ("cp2k_version", "software_version", "program_version", "version"))
-        + "。",
-        "理论与模型设置记录为："
-        + "；".join((
-            show("交换-相关泛函", ("functional", "xc_functional", "exchange_correlation", "xc")),
-            show("色散校正", ("dispersion_correction", "dispersion", "vdw_method", "vdw")),
-            show("基组", ("basis_set", "basis_sets", "orbital_basis", "basis")),
-            show("赝势", ("pseudopotential", "pseudo_potential", "potential_file", "potential")),
-        ))
-        + "。",
-        "数值计算参数记录为："
-        + "；".join((
-            show("CUTOFF", ("cutoff", "cutoff_ry", "cutoff_ev", "plane_wave_cutoff")),
-            show("REL_CUTOFF", ("rel_cutoff", "relative_cutoff", "rel_cutoff_ry")),
-            show("SCF 收敛判据", ("eps_scf", "scf_tolerance", "scf_convergence", "convergence_criteria")),
-            show("展宽参数", ("smearing", "smearing_width", "electronic_temperature", "fermi_dirac")),
-            show("混合参数", ("mixing", "mixing_parameter", "alpha", "broyden_mixing")),
-        ))
-        + "。",
-        "结构与优化设置记录为："
-        + "；".join((
-            show("周期性/边界条件", ("periodicity", "boundary_conditions")),
-            show("Poisson 求解器", ("poisson_solver", "poisson", "mt")),
-            show("晶胞参数", ("cell", "cell_parameters", "lattice", "lattice_vectors", "abc")),
-            show("几何优化器", ("optimizer", "optimization", "geometry_optimizer", "geo_opt")),
-        ))
-        + "。",
-        "参数核对表中的未声明标记表示当前已验证输入没有提供该字段；本草稿不以软件默认值、经验值或推测补齐。",
     ]
-    return "## 学术方法叙述草稿\n\n" + "\n\n".join(sentences)
+    if engine_name == "orca":
+        groups = (
+            ("软件及版本", ("software_version", "program_version", "version")),
+            ("任务类型", ("task_type", "operation", "calculation_type")),
+            ("分子电荷", ("charge", "molecular_charge")),
+            ("自旋多重度", ("multiplicity", "spin_multiplicity")),
+            ("交换-相关泛函", ("functional", "xc_functional", "exchange_correlation", "xc")),
+            ("色散校正", ("dispersion_correction", "dispersion", "dispersion_model")),
+            ("基组", ("basis_set", "basis_sets", "basis")),
+            ("溶剂化模型", ("solvation_model", "solvation", "solvent_model")),
+            ("积分网格", ("grid", "defgrid", "integration_grid")),
+            ("RI/RIJCOSX 近似与辅助基组", ("ri_approximation", "ri", "rijcosx", "aux_basis", "auxiliary_basis")),
+            ("收敛判据", ("convergence_criteria", "convergence")),
+            ("热化学温度/压力/低频截断", ("temperature", "pressure", "low_frequency_cutoff", "quasi_harmonic_cutoff")),
+            ("波函数与电子结构分析", ("orca_2mkl", "molden_export", "population_analysis", "bond_order_analysis", "analysis_modules")),
+        )
+        sentences.append("ORCA 方法字段记录为：" + "；".join(show(label, aliases) for label, aliases in groups) + "。")
+    elif engine_name == "lammps":
+        groups = (
+            ("软件及版本", ("software_version", "version", "lammps_version")),
+            ("力场家族", ("force_field_family", "family")),
+            ("势函数文件", ("potential_files", "potential_file_hashes", "files")),
+            ("编译包", ("required_packages", "packages")),
+            ("单位制/原子类型", ("units", "unit_style", "atom_style")),
+            ("边界条件/模拟盒", ("boundary", "periodicity", "box_dimensions", "simulation_box")),
+            ("系综/控温/控压", ("ensemble", "thermostat", "barostat")),
+            ("时间步长/截断半径", ("timestep", "pair_cutoff", "pair_style_cutoff")),
+            ("长程静电求解器与精度", ("kspace_style", "kspace_accuracy", "kspace_tolerance")),
+            ("能量最小化收敛判据", ("etol", "ftol", "maxiter", "maxeval")),
+            ("平衡与生产采样步数", ("run_steps", "equilibration_steps", "production_steps")),
+        )
+        sentences.append("LAMMPS 方法字段记录为：" + "；".join(show(label, aliases) for label, aliases in groups) + "。")
+    else:
+        sentences.extend([
+            "软件及计算环境记录为" + show("软件及版本", ("cp2k_version", "software_version", "program_version", "version")) + "。",
+            "理论与模型设置记录为：" + "；".join((
+                show("交换-相关泛函", ("functional", "xc_functional", "exchange_correlation", "xc")),
+                show("色散校正", ("dispersion_correction", "dispersion", "vdw_method", "vdw")),
+                show("基组", ("basis_set", "basis_sets", "orbital_basis", "basis")),
+                show("赝势", ("pseudopotential", "pseudo_potential", "potential_file", "potential")),
+            )) + "。",
+            "数值计算参数记录为：" + "；".join((
+                show("CUTOFF", ("cutoff", "cutoff_ry", "cutoff_ev", "plane_wave_cutoff")),
+                show("REL_CUTOFF", ("rel_cutoff", "relative_cutoff", "rel_cutoff_ry")),
+                show("SCF 收敛判据", ("eps_scf", "scf_tolerance", "scf_convergence", "convergence_criteria")),
+                show("展宽参数", ("smearing", "smearing_width", "electronic_temperature", "fermi_dirac")),
+                show("混合参数", ("mixing", "mixing_parameter", "alpha", "broyden_mixing")),
+            )) + "。",
+            "结构与优化设置记录为：" + "；".join((
+                show("周期性/边界条件", ("periodicity", "boundary_conditions")),
+                show("Poisson 求解器", ("poisson_solver", "poisson", "mt")),
+                show("晶胞参数", ("cell", "cell_parameters", "lattice", "lattice_vectors", "abc")),
+                show("几何优化器", ("optimizer", "optimization", "geometry_optimizer", "geo_opt")),
+            )) + "。",
+        ])
+    sentences.append("参数核对表中的未声明标记表示当前已验证输入没有提供该字段；本草稿不以软件默认值、经验值或推测补齐。")
+
+    citation_spec: dict[str, Any] = {}
+    for source in sources:
+        citation_spec.update(source)
+    citation_spec["engine_name"] = engine_name
+    from .method_citations import resolve_method_citations
+    resolved = resolve_method_citations(engine_name, citation_spec)
+    if resolved["citation_numbers"]:
+        sentences.append("对应的软件与方法学文献编号为 " + ", ".join(resolved["citation_numbers"].values()) + "。")
+    body = "## 学术方法叙述草稿\n\n" + "\n\n".join(sentences)
+    body += "\n\n" + resolved["references_markdown"].rstrip()
+    if resolved["unresolved_citations"]:
+        body += "\n\n## Citations requiring author action\n\n"
+        body += "\n".join(f"- {item}" for item in resolved["unresolved_citations"])
+    return body + "\n"
+
 
 
 def _method_sources_for_comparison(
