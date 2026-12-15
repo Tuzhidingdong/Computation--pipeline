@@ -152,9 +152,15 @@ def test_builder_freezes_final_geometry_removes_centering_and_preserves_physics(
     assert "&VIBRATIONAL_ANALYSIS" in deck
     assert "LIST 2 4" in deck
     assert "COMPONENTS_TO_FIX XYZ" in deck
+    coord_ast = parse_to_ast(deck)["force_eval"]["subsys"]["coord"]
+    raw_coord_records = coord_ast["*"]
+    coord_records = (
+        [raw_coord_records] if isinstance(raw_coord_records, str)
+        else [str(row) for row in raw_coord_records]
+    )
     emitted_coordinates = [
         [float(value) for value in row.split()[1:4]]
-        for row in _coordinate_rows(deck)
+        for row in coord_records
     ]
     expected_coordinates = [
         [0.100, 0.200, 0.300],
