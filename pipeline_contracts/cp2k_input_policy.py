@@ -1162,11 +1162,15 @@ def resolve_nonperiodic_box(coords: Any, *, poisson_solver: Any = None,
     }
 
 
-def ensure_nonperiodic_box(deck: str, coords: Any, *,
-                           poisson_solver: Any = None,
-                           current_length: Any = None,
-                           wavelet_padding: float = _WAVELET_VACUUM_PADDING,
-                           mt_padding: float = _MT_HALF_SPAN_PADDING) -> tuple[str, dict[str, Any]]:
+def ensure_nonperiodic_box(
+    deck: str, coords: Any, *,
+    poisson_solver: Any = None,
+    current_length: Any = None,
+    wavelet_padding: float = _WAVELET_VACUUM_PADDING,
+    mt_padding: float = _MT_HALF_SPAN_PADDING,
+    _ast_tree: dict[str, Any] | None = None,
+    _serialize: bool = True,
+) -> tuple[str, dict[str, Any]]:
     """Apply the adaptive non-periodic box as CELL/POISSON AST nodes."""
     if not isinstance(deck, str):
         raise CP2KInputPolicyError("deck must be a string")
@@ -1183,7 +1187,10 @@ def ensure_nonperiodic_box(deck: str, coords: Any, *,
         wavelet_padding=wavelet_padding, mt_padding=mt_padding,
     )
     length = float(resolved["cell_length_angstrom"])
-    tree = parse_to_ast(deck)
+    tree = _ast_tree if _ast_tree is not None else parse_to_ast(deck)
+    if not isinstance(tree, dict):
+        raise CP2KInputPolicyError("_ast_tree must be a mutable CP2K AST dictionary")
+    before = copy.deepcopy(tree)
     if _ast_direct_key(tree, "force_eval") is None:
         raise CP2KInputPolicyError("cannot insert adaptive box: no FORCE_EVAL section")
     upsert_section(tree, "force_eval.subsys")
@@ -1201,9 +1208,10 @@ def ensure_nonperiodic_box(deck: str, coords: Any, *,
     alias = _ast_direct_key(poisson, "psolver")
     if alias is not None:
         poisson[alias] = str(resolved["poisson_solver"])
-    revised = _ast_serialize(tree, "adaptive nonperiodic CELL/POISSON update")
+    changed = tree != before
+    revised = _ast_serialize(tree, "adaptive nonperiodic CELL/POISSON update") if changed and _serialize else deck
     receipt = dict(resolved)
-    receipt["changed"] = revised != deck
+    receipt["changed"] = changed
     receipt["deck"] = revised
     return revised, receipt
 
