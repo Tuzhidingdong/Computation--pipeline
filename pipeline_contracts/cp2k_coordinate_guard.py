@@ -121,30 +121,27 @@ def center_cp2k_coordinates_ast(tree: dict[str, Any], cell: Sequence[float]) -> 
     if not isinstance(coord, dict):
         return False
     raw_rows = coord.get("*", coord.get("+*"))
-    if isinstance(raw_rows, (list, tuple)):
-        if raw_rows and not isinstance(raw_rows[0], (list, tuple)):
-            rows = [tuple(raw_rows)]
-        else:
-            rows = [tuple(row) for row in raw_rows if isinstance(row, (list, tuple))]
-    else:
-        rows = []
+    rows = [str(row) for row in raw_rows] if isinstance(raw_rows, (list, tuple)) else []
     if not rows:
         return False
     coordinates: list[list[float]] = []
+    parsed_rows: list[list[str]] = []
     for index, row in enumerate(rows):
-        if len(row) < 4:
+        fields = row.split()
+        if len(fields) < 4:
             raise ValueError(f"malformed CP2K AST coordinate record {index}")
         try:
-            xyz = [float(value) for value in row[1:4]]
+            xyz = [float(value) for value in fields[1:4]]
         except (TypeError, ValueError) as exc:
             raise ValueError(f"non-numeric CP2K AST coordinate record {index}") from exc
         if not all(math.isfinite(value) for value in xyz):
             raise ValueError(f"non-finite CP2K AST coordinate record {index}")
         coordinates.append(xyz)
+        parsed_rows.append(fields)
     centered = _center(coordinates, cell)
     next_rows = [
-        (str(row[0]), *(_fmt(value) for value in xyz), *row[4:])
-        for row, xyz in zip(rows, centered)
+        " ".join((fields[0], *(_fmt(value) for value in xyz), *fields[4:]))
+        for fields, xyz in zip(parsed_rows, centered)
     ]
     key = "*" if "*" in coord else "+*"
     if coord.get(key) == next_rows:
