@@ -7,6 +7,7 @@ from pathlib import Path
 from typing import Any, Mapping
 
 from ..calculation_input import BackendCapability, CalculationInputError
+from ..orca_syntax_schema import validate_orca_input_syntax
 
 _ELEMENTS = (
     "H He Li Be B C N O F Ne Na Mg Al Si P S Cl Ar K Ca Sc Ti V Cr Mn Fe Co Ni Cu Zn "
@@ -433,7 +434,11 @@ class OrcaCalculationInputBackend:
         dialect = _version_dialect(method, context=context)
         if dialect is None:
             return {"status": "BLOCKED", "reason": "explicit orca_version_dialect is required; runtime/path guessing is disabled"}
+        syntax = validate_orca_input_syntax(text, version_dialect=dialect)
+        if syntax.get("status") != "PASS":
+            return {"status": syntax.get("status", "FAIL"), "reason": "ORCA strict syntax schema validation did not pass", "errors": syntax.get("errors", [])}
         parsed["version_dialect"] = dialect
+        parsed["syntax_validation"] = syntax
         parsed["input_path"] = str(input_path)
         return parsed
 
@@ -444,11 +449,18 @@ class OrcaCalculationInputBackend:
         if format_id != "orca_input":
             return {"status": "BLOCKED", "reason": f"ORCA validator does not support format {format_id!r}"}
         if str(parsed.get("status", "")).upper() != "PASS":
-            return {"status": "FAIL", "reason": "ORCA parser did not pass"}
+            return {"status": "FAIL", "reason": "ORCA parser or syntax schema did not pass"}
+        try:
+            deck_text = Path(input_path).read_text(encoding="utf-8")
+        except (OSError, UnicodeError) as exc:
+            return {"status": "FAIL", "reason": f"ORCA input cannot be read for strict syntax validation: {exc}"}
         method = _mapping(context.get("method"))
         dialect = _version_dialect(method, context=context)
         if dialect is None or parsed.get("version_dialect") != dialect:
             return {"status": "BLOCKED", "reason": "ORCA version dialect must be explicitly declared as orca_5 or orca_6"}
+        syntax = validate_orca_input_syntax(deck_text, version_dialect=dialect)
+        if syntax.get("status") != "PASS":
+            return {"status": syntax.get("status", "FAIL"), "reason": "ORCA strict syntax schema validation did not pass", "errors": syntax.get("errors", [])}
         structure = _mapping(context.get("structure")) or _mapping(context.get("geometry"))
         model_family = str(
             context.get("model_family") or structure.get("model_family") or structure.get("system_type") or ""
@@ -530,11 +542,13 @@ class OrcaCalculationInputBackend:
         lines.extend(f"{element:<3s} {x: .12f} {y: .12f} {z: .12f}" for element, x, y, z in atoms)
         lines.append("*")
         output = "\n".join(lines) + "\n"
-        # Round-trip through the same parser before returning a generated deck.
+        # Round-trip through the strict versioned schema before returning a deck.
         parsed = _parse_orca_text(output)
-        if parsed.get("status") != "PASS":
+        syntax = validate_orca_input_syntax(output, version_dialect=dialect)
+        if parsed.get("status") != "PASS" or syntax.get("status") != "PASS":
+            details = parsed.get("reason") or "; ".join(syntax.get("errors") or [])
             raise _error(
-                f"generated ORCA input failed its own parser: {parsed.get('reason')}",
+                f"generated ORCA input failed strict parser/schema validation: {details}",
                 "ORCA_GENERATED_INPUT_INVALID",
             )
         return output
