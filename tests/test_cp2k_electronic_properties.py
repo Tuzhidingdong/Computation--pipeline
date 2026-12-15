@@ -549,14 +549,12 @@ def test_cp2k_ast_roundtrip_is_byte_stable_after_canonical_section_order():
 
 
 def test_cp2k_ast_builder_normalizes_legacy_cell_units_and_d3bj_enum():
-    from pipeline_contracts.cp2k_ast_builder import CP2KASTError
-
     legacy = SYNTHETIC_ENERGY_DECK.replace(
         "      ABC 30 30 30\n",
         "      UNIT BOHR\n"
-        "      A 56.6918 0 0\n"
-        "      B 0 56.6918 0\n"
-        "      C 0 0 56.6918\n",
+        "      A 18.897261246 0 0\n"
+        "      B 0 18.897261246 0\n"
+        "      C 0 0 18.897261246\n",
     ).replace("TYPE DFTD3(BJ)", "TYPE D3(BJ)")
     tree = parse_to_ast(legacy)
     rendered = serialize_ast(tree)
