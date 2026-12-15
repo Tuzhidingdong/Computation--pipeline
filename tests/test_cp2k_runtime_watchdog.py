@@ -53,7 +53,7 @@ def _deck() -> str:
         "      &HIRSHFELD", "      &END HIRSHFELD", "    &END PRINT",
         "  &END DFT", "  &SCF", "    SCF_GUESS ATOMIC", "    MAX_SCF 100",
         "    &DIAGONALIZATION", "      ALGORITHM STANDARD",
-        "    &END DIAGONALIZATION", "    &MIXING", "      METHOD ANDERSON_MIXING",
+        "    &END DIAGONALIZATION", "    &MIXING", "      METHOD BROYDEN_MIXING",
         "      ALPHA 0.2", "    &END MIXING", "    &SMEAR ON",
         "      METHOD FERMI_DIRAC", "      ELECTRONIC_TEMPERATURE [K] 300",
         "    &END SMEAR", "  &END SCF", "&END FORCE_EVAL", "",
