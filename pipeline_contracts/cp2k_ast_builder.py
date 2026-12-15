@@ -26,10 +26,6 @@ class _UnitPrefixedFloat(float):
         """Preserve explicit units when AST trees are copied or deep-copied."""
         return (type(self), (float(self), self.unit, self.lexical_value))
 
-    def __reduce__(self):
-        """Preserve the explicit unit when AST trees are copied or deep-copied."""
-        return (type(self), (float(self), self.unit, self.lexical_value))
-
 
 class CP2KASTError(ValueError):
     """Raised when a structured CP2K tree edit is ambiguous or malformed."""
@@ -456,17 +452,32 @@ def _restore_explicit_vibrational_units(tree: dict[str, Any], deck_text: str) ->
 
 
 def _restore_explicit_aliases(tree: dict[str, Any], deck_text: str) -> None:
-    """Preserve a legacy keyword alias when the source explicitly used it."""
-    if not re.search(r"(?im)^[ \t]*PSOLVER\b", deck_text):
-        return
-    try:
-        poisson = _mapping_at(tree, ("force_eval", "dft", "poisson"), create=False)
-    except CP2KASTError:
-        return
-    canonical = _key(poisson, "poisson_solver")
-    alias = _key(poisson, "psolver")
-    if canonical is not None and alias is None:
-        poisson["psolver"] = poisson.pop(canonical)
+    """Preserve explicit CP2K keyword aliases across parser/serializer round-trips."""
+    if re.search(r"(?im)^[ \\t]*PSOLVER\\b", deck_text):
+        try:
+            poisson = _mapping_at(tree, ("force_eval", "dft", "poisson"), create=False)
+        except CP2KASTError:
+            poisson = None
+        if poisson is not None:
+            canonical = _key(poisson, "poisson_solver")
+            alias = _key(poisson, "psolver")
+            if canonical is not None and alias is None:
+                poisson["psolver"] = poisson.pop(canonical)
+
+    # CP2K 2025.2 names this keyword NBUFFER and lists NBROYDEN as an alias.
+    # Preserve caller spelling so an AST reparse does not create both fields
+    # when the runtime policy upserts the explicitly requested NBROYDEN value.
+    if re.search(r"(?im)^[ \\t]*NBROYDEN\\b", deck_text):
+        try:
+            mixing = _mapping_at(tree, ("force_eval", "dft", "scf", "mixing"), create=False)
+        except CP2KASTError:
+            mixing = None
+        if mixing is not None:
+            canonical = _key(mixing, "nbuffer")
+            alias = _key(mixing, "nbroyden")
+            if canonical is not None and alias is None:
+                mixing["nbroyden"] = mixing.pop(canonical)
+
 
 
 def _section_parameter_headers(ast: Mapping[str, Any]) -> dict[str, str]:
