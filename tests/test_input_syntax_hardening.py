@@ -30,7 +30,7 @@ minimize 1e-8 1e-8 1000 2000
 """
 
 
-def test_cp2k_guard_never_passes_when_dependency_or_linter_is_missing(monkeypatch):
+def test_cp2k_guard_never_passes_when_dependency_or_linter_is_missing():
     result = validate_cp2k_deck_syntax("&GLOBAL\\n RUN_TYPE ENERGY\\n&END GLOBAL\\n")
     assert result["status"] in {"PASS", "BLOCKED", "FAIL"}
     if result["status"] == "BLOCKED":
@@ -90,6 +90,9 @@ def test_orca_accepts_typed_blocks_and_enforces_orca6_only_grid_keyword():
 end
 %geom
   MaxIter 100
+  Constraints
+    { B 0 1 C }
+  end
 end
 %freq
   Temp 298.15
@@ -147,3 +150,27 @@ unfix integrator
     )
     assert rejected["status"] == "FAIL"
     assert rejected["errors"]
+
+
+def test_lammps_rejects_unit_mismatch_unknown_commands_and_invalid_fix_signature():
+    wrong_units = LAMMPS_GOOD.replace("units metal", "units real")
+    assert validate_lammps_input_syntax(wrong_units, target_version="22 Jul 2025", runtime_packages=["MANYBODY"])["status"] == "FAIL"
+    unknown = LAMMPS_GOOD.replace("thermo 10", "pair_stlye eam\nthermo 10")
+    assert validate_lammps_input_syntax(unknown)["status"] == "FAIL"
+    bad_fix = """clear
+units metal
+dimension 3
+boundary p p p
+atom_style atomic
+read_data structure.data
+pair_style eam/alloy
+pair_coeff * * Cu.eam.alloy Cu
+timestep 0.25
+velocity all create 300 12345 mom yes dist gaussian
+fix integrator all nvt temp 300 300
+thermo 10
+thermo_style custom step temp pe
+run 0
+unfix integrator
+"""
+    assert validate_lammps_input_syntax(bad_fix, runtime_packages=["MANYBODY"])["status"] == "FAIL"
