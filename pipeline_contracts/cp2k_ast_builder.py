@@ -131,6 +131,345 @@ def _normalize_legacy_cell_units(deck_text: str) -> str:
     return "".join(output)
 
 
+
+def _scan_cp2k_structure(lines: Sequence[str]) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    """Scan section blocks and direct keywords without imposing CP2K schema rules."""
+    stack: list[dict[str, Any]] = []
+    sections: list[dict[str, Any]] = []
+    keywords: list[dict[str, Any]] = []
+    for index, line in enumerate(lines):
+        source = line.split("!", 1)[0].strip()
+        if not source:
+            continue
+        if source.startswith("&"):
+            match = re.match(r"^&([A-Za-z][A-Za-z0-9_-]*)(?:\s+(.*))?$", source)
+            if not match:
+                continue
+            name = match.group(1).upper()
+            if name == "END":
+                if stack:
+                    closing = (match.group(2) or "").strip().split()
+                    if not closing or closing[0].upper() == stack[-1]["name"]:
+                        stack[-1]["end"] = index
+                        stack.pop()
+                continue
+            record = {
+                "name": name,
+                "start": index,
+                "end": None,
+                "parent": stack[-1] if stack else None,
+            }
+            sections.append(record)
+            stack.append(record)
+            continue
+        if stack:
+            match = re.match(r"^([A-Za-z][A-Za-z0-9_-]*)\s+(.+?)\s*$", source)
+            if match:
+                keywords.append({
+                    "name": match.group(1).upper(),
+                    "index": index,
+                    "value": match.group(2),
+                    "parent": stack[-1],
+                })
+    return sections, keywords
+
+
+def _reindent_block(block: Sequence[str], target_indent: int) -> list[str]:
+    """Shift a section block's indentation while preserving relative nesting."""
+    if not block:
+        return []
+    first = block[0]
+    current_indent = len(first) - len(first.lstrip(" \t"))
+    delta = target_indent - current_indent
+    shifted: list[str] = []
+    for line in block:
+        if not line.strip():
+            shifted.append(line)
+            continue
+        if delta >= 0:
+            shifted.append((" " * delta) + line)
+        else:
+            remove = min(-delta, len(line) - len(line.lstrip(" \t")))
+            shifted.append(line[remove:])
+    return shifted
+
+
+def _move_section_block(
+    lines: list[str],
+    section: Mapping[str, Any],
+    insertion_index: int,
+    target_indent: int,
+) -> list[str]:
+    start = int(section["start"])
+    end = section.get("end")
+    if end is None or int(end) < start:
+        return lines
+    end = int(end)
+    block = _reindent_block(lines[start:end + 1], target_indent)
+    remaining = lines[:start] + lines[end + 1:]
+    if insertion_index > end:
+        insertion_index -= (end - start + 1)
+    insertion_index = max(0, min(insertion_index, len(remaining)))
+    return remaining[:insertion_index] + block + remaining[insertion_index:]
+
+
+def normalize_legacy_cp2k_deck(deck_text: str) -> str:
+    """Move known legacy misplaced CP2K nodes before strict schema parsing.
+
+    This is a syntax migration, not a permissive parser: ambiguous duplicates
+    remain untouched and are rejected by CP2KInputParserSimplified.
+    """
+    if not isinstance(deck_text, str) or not deck_text:
+        return deck_text
+    lines = deck_text.splitlines()
+    if not lines:
+        return deck_text
+
+    # EXT_RESTART is a root-level section. Older generated decks placed it
+    # below GLOBAL or FORCE_EVAL; move the complete section without losing its
+    # restart controls or comments.
+    sections, _keywords = _scan_cp2k_structure(lines)
+    misplaced_ext = [
+        item for item in sections
+        if item["name"] == "EXT_RESTART" and item["parent"] is not None
+        and item.get("end") is not None
+    ]
+    for item in sorted(misplaced_ext, key=lambda value: int(value["start"]), reverse=True):
+        sections_now, _ = _scan_cp2k_structure(lines)
+        current = next(
+            (candidate for candidate in sections_now
+             if candidate["name"] == "EXT_RESTART"
+             and candidate.get("end") is not None
+             and candidate["start"] < len(lines)
+             and lines[int(candidate["start"])].lstrip().upper().startswith("&EXT_RESTART")),
+            None,
+        )
+        if current is None or current["parent"] is None:
+            continue
+        top_force_eval = next(
+            (candidate for candidate in sections_now
+             if candidate["name"] == "FORCE_EVAL" and candidate["parent"] is None),
+            None,
+        )
+        insertion = int(top_force_eval["start"]) if top_force_eval else 0
+        lines = _move_section_block(lines, current, insertion, 0)
+
+    # A few legacy writers emitted SCF as a FORCE_EVAL sibling of DFT. CP2K
+    # requires it inside DFT; move only when the owning FORCE_EVAL has exactly
+    # one DFT target, leaving ambiguity for the strict parser to reject.
+    sections, _keywords = _scan_cp2k_structure(lines)
+    misplaced_scf = [
+        item for item in sections
+        if item["name"] == "SCF" and item["parent"] is not None
+        and item["parent"]["name"] == "FORCE_EVAL" and item.get("end") is not None
+    ]
+    for item in sorted(misplaced_scf, key=lambda value: int(value["start"]), reverse=True):
+        sections_now, _ = _scan_cp2k_structure(lines)
+        current = next(
+            (candidate for candidate in sections_now
+             if candidate["name"] == "SCF" and candidate.get("end") is not None
+             and candidate["parent"] is not None
+             and candidate["parent"]["name"] == "FORCE_EVAL"),
+            None,
+        )
+        if current is None:
+            continue
+        force_eval = current["parent"]
+        targets = [
+            candidate for candidate in sections_now
+            if candidate["name"] == "DFT" and candidate["parent"] is force_eval
+            and candidate.get("end") is not None
+        ]
+        if len(targets) != 1:
+            continue
+        dft = targets[0]
+        dft_indent = len(lines[int(dft["start"])]) - len(lines[int(dft["start"])].lstrip(" \t"))
+        lines = _move_section_block(
+            lines, current, int(dft["end"]), dft_indent + 2
+        )
+
+    # WFN_RESTART_FILE_NAME is a direct DFT keyword, not an SCF keyword.
+    # Retain the full value/comment and place it before the SCF child.
+    sections, keywords = _scan_cp2k_structure(lines)
+    misplaced_wfn = [
+        item for item in keywords
+        if item["name"] == "WFN_RESTART_FILE_NAME"
+        and item["parent"]["name"] == "SCF"
+        and item["parent"].get("parent") is not None
+        and item["parent"]["parent"]["name"] == "DFT"
+    ]
+    for item in sorted(misplaced_wfn, key=lambda value: int(value["index"]), reverse=True):
+        sections_now, keywords_now = _scan_cp2k_structure(lines)
+        current = next(
+            (candidate for candidate in keywords_now
+             if candidate["name"] == "WFN_RESTART_FILE_NAME"
+             and candidate["parent"]["name"] == "SCF"
+             and candidate["index"] < len(lines)),
+            None,
+        )
+        if current is None:
+            continue
+        scf = current["parent"]
+        dft = scf["parent"]
+        dft_indent = len(lines[int(dft["start"])]) - len(lines[int(dft["start"])].lstrip(" \t"))
+        original = lines[int(current["index"])]
+        content = original.lstrip(" \t")
+        replacement = (" " * (dft_indent + 2)) + content
+        lines.pop(int(current["index"]))
+        scf_start = int(scf["start"])
+        lines.insert(scf_start, replacement)
+
+    # Legacy templates sometimes put MGRID-only cutoff keywords directly in
+    # DFT. Move them into its single MGRID child, creating that section only
+    # when no MGRID exists. Multiple MGRID targets are not guessed or merged.
+    sections, keywords = _scan_cp2k_structure(lines)
+    misplaced_grid = [
+        item for item in keywords
+        if item["name"] in {"CUTOFF", "REL_CUTOFF"}
+        and item["parent"]["name"] == "DFT"
+    ]
+    dft_groups: dict[int, list[dict[str, Any]]] = {}
+    for item in misplaced_grid:
+        dft = item["parent"]
+        dft_groups.setdefault(int(dft["start"]), []).append(item)
+    for dft_start in sorted(dft_groups, reverse=True):
+        sections_now, keywords_now = _scan_cp2k_structure(lines)
+        dft = next(
+            (candidate for candidate in sections_now
+             if candidate["name"] == "DFT" and candidate["start"] == dft_start
+             and candidate.get("end") is not None),
+            None,
+        )
+        if dft is None:
+            continue
+        direct = [
+            candidate for candidate in keywords_now
+            if candidate["parent"] is dft and candidate["name"] in {"CUTOFF", "REL_CUTOFF"}
+        ]
+        if not direct:
+            continue
+        mgrid = [
+            candidate for candidate in sections_now
+            if candidate["name"] == "MGRID" and candidate["parent"] is dft
+            and candidate.get("end") is not None
+        ]
+        if len(mgrid) > 1:
+            continue
+        dft_indent = len(lines[int(dft["start"])]) - len(lines[int(dft["start"])].lstrip(" \t"))
+        raw_lines = [lines[int(item["index"])] for item in direct]
+        for item in sorted(direct, key=lambda value: int(value["index"]), reverse=True):
+            lines.pop(int(item["index"]))
+        if mgrid:
+            target = mgrid[0]
+            target_indent = len(lines[int(target["start"])]) - len(lines[int(target["start"])].lstrip(" \t")) + 2
+            moved = _reindent_block(raw_lines, target_indent)
+            end_index = int(target["end"])
+            lines[end_index:end_index] = moved
+        else:
+            moved = _reindent_block(raw_lines, dft_indent + 4)
+            block = [
+                (" " * (dft_indent + 2)) + "&MGRID",
+                *moved,
+                (" " * (dft_indent + 2)) + "&END MGRID",
+            ]
+            # Re-scan after removing the keywords because line numbers shifted.
+            sections_after, _ = _scan_cp2k_structure(lines)
+            dft_after = next(
+                (candidate for candidate in sections_after
+                 if candidate["name"] == "DFT" and candidate.get("end") is not None
+                 and candidate["start"] <= dft_start),
+                None,
+            )
+            if dft_after is not None:
+                lines[int(dft_after["end"]):int(dft_after["end"])] = block
+
+    return "\n".join(lines) + ("\n" if deck_text.endswith(("\n", "\r")) else "")
+
+
+def _restore_explicit_vibrational_units(tree: dict[str, Any], deck_text: str) -> None:
+    """Keep requested unit prefixes for vibration controls in the simplified AST."""
+    sections, keywords = _scan_cp2k_structure(deck_text.splitlines())
+    for section in sections:
+        if section["name"] != "VIBRATIONAL_ANALYSIS":
+            continue
+        node = _mapping_at(tree, ("vibrational_analysis",), create=False)
+        for item in keywords:
+            if item["parent"] is not section:
+                continue
+            name = item["name"]
+            if name not in {"DX", "TC_TEMPERATURE", "TC_PRESSURE"}:
+                continue
+            match = re.match(
+                r"^\s*(?:DX|TC_TEMPERATURE|TC_PRESSURE)\s+\[([^\]]+)\]\s+(.+?)\s*$",
+                deck_text.splitlines()[int(item["index"])],
+                re.IGNORECASE,
+            )
+            if not match:
+                continue
+            key = _key(node, name)
+            if key is not None:
+                node[key] = f"[{match.group(1)}] {match.group(2).split('!', 1)[0].strip()}"
+
+
+def _restore_explicit_aliases(tree: dict[str, Any], deck_text: str) -> None:
+    """Preserve a legacy keyword alias when the source explicitly used it."""
+    if not re.search(r"(?im)^[ \t]*PSOLVER\b", deck_text):
+        return
+    try:
+        poisson = _mapping_at(tree, ("force_eval", "dft", "poisson"), create=False)
+    except CP2KASTError:
+        return
+    canonical = _key(poisson, "poisson_solver")
+    alias = _key(poisson, "psolver")
+    if canonical is not None and alias is None:
+        poisson["psolver"] = poisson.pop(canonical)
+
+
+def _section_parameter_headers(ast: Mapping[str, Any]) -> dict[str, str]:
+    """Return CP2K lexical forms for boolean section parameters."""
+    overrides: dict[str, str] = {}
+
+    def walk(node: Any) -> None:
+        if isinstance(node, list):
+            for value in node:
+                walk(value)
+            return
+        if not isinstance(node, Mapping):
+            return
+        for key, value in node.items():
+            if isinstance(value, Mapping):
+                name = str(key).lstrip("&+").upper()
+                parameter = value.get("_", None)
+                if parameter is not None:
+                    truth = str(parameter).strip().casefold() in {
+                        "true", "t", ".true.", "1", "yes", "y", "on"
+                    }
+                    false = str(parameter).strip().casefold() in {
+                        "false", "f", ".false.", "0", "no", "n", "off"
+                    }
+                    if name == "SMEAR" and (truth or false):
+                        overrides[name] = "ON" if truth else "OFF"
+                    elif name == "CENTER_COORDINATES" and (truth or false):
+                        overrides[name] = "T" if truth else "F"
+                walk(value)
+            elif isinstance(value, list):
+                walk(value)
+
+    walk(ast)
+    return overrides
+
+
+def _normalize_integral_float_tokens(rendered: str) -> str:
+    """Avoid unstable '.0' spellings for integer-valued CP2K keyword arguments."""
+    output: list[str] = []
+    for line in rendered.splitlines():
+        match = re.match(r"^([ \t]*)([A-Z][A-Z0-9_]*)\s+(.*)$", line)
+        if match:
+            values = re.sub(r"(?<![\w.])([+-]?\d+)\.0(?=\s|$)", r"\1", match.group(3))
+            line = f"{match.group(1)}{match.group(2)} {values}"
+        output.append(line)
+    return "\n".join(output)
+
 def parse_to_ast(deck_text: str, *, base_dir: str | Path | None = None) -> dict[str, Any]:
     """Parse a CP2K input deck into the cp2k-input-tools simplified AST."""
     if not isinstance(deck_text, str) or not deck_text.strip():
@@ -140,14 +479,18 @@ def parse_to_ast(deck_text: str, *, base_dir: str | Path | None = None) -> dict[
         # pipeline package must not make ORCA/LAMMPS users install CP2K tools.
         from cp2k_input_tools.parser import CP2KInputParserSimplified
 
+        normalized_text = normalize_legacy_cp2k_deck(_normalize_legacy_cell_units(deck_text))
         tree = CP2KInputParserSimplified(
             base_dir=str(base_dir) if base_dir is not None else "."
-        ).parse(io.StringIO(_normalize_legacy_cell_units(deck_text)))
+        ).parse(io.StringIO(normalized_text))
     except Exception as exc:
         raise CP2KASTError(f"CP2K AST parse failed: {type(exc).__name__}: {exc}") from exc
     if not isinstance(tree, Mapping):
         raise CP2KASTError("CP2K parser returned a non-mapping AST")
-    return copy.deepcopy(dict(tree))
+    result = copy.deepcopy(dict(tree))
+    _restore_explicit_aliases(result, normalized_text)
+    _restore_explicit_vibrational_units(result, normalized_text)
+    return result
 
 
 def _merge(target: MutableMapping[str, Any], values: Mapping[str, Any]) -> None:
@@ -378,6 +721,13 @@ def serialize_ast(ast: Mapping[str, Any]) -> str:
             str(line).rstrip()
             for line in generator.line_iter(normalized)
         ).rstrip() + "\n"
+        for name, parameter in _section_parameter_headers(ast).items():
+            rendered = re.sub(
+                rf"(?im)^(?P<indent>[ \t]*)&{name}\b[^\r\n]*$",
+                lambda match: f"{match.group('indent')}&{name} {parameter}",
+                rendered,
+            )
+        rendered = _normalize_integral_float_tokens(rendered)
     except Exception as exc:
         raise CP2KASTError(f"CP2K AST serialization failed: {type(exc).__name__}: {exc}") from exc
     if not rendered.strip():
@@ -395,4 +745,5 @@ def transform_deck(deck_text: str, editor: Any) -> str:
 __all__ = [
     "CP2KASTError", "parse_to_ast", "upsert_section", "upsert_keyword",
     "remove_section", "upsert_kind_bs", "serialize_ast", "transform_deck",
+    "normalize_legacy_cp2k_deck",
 ]
