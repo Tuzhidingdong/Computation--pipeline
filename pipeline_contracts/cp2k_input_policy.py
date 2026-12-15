@@ -1235,7 +1235,7 @@ def ensure_nonperiodic_box(deck: str, coords: Any, *,
     })
     # Preserve the original topology-centering policy used for optimizations;
     # ENERGY workflows remove this section before final serialization.
-    upsert_section(tree, "force_eval.subsys.cell.center_coordinates")
+    upsert_section(tree, "force_eval.subsys.topology.center_coordinates")
     poisson = upsert_section(tree, "force_eval.dft.poisson", {
         "poisson_solver": str(resolved["poisson_solver"]),
         "periodic": "NONE",
