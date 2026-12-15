@@ -96,7 +96,7 @@ def _load_structure(source: Any, label: str) -> tuple[Any, dict[str, Any]]:
     ):
         atoms = source.copy()
         source_record = {"kind": "ase_atoms", "sha256": _geometry_sha256(atoms)}
-    elif isinstance(source, str):
+    elif isinstance(source, (str, Path)):
         path = Path(source).expanduser().resolve()
         if not path.is_file():
             raise ValueError(f"{label} path does not exist or is not a file: {source}")
