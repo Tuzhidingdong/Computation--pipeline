@@ -184,6 +184,13 @@ def test_electronic_property_print_sections_are_complete_and_idempotent():
     ):
         assert _section_count(deck, name) == 1
     assert _section_count(deck, "LDOS") == 2
+    pdos_ast = parse_to_ast(deck)["force_eval"]["dft"]["print"]["pdos"]
+    ldos_keys = [
+        key for key in pdos_ast
+        if str(key).casefold().lstrip("+") == "ldos"
+    ]
+    assert len(ldos_keys) == 1
+    assert len(pdos_ast[ldos_keys[0]]) == 2
     assert re.search(r"(?m)^\s*COMPONENTS\s+\.TRUE\.$", deck)
     assert "NLUMO 4" in deck
     pdos_match = re.search(
