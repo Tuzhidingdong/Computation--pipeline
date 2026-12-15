@@ -199,6 +199,7 @@ class AdsorptionCandidate:
     height_angstrom: float
     coordination_number: int
     atoms: Any
+    normal_lift_angstrom: float = 0.0
 
 
 @dataclass(frozen=True)
@@ -208,6 +209,65 @@ class AdsorptionBuildResult:
     candidates: tuple[AdsorptionCandidate, ...]
     site_records: tuple[dict[str, Any], ...]
     required_site_classes: dict[str, int]
+
+
+def _support_surface_normal(
+    support: np.ndarray,
+    cluster: np.ndarray | None = None,
+) -> tuple[np.ndarray, float]:
+    """Estimate the local outward carrier normal and its top-surface height."""
+    support = np.asarray(support, dtype=float)
+    if support.ndim != 2 or support.shape[1] != 3 or len(support) < 3:
+        raise ValueError("at least three finite support coordinates are required")
+    origin = support.mean(axis=0)
+    centered = support - origin
+    _, singular_values, vh = np.linalg.svd(centered, full_matrices=False)
+    if len(singular_values) < 2 or singular_values[1] <= 1.0e-8:
+        raise ValueError("support atoms do not define a stable surface plane")
+    normal = _normalise(vh[-1], "support surface normal")
+
+    # Use the topmost support layer to distinguish the physical outside from
+    # the arbitrary sign returned by SVD.  A local PCA on that layer improves
+    # stability for supports with finite thickness or gentle curvature.
+    preliminary_projection = centered @ normal
+    top_cutoff = float(np.quantile(preliminary_projection, 0.75))
+    top_mask = preliminary_projection >= top_cutoff - 1.0e-10
+    top_layer = support[top_mask]
+    if len(top_layer) >= 3:
+        local_centered = top_layer - top_layer.mean(axis=0)
+        _, local_singular, local_vh = np.linalg.svd(local_centered, full_matrices=False)
+        if len(local_singular) >= 2 and local_singular[1] > 1.0e-8:
+            local_normal = _normalise(local_vh[-1], "top-layer surface normal")
+            # Prefer the locally fitted surface when it is defined; the
+            # centroid-to-surface vector below supplies its physical sign.
+            normal = local_normal
+
+    outward = top_layer.mean(axis=0) - origin
+    outward_norm = float(np.linalg.norm(outward))
+    alignment = float(np.dot(outward, normal))
+    if outward_norm <= 1.0e-8 or abs(alignment) <= 0.08 * outward_norm:
+        cluster_vector = (
+            np.asarray(cluster, dtype=float).mean(axis=0) - origin
+            if cluster is not None and len(cluster) else np.zeros(3, dtype=float)
+        )
+        cluster_norm = float(np.linalg.norm(cluster_vector))
+        cluster_alignment = float(np.dot(cluster_vector, normal))
+        if cluster_norm <= 1.0e-8 or abs(cluster_alignment) <= 0.12 * cluster_norm:
+            raise ValueError("support surface normal is unstable: top-surface outward direction is ambiguous")
+        outward = cluster_vector
+        alignment = cluster_alignment
+    if alignment < 0.0:
+        normal = -normal
+
+    # The top-surface direction is the primary orientation reference.  A
+    # cluster below the carrier indicates a non-adsorption geometry, so it is
+    # not allowed to silently flip the outward normal.
+    if cluster is not None and len(cluster):
+        cluster_vector = np.asarray(cluster, dtype=float).mean(axis=0) - origin
+        if float(np.dot(cluster_vector, normal)) < -0.25 * max(float(np.linalg.norm(cluster_vector)), 1.0e-12):
+            raise ValueError("cluster centroid lies opposite the calibrated carrier outward normal")
+    surface_projection = float(np.quantile(support @ normal, 0.95))
+    return normal, surface_projection
 
 
 def classify_cluster_sites(
@@ -242,16 +302,7 @@ def classify_cluster_sites(
 
     support = np.asarray(atoms.positions[support_ids], dtype=float)
     cluster = np.asarray(atoms.positions[cluster_ids], dtype=float)
-    origin = support.mean(axis=0)
-    centered = support - origin
-    _, singular_values, vh = np.linalg.svd(centered, full_matrices=False)
-    if len(singular_values) < 2 or singular_values[1] <= 1.0e-8:
-        raise ValueError("support atoms do not define a stable surface plane")
-    normal = _normalise(vh[-1], "support surface normal")
-    if float(np.dot(cluster.mean(axis=0) - origin, normal)) < 0.0:
-        normal = -normal
-    support_projection = support @ normal
-    surface_projection = float(np.quantile(support_projection, 0.95))
+    normal, surface_projection = _support_surface_normal(support, cluster)
     heights = cluster @ normal - surface_projection
     support_distances = np.linalg.norm(cluster[:, None, :] - support[None, :, :], axis=2).min(axis=1)
     cluster_distances = np.linalg.norm(cluster[:, None, :] - cluster[None, :, :], axis=2)
@@ -294,8 +345,10 @@ def adsorb_on_supported_cluster(
     interface_contact_angstrom: float = 2.8,
     top_height_tolerance_angstrom: float = 1.0,
     edge_max_coordination: int = 5,
-    collision_scale: float = 0.72,
+    collision_scale: float = 0.65,
     minimum_separation_angstrom: float = 0.75,
+    maximum_normal_lift_angstrom: float = 0.5,
+    normal_lift_step_angstrom: float = 0.1,
 ) -> AdsorptionBuildResult:
     """Place a caller-supplied adsorbate template at geometry-classified sites.
 
@@ -314,6 +367,10 @@ def adsorb_on_supported_cluster(
         raise ValueError("collision_scale must be in (0, 2]")
     if not math.isfinite(float(minimum_separation_angstrom)) or float(minimum_separation_angstrom) <= 0.0:
         raise ValueError("minimum_separation_angstrom must be finite and positive")
+    if not math.isfinite(float(maximum_normal_lift_angstrom)) or float(maximum_normal_lift_angstrom) < 0.0:
+        raise ValueError("maximum_normal_lift_angstrom must be finite and non-negative")
+    if not math.isfinite(float(normal_lift_step_angstrom)) or float(normal_lift_step_angstrom) <= 0.0:
+        raise ValueError("normal_lift_step_angstrom must be finite and positive")
     required = _required_class_counts(required_site_classes)
     records = classify_cluster_sites(
         atoms,
@@ -367,15 +424,14 @@ def adsorb_on_supported_cluster(
     if max_candidates is not None:
         selected = selected[:max_candidates]
 
-    # Reconstruct the oriented normal once through the same PCA definition.
-    support_ids = np.flatnonzero(roles == "support")
+    # Reuse the same top-layer-calibrated normal used by site classification.
     support = np.asarray(atoms.positions[support_ids], dtype=float)
-    origin = support.mean(axis=0)
-    _, _, vh = np.linalg.svd(support - origin, full_matrices=False)
-    normal = _normalise(vh[-1], "support surface normal")
-    if float(np.dot(np.asarray(atoms.positions[roles == "cluster"]).mean(axis=0) - origin, normal)) < 0.0:
-        normal = -normal
-
+    cluster_positions = np.asarray(atoms.positions[roles == "cluster"], dtype=float)
+    normal, _ = _support_surface_normal(support, cluster_positions)
+    cluster_center = cluster_positions.mean(axis=0)
+    azimuth_sample_count = 24
+    tilt_angles_degrees = (0.0, 15.0, 30.0, 45.0, 60.0, 75.0)
+    anchored_template = template_positions - template_positions[template_anchor]
     candidates: list[AdsorptionCandidate] = []
     successful_counts = {name: 0 for name in required}
     # Edge sites on finite clusters have a local outward direction in
@@ -412,6 +468,11 @@ def adsorb_on_supported_cluster(
         tangent_v = _normalise(np.cross(anchor_direction, tangent_u), "adsorption orientation binormal")
         fragment_type = _ase_atoms_type()
         placed_positions = None
+        chosen_normal_lift = 0.0
+        lift_count = int(math.floor(float(maximum_normal_lift_angstrom) / float(normal_lift_step_angstrom) + 1.0e-9))
+        lift_values = [round(i * float(normal_lift_step_angstrom), 10) for i in range(lift_count + 1)]
+        if not lift_values or lift_values[-1] < float(maximum_normal_lift_angstrom) - 1.0e-9:
+            lift_values.append(float(maximum_normal_lift_angstrom))
         for tilt_degrees in tilt_angles_degrees:
             azimuth_count = 1 if tilt_degrees == 0.0 else azimuth_sample_count
             for sample_index in range(azimuth_count):
@@ -423,14 +484,18 @@ def adsorb_on_supported_cluster(
                     "adsorption target orientation",
                 )
                 rotation = _rotation_between(template_orientation, target_orientation)
-                trial_positions = anchored_template @ rotation.T + anchor_position
-                margins = _collision_margins(
-                    atoms, symbols, trial_positions,
-                    collision_scale=float(collision_scale),
-                    minimum_separation_angstrom=float(minimum_separation_angstrom),
-                )
-                if not margins.size or float(margins.min()) >= -1.0e-8:
-                    placed_positions = trial_positions
+                for normal_lift in lift_values:
+                    trial_positions = anchored_template @ rotation.T + anchor_position + anchor_direction * normal_lift
+                    margins = _collision_margins(
+                        atoms, symbols, trial_positions,
+                        collision_scale=float(collision_scale),
+                        minimum_separation_angstrom=float(minimum_separation_angstrom),
+                    )
+                    if not margins.size or float(margins.min()) >= -1.0e-8:
+                        placed_positions = trial_positions
+                        chosen_normal_lift = float(normal_lift)
+                        break
+                if placed_positions is not None:
                     break
             if placed_positions is not None:
                 break
@@ -457,6 +522,7 @@ def adsorb_on_supported_cluster(
             height_angstrom=float(record["height_angstrom"]),
             coordination_number=int(record["coordination_number"]),
             atoms=combined,
+            normal_lift_angstrom=chosen_normal_lift,
         ))
         if record["site_class"] in successful_counts:
             successful_counts[record["site_class"]] += 1
