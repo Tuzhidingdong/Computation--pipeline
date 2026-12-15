@@ -450,7 +450,7 @@ def build_cp2k_vibrational_input(
     vib_fragment = (
         "&GLOBAL\n  RUN_TYPE ENERGY\n&END GLOBAL\n"
         "&VIBRATIONAL_ANALYSIS\n"
-        f"  DX [bohr] {dx_value:.8g}\n"
+        f"  DX [angstrom] {dx_value:.8g}\n"
         f"  NPROC_REP {selected_nproc}\n"
         "  INTENSITIES F\n"
         "  THERMOCHEMISTRY T\n"
@@ -530,7 +530,8 @@ def build_cp2k_vibrational_input(
         "expected_force_evaluations": 2 * 3 * len(active) + 1,
         "atom_count": atom_count,
         "eps_scf": selected_eps,
-        "dx_bohr": dx_value,
+        "dx_angstrom": dx_value,
+        "dx_bohr": dx_value,  # backward-compatible receipt alias; CP2K input unit is angstrom
         "nproc_rep": selected_nproc,
         "nproc_rep_source": nproc_source,
         "temperature_k": temp_value,
