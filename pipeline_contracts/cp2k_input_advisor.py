@@ -15,9 +15,11 @@ from .cp2k_input_policy import resolve_scf_strategy
 from .cp2k_ast_builder import parse_to_ast, upsert_section, upsert_keyword, remove_section, serialize_ast
 from .cp2k_coordinate_guard import (
     center_cp2k_coordinates,
+    center_cp2k_coordinates_ast,
     center_geometry_coordinates,
     coordinate_bounds,
     ensure_center_coordinates,
+    ensure_center_coordinates_ast,
     has_topology_center_coordinates,
     parse_cp2k_coordinates,
 )
@@ -951,6 +953,92 @@ def _set_scf_integer_keyword(text: str, key: str, value: int) -> str:
     ))
 
 
+def _rewrite_cell_ast(tree: dict[str, Any], target: Sequence[float]) -> None:
+    desired = [float(value) for value in target]
+    if len(desired) != 3 or any(not math.isfinite(value) or value <= 0 for value in desired):
+        raise ValueError("cell.abc_angstrom must contain three positive finite lengths")
+    cell = upsert_section(tree, "force_eval.subsys.cell")
+    abc_key = _ast_key(cell, "abc")
+    if abc_key is not None:
+        cell[abc_key] = desired
+        return
+    for axis, length in zip(("a", "b", "c"), desired):
+        key = _ast_key(cell, axis)
+        if key is None:
+            cell[axis] = [length, 0.0, 0.0] if axis == "a" else (
+                [0.0, length, 0.0] if axis == "b" else [0.0, 0.0, length]
+            )
+            continue
+        vector = cell[key]
+        if not isinstance(vector, (list, tuple)) or len(vector) != 3:
+            raise ValueError(f"CELL/{axis.upper()} must be a three-component vector")
+        numeric = [float(item) for item in vector]
+        norm = math.sqrt(sum(item * item for item in numeric))
+        if norm <= 0 or not math.isfinite(norm):
+            raise ValueError(f"CELL/{axis.upper()} has an invalid vector norm")
+        cell[key] = [item * length / norm for item in numeric]
+
+
+def _ensure_ot_configuration_ast(tree: dict[str, Any]) -> None:
+    ot = upsert_section(tree, "force_eval.dft.scf.ot")
+    for name, value in (("minimizer", "DIIS"), ("preconditioner", "FULL_ALL")):
+        if _ast_key(ot, name) is None:
+            upsert_keyword(tree, "force_eval.dft.scf.ot", name, value)
+    outer = upsert_section(tree, "force_eval.dft.scf.outer_scf")
+    for name, value in (("eps_scf", 1.0e-6), ("max_scf", 20)):
+        if _ast_key(outer, name) is None:
+            upsert_keyword(tree, "force_eval.dft.scf.outer_scf", name, value)
+
+
+def _remove_smearing_ast(tree: dict[str, Any]) -> None:
+    remove_section(tree, "force_eval.dft.scf.smear")
+    scf = upsert_section(tree, "force_eval.dft.scf")
+    for name in ("smear", "added_mos"):
+        key = _ast_key(scf, name)
+        if key is not None:
+            del scf[key]
+
+
+def _ensure_smearing_ast(tree: dict[str, Any]) -> None:
+    smear = upsert_section(tree, "force_eval.dft.scf.smear", {"_": "ON"})
+    for name, value in (("method", "FERMI_DIRAC"), ("electronic_temperature", 300)):
+        if _ast_key(smear, name) is None:
+            upsert_keyword(tree, "force_eval.dft.scf.smear", name, value)
+
+
+def _rewrite_solver_ast(tree: dict[str, Any]) -> None:
+    remove_section(tree, "force_eval.dft.scf.diagonalization")
+    scf = upsert_section(tree, "force_eval.dft.scf")
+    _remove_smearing_ast(tree)
+    ot = upsert_section(tree, "force_eval.dft.scf.ot")
+    for name, value in (("minimizer", "DIIS"), ("preconditioner", "FULL_ALL")):
+        if _ast_key(ot, name) is None:
+            upsert_keyword(tree, "force_eval.dft.scf.ot", name, value)
+    outer = upsert_section(tree, "force_eval.dft.scf.outer_scf")
+    for name, value in (("eps_scf", 1.0e-6), ("max_scf", 20)):
+        if _ast_key(outer, name) is None:
+            upsert_keyword(tree, "force_eval.dft.scf.outer_scf", name, value)
+
+
+def _rewrite_solver_diagonalization_ast(tree: dict[str, Any], *, enable_smearing: bool) -> None:
+    remove_section(tree, "force_eval.dft.scf.ot")
+    upsert_section(
+        tree, "force_eval.dft.scf.diagonalization",
+        {"algorithm": "STANDARD"}, replace=True,
+    )
+    if enable_smearing:
+        smear = upsert_section(tree, "force_eval.dft.scf.smear", {"_": "ON"})
+        upsert_keyword(tree, "force_eval.dft.scf.smear", "method", "FERMI_DIRAC")
+        upsert_keyword(tree, "force_eval.dft.scf.smear", "electronic_temperature", 300)
+        upsert_keyword(tree, "force_eval.dft.scf", "added_mos", 100)
+
+
+def _set_scf_integer_keyword_ast(tree: dict[str, Any], key: str, value: int) -> None:
+    if isinstance(value, bool) or not isinstance(value, int):
+        raise ValueError(f"SCF/{key} requires an integer")
+    upsert_keyword(tree, "force_eval.dft.scf", key, value)
+
+
 def _update_geometry_cell(
     geometry: Any, target: Sequence[float], *, center_coordinates: bool = True
 ) -> Any:
@@ -983,45 +1071,66 @@ def _default_rewriter(
     preserve_absolute_coordinates = _is_static_energy_task(revised_text, task_type)
     revised_geometry = deepcopy(dict(geometry)) if isinstance(geometry, Mapping) else geometry
     revised_resources = deepcopy(dict(resources)) if isinstance(resources, Mapping) else {}
+    deck_fields = {
+        "cell.abc_angstrom", "geometry.center_coordinates",
+        "subsys.topology.center_coordinates", "scf.solver",
+        "scf.smearing", "scf.added_mos",
+    }
+    tree = parse_to_ast(revised_text) if any(
+        str(item.get("field", "")) in deck_fields for item in revision_advice
+    ) else None
+
     for item in revision_advice:
         field = str(item.get("field", ""))
         target = item.get("target_value")
         if field == "cell.abc_angstrom" and isinstance(target, (list, tuple)) and len(target) == 3:
-            revised_text = _rewrite_cell(revised_text, [float(value) for value in target])
+            assert tree is not None
+            desired = [float(value) for value in target]
+            _rewrite_cell_ast(tree, desired)
             if not preserve_absolute_coordinates:
-                revised_text = center_cp2k_coordinates(revised_text, [float(value) for value in target])
+                center_cp2k_coordinates_ast(tree, desired)
             revised_geometry = _update_geometry_cell(
                 revised_geometry, target, center_coordinates=not preserve_absolute_coordinates,
             )
         elif field == "geometry.center_coordinates" and target is True:
             current_cell = _cell_lengths(revised_geometry or {}, revised_text)
             if current_cell is not None and not preserve_absolute_coordinates:
-                revised_text = center_cp2k_coordinates(revised_text, current_cell)
+                assert tree is not None
+                center_cp2k_coordinates_ast(tree, current_cell)
                 revised_geometry = center_geometry_coordinates(revised_geometry, current_cell)
         elif field == "subsys.topology.center_coordinates" and target is True:
             if not preserve_absolute_coordinates:
-                revised_text = ensure_center_coordinates(revised_text)
+                assert tree is not None
+                ensure_center_coordinates_ast(tree)
         elif field.startswith("resources."):
             key = field.split(".", 1)[1]
             revised_resources[key] = int(target)
         elif field == "scf.solver" and str(target).upper() == "OT":
-            revised_text = _rewrite_solver(revised_text)
+            assert tree is not None
+            _rewrite_solver_ast(tree)
         elif field == "scf.solver" and str(target).upper() == "DIAGONALIZATION":
+            assert tree is not None
+            scf = upsert_section(tree, "force_eval.dft.scf")
             enable_smearing = any(
-                item.get("field") == "scf.smearing" and str(item.get("target_value")).lower() == "enabled"
-                for item in revision_advice
-            ) or bool(re.search(r"(?im)^\s*&SMEAR\b", revised_text))
-            revised_text = _rewrite_solver_diagonalization(
-                revised_text, enable_smearing=enable_smearing
-            )
+                candidate.get("field") == "scf.smearing"
+                and str(candidate.get("target_value")).lower() == "enabled"
+                for candidate in revision_advice
+            ) or _ast_key(scf, "smear") is not None
+            _rewrite_solver_diagonalization_ast(tree, enable_smearing=enable_smearing)
         elif field == "scf.smearing" and str(target).lower() == "enabled":
-            revised_text = _ensure_smearing(revised_text)
+            assert tree is not None
+            _ensure_smearing_ast(tree)
         elif field == "scf.smearing" and str(target).lower() == "disabled":
-            revised_text = _remove_smearing(revised_text)
+            assert tree is not None
+            _remove_smearing_ast(tree)
         elif field == "scf.added_mos":
-            revised_text = _set_scf_integer_keyword(
-                revised_text, "ADDED_MOS", _positive_int(target, 100) or 100
+            assert tree is not None
+            _set_scf_integer_keyword_ast(
+                tree, "ADDED_MOS", _positive_int(target, 100) or 100
             )
+
+    if tree is not None:
+        revised_text = serialize_ast(tree)
     return {
         "draft": _replace_draft_text(draft, revised_text),
         "geometry": revised_geometry,
