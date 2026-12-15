@@ -487,13 +487,6 @@ def build_cp2k_vibrational_input(
     global_node = _ast_mutable_section(tree, "global")
     global_node["run_type"] = "VIBRATIONAL_ANALYSIS"
 
-    try:
-        deck = serialize_ast(tree)
-    except Exception as exc:
-        raise CP2KVibrationalWorkflowError(
-            f"vibrational AST serialization failed: {type(exc).__name__}: {exc}"
-        ) from exc
-
     binding_receipt: dict[str, Any] = {
         "contract": "EXPLICIT_PARENT_ARTIFACT_BINDING",
         "bindings": [],
@@ -503,16 +496,24 @@ def build_cp2k_vibrational_input(
     if wfn_binding is not None:
         local_paths = {"wfn": local_wfn_path} if local_wfn_path is not None else None
         try:
-            deck, binding_receipt = bind_restart_artifacts(
-                deck,
+            _unchanged, binding_receipt = bind_restart_artifacts(
+                "",
                 wfn_binding=wfn_binding,
                 local_paths=local_paths,
                 expected_parent_run_id=expected_parent_run_id,
+                _ast_tree=tree,
+                _serialize=False,
             )
-            # Normalize the restart-bound result through the same AST emitter.
-            deck = serialize_ast(parse_to_ast(deck))
+            binding_receipt.pop("_ast_tree", None)
         except Exception as exc:
             raise CP2KVibrationalWorkflowError(f"unable to bind verified WFN restart artifact: {exc}") from exc
+
+    try:
+        deck = serialize_ast(tree)
+    except Exception as exc:
+        raise CP2KVibrationalWorkflowError(
+            f"vibrational AST serialization failed: {type(exc).__name__}: {exc}"
+        ) from exc
 
     syntax = validate_cp2k_deck_syntax(deck, strict=True)
     if syntax.get("status") != "PASS":
