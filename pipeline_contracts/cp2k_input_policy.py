@@ -1247,23 +1247,22 @@ def apply_cp2k_input_policy(
     runtime_overrides: Mapping[str, Any] | None = None,
     coordinates: Any = None, poisson_solver: Any = None,
 ) -> dict[str, Any]:
-    """Apply generic generation, runtime remediation, restart and box policies.
+    """Apply all CP2K generation/runtime/restart/box policies in one AST pass.
 
-    The write order is deterministic and sections are disjoint: SCF strategy
-    (OT/spin/walltime) first, then runtime SCF remediation overrides, then
-    restart/wfn bindings, then the adaptive non-periodic cell and Poisson
-    solver. The optional ``coordinates``/``poisson_solver`` arguments only add
-    the box step; omitting them preserves the pre-existing behaviour exactly.
-    The two remediation sources never overwrite each other's keywords.
+    The deterministic editor order is preserved, but every step mutates the
+    same parsed tree. The deck is serialized once after all edits are merged.
     """
+    if not isinstance(deck, str) or not deck.strip():
+        raise CP2KInputPolicyError("deck must be non-empty CP2K input text")
     sys_map = dict(system) if isinstance(system, Mapping) else {}
     met_map = dict(method) if isinstance(method, Mapping) else {}
     res_map = dict(resources) if isinstance(resources, Mapping) else {}
-    revised = deck
-    energy_single_point = _declares_energy_run(revised, task_type)
+    tree = parse_to_ast(deck)
+    energy_single_point = _declares_energy_run(deck, task_type)
     center_coordinates_removed = False
     if energy_single_point:
-        revised, center_coordinates_removed = _remove_center_coordinates_from_deck(revised)
+        center_coordinates_removed = bool(remove_section(tree, "center_coordinates"))
+
     receipt: dict[str, Any] = {
         "schema_version": "1.0.0", "applied": [], "scientific_approval": "NOT_CLAIMED",
         "execution_authorization": "NOT_GRANTED_BY_INPUT_POLICY",
@@ -1277,64 +1276,90 @@ def apply_cp2k_input_policy(
         }
         if center_coordinates_removed:
             receipt["applied"].append("remove_energy_center_coordinates")
+
     strategy = resolve_scf_strategy(sys_map, met_map, group_policy=group_policy)
     receipt["scf_strategy"] = strategy
-    revised, solver_changed = ensure_ot_solver(revised, strategy)
+    _unchanged, solver_changed = ensure_ot_solver(
+        deck, strategy, _ast_tree=tree, _serialize=False
+    )
     if solver_changed:
         receipt["applied"].append("ot_solver")
+
     uks = bool(
         met_map.get("uks") is True or sys_map.get("uks") is True
         or sys_map.get("open_shell") is True
-        or re.search(r"(?im)^\s*UKS\s+\.TRUE\.", revised)
+        or re.search(r"(?im)^\s*UKS\s+\.TRUE\.", deck)
     )
-    revised, spin_sections = ensure_spin_population_print(
-        revised, uks=bool(uks or met_map.get("broken_symmetry"))
+    _unchanged, spin_sections = ensure_spin_population_print(
+        deck,
+        uks=bool(uks or met_map.get("broken_symmetry")),
+        _ast_tree=tree,
+        _serialize=False,
     )
     receipt["spin_population_sections"] = spin_sections
     if spin_sections:
         receipt["applied"].append("spin_population_print")
+
     authoritative = res_map.get("walltime_seconds", res_map.get("walltime"))
     estimate = estimate_cp2k_walltime(
         sys_map.get("atom_count", met_map.get("atom_count")),
         task_type, uks=bool(uks), slurm_walltime_seconds=authoritative,
     )
     receipt["walltime"] = estimate
-    revised, walltime_changed = ensure_global_walltime(
-        revised, estimate["cp2k_walltime_seconds"]
+    _unchanged, walltime_changed = ensure_global_walltime(
+        deck, estimate["cp2k_walltime_seconds"], _ast_tree=tree, _serialize=False
     )
     if walltime_changed:
         receipt["applied"].append("global_walltime")
+
     if runtime_overrides:
-        revised = apply_cp2k_runtime_overrides(revised, runtime_overrides)
+        apply_cp2k_runtime_overrides(
+            deck, runtime_overrides, _ast_tree=tree, _serialize=False
+        )
         receipt["runtime_overrides"] = dict(runtime_overrides)
         receipt["applied"].append("runtime_overrides")
+
     if restart_binding is not None or wfn_binding is not None:
-        revised, restart_receipt = bind_restart_artifacts(
-            revised, restart_binding=restart_binding, wfn_binding=wfn_binding,
-            local_paths=local_paths, expected_parent_run_id=expected_parent_run_id,
+        _unchanged, restart_receipt = bind_restart_artifacts(
+            deck,
+            restart_binding=restart_binding,
+            wfn_binding=wfn_binding,
+            local_paths=local_paths,
+            expected_parent_run_id=expected_parent_run_id,
+            _ast_tree=tree,
+            _serialize=False,
         )
+        # Do not expose the mutable in-memory AST as a durable receipt field.
+        restart_receipt.pop("_ast_tree", None)
         receipt["restart"] = restart_receipt
         receipt["applied"].append("restart_binding")
+
     if energy_single_point:
-        # An ENERGY single point must reuse the converged absolute coordinates,
-        # cell and grid. Recentring or resizing would change the evaluated state.
+        # ENERGY single points reuse the converged absolute geometry, cell and grid.
         receipt["nonperiodic_box"] = {
             "center_coordinates": False,
             "cell_and_grid_recalculation": "SKIPPED",
         }
     elif coordinates is not None:
-        revised, box_receipt = ensure_nonperiodic_box(
-            revised, coordinates, poisson_solver=poisson_solver,
-            current_length=(res_map.get("cell_length")
-                            or res_map.get("box_length")
-                            or met_map.get("cell_length")),
+        _unchanged, box_receipt = ensure_nonperiodic_box(
+            deck,
+            coordinates,
+            poisson_solver=poisson_solver,
+            current_length=(
+                res_map.get("cell_length")
+                or res_map.get("box_length")
+                or met_map.get("cell_length")
+            ),
+            _ast_tree=tree,
+            _serialize=False,
         )
         receipt["nonperiodic_box"] = {
             key: value for key, value in box_receipt.items() if key != "deck"
         }
         if box_receipt["changed"]:
             receipt["applied"].append("nonperiodic_adaptive_box")
-    receipt["deck"] = revised
+
+    receipt["deck"] = _ast_serialize(tree, "combined CP2K input policy")
     return receipt
 
 
