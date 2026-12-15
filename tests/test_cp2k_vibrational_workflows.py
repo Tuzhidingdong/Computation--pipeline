@@ -24,7 +24,6 @@ def _geo_opt_template() -> str:
   &DFT
     BASIS_SET_FILE_NAME BASIS_MOLOPT
     POTENTIAL_FILE_NAME GTH_POTENTIALS
-    EPS_SCF 1.0E-5
     &MGRID
       CUTOFF 500
       REL_CUTOFF 60
