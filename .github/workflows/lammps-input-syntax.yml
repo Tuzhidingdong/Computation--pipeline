@@ -6,6 +6,7 @@ on:
       - "pipeline_contracts/input_backends/lammps.py"
       - "pipeline_contracts/lammps_syntax_schema.py"
       - "tests/test_input_syntax_hardening.py"
+      - "tests/generate_lammps_input_syntax_decks.py"
       - ".github/workflows/lammps-input-syntax.yml"
   push:
     branches:
