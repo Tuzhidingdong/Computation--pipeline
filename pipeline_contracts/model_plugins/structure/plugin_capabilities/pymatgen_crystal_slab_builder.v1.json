@@ -6,22 +6,15 @@
   "capability_version": "1.0.0",
   "model_type_scope": "MODEL_NEUTRAL",
   "model_types": [],
-  "supported_elements": [
-    "*"
-  ],
+  "supported_elements": [],
   "supported_compositions": [],
   "geometry_types": [
     "periodic_crystal_surface"
   ],
   "supported_formats": [
     "cif",
-    "poscar",
-    "ase_atoms",
-    "pymatgen_structure",
-    "cod_structure",
-    "structure_mapping"
+    "poscar"
   ],
-  "output_format": "application/vnd.pipeline.ase-structure+json",
   "parameter_schema": {
     "type": "object",
     "properties": {
