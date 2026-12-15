@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import hashlib
 import math
+from dataclasses import dataclass
 import os
 import re
 import shutil
@@ -534,6 +535,156 @@ def _build_data_file(
     return "\n".join(lines) + "\n"
 
 
+@dataclass(frozen=True)
+class LammpsCommand:
+    """A validated command node; rendering never performs textual rewrites."""
+
+    name: str
+    arguments: tuple[str, ...]
+
+    def render(self) -> str:
+        if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", self.name):
+            raise _error(f"invalid LAMMPS command name {self.name!r}")
+        if any(not _SAFE_COMMAND_TOKEN.fullmatch(value) for value in self.arguments):
+            raise _error(f"invalid argument in LAMMPS {self.name} command")
+        return " ".join((self.name, *self.arguments))
+
+
+@dataclass
+class LammpsInputBuilder:
+    """Version- and unit-aware builder for a matched data file and input script."""
+
+    normalized: Mapping[str, Any]
+    force_field: Mapping[str, Any]
+    structure: Mapping[str, Any]
+    profile: Mapping[str, Any]
+    target_version: str
+
+    def __post_init__(self) -> None:
+        if self.target_version not in _SUPPORTED_RUNTIME_VERSIONS:
+            raise _error(
+                "LammpsInputBuilder requires an explicitly supported runtime version",
+                "LAMMPS_VERSION_DIALECT_REQUIRED",
+            )
+        self.time_unit = "ps" if self.normalized["units"] == "metal" else "fs"
+        self.pressure_unit = "bar" if self.normalized["units"] == "metal" else "atm"
+        declared_time = self.profile.get("time_unit")
+        declared_pressure = self.profile.get("pressure_unit")
+        if declared_time is not None and str(declared_time).strip().casefold() != self.time_unit:
+            raise _error(
+                f"units {self.normalized['units']} require time_unit={self.time_unit}",
+                "LAMMPS_UNIT_MISMATCH",
+            )
+        if declared_pressure is not None and str(declared_pressure).strip().casefold() != self.pressure_unit:
+            raise _error(
+                f"units {self.normalized['units']} require pressure_unit={self.pressure_unit}",
+                "LAMMPS_UNIT_MISMATCH",
+            )
+
+    def render_data(self) -> str:
+        return _build_data_file(self.structure, self.profile, self.normalized)
+
+    def _pair_coeff_commands(self) -> list[LammpsCommand]:
+        raw = self.force_field.get("pair_coeff")
+        if not isinstance(raw, (list, tuple)) or not raw:
+            raise _error("pair_coeff commands must be explicit")
+        commands: list[LammpsCommand] = []
+        atoms = _normalize_atoms(self.structure, self.normalized["atom_style"])
+        expected_elements = sorted({item["element"] for item in atoms})
+        family = str(self.force_field.get("family") or "").casefold()
+        style = str(self.force_field.get("pair_style") or "").casefold()
+        for index, raw_command in enumerate(raw):
+            if isinstance(raw_command, (list, tuple)):
+                tokens = [str(item) for item in raw_command]
+            else:
+                tokens = str(raw_command).split()
+            if not tokens or any(not _SAFE_COMMAND_TOKEN.fullmatch(token) for token in tokens):
+                raise _error(f"pair_coeff[{index}] contains an invalid token")
+            # EAM alloy/fs mappings are positional: their element tail must
+            # match the exact Masses/atom-type ordering used in structure.data.
+            if family == "eam" and style in {"eam/alloy", "eam/fs"} and len(tokens) >= 4 and tokens[:2] == ["*", "*"]:
+                mapped = tokens[3:]
+                if mapped != expected_elements:
+                    raise _error(
+                        "EAM pair_coeff element mapping must exactly match sorted structure.data atom-type order: "
+                        + ", ".join(expected_elements),
+                        "LAMMPS_PAIR_COEFF_MAPPING_MISMATCH",
+                    )
+            commands.append(LammpsCommand("pair_coeff", tuple(tokens)))
+        return commands
+
+    def render_script(self, data_name: str = "structure.data") -> str:
+        values = self.normalized["parameters"]
+        style = str(self.force_field["pair_style"])
+        style_args = [str(value) for value in self.force_field.get("pair_style_arguments") or []]
+        commands = [
+            LammpsCommand("clear", ()),
+            LammpsCommand("units", (str(self.normalized["units"]),)),
+            LammpsCommand("dimension", ("3",)),
+            LammpsCommand("boundary", tuple(str(item) for item in self.normalized["boundary"])),
+            LammpsCommand("atom_style", (str(self.normalized["atom_style"]),)),
+            LammpsCommand("read_data", (data_name,)),
+            LammpsCommand("pair_style", tuple([style, *style_args])),
+            *self._pair_coeff_commands(),
+        ]
+        kspace = self.force_field.get("kspace_style")
+        if kspace:
+            kspace_tokens = _command_token(kspace, "force_field.kspace_style").split()
+            commands.append(LammpsCommand("kspace_style", tuple(kspace_tokens)))
+        commands.extend([
+            LammpsCommand("thermo", (str(values["thermo_every"]),)),
+            LammpsCommand("thermo_style", ("custom", "step", "temp", "pe", "etotal", "press", "vol")),
+        ])
+        lines = [
+            "# Generated by Computation--pipeline LAMMPS structured builder",
+            f"# pipeline operation: {self.normalized['operation']}",
+            f"# units={self.normalized['units']} time={self.time_unit} pressure={self.pressure_unit}",
+            *[command.render() for command in commands],
+        ]
+        if self.normalized["kind"] == "minimize":
+            minimize = LammpsCommand("minimize", (
+                _format_number(float(values["etol"])),
+                _format_number(float(values["ftol"])),
+                str(values["maxiter"]),
+                str(values["maxeval"]),
+            )).render()
+            lines.append("# production command: " + minimize)
+            lines.append("run 0" if self.normalized["dry_run"] else minimize)
+        else:
+            lines.append(LammpsCommand("timestep", (
+                _format_number(float(values["timestep"])),
+            )).render())
+            lines.append(
+                "velocity all create "
+                + " ".join((
+                    _format_number(float(values["temp_start"])),
+                    str(values["velocity_seed"]), "mom", "yes", "dist", "gaussian",
+                ))
+            )
+            if self.normalized["kind"] == "nvt":
+                fix_values = (
+                    "__pipeline_integrator", "all", "nvt", "temp",
+                    _format_number(float(values["temp_start"])),
+                    _format_number(float(values["temp_stop"])),
+                    _format_number(float(values["temp_damp"])),
+                )
+            else:
+                fix_values = (
+                    "__pipeline_integrator", "all", "npt", "temp",
+                    _format_number(float(values["temp_start"])),
+                    _format_number(float(values["temp_stop"])),
+                    _format_number(float(values["temp_damp"])),
+                    str(values["pressure_mode"]),
+                    _format_number(float(values["pressure_start"])),
+                    _format_number(float(values["pressure_stop"])),
+                    _format_number(float(values["pressure_damp"])),
+                )
+            lines.append(LammpsCommand("fix", tuple(fix_values)).render())
+            lines.append("run 0" if self.normalized["dry_run"] else f"run {values['steps']}")
+            lines.append("unfix __pipeline_integrator")
+        return "\n".join(lines) + "\n"
+
+
 def _write_new(path: Path, payload: bytes) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     current = path.parent
@@ -629,7 +780,13 @@ class LAMMPSCalculationInputBackend:
         method, profile = _method_and_profile(plan, selected_context)
         normalized, force_field, potential_files = _validate_profile(method, profile, selected_context, plan)
         structure = _structure_from_plan(plan, selected_context)
-        data_text = _build_data_file(structure, profile, normalized)
+        target_version = (
+            selected_context.get("target_lammps_version")
+            or selected_context.get("runtime_version")
+            or stage.get("tool_version")
+        )
+        builder = LammpsInputBuilder(normalized, force_field, structure, profile, str(target_version or ""))
+        data_text = builder.render_data()
         output_value = selected_context.get("output_path")
         if not isinstance(output_value, str) or not output_value.strip():
             raise _error("input-generation context.output_path is required to place the paired .data file", "LAMMPS_OUTPUT_PATH_REQUIRED")
@@ -673,67 +830,7 @@ class LAMMPSCalculationInputBackend:
                 path.unlink(missing_ok=True)
             raise
 
-        pair_style = str(force_field["pair_style"])
-        style_arguments = list(force_field.get("pair_style_arguments") or [])
-        pair_style_command = "pair_style " + pair_style + (
-            " " + " ".join(style_arguments) if style_arguments else ""
-        )
-        lines = [
-            "# Generated by Computation--pipeline LAMMPS backend",
-            f"# pipeline operation: {normalized['operation']}",
-            "clear",
-            f"units {normalized['units']}",
-            "dimension 3",
-            "boundary " + " ".join(normalized["boundary"]),
-            f"atom_style {normalized['atom_style']}",
-            f"read_data {data_name}",
-            pair_style_command,
-        ]
-        lines.extend(f"pair_coeff {value}" for value in force_field["pair_coeff"])
-        if force_field.get("kspace_style"):
-            lines.append(f"kspace_style {_command_token(force_field['kspace_style'], 'force_field.kspace_style')}")
-        values = normalized["parameters"]
-        lines.extend([
-            f"thermo {values['thermo_every']}",
-            "thermo_style custom step temp pe etotal press vol",
-        ])
-        if normalized["kind"] == "minimize":
-            minimize = (
-                f"minimize {_format_number(float(values['etol']))} "
-                f"{_format_number(float(values['ftol']))} {values['maxiter']} {values['maxeval']}"
-            )
-            lines.append("# production command: " + minimize)
-            if normalized["dry_run"]:
-                lines.append("run 0")
-            else:
-                lines.append(minimize)
-        else:
-            lines.extend([
-                f"timestep {_format_number(float(values['timestep']))}",
-                f"velocity all create {_format_number(float(values['temp_start']))} {values['velocity_seed']} mom yes dist gaussian",
-            ])
-            if normalized["kind"] == "nvt":
-                lines.append(
-                    f"fix __pipeline_integrator all nvt temp "
-                    f"{_format_number(float(values['temp_start']))} "
-                    f"{_format_number(float(values['temp_stop']))} "
-                    f"{_format_number(float(values['temp_damp']))}"
-                )
-            else:
-                lines.append(
-                    f"fix __pipeline_integrator all npt temp "
-                    f"{_format_number(float(values['temp_start']))} "
-                    f"{_format_number(float(values['temp_stop']))} "
-                    f"{_format_number(float(values['temp_damp']))} "
-                    f"{values['pressure_mode']} "
-                    f"{_format_number(float(values['pressure_start']))} "
-                    f"{_format_number(float(values['pressure_stop']))} "
-                    f"{_format_number(float(values['pressure_damp']))}"
-                )
-            lines.append("run 0" if normalized["dry_run"] else f"run {values['steps']}")
-            lines.append("unfix __pipeline_integrator")
-        script = "\n".join(lines) + "\n"
-        target_version = (selected_context.get("target_lammps_version") or selected_context.get("runtime_version") or stage.get("tool_version"))
+        script = builder.render_script(data_name)
         syntax = validate_lammps_input_syntax(
             script,
             target_version=target_version,
