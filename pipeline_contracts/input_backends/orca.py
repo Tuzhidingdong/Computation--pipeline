@@ -776,11 +776,43 @@ class OrcaCalculationInputBackend:
                 {"MaxIter": _integer(max_scf, "method.max_scf_iterations", 1)},
                 "scf",
             )
-        if solvent and solvent.upper().startswith("SMD("):
-            # ORCA's SMD model is expressed in the typed %cpcm block, not as
-            # a second solvent route token alongside %cpcm.
-            blocks.setdefault("cpcm", {})["smd"] = True
-            blocks["cpcm"].setdefault("smdsolvent", solvent[4:-1])
+        cpcm_fields = blocks.setdefault("cpcm", {})
+        smd_key = next((key for key in cpcm_fields if str(key).casefold() == "smd"), None)
+        smd_enabled = str(cpcm_fields[smd_key]).strip().casefold() in {
+            "true", "t", ".true.", "yes", "on", "1"
+        } if smd_key is not None else False
+        smd_disabled = str(cpcm_fields[smd_key]).strip().casefold() in {
+            "false", "f", ".false.", "no", "off", "0"
+        } if smd_key is not None else False
+        solvent_is_smd = bool(solvent and solvent.upper().startswith("SMD("))
+        if solvent_is_smd:
+            if smd_disabled:
+                raise _error(
+                    "method.solvation_model='SMD' conflicts with an explicit false %cpcm smd field",
+                    "ORCA_SOLVENT_CONFIGURATION_INVALID",
+                )
+            solvent_name = solvent[4:-1]
+            existing_smd_solvent = next(
+                (value for key, value in cpcm_fields.items() if str(key).casefold() == "smdsolvent"),
+                None,
+            )
+            if existing_smd_solvent is not None and str(existing_smd_solvent).casefold() != solvent_name.casefold():
+                raise _error(
+                    "method.solvent conflicts with %cpcm smdsolvent",
+                    "ORCA_SOLVENT_CONFIGURATION_INVALID",
+                )
+            cpcm_fields[smd_key or "smd"] = True
+            cpcm_fields["smdsolvent"] = solvent_name
+        elif smd_enabled:
+            if solvent is None:
+                raise _error(
+                    "%cpcm smd=true requires an explicit method.solvent with solvation_model='SMD'",
+                    "ORCA_SOLVENT_CONFIGURATION_INVALID",
+                )
+            raise _error(
+                "method.solvation_model='CPCM' conflicts with %cpcm smd=true",
+                "ORCA_SOLVENT_CONFIGURATION_INVALID",
+            )
         builder = OrcaInputBuilder(
             dialect=dialect,
             functional=functional,
