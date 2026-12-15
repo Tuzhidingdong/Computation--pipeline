@@ -22,6 +22,7 @@ from ..cp2k_input_advisor import refine_cp2k_draft_once
 from ..cp2k_input_policy import apply_cp2k_input_policy
 from ..cp2k_coordinate_guard import validate_cp2k_coordinate_bounds
 from ..cp2k_ast_guard import validate_cp2k_deck_syntax
+from ..cp2k_ast_builder import parse_to_ast, upsert_section, remove_section, upsert_kind_bs, serialize_ast
 
 
 def _cp2k_file_name_tokens(value: Any, label: str) -> list[str]:
@@ -124,90 +125,44 @@ def _cp2k_dispersion_configuration(method: Mapping[str, Any]) -> dict[str, Any] 
 
 
 def _inject_cp2k_d3bj(text: str, configuration: Mapping[str, Any]) -> str:
-    """Insert or replace one complete D3(BJ) pair-potential block inside &XC."""
-    xc_pattern = re.compile(
-        r"(?ims)^(?P<indent>[ \t]*)&XC\b(?P<header>[^\n]*)\n"
-        r"(?P<body>.*?)^(?P<endindent>[ \t]*)&END\s+XC\b(?P<endtail>[^\n]*)(?:\n|$)"
-    )
-    xc_matches = list(xc_pattern.finditer(text))
-    if len(xc_matches) != 1:
-        raise CalculationInputError(
-            "D3(BJ) input generation requires exactly one &XC section",
-            code="CP2K_BUILDER_RESULT_INVALID",
+    """Merge D3(BJ) into the CP2K AST and serialize the deck exactly once."""
+    try:
+        tree = parse_to_ast(text)
+        upsert_section(
+            tree,
+            "force_eval.dft.xc.vdw_potential",
+            {"potential_type": "PAIR_POTENTIAL"},
         )
-    xc = xc_matches[0]
-    vdw_pattern = re.compile(
-        r"(?ims)^[ \t]*&VDW_POTENTIAL\b[^\n]*\n.*?"
-        r"^[ \t]*&END\s+VDW_POTENTIAL\b[^\n]*(?:\n|$)"
-    )
-    vdw_matches = list(vdw_pattern.finditer(xc.group("body")))
-    if len(vdw_matches) > 1:
-        raise CalculationInputError(
-            "D3(BJ) input generation found ambiguous duplicate &VDW_POTENTIAL sections",
-            code="CP2K_BUILDER_RESULT_INVALID",
+        upsert_section(
+            tree,
+            "force_eval.dft.xc.vdw_potential.pair_potential",
+            {
+                "type": configuration["cp2k_type"],
+                "reference_functional": configuration["reference_functional"],
+                "parameter_file_name": configuration["parameter_file"],
+                "r_cutoff": float(configuration["r_cutoff_angstrom"]),
+            },
+            replace=True,
         )
-
-    vdw_indent = (
-        re.match(r"(?m)^([ \t]*)&VDW_POTENTIAL", vdw_matches[0].group(0)).group(1)
-        if vdw_matches
-        else xc.group("indent") + "  "
-    )
-    pair_indent = vdw_indent + "  "
-    keyword_indent = pair_indent + "  "
-    block = "\n".join((
-        f"{vdw_indent}&VDW_POTENTIAL",
-        f"{pair_indent}POTENTIAL_TYPE PAIR_POTENTIAL",
-        f"{pair_indent}&PAIR_POTENTIAL",
-        f"{keyword_indent}TYPE {configuration['cp2k_type']}",
-        f"{keyword_indent}REFERENCE_FUNCTIONAL {configuration['reference_functional']}",
-        f"{keyword_indent}PARAMETER_FILE_NAME {configuration['parameter_file']}",
-        f"{keyword_indent}R_CUTOFF {configuration['r_cutoff_angstrom']:.10g}",
-        f"{pair_indent}&END PAIR_POTENTIAL",
-        f"{vdw_indent}&END VDW_POTENTIAL",
-    )) + "\n"
-
-    body = xc.group("body")
-    if vdw_matches:
-        match = vdw_matches[0]
-        body = body[:match.start()] + block + body[match.end():]
-    else:
-        if body and not body.endswith("\n"):
-            body += "\n"
-        body += block
-    revised = (
-        text[:xc.start()]
-        + xc.group("indent") + "&XC" + xc.group("header") + "\n"
-        + body
-        + xc.group("endindent") + "&END XC" + xc.group("endtail") + "\n"
-        + text[xc.end():]
-    )
-    required = (
-        "&VDW_POTENTIAL",
-        "POTENTIAL_TYPE PAIR_POTENTIAL",
-        "&PAIR_POTENTIAL",
-        f"TYPE {configuration['cp2k_type']}",
-        f"REFERENCE_FUNCTIONAL {configuration['reference_functional']}",
-        f"PARAMETER_FILE_NAME {configuration['parameter_file']}",
-        f"R_CUTOFF {configuration['r_cutoff_angstrom']:.10g}",
-        "&END PAIR_POTENTIAL",
-        "&END VDW_POTENTIAL",
-    )
-    if len(re.findall(r"(?im)^[ \t]*&VDW_POTENTIAL\b", revised)) != 1 or any(item not in revised for item in required):
+        return serialize_ast(tree)
+    except Exception as exc:
         raise CalculationInputError(
-            "D3(BJ) &VDW_POTENTIAL block did not survive deterministic input translation",
+            f"D3(BJ) AST construction failed: {type(exc).__name__}: {exc}",
             code="CP2K_BUILDER_RESULT_INVALID",
-        )
-    return revised
+        ) from exc
 
 
 def _remove_cp2k_center_coordinates(text: str) -> str:
-    """Remove CP2K coordinate-centering sections without changing atom coordinates."""
-    return re.sub(
-        r"(?ims)^[ \t]*&CENTER_COORDINATES\b[^\n]*\n.*?"
-        r"^[ \t]*&END\s+CENTER_COORDINATES\b[^\n]*(?:\n|$)",
-        "",
-        text,
-    )
+    """Remove unsupported CENTER_COORDINATES sections through the AST."""
+    try:
+        tree = parse_to_ast(text)
+        remove_section(tree, "center_coordinates")
+        return serialize_ast(tree)
+    except Exception as exc:
+        raise CalculationInputError(
+            f"CENTER_COORDINATES AST removal failed: {type(exc).__name__}: {exc}",
+            code="CP2K_BUILDER_RESULT_INVALID",
+        ) from exc
 
 
 _CP2K_BS_GROUP_KEYS = {"kind_label", "element", "atom_indices", "alpha", "beta"}
@@ -525,42 +480,20 @@ def _inject_cp2k_broken_symmetry_sections(
     input_text: str,
     groups: list[dict[str, Any]],
 ) -> str:
-    """Insert standard CP2K KIND/BS/ALPHA/BETA sections into Builder KIND blocks."""
-    for group in groups:
-        kind_label = group["kind_label"]
-        pattern = re.compile(
-            rf"(?im)^(?P<indent>[ \t]*)&KIND[ \t]+{re.escape(kind_label)}(?:[ \t]+[^\r\n]*)?[ \t]*\r?\n"
-            rf"(?P<body>.*?)(?P<end>^[ \t]*&END[ \t]+KIND\b[^\r\n]*)",
-            flags=re.DOTALL,
-        )
-        matches = list(pattern.finditer(input_text))
-        if len(matches) != 1:
-            raise _cp2k_bs_error(
-                f"generated CP2K deck must contain exactly one &KIND {kind_label} block"
+    """Merge all broken-symmetry KIND occupations into one AST serialization."""
+    try:
+        tree = parse_to_ast(input_text)
+        for group in groups:
+            upsert_kind_bs(
+                tree,
+                str(group["kind_label"]),
+                {"alpha": group["alpha"], "beta": group["beta"]},
             )
-        match = matches[0]
-        body = match.group("body")
-        if re.search(r"(?im)^\s*&BS\b", body):
-            raise _cp2k_bs_error(
-                f"generated &KIND {kind_label} already contains &BS; refusing duplicate occupation declarations"
-            )
-        bs_indent = match.group("indent") + "  "
-        lines = [bs_indent + "&BS"]
-        for spin in ("alpha", "beta"):
-            spin_indent = bs_indent + "  "
-            values = group[spin]
-            lines.extend([
-                spin_indent + f"&{spin.upper()}",
-                spin_indent + "  NEL " + " ".join(str(value) for value in values["nel"]),
-                spin_indent + "  L " + " ".join(str(value) for value in values["l"]),
-                spin_indent + "  N " + " ".join(str(value) for value in values["n"]),
-                spin_indent + f"&END {spin.upper()}",
-            ])
-        lines.append(bs_indent + "&END BS")
-        block = "\n".join(lines) + "\n"
-        insertion = match.start("end")
-        input_text = input_text[:insertion] + block + input_text[insertion:]
-    return input_text
+        return serialize_ast(tree)
+    except Exception as exc:
+        raise _cp2k_bs_error(
+            f"broken-symmetry AST construction failed: {type(exc).__name__}: {exc}"
+        ) from exc
 
 
 CP2K_REQUIRED_METHOD = {
