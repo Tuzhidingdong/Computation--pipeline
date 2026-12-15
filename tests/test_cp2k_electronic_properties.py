@@ -274,7 +274,7 @@ def test_cdd_fragment_workflow_builds_three_frozen_energy_decks_and_manifest():
     for deck in decks.values():
         assert "RUN_TYPE ENERGY" in deck
         assert not re.search(r"(?im)^[ \t]*&CENTER_COORDINATES\b", deck)
-        assert "ABC 30 30 30" in deck
+        assert _cell_lengths(deck) == pytest.approx((30.0, 30.0, 30.0))
         assert "CUTOFF 500" in deck
         assert "REL_CUTOFF 60" in deck
         assert "PSOLVER WAVELET" in deck
@@ -406,7 +406,7 @@ def test_fukui_workflow_freezes_coordinates_and_marks_boundary_charge_monitor():
     assert set(decks) == {"neutral_n", "cation_n_minus_1", "anion_n_plus_1"}
     assert _coordinate_rows(decks["neutral_n"]) == _coordinate_rows(SYNTHETIC_ENERGY_DECK)
     for deck in decks.values():
-        assert "ABC 30 30 30" in deck
+        assert _cell_lengths(deck) == pytest.approx((30.0, 30.0, 30.0))
         assert "CUTOFF 500" in deck
         assert "REL_CUTOFF 60" in deck
         assert "PSOLVER WAVELET" in deck
