@@ -11,6 +11,7 @@ restart lineage or missing target sections.
 """
 from __future__ import annotations
 
+import copy
 import hashlib
 import json
 import math
@@ -478,7 +479,10 @@ def resolve_scf_strategy(system: Mapping[str, Any] | None = None,
     }
 
 
-def ensure_ot_solver(deck: str, strategy: Mapping[str, Any]) -> tuple[str, bool]:
+def ensure_ot_solver(
+    deck: str, strategy: Mapping[str, Any], *,
+    _ast_tree: dict[str, Any] | None = None, _serialize: bool = True,
+) -> tuple[str, bool]:
     """Apply the resolved OT strategy with typed CP2K AST nodes."""
     if not isinstance(deck, str) or not isinstance(strategy, Mapping):
         raise CP2KInputPolicyError("deck and strategy are required")
@@ -504,7 +508,10 @@ def ensure_ot_solver(deck: str, strategy: Mapping[str, Any]) -> tuple[str, bool]
         if token not in {"2PNT", "3PNT", "GOLD"}:
             raise CP2KInputPolicyError("unsupported OT LINESEARCH")
         values["linesearch"] = token
-    tree = parse_to_ast(deck)
+    tree = _ast_tree if _ast_tree is not None else parse_to_ast(deck)
+    if not isinstance(tree, dict):
+        raise CP2KInputPolicyError("_ast_tree must be a mutable CP2K AST dictionary")
+    before = copy.deepcopy(tree)
     remove_section(tree, "force_eval.dft.scf.diagonalization")
     upsert_section(tree, "force_eval.dft.scf.ot", values, replace=True)
     remove_section(tree, "force_eval.dft.scf.smear")
@@ -521,11 +528,14 @@ def ensure_ot_solver(deck: str, strategy: Mapping[str, Any]) -> tuple[str, bool]
         }, replace=True)
     else:
         remove_section(tree, "force_eval.dft.scf.outer_scf")
-    revised = _ast_serialize(tree, "OT solver update")
-    return revised, revised != deck
+    changed = tree != before
+    revised = _ast_serialize(tree, "OT solver update") if changed and _serialize else deck
+    return revised, changed
 
-
-def ensure_spin_population_print(deck: str, *, uks: bool, sections: list[str] | None = None) -> tuple[str, list[str]]:
+def ensure_spin_population_print(
+    deck: str, *, uks: bool, sections: list[str] | None = None,
+    _ast_tree: dict[str, Any] | None = None, _serialize: bool = True,
+) -> tuple[str, list[str]]:
     """Enable spin-population sections under FORCE_EVAL/DFT/PRINT using AST."""
     if not isinstance(deck, str):
         raise CP2KInputPolicyError("deck must be a string")
@@ -533,7 +543,9 @@ def ensure_spin_population_print(deck: str, *, uks: bool, sections: list[str] | 
         return deck, []
     if sections is None:
         sections = list(_section_policy("spin_population_policy").get("print_sections") or ["MULLIKEN", "HIRSHFELD"])
-    tree = parse_to_ast(deck)
+    tree = _ast_tree if _ast_tree is not None else parse_to_ast(deck)
+    if not isinstance(tree, dict):
+        raise CP2KInputPolicyError("_ast_tree must be a mutable CP2K AST dictionary")
     if not isinstance(tree.get("force_eval"), Mapping):
         raise CP2KInputPolicyError("cannot enable spin population prints: &FORCE_EVAL is missing")
     dft = _ast_section_at(tree, "force_eval.dft")
@@ -551,8 +563,8 @@ def ensure_spin_population_print(deck: str, *, uks: bool, sections: list[str] | 
             upsert_section(tree, f"force_eval.dft.print.{token.casefold()}")
     if not added:
         return deck, []
-    return _ast_serialize(tree, "spin population PRINT update"), added
-
+    revised = _ast_serialize(tree, "spin population PRINT update") if _serialize else deck
+    return revised, added
 
 def estimate_cp2k_walltime(
     atom_count: Any, task_type: Any, *, uks: bool = False,
@@ -608,18 +620,29 @@ def estimate_cp2k_walltime(
     }
 
 
-def ensure_global_walltime(deck: str, seconds: Any) -> tuple[str, bool]:
+def ensure_global_walltime(
+    deck: str, seconds: Any, *,
+    _ast_tree: dict[str, Any] | None = None, _serialize: bool = True,
+) -> tuple[str, bool]:
     """Insert or replace GLOBAL/WALLTIME as a typed AST keyword."""
     value = _positive_int(seconds)
     if value is None:
         raise CP2KInputPolicyError("WALLTIME requires a positive integer number of seconds")
-    tree = parse_to_ast(deck)
-    if _ast_direct_key(tree, "global") is None:
+    tree = _ast_tree if _ast_tree is not None else parse_to_ast(deck)
+    if not isinstance(tree, dict):
+        raise CP2KInputPolicyError("_ast_tree must be a mutable CP2K AST dictionary")
+    global_key = _ast_direct_key(tree, "global")
+    if global_key is None:
         raise CP2KInputPolicyError("cannot emit WALLTIME: &GLOBAL section is missing")
-    upsert_keyword(tree, "global", "walltime", value)
-    revised = _ast_serialize(tree, "GLOBAL/WALLTIME update")
-    return revised, revised != deck
-
+    global_section = tree[global_key]
+    if not isinstance(global_section, dict):
+        raise CP2KInputPolicyError("GLOBAL is not a unique CP2K AST section")
+    old_key = _ast_direct_key(global_section, "walltime")
+    changed = old_key is None or _positive_int(global_section[old_key]) != value
+    if changed:
+        upsert_keyword(tree, "global", "walltime", value)
+    revised = _ast_serialize(tree, "GLOBAL/WALLTIME update") if changed and _serialize else deck
+    return revised, changed
 
 def prepare_restart_binding(
     binding: Mapping[str, Any], *, role: str,
