@@ -258,9 +258,9 @@ def test_structured_orca_builder_emits_opt_freq_ri_grid_blocks_and_smd(tmp_path,
         "auxiliary_basis": "def2/J",
         "integration_grid": 5,
         "solvent": {"name": "water", "model": "SMD"},
-        "scf": {"maxiter": 80, "guess": "PAtom"},
-        "geom": {"maxiter": 180, "tolenergy": 1.0e-7},
-        "freq": {"temperature": 298.15},
+        "scf": {"MaxIter": 80, "guess": "PAtom"},
+        "geom": {"MaxIter": 180, "TolEnergy": 1.0e-7},
+        "freq": {"Temperature": 298.15},
     })
     plan.calculations[0]["operation"] = "orca.opt_freq"
     deck = backend.generate_input(plan, plan.calculations[0], context={})
@@ -268,7 +268,7 @@ def test_structured_orca_builder_emits_opt_freq_ri_grid_blocks_and_smd(tmp_path,
     assert "! B3LYP def2-SVP Opt Freq TightSCF D3BJ RIJCOSX def2/J Grid5" in deck
     assert "%scf" in deck and "MaxIter 80" in deck
     assert "%geom" in deck and "MaxIter 180" in deck
-    assert "%freq" in deck and "temperature 298.15" in deck
+    assert "%freq" in deck and "Temperature 298.15" in deck
     assert "%cpcm" in deck and "smd true" in deck and "smdsolvent water" in deck
     assert "SMD(water)" not in deck
 
