@@ -124,26 +124,189 @@ def _cp2k_dispersion_configuration(method: Mapping[str, Any]) -> dict[str, Any] 
     }
 
 
+def _cp2k_ast_mapping_at(tree: dict[str, Any], path: str) -> dict[str, Any]:
+    node = tree
+    for name in path.split("."):
+        matches = [
+            key for key in node
+            if str(key).casefold().lstrip("+") == name.casefold()
+        ]
+        if len(matches) > 1:
+            raise CalculationInputError(
+                f"ambiguous CP2K AST section {path!r}",
+                code="CP2K_BUILDER_RESULT_INVALID",
+            )
+        if not matches:
+            raise CalculationInputError(
+                f"missing CP2K AST section {path!r}",
+                code="CP2K_BUILDER_RESULT_INVALID",
+            )
+        value = node[matches[0]]
+        if isinstance(value, list):
+            if len(value) != 1 or not isinstance(value[0], dict):
+                raise CalculationInputError(
+                    f"repeated CP2K AST section {path!r} is ambiguous",
+                    code="CP2K_BUILDER_RESULT_INVALID",
+                )
+            value = value[0]
+        if not isinstance(value, dict):
+            raise CalculationInputError(
+                f"CP2K AST path {path!r} collides with a keyword",
+                code="CP2K_BUILDER_RESULT_INVALID",
+            )
+        node = value
+    return node
+
+
+def _apply_cp2k_d3bj_ast(tree: dict[str, Any], configuration: Mapping[str, Any]) -> None:
+    upsert_section(tree, "force_eval.dft.xc.vdw_potential", {
+        "potential_type": "PAIR_POTENTIAL",
+    })
+    upsert_section(tree, "force_eval.dft.xc.vdw_potential.pair_potential", {
+        "type": configuration["cp2k_type"],
+        "reference_functional": configuration["reference_functional"],
+        "parameter_file_name": configuration["parameter_file"],
+        "r_cutoff": float(configuration["r_cutoff_angstrom"]),
+    }, replace=True)
+
+
+def _remove_cp2k_center_coordinates_ast(tree: dict[str, Any]) -> int:
+    return remove_section(tree, "center_coordinates")
+
+
+def _rewrite_cp2k_coordinate_kind_labels_ast(
+    tree: dict[str, Any], atoms: list[tuple[str, float, float, float]]
+) -> None:
+    coord = _cp2k_ast_mapping_at(tree, "force_eval.subsys.coord")
+    raw_rows = coord.get("*", coord.get("+*"))
+    rows = raw_rows if isinstance(raw_rows, list) else [raw_rows] if isinstance(raw_rows, str) else []
+    if len(rows) != len(atoms) or any(not isinstance(row, str) for row in rows):
+        raise _cp2k_bs_error(
+            "generated &COORD must contain exactly one row per resolved structure atom"
+        )
+    number = r"[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[Ee][+-]?\d+)?"
+    row_pattern = re.compile(rf"^(?P<label>\S+)(?P<rest>\s+{number}\s+{number}\s+{number}.*)$")
+    rewritten: list[str] = []
+    for index, (row, atom) in enumerate(zip(rows, atoms)):
+        match = row_pattern.match(row.strip())
+        if match is None:
+            raise _cp2k_bs_error(f"malformed generated &COORD row {index + 1}")
+        rewritten.append(str(atom[0]) + match.group("rest"))
+    coord["*"] = rewritten
+
+
+def _inject_cp2k_broken_symmetry_ast(
+    tree: dict[str, Any], groups: list[dict[str, Any]]
+) -> None:
+    for group in groups:
+        upsert_kind_bs(
+            tree,
+            str(group["kind_label"]),
+            {"alpha": group["alpha"], "beta": group["beta"]},
+        )
+
+
+def _inject_cp2k_geo_opt_trajectory_ast(tree: dict[str, Any], output_name: str) -> None:
+    normalized_name = str(output_name).replace("\\", "/")
+    if (
+        not normalized_name or "/" in normalized_name
+        or normalized_name in {".", ".."} or "\n" in normalized_name or "\r" in normalized_name
+        or re.match(r"^[A-Za-z]:", normalized_name)
+    ):
+        raise CalculationInputError(
+            "CP2K optimized_structure output must be a safe basename",
+            code="CP2K_OUTPUT_PATH_UNSAFE",
+        )
+    _cp2k_ast_mapping_at(tree, "motion.geo_opt")
+    upsert_section(tree, "motion.print.trajectory", {
+        "format": "XYZ",
+        "filename": normalized_name,
+        "each": {"geo_opt": 1},
+    }, replace=True)
+
+
+def _inject_cp2k_vibrational_analysis_ast(
+    tree: dict[str, Any], plan: Any, stage: Mapping[str, Any]
+) -> None:
+    if any(str(key).casefold().lstrip("+") == "vibrational_analysis" for key in tree):
+        raise CalculationInputError(
+            "CP2K Builder already emitted &VIBRATIONAL_ANALYSIS; refusing duplicate or implicit settings",
+            code="CP2K_GENERATED_DECK_INVALID",
+        )
+    if any(str(key).casefold().lstrip("+") in {"motion", "geo_opt"} for key in tree):
+        raise CalculationInputError(
+            "VIBRATIONAL_ANALYSIS input must not contain unrelated &MOTION or &GEO_OPT sections",
+            code="CP2K_GENERATED_DECK_INVALID",
+        )
+    global_node = _cp2k_ast_mapping_at(tree, "global")
+    run_type_key = next(
+        (key for key in global_node if str(key).casefold().lstrip("+") == "run_type"), None
+    )
+    if run_type_key is None:
+        raise CalculationInputError(
+            "CP2K vibrational-analysis base deck must declare RUN_TYPE in &GLOBAL",
+            code="CP2K_GENERATED_DECK_INVALID",
+        )
+    source_run_type = str(global_node[run_type_key]).strip().upper()
+    if source_run_type not in {"ENERGY", "ENERGY_FORCE", "VIBRATIONAL_ANALYSIS"}:
+        raise CalculationInputError(
+            f"cannot promote CP2K base RUN_TYPE {source_run_type!r} to VIBRATIONAL_ANALYSIS",
+            code="CP2K_GENERATED_DECK_INVALID",
+        )
+    global_node[run_type_key] = "VIBRATIONAL_ANALYSIS"
+    settings = cp2k_vibrational_analysis_settings(plan, stage)
+    directives: list[str] = []
+    if settings["dx_angstrom"] is not None:
+        directives.append(f"  DX [angstrom] {settings['dx_angstrom']:.12g}")
+    if settings["thermochemistry"]:
+        directives.extend([
+            "  THERMOCHEMISTRY T",
+            f"  TC_TEMPERATURE [K] {settings['temperature_k']:.12g}",
+            f"  TC_PRESSURE [Pa] {settings['pressure_pa']:.12g}",
+        ])
+    output_files = stage.get("output_files")
+    output_files = output_files if isinstance(output_files, Mapping) else {}
+    output_name = str(output_files.get("vibrational_analysis") or "vibrational_analysis.vibLog")
+    if (
+        not output_name.endswith(".vibLog")
+        or not re.fullmatch(r"[A-Za-z0-9_.=-]+", output_name)
+        or output_name in {"", ".", ".."}
+    ):
+        raise CalculationInputError(
+            "vibrational_analysis output file must have a safe .vibLog basename",
+            code="CP2K_VIBRATIONAL_OUTPUT_INVALID",
+        )
+    directives.extend([
+        "  &PRINT",
+        "    &PROGRAM_RUN_INFO ON",
+        f"      FILENAME ={output_name}",
+        "    &END PROGRAM_RUN_INFO",
+        "  &END PRINT",
+    ])
+    fragment = (
+        "&GLOBAL\n  RUN_TYPE ENERGY\n&END GLOBAL\n"
+        "&VIBRATIONAL_ANALYSIS\n"
+        + ("\n".join(directives) + "\n" if directives else "")
+        + "&END VIBRATIONAL_ANALYSIS\n"
+    )
+    parsed_fragment = parse_to_ast(fragment)
+    vib_key = next(
+        (key for key in parsed_fragment if str(key).casefold().lstrip("+") == "vibrational_analysis"),
+        None,
+    )
+    if vib_key is None:
+        raise CalculationInputError(
+            "cp2k-input-tools did not parse VIBRATIONAL_ANALYSIS",
+            code="CP2K_GENERATED_DECK_INVALID",
+        )
+    tree[vib_key] = parsed_fragment[vib_key]
+
+
 def _inject_cp2k_d3bj(text: str, configuration: Mapping[str, Any]) -> str:
     """Merge D3(BJ) into the CP2K AST and serialize the deck exactly once."""
     try:
         tree = parse_to_ast(text)
-        upsert_section(
-            tree,
-            "force_eval.dft.xc.vdw_potential",
-            {"potential_type": "PAIR_POTENTIAL"},
-        )
-        upsert_section(
-            tree,
-            "force_eval.dft.xc.vdw_potential.pair_potential",
-            {
-                "type": configuration["cp2k_type"],
-                "reference_functional": configuration["reference_functional"],
-                "parameter_file_name": configuration["parameter_file"],
-                "r_cutoff": float(configuration["r_cutoff_angstrom"]),
-            },
-            replace=True,
-        )
+        _apply_cp2k_d3bj_ast(tree, configuration)
         return serialize_ast(tree)
     except Exception as exc:
         raise CalculationInputError(
@@ -156,7 +319,7 @@ def _remove_cp2k_center_coordinates(text: str) -> str:
     """Remove unsupported CENTER_COORDINATES sections through the AST."""
     try:
         tree = parse_to_ast(text)
-        remove_section(tree, "center_coordinates")
+        _remove_cp2k_center_coordinates_ast(tree)
         return serialize_ast(tree)
     except Exception as exc:
         raise CalculationInputError(
@@ -432,48 +595,17 @@ def _rewrite_cp2k_coordinate_kind_labels(
     input_text: str,
     atoms: list[tuple[str, float, float, float]],
 ) -> str:
-    """Bind COORD labels to the exact input atom order used by the frozen structure."""
-    number = r"[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[Ee][+-]?\d+)?"
-    coordinate_line = re.compile(
-        rf"^(?P<indent>[ \t]*)(?P<label>\S+)(?P<sep1>[ \t]+)(?P<x>{number})"
-        rf"(?P<sep2>[ \t]+)(?P<y>{number})(?P<sep3>[ \t]+)(?P<z>{number})(?P<tail>.*)$"
-    )
-    lines = input_text.splitlines(keepends=True)
-    in_coord = False
-    coord_sections = 0
-    coordinate_index = 0
-    for line_index, line in enumerate(lines):
-        content = line.rstrip("\r\n")
-        stripped = content.strip()
-        if not in_coord and re.match(r"^&COORD(?:\s|$)", stripped, flags=re.IGNORECASE):
-            coord_sections += 1
-            in_coord = True
-            continue
-        if in_coord and re.match(r"^&END\s+COORD\b", stripped, flags=re.IGNORECASE):
-            in_coord = False
-            continue
-        if not in_coord:
-            continue
-        match = coordinate_line.match(content)
-        if match is None:
-            continue
-        if coordinate_index >= len(atoms):
-            raise _cp2k_bs_error("generated &COORD contains more atoms than the resolved structure")
-        expected_label = str(atoms[coordinate_index][0])
-        lines[line_index] = (
-            match.group("indent") + expected_label
-            + match.group("sep1") + match.group("x")
-            + match.group("sep2") + match.group("y")
-            + match.group("sep3") + match.group("z")
-            + match.group("tail")
-            + line[len(content):]
-        )
-        coordinate_index += 1
-    if in_coord or coord_sections != 1 or coordinate_index != len(atoms):
+    """Bind COORD labels to the resolved atom order through the AST."""
+    try:
+        tree = parse_to_ast(input_text)
+        _rewrite_cp2k_coordinate_kind_labels_ast(tree, atoms)
+        return serialize_ast(tree)
+    except CalculationInputError:
+        raise
+    except Exception as exc:
         raise _cp2k_bs_error(
-            "generated &COORD must contain exactly one closed section and one coordinate row per resolved structure atom"
-        )
-    return "".join(lines)
+            f"CP2K coordinate KIND-label AST update failed: {type(exc).__name__}: {exc}"
+        ) from exc
 
 
 def _inject_cp2k_broken_symmetry_sections(
@@ -483,12 +615,7 @@ def _inject_cp2k_broken_symmetry_sections(
     """Merge all broken-symmetry KIND occupations into one AST serialization."""
     try:
         tree = parse_to_ast(input_text)
-        for group in groups:
-            upsert_kind_bs(
-                tree,
-                str(group["kind_label"]),
-                {"alpha": group["alpha"], "beta": group["beta"]},
-            )
+        _inject_cp2k_broken_symmetry_ast(tree, groups)
         return serialize_ast(tree)
     except Exception as exc:
         raise _cp2k_bs_error(
