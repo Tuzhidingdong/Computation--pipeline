@@ -44,6 +44,14 @@ def _nonnegative_int(value: str) -> bool:
     return value.isdigit()
 
 
+def _finite_float(value: str, *, minimum: float | None = None) -> bool:
+    try:
+        number = float(value)
+    except (TypeError, ValueError, OverflowError):
+        return False
+    return math.isfinite(number) and (minimum is None or number >= minimum)
+
+
 def validate_lammps_input_syntax(
     script_text: str,
     *,
@@ -124,8 +132,8 @@ def validate_lammps_input_syntax(
                 if spec.get("max") and version and _ORDER[version] > _ORDER[spec["max"]]:
                     errors.append(f"pair_style {selected_style!r} is not supported by LAMMPS {version}")
                 required_packages = set(spec["packages"])
-                if required_packages and packages and not required_packages.issubset(packages):
-                    errors.append(f"pair_style {selected_style!r} requires package(s) {sorted(required_packages)}")
+                if required_packages and not required_packages.issubset(packages):
+                    errors.append(f"pair_style {selected_style!r} requires declared target package(s) {sorted(required_packages)}")
                 metal_only = {"eam", "eam/alloy", "eam/fs", "meam", "tersoff", "mace"}
                 if selected_style in metal_only and units and units != "metal":
                     errors.append(f"pair_style {selected_style!r} requires units metal")
@@ -163,8 +171,8 @@ def validate_lammps_input_syntax(
         elif args[0].casefold() != "none":
             if args[0].casefold() not in supported_kspace or len(args) != 2 or not _positive_float(args[1]):
                 errors.append("kspace_style requires a supported style (pppm/ewald/msm) and positive accuracy")
-            if packages and "KSPACE" not in packages:
-                errors.append("kspace_style requires the KSPACE package")
+            if "KSPACE" not in packages:
+                errors.append("kspace_style requires the declared target KSPACE package")
         if selected_style and "coul" in selected_style and not entries("kspace_style"):
             errors.append("Coulomb long-range pair_style requires an explicit kspace_style")
 
@@ -207,13 +215,22 @@ def validate_lammps_input_syntax(
             if len(args) != expected:
                 errors.append(f"line {lineno}: fix {style} requires {expected} arguments after the command")
             if len(args) >= 7:
-                if args[3].casefold() != "temp" or any(not _positive_float(value) for value in args[4:7]):
-                    errors.append(f"line {lineno}: fix {style} requires temp Tstart Tstop Tdamp with positive values")
+                if (
+                    args[3].casefold() != "temp"
+                    or not _finite_float(args[4], minimum=0)
+                    or not _finite_float(args[5], minimum=0)
+                    or not _positive_float(args[6])
+                ):
+                    errors.append(f"line {lineno}: fix {style} requires non-negative finite temperatures and positive Tdamp")
             if style == "npt" and len(args) >= 11:
                 if args[7].casefold() not in {"iso", "aniso", "tri", "x", "y", "z", "xy", "xz", "yz"}:
                     errors.append(f"line {lineno}: unsupported fix npt pressure mode")
-                if any(not _positive_float(value) for value in args[8:11]):
-                    errors.append(f"line {lineno}: fix npt pressure/damping values must be positive")
+                if (
+                    not _finite_float(args[8])
+                    or not _finite_float(args[9])
+                    or not _positive_float(args[10])
+                ):
+                    errors.append(f"line {lineno}: fix npt requires finite pressure targets and positive pressure damping")
     for lineno, args in entries("unfix"):
         if len(args) != 1 or (args and args[0] not in fix_ids):
             errors.append(f"line {lineno}: unfix must reference one previously declared fix ID")
