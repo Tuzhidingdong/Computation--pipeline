@@ -288,7 +288,7 @@ def build_packed_mixture(
     Recipe:
       components: [{id, structure, molecule_count}, ...]
       target_density_g_cm3 OR box_lengths_angstrom
-      optional pbc, tolerance_angstrom (default 2.0), random_seed (fixed default)
+      optional pbc, tolerance (default 2.0; tolerance_angstrom is an alias), random_seed (fixed default)
       optional slab_or_solute_fixed: {structure, kind, fill_region_angstrom}
 
     structure accepts ASE Atoms, a StructureMapping, an XYZ path, or
@@ -432,10 +432,6 @@ def build_packed_mixture(
         return _needs_decision(*region_issues)
 
     target = Path(output_dir).expanduser().resolve()
-    expected_outputs = (
-        "packmol.inp", "packmol.log", "packed.xyz", "mixture.xyz",
-        "mixture.extxyz", "cell_metadata.json", "run_manifest.json",
-    )
     if target.exists() and any(target.iterdir()):
         return _needs_decision(
             "output_dir must be empty; refusing to overwrite pre-existing files"
