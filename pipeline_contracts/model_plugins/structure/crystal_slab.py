@@ -384,9 +384,14 @@ def build_crystal_slab(source: Any, recipe: Mapping[str, Any]) -> dict[str, Any]
             primitive=bool(recipe.get("primitive", False)),
             reorient_lattice=bool(recipe.get("reorient_lattice", True)),
         )
-        slabs = generator.get_slabs(
-            symmetrically_distinct=bool(recipe.get("symmetrically_distinct", True))
-        )
+        import inspect
+        get_slabs_parameters = inspect.signature(generator.get_slabs).parameters
+        get_slabs_options = {}
+        if "symmetrically_distinct" in get_slabs_parameters:
+            get_slabs_options["symmetrically_distinct"] = bool(
+                recipe.get("symmetrically_distinct", True)
+            )
+        slabs = generator.get_slabs(**get_slabs_options)
         candidates = []
         rejected = []
         repeat = None
