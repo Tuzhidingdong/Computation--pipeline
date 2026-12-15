@@ -15,6 +15,7 @@ from pathlib import Path
 from typing import Any, Mapping, Sequence
 
 from .cp2k_input_policy import CP2KInputPolicyError, bind_restart_artifacts
+from .cp2k_ast_builder import parse_to_ast, remove_section, serialize_ast
 from .cp2k_ast_guard import validate_cp2k_deck_syntax
 
 
@@ -350,6 +351,55 @@ def _validate_and_replace_coordinates(deck: str, final_structure: Any) -> tuple[
     return _replace_section_body(deck, coord, "".join(new_lines)), len(current_rows)
 
 
+def _ast_mutable_section(tree: dict[str, Any], path: str) -> dict[str, Any]:
+    node = tree
+    for name in path.split("."):
+        key = next((candidate for candidate in node if str(candidate).casefold().lstrip("+") == name.casefold()), None)
+        if key is None:
+            node[name.casefold()] = {}
+            key = name.casefold()
+        value = node[key]
+        if isinstance(value, list):
+            if len(value) != 1 or not isinstance(value[0], dict):
+                raise CP2KVibrationalWorkflowError(f"ambiguous CP2K AST section {path!r}")
+            value = value[0]
+        if not isinstance(value, dict):
+            raise CP2KVibrationalWorkflowError(f"CP2K AST path {path!r} collides with a keyword")
+        node = value
+    return node
+
+
+def _validated_coordinate_tree(
+    deck: str, final_structure: Any
+) -> tuple[dict[str, Any], int]:
+    """Validate final geometry and replace COORD rows in a parsed AST."""
+    _coord_match, current_rows, template_unit = _coordinate_section(deck)
+    final_rows = _parse_final_structure(final_structure)
+    if len(final_rows) != len(current_rows):
+        raise CP2KVibrationalWorkflowError(
+            f"coordinate mismatch: optimized template has {len(current_rows)} atoms, "
+            f"final frame has {len(final_rows)}"
+        )
+    subsys = _one_section(deck, "SUBSYS")
+    kinds = _kind_to_element(deck, subsys)
+    output_rows: list[str] = []
+    factor = 1.0 if template_unit == "ANGSTROM" else 1.0 / _BOHR_ANGSTROM
+    for index, ((old_label, _old_xyz), (final_label, xyz_angstrom)) in enumerate(zip(current_rows, final_rows)):
+        expected_element = kinds[old_label] if old_label in kinds else _normalize_element(old_label)
+        if final_label is not None and final_label != expected_element:
+            raise CP2KVibrationalWorkflowError(
+                f"coordinate mismatch at atom {index}: template element "
+                f"{expected_element}, final-frame element {final_label}"
+            )
+        x, y, z = (component * factor for component in xyz_angstrom)
+        output_rows.append(f"{old_label} {x:.12f} {y:.12f} {z:.12f}")
+    tree = parse_to_ast(deck)
+    coord = _ast_mutable_section(tree, "force_eval.subsys.coord")
+    coord["*"] = output_rows
+    remove_section(tree, "center_coordinates")
+    return tree, len(current_rows)
+
+
 def _validate_active_indices(atom_count: int, indices: Sequence[int] | None) -> tuple[list[int], list[int], str]:
     if indices is None:
         active = list(range(atom_count))
@@ -397,92 +447,64 @@ def build_cp2k_vibrational_input(
     local_wfn_path: str | Path | None = None,
     expected_parent_run_id: str | None = None,
 ) -> tuple[str, dict[str, Any]]:
-    """Build a frozen-geometry CP2K VIBRATIONAL_ANALYSIS input deck.
-
-    final_frame_structure accepts XYZ text/path, CP2K coordinate-section text,
-    atom mappings, (element, x, y, z) records, or bare coordinate triples.
-    XYZ and bare coordinates are interpreted in Angstrom. Atom labels, when
-    supplied, are checked against the optimized input's KIND/COORD ordering.
-    When parallel_strategy contains total_mpi_ranks (or the compatible
-    mpi_ranks field), NPROC_REP defaults to that full job allocation; it is
-    not divided by replica_groups. The explicit nproc_rep argument still wins.
-    """
+    """Build a frozen-geometry vibration input by editing one CP2K AST."""
     if not isinstance(optimized_input, str) or not optimized_input.strip():
         raise CP2KVibrationalWorkflowError("optimized_input must be a non-empty CP2K input string")
-    deck = optimized_input
-    global_block = _one_section(deck, "GLOBAL")
+    global_block = _one_section(optimized_input, "GLOBAL")
     run_type = _direct_value(global_block.group("body"), global_block.group("indent"), "RUN_TYPE")
     if (run_type or "").upper() not in {"GEO_OPT", "VIBRATIONAL_ANALYSIS"}:
         raise CP2KVibrationalWorkflowError(
             "optimized input must declare GLOBAL/RUN_TYPE GEO_OPT or VIBRATIONAL_ANALYSIS"
         )
-    deck, atom_count = _validate_and_replace_coordinates(deck, final_frame_structure)
-    deck = _remove_sections(deck, "CENTER_COORDINATES")
+
+    tree, atom_count = _validated_coordinate_tree(optimized_input, final_frame_structure)
     active, fixed, mode = _validate_active_indices(atom_count, active_atom_indices_0based)
 
-    # EPS_SCF belongs to DFT/SCF, never directly to DFT. Migrate legacy
-    # DFT-level values if present and synchronize an existing OUTER_SCF.
-    dft = _one_section(deck, "DFT")
+    # Preserve the tighter of the template and requested EPS_SCF values.
+    dft = _ast_mutable_section(tree, "force_eval.dft")
+    scf = _ast_mutable_section(tree, "force_eval.dft.scf")
+    def ast_direct(section: Mapping[str, Any], name: str) -> str | None:
+        key = next((candidate for candidate in section if str(candidate).casefold().lstrip("+") == name.casefold()), None)
+        return str(section[key]) if key is not None else None
     requested_eps = _positive_number(eps_scf, "eps_scf")
-    dft_body = dft.group("body")
-    scf_blocks = _child_sections(dft_body, dft.group("indent"), "SCF")
-    if len(scf_blocks) != 1:
-        raise CP2KVibrationalWorkflowError(
-            f"expected exactly one &DFT/&SCF section, found {len(scf_blocks)}"
-        )
-    scf = scf_blocks[0]
-    scf_old = _direct_value(scf.group("body"), scf.group("indent"), "EPS_SCF")
-    legacy_dft_old = _direct_value(dft_body, dft.group("indent"), "EPS_SCF")
-    old_eps = scf_old if scf_old is not None else legacy_dft_old
+    old_eps = ast_direct(scf, "eps_scf") or ast_direct(dft, "eps_scf")
     if old_eps is not None:
-        old_tokens = old_eps.split()
         try:
-            old_value = _positive_number(old_tokens[0], "template EPS_SCF")
+            old_value = _positive_number(str(old_eps).split()[0], "template EPS_SCF")
         except (IndexError, CP2KVibrationalWorkflowError):
             old_value = requested_eps
         selected_eps = min(old_value, requested_eps)
     else:
         selected_eps = requested_eps
+    scf["eps_scf"] = selected_eps
+    dft_eps_key = next((candidate for candidate in dft if str(candidate).casefold().lstrip("+") == "eps_scf"), None)
+    if dft_eps_key is not None:
+        del dft[dft_eps_key]
+    outer_key = next((candidate for candidate in scf if str(candidate).casefold().lstrip("+") == "outer_scf"), None)
+    if outer_key is not None:
+        outer = scf[outer_key]
+        if isinstance(outer, list):
+            if len(outer) != 1 or not isinstance(outer[0], dict):
+                raise CP2KVibrationalWorkflowError("multiple &SCF/&OUTER_SCF sections are ambiguous")
+            outer = outer[0]
+        if not isinstance(outer, dict):
+            raise CP2KVibrationalWorkflowError("SCF/OUTER_SCF is not a section")
+        outer["eps_scf"] = selected_eps
 
-    scf_body = _set_direct_keywords(
-        scf.group("body"), scf.group("indent"),
-        {"EPS_SCF": f"{selected_eps:.8g}"},
-    )
-    outer_scf_blocks = _child_sections(scf_body, scf.group("indent"), "OUTER_SCF")
-    if len(outer_scf_blocks) > 1:
-        raise CP2KVibrationalWorkflowError(
-            "multiple &SCF/&OUTER_SCF sections are ambiguous"
-        )
-    if outer_scf_blocks:
-        outer_scf = outer_scf_blocks[0]
-        outer_body = _set_direct_keywords(
-            outer_scf.group("body"), outer_scf.group("indent"),
-            {"EPS_SCF": f"{selected_eps:.8g}"},
-        )
-        scf_body = _replace_section_body(scf_body, outer_scf, outer_body)
-
-    dft_body = _replace_section_body(dft_body, scf, scf_body)
-    dft_body = _remove_direct_keywords(dft_body, dft.group("indent"), ["EPS_SCF"])
-    deck = _replace_section_body(deck, dft, dft_body)
-
-    global_block = _one_section(deck, "GLOBAL")
-    global_body = _set_direct_keywords(
-        global_block.group("body"), global_block.group("indent"),
-        {"RUN_TYPE": "VIBRATIONAL_ANALYSIS"},
-    )
-    deck = _replace_section_body(deck, global_block, global_body)
-
-    existing_vib = _section_matches(deck, "VIBRATIONAL_ANALYSIS")
-    if len(existing_vib) > 1:
+    # Resolve NPROC_REP against explicit caller/resource strategy before tree
+    # construction; replica_groups never divides the job-wide MPI allocation.
+    vib_original = _section_matches(optimized_input, "VIBRATIONAL_ANALYSIS")
+    if len(vib_original) > 1:
         raise CP2KVibrationalWorkflowError("duplicate &VIBRATIONAL_ANALYSIS sections are ambiguous")
     retained_nproc: int | None = None
-    if existing_vib:
-        old = _direct_value(existing_vib[0].group("body"), existing_vib[0].group("indent"), "NPROC_REP")
+    if vib_original:
+        old = _direct_value(vib_original[0].group("body"), vib_original[0].group("indent"), "NPROC_REP")
         if old is not None:
             try:
                 retained_nproc = _strict_integer(old, "template NPROC_REP")
             except CP2KVibrationalWorkflowError:
                 retained_nproc = None
+
     strategy_nproc: int | None = None
     strategy_nproc_source: str | None = None
     if parallel_strategy is not None:
@@ -490,44 +512,28 @@ def build_cp2k_vibrational_input(
             raise CP2KVibrationalWorkflowError("parallel_strategy must be a mapping")
         raw_strategy_nproc = parallel_strategy.get("nproc_rep")
         if raw_strategy_nproc is not None:
-            strategy_nproc = _strict_integer(
-                raw_strategy_nproc, "parallel_strategy.nproc_rep"
-            )
+            strategy_nproc = _strict_integer(raw_strategy_nproc, "parallel_strategy.nproc_rep")
             strategy_nproc_source = "parallel_strategy.nproc_rep"
         else:
-            # NPROC_REP must follow the total MPI allocation for this job.
-            # Do not divide by replica_groups: that field describes the
-            # replica topology, not a smaller job-wide MPI allocation.
             total_ranks = parallel_strategy.get("total_mpi_ranks")
             mpi_ranks = parallel_strategy.get("mpi_ranks")
             if total_ranks is not None and mpi_ranks is not None:
-                total_value = _strict_integer(
-                    total_ranks, "parallel_strategy.total_mpi_ranks"
-                )
-                mpi_value = _strict_integer(
-                    mpi_ranks, "parallel_strategy.mpi_ranks"
-                )
+                total_value = _strict_integer(total_ranks, "parallel_strategy.total_mpi_ranks")
+                mpi_value = _strict_integer(mpi_ranks, "parallel_strategy.mpi_ranks")
                 if total_value != mpi_value:
                     raise CP2KVibrationalWorkflowError(
                         "parallel_strategy.total_mpi_ranks and mpi_ranks disagree"
                     )
-                strategy_nproc = total_value
-                strategy_nproc_source = "parallel_strategy.total_mpi_ranks"
+                strategy_nproc, strategy_nproc_source = total_value, "parallel_strategy.total_mpi_ranks"
             elif total_ranks is not None:
-                strategy_nproc = _strict_integer(
-                    total_ranks, "parallel_strategy.total_mpi_ranks"
-                )
+                strategy_nproc = _strict_integer(total_ranks, "parallel_strategy.total_mpi_ranks")
                 strategy_nproc_source = "parallel_strategy.total_mpi_ranks"
             elif mpi_ranks is not None:
-                strategy_nproc = _strict_integer(
-                    mpi_ranks, "parallel_strategy.mpi_ranks"
-                )
+                strategy_nproc = _strict_integer(mpi_ranks, "parallel_strategy.mpi_ranks")
                 strategy_nproc_source = "parallel_strategy.mpi_ranks"
-            replica_groups = parallel_strategy.get("replica_groups")
-            if replica_groups is not None:
-                _strict_integer(
-                    replica_groups, "parallel_strategy.replica_groups"
-                )
+            if parallel_strategy.get("replica_groups") is not None:
+                _strict_integer(parallel_strategy["replica_groups"], "parallel_strategy.replica_groups")
+
     if nproc_rep is not None:
         selected_nproc = _strict_integer(nproc_rep, "nproc_rep")
         nproc_source = "explicit"
@@ -538,12 +544,16 @@ def build_cp2k_vibrational_input(
         selected_nproc = retained_nproc
         nproc_source = "template_vibrational_analysis"
     else:
-        selected_nproc = 1
-        nproc_source = "single_replica_default"
+        selected_nproc, nproc_source = 1, "single_replica_default"
+
     dx_value = _positive_number(dx_bohr, "dx_bohr")
     temp_value = _positive_number(temperature_k, "temperature_k")
     pressure_value = _positive_number(pressure_pa, "pressure_pa")
-    vib_block = (
+
+    # Reparse canonical snippets to let cp2k-input-tools supply the exact typed
+    # representation of unit-bearing fields; merge those parsed nodes in-tree.
+    vib_fragment = (
+        "&GLOBAL\n  RUN_TYPE ENERGY\n&END GLOBAL\n"
         "&VIBRATIONAL_ANALYSIS\n"
         f"  DX [bohr] {dx_value:.8g}\n"
         f"  NPROC_REP {selected_nproc}\n"
@@ -553,17 +563,18 @@ def build_cp2k_vibrational_input(
         f"  TC_PRESSURE [Pa] {pressure_value:.8g}\n"
         "&END VIBRATIONAL_ANALYSIS\n"
     )
+    vib_tree = parse_to_ast(vib_fragment)
+    vib_key = next((key for key in vib_tree if str(key).casefold().lstrip("+") == "vibrational_analysis"), None)
+    if vib_key is None:
+        raise CP2KVibrationalWorkflowError("cp2k-input-tools did not parse VIBRATIONAL_ANALYSIS section")
+    remove_section(tree, "motion")
+    remove_section(tree, "vibrational_analysis")
+    tree[vib_key] = vib_tree[vib_key]
 
-    # GEO_OPT constraints and optimizer settings must not leak into the frequency deck.
-    deck = _remove_sections(deck, "MOTION")
-    deck = _remove_sections(deck, "VIBRATIONAL_ANALYSIS")
-    global_block = _one_section(deck, "GLOBAL")
-    insertion = global_block.end(0)
-    newline = "" if deck[:insertion].endswith(("\n", "\r")) else "\n"
-    deck = deck[:insertion] + newline + vib_block + deck[insertion:]
     if fixed:
         fixed_list = " ".join(str(index + 1) for index in fixed)
-        motion_block = (
+        motion_fragment = (
+            "&GLOBAL\n  RUN_TYPE ENERGY\n&END GLOBAL\n"
             "&MOTION\n"
             "  &CONSTRAINT\n"
             "    &FIXED_ATOMS\n"
@@ -573,7 +584,20 @@ def build_cp2k_vibrational_input(
             "  &END CONSTRAINT\n"
             "&END MOTION\n"
         )
-        deck = deck.rstrip() + "\n" + motion_block
+        motion_tree = parse_to_ast(motion_fragment)
+        motion_key = next((key for key in motion_tree if str(key).casefold().lstrip("+") == "motion"), None)
+        if motion_key is None:
+            raise CP2KVibrationalWorkflowError("cp2k-input-tools did not parse fixed-atom MOTION section")
+        tree[motion_key] = motion_tree[motion_key]
+    global_node = _ast_mutable_section(tree, "global")
+    global_node["run_type"] = "VIBRATIONAL_ANALYSIS"
+
+    try:
+        deck = serialize_ast(tree)
+    except Exception as exc:
+        raise CP2KVibrationalWorkflowError(
+            f"vibrational AST serialization failed: {type(exc).__name__}: {exc}"
+        ) from exc
 
     binding_receipt: dict[str, Any] = {
         "contract": "EXPLICIT_PARENT_ARTIFACT_BINDING",
@@ -590,6 +614,8 @@ def build_cp2k_vibrational_input(
                 local_paths=local_paths,
                 expected_parent_run_id=expected_parent_run_id,
             )
+            # Normalize the restart-bound result through the same AST emitter.
+            deck = serialize_ast(parse_to_ast(deck))
         except Exception as exc:
             raise CP2KVibrationalWorkflowError(f"unable to bind verified WFN restart artifact: {exc}") from exc
 
