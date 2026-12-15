@@ -442,9 +442,27 @@ def _set_dft_state(deck: str, charge: int, multiplicity: int) -> str:
 
 
 def _set_project(deck: str, project: str) -> str:
+    """Replace CP2K GLOBAL/PROJECT using the XML default keyword name.
+
+    PROJECT and PROJECT_NAME are aliases in CP2K input XML.  The simplified
+    parser stores only the canonical PROJECT_NAME key, so inserting PROJECT
+    as a second dictionary key would serialize two aliases of one keyword.
+    """
     tree = parse_to_ast(deck)
-    upsert_keyword(tree, "global", "project", project)
-    return _serialize_workflow_ast(tree, "GLOBAL/PROJECT update")
+    global_section = _ast_mutable_section(tree, "global")
+    aliases = [
+        key for key in global_section
+        if str(key).casefold().lstrip("+") in {"project", "project_name"}
+    ]
+    if len(aliases) > 1:
+        raise CP2KElectronicWorkflowError(
+            "CP2K GLOBAL contains ambiguous duplicate PROJECT/PROJECT_NAME aliases"
+        )
+    if aliases:
+        global_section[aliases[0]] = project
+    else:
+        global_section["project_name"] = project
+    return _serialize_workflow_ast(tree, "GLOBAL/PROJECT_NAME update")
 
 
 def _subset_coordinates(deck: str, indices: Sequence[int]) -> str:
