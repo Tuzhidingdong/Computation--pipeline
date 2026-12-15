@@ -282,6 +282,76 @@ def _task_keyword(operation: str) -> str:
         raise _error(f"unsupported ORCA operation {operation!r}", "UNSUPPORTED_ENGINE_CAPABILITY") from exc
 
 
+def _merge_typed_fields(
+    target: Mapping[str, Any] | None, incoming: Mapping[str, Any], label: str
+) -> dict[str, Any]:
+    """Merge typed block fields case-insensitively without duplicate keywords."""
+    merged: dict[str, Any] = {}
+    for source in (target or {}, incoming):
+        for raw_name, value in source.items():
+            name = str(raw_name)
+            if not re.fullmatch(r"[A-Za-z][A-Za-z0-9_]*", name):
+                raise _error(f"invalid ORCA {label} field name {name!r}", "ORCA_METHOD_INVALID")
+            existing = next(
+                (key for key in merged if key.casefold() == name.casefold()), None
+            )
+            merged[existing or name] = value
+    return merged
+
+
+def _render_geom_records(name: str, value: Any, indent: int) -> list[str]:
+    """Render typed ORCA GEOM Constraints/Scan records as native brace statements."""
+    records = value.get("records") if isinstance(value, Mapping) else value
+    if not isinstance(records, (list, tuple)) or not records:
+        raise _error(
+            f"ORCA %geom {name} requires a non-empty records list",
+            "ORCA_METHOD_INVALID",
+        )
+    lines = [" " * indent + name]
+    for index, record in enumerate(records):
+        if isinstance(record, str):
+            raw = record.strip()
+            if not raw or any(character in raw for character in "\r\n"):
+                raise _error(f"ORCA %geom {name}[{index}] must be a single-line record", "ORCA_METHOD_INVALID")
+            if name.casefold() == "constraints":
+                raw = raw if raw.startswith("{") and raw.endswith("}") else "{ " + raw + " }"
+            elif not raw.endswith(";"):
+                raw += ";"
+            lines.append(" " * (indent + 2) + raw)
+            continue
+        if not isinstance(record, Mapping):
+            raise _error(f"ORCA %geom {name}[{index}] must be a typed object or record string", "ORCA_METHOD_INVALID")
+        kind = _text_token(record.get("type", record.get("kind")), f"geom.{name}[{index}].type")
+        atoms = record.get("atoms")
+        if not isinstance(atoms, (list, tuple)) or not atoms:
+            raise _error(f"ORCA %geom {name}[{index}].atoms must be a non-empty integer list", "ORCA_METHOD_INVALID")
+        atom_tokens = [str(_integer(atom, f"geom.{name}[{index}].atoms[]", 0)) for atom in atoms]
+        if name.casefold() == "constraints":
+            action = _text_token(record.get("action", record.get("constraint")), f"geom.constraints[{index}].action")
+            raw = "{ " + " ".join([kind, *atom_tokens, action]) + " }"
+        else:
+            start, stop, steps = record.get("start"), record.get("stop"), record.get("steps")
+            if start is None or stop is None:
+                raise _error(f"ORCA %geom Scan[{index}] needs start and stop", "ORCA_METHOD_INVALID")
+            raw = (
+                " ".join([kind, *atom_tokens]) + " = "
+                + cls_value(start, "geom.scan.start") + ", "
+                + cls_value(stop, "geom.scan.stop")
+            )
+            if steps is not None:
+                raw += ", " + str(_integer(steps, "geom.scan.steps", 1))
+            raw += ";"
+        lines.append(" " * (indent + 2) + raw)
+    lines.append(" " * indent + "end")
+    return lines
+
+
+def cls_value(value: Any, label: str) -> str:
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(float(value)):
+        raise _error(f"{label} must be a finite number", "ORCA_METHOD_INVALID")
+    return f"{float(value):.12g}"
+
+
 @dataclass
 class OrcaInputBuilder:
     """Typed ORCA 5.0.1/6.1.0 input emitter with conflict-aware route assembly."""
@@ -325,6 +395,8 @@ class OrcaInputBuilder:
                 lines.append(" " * indent + key)
                 lines.extend(cls._render_fields(value, indent + 2))
                 lines.append(" " * indent + "end")
+            elif key.casefold() in {"constraints", "scan"}:
+                lines.extend(_render_geom_records(key, value, indent))
             elif isinstance(value, (list, tuple)):
                 if not value:
                     raise _error(f"ORCA block field {key} cannot be an empty list", "ORCA_METHOD_INVALID")
@@ -690,16 +762,20 @@ class OrcaCalculationInputBackend:
                 block_name = str(name).strip().casefold()
                 if block_name not in OrcaInputBuilder._BLOCKS or not isinstance(fields, Mapping):
                     raise _error(f"unsupported or malformed ORCA block {name!r}", "ORCA_METHOD_INVALID")
-                blocks[block_name] = dict(fields)
-        for name in ("scf", "geom", "freq", "cpcm", "elprop"):
+                blocks[block_name] = _merge_typed_fields(blocks.get(block_name), fields, block_name)
+        for name in ("pal", "scf", "geom", "freq", "cpcm", "elprop"):
             value = method.get(name)
             if value is not None:
                 if not isinstance(value, Mapping):
                     raise _error(f"method.{name} must be a mapping", "ORCA_METHOD_INVALID")
-                blocks[name] = {**blocks.get(name, {}), **dict(value)}
+                blocks[name] = _merge_typed_fields(blocks.get(name), value, name)
         max_scf = method.get("max_scf_iterations")
         if max_scf is not None:
-            blocks.setdefault("scf", {})["MaxIter"] = _integer(max_scf, "method.max_scf_iterations", 1)
+            blocks["scf"] = _merge_typed_fields(
+                blocks.get("scf"),
+                {"MaxIter": _integer(max_scf, "method.max_scf_iterations", 1)},
+                "scf",
+            )
         if solvent and solvent.upper().startswith("SMD("):
             # ORCA's SMD model is expressed in the typed %cpcm block, not as
             # a second solvent route token alongside %cpcm.
