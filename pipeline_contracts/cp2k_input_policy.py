@@ -1029,8 +1029,10 @@ def apply_cp2k_runtime_overrides(
             key: values[key] for key in ("preconditioner", "energy_gap", "linesearch")
             if key in values
         }
-        if ot_values:
-            upsert_section(tree, "force_eval.dft.scf.ot", ot_values)
+        # Keep the selected solver explicit even when the runtime policy
+        # does not need to override any OT sub-parameters. CP2K's defaults
+        # remain in force for an otherwise empty &OT section.
+        upsert_section(tree, "force_eval.dft.scf.ot", ot_values)
         for name in ("smear", "added_mos"):
             key = _ast_direct_key(scf, name)
             if key is not None:
