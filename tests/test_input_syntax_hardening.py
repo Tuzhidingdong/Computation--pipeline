@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import builtins
+
 from pipeline_contracts.cp2k_ast_guard import validate_cp2k_deck_syntax
 from pipeline_contracts.orca_syntax_schema import validate_orca_input_syntax
 from pipeline_contracts.lammps_syntax_schema import validate_lammps_input_syntax
@@ -36,6 +38,23 @@ def test_cp2k_guard_never_passes_when_dependency_or_linter_is_missing():
     if result["status"] == "BLOCKED":
         assert result.get("hint") or result.get("errors")
     assert result["status"] != "PASS" or result.get("lint") == "PASS"
+
+
+def test_cp2k_missing_ast_dependency_is_explicitly_blocked(monkeypatch):
+    real_import = builtins.__import__
+
+    def without_cp2k_input_tools(name, *args, **kwargs):
+        if name == "cp2k_input_tools.parser":
+            raise ImportError("simulated missing cp2k-input-tools")
+        return real_import(name, *args, **kwargs)
+
+    monkeypatch.setattr(builtins, "__import__", without_cp2k_input_tools)
+    result = validate_cp2k_deck_syntax(
+        "&GLOBAL\\n RUN_TYPE ENERGY\\n&END GLOBAL\\n", strict=True
+    )
+    assert result["status"] == "BLOCKED"
+    assert "cp2k-input-tools" in " ".join(result.get("errors", []))
+    assert result.get("hint")
 
 
 def test_orca_valid_orca5_and_orca6_routes():
