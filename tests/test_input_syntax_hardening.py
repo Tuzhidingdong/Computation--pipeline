@@ -73,3 +73,77 @@ def test_lammps_version_package_and_unit_consistency_are_fail_closed():
     assert result["status"] == "FAIL"
     new_style = LAMMPS_GOOD.replace("eam/alloy", "mace")
     assert validate_lammps_input_syntax(new_style, target_version="7 Aug 2019")["status"] == "FAIL"
+
+
+def test_cp2k_rejects_mismatched_end_and_unknown_schema_keyword():
+    malformed = "&GLOBAL\n  RUN_TYPE ENERGY\n&END FORCE_EVAL\n"
+    result = validate_cp2k_deck_syntax(malformed, cp2k_version="2025.2", strict=True)
+    assert result["status"] in {"FAIL", "BLOCKED"}
+    assert result.get("errors")
+
+
+def test_orca_accepts_typed_blocks_and_enforces_orca6_only_grid_keyword():
+    deck = ORCA_GOOD.replace(
+        "%maxcore 1200",
+        """%scf
+  MaxIter 120
+end
+%geom
+  MaxIter 100
+end
+%freq
+  Temp 298.15
+end
+%cpcm
+  Epsilon 78.4
+end
+%elprop
+  Dipole true
+end
+%maxcore 1200""",
+    )
+    assert validate_orca_input_syntax(deck, version_dialect="orca_5")["status"] == "PASS"
+    grid3 = deck.replace("Grid5", "DefGrid3")
+    assert validate_orca_input_syntax(grid3, version_dialect="orca_5")["status"] == "FAIL"
+    assert validate_orca_input_syntax(grid3, version_dialect="orca_6")["status"] == "PASS"
+
+
+def test_orca_rejects_unknown_blocks_fields_and_smd_block_route_conflicts():
+    unknown = ORCA_GOOD.replace("%maxcore 1200", "%unknown\n  Value 1\nend\n%maxcore 1200")
+    assert validate_orca_input_syntax(unknown, version_dialect="orca_6")["status"] == "FAIL"
+    field = ORCA_GOOD.replace("%pal", "%pal").replace("  nprocs 2", "  nprocs 2\n  typo 1")
+    assert validate_orca_input_syntax(field, version_dialect="orca_6")["status"] == "FAIL"
+    cpcm_smd = ORCA_GOOD.replace("Grid5", "Grid5 CPCM(water)").replace(
+        "%maxcore 1200", "%cpcm\n  SMD true\nend\n%maxcore 1200"
+    )
+    assert validate_orca_input_syntax(cpcm_smd, version_dialect="orca_6")["status"] == "FAIL"
+
+
+def test_lammps_nvt_npt_and_molecular_kspace_command_signatures():
+    molecular = """clear
+units real
+dimension 3
+boundary p p p
+atom_style full
+read_data structure.data
+pair_style lj/cut/coul/long 10.0 10.0
+pair_coeff 1 1 0.0103 3.4
+kspace_style pppm 1.0e-4
+timestep 0.25
+velocity all create 300.0 12345 mom yes dist gaussian
+fix integrator all npt temp 300.0 300.0 100.0 iso 1.0 1.0 1000.0
+thermo 10
+thermo_style custom step temp pe etotal press vol
+run 0
+unfix integrator
+"""
+    result = validate_lammps_input_syntax(
+        molecular, target_version="22 Jul 2025", runtime_packages=["MOLECULE", "KSPACE"]
+    )
+    assert result["status"] == "PASS", result["errors"]
+    broken = molecular.replace("1000.0", "0").replace("pppm 1.0e-4", "pppm")
+    rejected = validate_lammps_input_syntax(
+        broken, target_version="22 Jul 2025", runtime_packages=["MOLECULE"]
+    )
+    assert rejected["status"] == "FAIL"
+    assert rejected["errors"]
