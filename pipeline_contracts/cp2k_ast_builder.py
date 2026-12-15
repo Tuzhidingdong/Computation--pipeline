@@ -482,7 +482,7 @@ def _normalize_integral_float_tokens(rendered: str) -> str:
     output: list[str] = []
     for line in rendered.splitlines():
         match = re.match(r"^([ \t]*)([A-Z][A-Z0-9_]*)\s+(.*)$", line)
-        if match:
+        if match and match.group(2) in {"ABC", "A", "B", "C"}:
             values = re.sub(r"(?<![\w.])([+-]?\d+)\.0(?=\s|$)", r"\1", match.group(3))
             line = f"{match.group(1)}{match.group(2)} {values}"
         output.append(line)
