@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import copy
 import io
+from pathlib import Path
 from collections.abc import Mapping, MutableMapping, Sequence
 from typing import Any
 
@@ -130,7 +131,7 @@ def _normalize_legacy_cell_units(deck_text: str) -> str:
     return "".join(output)
 
 
-def parse_to_ast(deck_text: str) -> dict[str, Any]:
+def parse_to_ast(deck_text: str, *, base_dir: str | Path | None = None) -> dict[str, Any]:
     """Parse a CP2K input deck into the cp2k-input-tools simplified AST."""
     if not isinstance(deck_text, str) or not deck_text.strip():
         raise CP2KASTError("CP2K input deck must be non-empty text")
@@ -139,7 +140,9 @@ def parse_to_ast(deck_text: str) -> dict[str, Any]:
         # pipeline package must not make ORCA/LAMMPS users install CP2K tools.
         from cp2k_input_tools.parser import CP2KInputParserSimplified
 
-        tree = CP2KInputParserSimplified().parse(io.StringIO(_normalize_legacy_cell_units(deck_text)))
+        tree = CP2KInputParserSimplified(
+            base_dir=str(base_dir) if base_dir is not None else "."
+        ).parse(io.StringIO(_normalize_legacy_cell_units(deck_text)))
     except Exception as exc:
         raise CP2KASTError(f"CP2K AST parse failed: {type(exc).__name__}: {exc}") from exc
     if not isinstance(tree, Mapping):
@@ -293,6 +296,73 @@ def upsert_kind_bs(
     return selected
 
 
+def _canonicalize_section_order(ast: dict[str, Any], generator: Any) -> dict[str, Any]:
+    """Compensate for CP2KInputGenerator's LIFO sibling-section emission.
+
+    The upstream generator pushes sibling sections in input order and emits
+    them from a stack, reversing them on every parse/serialize round-trip.
+    Reverse section entries (and repeated section instances) in the tree
+    before handing it to the generator. The emitted deck then retains the
+    parsed section order and becomes byte-stable after the first serialization.
+    """
+
+    def section_xml(parent_xml: Any, key: str) -> Any | None:
+        name = str(key)[1:] if str(key).startswith(("&", "+")) else str(key)
+        try:
+            return generator._get_section(name.upper(), parent_xml)
+        except Exception as exc:
+            # Only a missing schema section means this is a keyword.
+            if type(exc).__name__ == "SectionNotFoundError":
+                return None
+            raise
+
+    def normalize_section_value(value: Any, section_node: Any) -> Any:
+        if isinstance(value, list):
+            # Repeated sections are also pushed as a list and later popped LIFO.
+            return [
+                normalize_mapping(copy.deepcopy(item), section_node)
+                if isinstance(item, dict) else copy.deepcopy(item)
+                for item in reversed(value)
+            ]
+        if not isinstance(value, dict):
+            return copy.deepcopy(value)
+
+        parameter_node = section_node.find("./SECTION_PARAMETERS")
+        if parameter_node is not None and value and all(
+            isinstance(item, dict) for item in value.values()
+        ):
+            valid_names = [
+                item.text for item in (
+                    list(section_node.iterfind("./KEYWORD/NAME"))
+                    + list(section_node.iterfind("./SECTION/NAME"))
+                ) if item.text
+            ]
+            valid_names += [f"+{name}" for name in valid_names]
+            # This is the simplified repeated-section form:
+            # KIND: {H: {...}, Cu_site: {...}}. Reverse parameter order for
+            # the same LIFO reason, then recurse into every parameter payload.
+            if not any(str(key).upper() in valid_names for key in value):
+                return {
+                    key: normalize_mapping(copy.deepcopy(item), section_node)
+                    for key, item in reversed(list(value.items()))
+                }
+        return normalize_mapping(copy.deepcopy(value), section_node)
+
+    def normalize_mapping(content: dict[str, Any], parent_xml: Any) -> dict[str, Any]:
+        section_items: list[tuple[str, Any]] = []
+        keyword_items: list[tuple[str, Any]] = []
+        for key, value in content.items():
+            section_node = section_xml(parent_xml, key)
+            if section_node is None:
+                keyword_items.append((key, copy.deepcopy(value)))
+            else:
+                section_items.append((key, normalize_section_value(value, section_node)))
+        # line_iter emits the last queued sibling first, so reverse them here.
+        return dict(reversed(section_items) + keyword_items)
+
+    return normalize_mapping(copy.deepcopy(ast), generator._parse_tree.getroot())
+
+
 def serialize_ast(ast: Mapping[str, Any]) -> str:
     """Serialize a merged tree using CP2KInputGenerator."""
     if not isinstance(ast, Mapping) or not ast:
@@ -302,9 +372,11 @@ def serialize_ast(ast: Mapping[str, Any]) -> str:
 
         # Existing pipeline consumers and CP2K deck fixtures use a 2-space
         # section nesting convention; cp2k-input-tools defaults to 3.
+        generator = CP2KInputGenerator(indent_shift=2)
+        normalized = _canonicalize_section_order(copy.deepcopy(dict(ast)), generator)
         rendered = "\n".join(
             str(line).rstrip()
-            for line in CP2KInputGenerator(indent_shift=2).line_iter(copy.deepcopy(dict(ast)))
+            for line in generator.line_iter(normalized)
         ).rstrip() + "\n"
     except Exception as exc:
         raise CP2KASTError(f"CP2K AST serialization failed: {type(exc).__name__}: {exc}") from exc
