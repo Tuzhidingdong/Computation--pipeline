@@ -1,0 +1,244 @@
+"""Structured CP2K AST construction and deterministic serialization."""
+from __future__ import annotations
+
+import copy
+import io
+from collections.abc import Mapping, MutableMapping, Sequence
+from typing import Any
+
+from cp2k_input_tools.generator import CP2KInputGenerator
+from cp2k_input_tools.parser import CP2KInputParserSimplified
+
+
+class CP2KASTError(ValueError):
+    """Raised when a structured CP2K tree edit is ambiguous or malformed."""
+
+
+def _parts(path: str | Sequence[str]) -> list[str]:
+    if isinstance(path, str):
+        values = [item for item in path.replace("/", ".").split(".") if item]
+    elif isinstance(path, Sequence) and not isinstance(path, (bytes, bytearray)):
+        values = [str(item).strip() for item in path]
+    else:
+        raise CP2KASTError("CP2K AST path must be a dotted string or sequence")
+    if not values or any(not item or item != item.strip() for item in values):
+        raise CP2KASTError("CP2K AST path contains an empty section name")
+    return values
+
+
+def _normal(name: str) -> str:
+    return str(name).lstrip("+").casefold()
+
+
+def _key(mapping: Mapping[str, Any], name: str) -> str | None:
+    matches = [key for key in mapping if _normal(str(key)) == _normal(name)]
+    if len(matches) > 1:
+        raise CP2KASTError(f"ambiguous CP2K AST key {name!r}: {matches!r}")
+    return matches[0] if matches else None
+
+
+def _mapping_at(tree: MutableMapping[str, Any], path: Sequence[str], *, create: bool) -> MutableMapping[str, Any]:
+    node: MutableMapping[str, Any] = tree
+    for name in path:
+        key = _key(node, name)
+        if key is None:
+            if not create:
+                raise CP2KASTError(f"CP2K AST section {name!r} does not exist")
+            key = name.casefold()
+            node[key] = {}
+        value = node[key]
+        if isinstance(value, list):
+            if len(value) != 1 or not isinstance(value[0], MutableMapping):
+                raise CP2KASTError(f"CP2K AST path {name!r} resolves to repeated sections")
+            value = value[0]
+        if not isinstance(value, MutableMapping):
+            raise CP2KASTError(f"CP2K AST path {name!r} is not a section")
+        node = value
+    return node
+
+
+def parse_to_ast(deck_text: str) -> dict[str, Any]:
+    """Parse a CP2K input deck into the cp2k-input-tools simplified AST."""
+    if not isinstance(deck_text, str) or not deck_text.strip():
+        raise CP2KASTError("CP2K input deck must be non-empty text")
+    try:
+        tree = CP2KInputParserSimplified().parse(io.StringIO(deck_text))
+    except Exception as exc:
+        raise CP2KASTError(f"CP2K AST parse failed: {type(exc).__name__}: {exc}") from exc
+    if not isinstance(tree, Mapping):
+        raise CP2KASTError("CP2K parser returned a non-mapping AST")
+    return copy.deepcopy(dict(tree))
+
+
+def _merge(target: MutableMapping[str, Any], values: Mapping[str, Any]) -> None:
+    for name, value in values.items():
+        existing = _key(target, str(name))
+        key = existing if existing is not None else str(name).casefold()
+        if isinstance(value, Mapping):
+            previous = target.get(key)
+            if not isinstance(previous, MutableMapping):
+                previous = {}
+                target[key] = previous
+            _merge(previous, value)
+        else:
+            target[key] = copy.deepcopy(value)
+
+
+def upsert_section(
+    ast: MutableMapping[str, Any],
+    section_path: str | Sequence[str],
+    values: Mapping[str, Any] | None = None,
+    *,
+    replace: bool = False,
+) -> MutableMapping[str, Any]:
+    """Create or merge a section at the full path and return the section."""
+    parts = _parts(section_path)
+    parent = _mapping_at(ast, parts[:-1], create=True)
+    name = parts[-1]
+    key = _key(parent, name)
+    if key is None:
+        key = name.casefold()
+        parent[key] = {}
+    current = parent[key]
+    if isinstance(current, list):
+        if len(current) != 1 or not isinstance(current[0], MutableMapping):
+            raise CP2KASTError(f"ambiguous repeated section {'.'.join(parts)!r}")
+        current = current[0]
+    if not isinstance(current, MutableMapping):
+        raise CP2KASTError(f"section {'.'.join(parts)!r} conflicts with a keyword")
+    if replace:
+        current.clear()
+    if values is not None:
+        if not isinstance(values, Mapping):
+            raise CP2KASTError("section values must be a mapping")
+        _merge(current, values)
+    return current
+
+
+def upsert_keyword(
+    ast: MutableMapping[str, Any],
+    section_path: str | Sequence[str],
+    keyword: str,
+    value: Any,
+) -> MutableMapping[str, Any]:
+    """Set a direct keyword, replacing its previous value."""
+    section = _mapping_at(ast, _parts(section_path), create=True)
+    existing = _key(section, keyword)
+    section[existing or keyword.casefold()] = copy.deepcopy(value)
+    return section
+
+
+def remove_section(ast: MutableMapping[str, Any], section_path: str | Sequence[str]) -> int:
+    """Remove an addressed section, or every matching section for a bare name."""
+    parts = _parts(section_path)
+    if len(parts) == 1:
+        wanted = _normal(parts[0])
+        removed = 0
+        def walk(node: MutableMapping[str, Any]) -> None:
+            nonlocal removed
+            for key in list(node):
+                value = node[key]
+                if _normal(str(key)) == wanted and isinstance(value, (Mapping, list)):
+                    del node[key]
+                    removed += 1
+                elif isinstance(value, MutableMapping):
+                    walk(value)
+                elif isinstance(value, list):
+                    for child in value:
+                        if isinstance(child, MutableMapping):
+                            walk(child)
+        walk(ast)
+        return removed
+    parent = _mapping_at(ast, parts[:-1], create=False)
+    key = _key(parent, parts[-1])
+    if key is None or not isinstance(parent[key], (Mapping, list)):
+        return 0
+    del parent[key]
+    return 1
+
+
+def upsert_kind_bs(
+    ast: MutableMapping[str, Any],
+    kind_label: str,
+    occupations: Mapping[str, Any],
+) -> MutableMapping[str, Any]:
+    """Upsert a KIND BS/ALPHA/BETA tree using explicit integer occupations."""
+    if not isinstance(kind_label, str) or not kind_label.strip() or not isinstance(occupations, Mapping):
+        raise CP2KASTError("KIND label and BS occupations must be explicit")
+    kind_root = _mapping_at(ast, ("force_eval", "subsys"), create=False)
+    kind_key = _key(kind_root, "kind")
+    if kind_key is None:
+        raise CP2KASTError("FORCE_EVAL/SUBSYS has no KIND section")
+    raw_kinds = kind_root[kind_key]
+    selected: MutableMapping[str, Any] | None = None
+    if isinstance(raw_kinds, MutableMapping):
+        default = raw_kinds.get("_", raw_kinds.get("*"))
+        if isinstance(default, str) and default.casefold() == kind_label.casefold():
+            selected = raw_kinds
+        else:
+            label_key = _key(raw_kinds, kind_label)
+            if label_key is not None and isinstance(raw_kinds[label_key], MutableMapping):
+                selected = raw_kinds[label_key]
+            else:
+                candidates = [
+                    value for value in raw_kinds.values()
+                    if isinstance(value, MutableMapping)
+                    and str(value.get("_", value.get("*", ""))).casefold() == kind_label.casefold()
+                ]
+                if len(candidates) == 1:
+                    selected = candidates[0]
+    elif isinstance(raw_kinds, list):
+        candidates = [
+            value for value in raw_kinds
+            if isinstance(value, MutableMapping)
+            and str(value.get("_", value.get("*", ""))).casefold() == kind_label.casefold()
+        ]
+        if len(candidates) == 1:
+            selected = candidates[0]
+    if selected is None:
+        raise CP2KASTError(f"could not resolve exactly one existing KIND {kind_label!r}")
+    bs: dict[str, Any] = {}
+    for spin in ("alpha", "beta"):
+        values = occupations.get(spin)
+        if not isinstance(values, Mapping) or set(values) != {"nel", "l", "n"}:
+            raise CP2KASTError(f"KIND {kind_label} BS {spin} must contain explicit nel, l and n")
+        normalized: dict[str, list[int]] = {}
+        for field in ("nel", "l", "n"):
+            raw = values[field]
+            sequence = raw if isinstance(raw, (list, tuple)) else [raw]
+            if not sequence or any(isinstance(item, bool) or not isinstance(item, int) for item in sequence):
+                raise CP2KASTError(f"KIND {kind_label} BS {spin}.{field} must contain integers")
+            normalized[field] = list(sequence)
+        if len({len(items) for items in normalized.values()}) != 1:
+            raise CP2KASTError(f"KIND {kind_label} BS {spin} arrays nel/l/n must have equal lengths")
+        bs[spin] = normalized
+    _merge(selected, {"bs": bs})
+    return selected
+
+
+def serialize_ast(ast: Mapping[str, Any]) -> str:
+    """Serialize a merged tree using CP2KInputGenerator."""
+    if not isinstance(ast, Mapping) or not ast:
+        raise CP2KASTError("CP2K AST must be a non-empty mapping")
+    try:
+        rendered = "\n".join(
+            str(line).rstrip() for line in CP2KInputGenerator().line_iter(copy.deepcopy(dict(ast)))
+        ).rstrip() + "\n"
+    except Exception as exc:
+        raise CP2KASTError(f"CP2K AST serialization failed: {type(exc).__name__}: {exc}") from exc
+    if not rendered.strip():
+        raise CP2KASTError("CP2K AST serialization produced an empty deck")
+    return rendered
+
+
+def transform_deck(deck_text: str, editor: Any) -> str:
+    """Parse, apply a tree editor, and serialize once."""
+    tree = parse_to_ast(deck_text)
+    editor(tree)
+    return serialize_ast(tree)
+
+
+__all__ = [
+    "CP2KASTError", "parse_to_ast", "upsert_section", "upsert_keyword",
+    "remove_section", "upsert_kind_bs", "serialize_ast", "transform_deck",
+]
