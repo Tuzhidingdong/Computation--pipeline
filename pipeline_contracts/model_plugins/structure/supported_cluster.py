@@ -424,6 +424,7 @@ def adsorb_on_supported_cluster(
         selected = selected[:max_candidates]
 
     # Reuse the same top-layer-calibrated normal used by site classification.
+    support_ids = np.flatnonzero(roles == "support")
     support = np.asarray(atoms.positions[support_ids], dtype=float)
     cluster_positions = np.asarray(atoms.positions[roles == "cluster"], dtype=float)
     normal, _ = _support_surface_normal(support, cluster_positions)
@@ -438,13 +439,8 @@ def adsorb_on_supported_cluster(
     # sum of the support normal and the site's in-plane radial direction from
     # the cluster centroid. The offset length remains exactly the declared
     # bond length; top/terrace sites continue to use the support normal.
-    cluster_positions = np.asarray(atoms.positions[roles == "cluster"], dtype=float)
-    cluster_center = cluster_positions.mean(axis=0)
     # Search a deterministic orientation cone around each site's outward
     # anchor direction. Every candidate still passes the same collision gate.
-    azimuth_sample_count = 24
-    tilt_angles_degrees = (0.0, 15.0, 30.0, 45.0, 60.0, 75.0)
-    anchored_template = template_positions - template_positions[template_anchor]
     for record in selected:
         site_index = record["atom_index"]
         anchor_direction = normal.copy()
