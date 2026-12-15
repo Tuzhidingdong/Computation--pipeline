@@ -121,7 +121,11 @@ def center_cp2k_coordinates_ast(tree: dict[str, Any], cell: Sequence[float]) -> 
     if not isinstance(coord, dict):
         return False
     raw_rows = coord.get("*", coord.get("+*"))
-    rows = [str(row) for row in raw_rows] if isinstance(raw_rows, (list, tuple)) else []
+    rows = (
+        [raw_rows] if isinstance(raw_rows, str)
+        else [str(row) for row in raw_rows] if isinstance(raw_rows, (list, tuple))
+        else []
+    )
     if not rows:
         return False
     coordinates: list[list[float]] = []
