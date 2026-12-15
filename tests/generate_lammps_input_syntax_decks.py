@@ -57,8 +57,8 @@ def generate(output_dir: Path, potential_path: Path) -> list[Path]:
 
     molecular_structure = {
         "atoms": [
-            {"element": "Ar", "position": [1, 1, 1], "charge": 0.0, "molecule_id": 1},
-            {"element": "Ar", "position": [2, 2, 2], "charge": 0.0, "molecule_id": 1},
+            {"element": "Ar", "position": [1, 1, 1], "charge": 0.5, "molecule_id": 1},
+            {"element": "Ar", "position": [2, 2, 2], "charge": -0.5, "molecule_id": 1},
         ],
         "cell": {"bounds": [[0, 15], [0, 15], [0, 15]]},
     }
@@ -93,8 +93,8 @@ def generate(output_dir: Path, potential_path: Path) -> list[Path]:
     # follow the same sorted element mapping as the emitted Masses section.
     multi_structure = {
         "atoms": [
-            {"element": "Ne", "position": [2, 2, 2], "charge": 0.0},
-            {"element": "Ar", "position": [1, 1, 1], "charge": 0.0},
+            {"element": "Ne", "position": [2, 2, 2], "charge": -0.5},
+            {"element": "Ar", "position": [1, 1, 1], "charge": 0.5},
         ],
         "cell": {"bounds": [[0, 14], [0, 14], [0, 14]]},
     }
