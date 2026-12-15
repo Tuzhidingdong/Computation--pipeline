@@ -110,11 +110,17 @@ def _broken_symmetry_deck() -> str:
     kind = subsys["kind"]
     if not isinstance(kind, dict):
         raise RuntimeError("expected one simplified KIND section in CP2K syntax fixture")
-    kind_values = {key: copy.deepcopy(value) for key, value in kind.items() if key != "_"}
-    subsys["kind"] = [
-        {"_": "H_A", **copy.deepcopy(kind_values)},
-        {"_": "H_B", **copy.deepcopy(kind_values)},
-    ]
+    if "H" in kind and isinstance(kind["H"], dict):
+        kind_values = copy.deepcopy(kind["H"])
+    else:
+        kind_values = {key: copy.deepcopy(value) for key, value in kind.items() if key != "_"}
+    # Repeated KIND sections are represented by the simplified parser as
+    # a section-parameter mapping; keep that shape rather than nesting H
+    # as a keyword inside each KIND record.
+    subsys["kind"] = {
+        "H_A": copy.deepcopy(kind_values),
+        "H_B": copy.deepcopy(kind_values),
+    }
     upsert_kind_bs(tree, "H_A", {
         "alpha": {"nel": 1, "l": 0, "n": 1},
         "beta": {"nel": 0, "l": 0, "n": 1},
