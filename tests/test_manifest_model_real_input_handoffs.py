@@ -1035,7 +1035,7 @@ def test_vibrational_analysis_plan_tiers_preparation_and_prepared_execution_hand
         assert "&VIBRATIONAL_ANALYSIS" in deck
         assert "DX [angstrom] 0.01" in deck
         assert "DX 0.01 [angstrom]" not in deck
-        assert "THERMOCHEMISTRY T" in deck
+        assert any(line.strip() == "THERMOCHEMISTRY" for line in deck.splitlines())
         assert "TC_TEMPERATURE [K] 298.15" in deck
         assert "TC_PRESSURE [Pa] 101325" in deck
         assert "&PROGRAM_RUN_INFO ON" in deck
