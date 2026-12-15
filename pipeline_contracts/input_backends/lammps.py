@@ -291,9 +291,14 @@ def _validate_force_field(
         "lj/cut/coul/long": 2,
     }.get(pair_style.casefold())
     if required_style_arguments is not None:
-        if len(style_arguments) != required_style_arguments or any(
-            not _positive_number(value) for value in style_arguments
-        ):
+        invalid_cutoff = len(style_arguments) != required_style_arguments
+        for index, value in enumerate(style_arguments):
+            try:
+                if _finite_number(value, f"force_field.pair_style_arguments[{index}]", minimum=0) <= 0:
+                    invalid_cutoff = True
+            except CalculationInputError:
+                invalid_cutoff = True
+        if invalid_cutoff:
             raise _error(
                 f"{pair_style} requires {required_style_arguments} explicit positive cutoff value(s) in pair_style_arguments"
             )
