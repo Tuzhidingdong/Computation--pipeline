@@ -731,6 +731,8 @@ def bind_restart_artifacts(
     wfn_binding: Mapping[str, Any] | None = None,
     local_paths: Mapping[str, str | Path] | None = None,
     expected_parent_run_id: str | None = None,
+    _ast_tree: dict[str, Any] | None = None,
+    _serialize: bool = True,
 ) -> tuple[str, dict[str, Any]]:
     """Bind verified parent artifacts by editing one CP2K AST and serializing once."""
     if not isinstance(deck, str):
@@ -742,7 +744,9 @@ def bind_restart_artifacts(
         "scientific_approval": "NOT_CLAIMED",
         "bindings": [],
     }
-    tree = parse_to_ast(deck)
+    tree = _ast_tree if _ast_tree is not None else parse_to_ast(deck)
+    if not isinstance(tree, dict):
+        raise RestartBindingError("_ast_tree must be a mutable CP2K AST dictionary")
     changed = False
     try:
         if restart_binding is not None:
@@ -827,8 +831,10 @@ def bind_restart_artifacts(
         item["binding_sha256"] for item in receipt["bindings"]
     ]
     receipt["bound_sections"] = sorted({item["role"] for item in receipt["bindings"]})
-    if changed:
+    if changed and _serialize:
         return _ast_serialize(tree, "restart artifact binding"), receipt
+    if not _serialize:
+        receipt["_ast_tree"] = tree
     return deck, receipt
 
 
@@ -1326,6 +1332,8 @@ def apply_cp2k_electronic_properties_policy(
     mo_cubes_nhomo: int | None = None,
     mo_cubes_nlumo: int | None = None,
     base_dir: str | Path | None = None,
+    _ast_tree: dict[str, Any] | None = None,
+    _serialize: bool = True,
 ) -> dict[str, Any]:
     """Build electronic-property PRINT trees and serialize once."""
     if not isinstance(deck, str):
@@ -1340,7 +1348,9 @@ def apply_cp2k_electronic_properties_policy(
     mo_cubes_enabled = bool(mo_cubes or mo_cubes_nhomo is not None or mo_cubes_nlumo is not None)
     requested = any((pdos_enabled, e_density_cube_enabled, v_hartree_cube, molden, mo_cubes_enabled))
     # A legacy invalid E_DENSITY_SPIN request is scrubbed even if no new output was requested.
-    tree = parse_to_ast(deck, base_dir=base_dir)
+    tree = _ast_tree if _ast_tree is not None else parse_to_ast(deck, base_dir=base_dir)
+    if not isinstance(tree, dict):
+        raise CP2KInputPolicyError("_ast_tree must be a mutable CP2K AST dictionary")
     try:
         dft = _ast_section_at(tree, "force_eval.dft")
     except CP2KInputPolicyError:
@@ -1396,7 +1406,7 @@ def apply_cp2k_electronic_properties_policy(
         upsert_section(tree, "force_eval.dft.print.mo_molden", {"ndigits": 8})
     if mo_cubes_enabled:
         upsert_section(tree, "force_eval.dft.print.mo_cubes", mo_values)
-    updated = _ast_serialize(tree, "electronic-properties PRINT construction")
+    updated = _ast_serialize(tree, "electronic-properties PRINT construction") if _serialize else deck
     applied = [
         name for name, enabled in (
             ("PDOS", pdos_enabled), ("LDOS", bool(normalized_ldos)),
@@ -1411,6 +1421,7 @@ def apply_cp2k_electronic_properties_policy(
         "changed": updated != deck,
         "bader_input_section": "E_DENSITY_CUBE" if e_density_cube_enabled else None,
         "bader_eligible_sections": ["E_DENSITY_CUBE"] if e_density_cube_enabled else [],
+        **({"_ast_tree": tree} if not _serialize else {}),
     }
 
 
