@@ -50,12 +50,7 @@ def generate(output_dir: Path, potential_path: Path) -> list[Path]:
             output_dir / kind, profile, f"lammps.{kind}", structure_eam, ["MANYBODY"]
         )
         input_path = Path(result["input_path"])
-        input_path.rename(output_dir / f"eam-{kind}.in")
-        for artifact in result.get("generated_artifacts", []):
-            source = Path(artifact["path"])
-            if source.exists() and source.name == potential_path.name:
-                source.rename(output_dir / source.name)
-        paths.append(output_dir / f"eam-{kind}.in")
+        paths.append(input_path)
 
     molecular_structure = {
         "atoms": [
@@ -88,8 +83,7 @@ def generate(output_dir: Path, potential_path: Path) -> list[Path]:
         ["MOLECULE", "KSPACE"],
     )
     input_path = Path(result["input_path"])
-    input_path.rename(output_dir / "molecular-kspace-npt.in")
-    paths.append(output_dir / "molecular-kspace-npt.in")
+    paths.append(input_path)
     return paths
 
 
