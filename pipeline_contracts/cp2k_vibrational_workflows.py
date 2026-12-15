@@ -15,6 +15,7 @@ from pathlib import Path
 from typing import Any, Mapping, Sequence
 
 from .cp2k_input_policy import CP2KInputPolicyError, bind_restart_artifacts
+from .cp2k_ast_guard import validate_cp2k_deck_syntax
 
 
 class CP2KVibrationalWorkflowError(CP2KInputPolicyError):
@@ -592,6 +593,12 @@ def build_cp2k_vibrational_input(
         except Exception as exc:
             raise CP2KVibrationalWorkflowError(f"unable to bind verified WFN restart artifact: {exc}") from exc
 
+    syntax = validate_cp2k_deck_syntax(deck, strict=True)
+    if syntax.get("status") != "PASS":
+        detail = "; ".join(syntax.get("errors") or [str(syntax.get("status"))])
+        raise CP2KVibrationalWorkflowError(
+            "final CP2K vibrational deck failed strict XML-schema AST/cp2klint validation: " + detail
+        )
     receipt = {
         "mode": mode,
         "active_atom_count": len(active),
