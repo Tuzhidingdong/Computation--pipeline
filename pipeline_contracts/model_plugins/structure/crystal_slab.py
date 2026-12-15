@@ -322,6 +322,54 @@ def _validate_repeat(recipe: Mapping[str, Any], atoms: Any) -> tuple[int, int, i
     return (1, 1, 1)
 
 
+
+def _exact_atomic_layer_crops(pmg_slab: Any, n_layers: int, tolerance: float):
+    """Return consecutive Pymatgen Slab crops containing exactly n_layers atomic z planes.
+
+    SlabGenerator's in_unit_planes counts oriented-unit-cell repeats. A repeat can
+    contain multiple atomic planes (e.g. conventional fcc (100)), so exact
+    atom-plane semantics require cropping after pymatgen enumerates terminations.
+    """
+    import numpy as np
+    from pymatgen.core.surface import Slab
+
+    source_atoms = _atoms_from_pymatgen(pmg_slab)
+    groups, _, _, _ = _layer_groups(source_atoms, tolerance)
+    if len(groups) < n_layers:
+        return []
+
+    result = []
+    for start in range(len(groups) - n_layers + 1):
+        selected = sorted(index for group in groups[start : start + n_layers] for index in group)
+        if not selected:
+            continue
+        site_properties = {
+            name: [values[index] for index in selected]
+            for name, values in pmg_slab.site_properties.items()
+        }
+        cropped = Slab(
+            lattice=pmg_slab.lattice,
+            species=[pmg_slab[index].species for index in selected],
+            coords=np.asarray(pmg_slab.frac_coords, dtype=float)[selected],
+            miller_index=tuple(pmg_slab.miller_index),
+            oriented_unit_cell=pmg_slab.oriented_unit_cell,
+            shift=float(pmg_slab.shift),
+            scale_factor=np.asarray(pmg_slab.scale_factor, dtype=float),
+            reorient_lattice=bool(pmg_slab.reorient_lattice),
+            reconstruction=getattr(pmg_slab, "reconstruction", None),
+            site_properties=site_properties,
+            energy=getattr(pmg_slab, "energy", None),
+        )
+        result.append((
+            cropped,
+            {
+                "start_layer_index": int(start),
+                "end_layer_index_exclusive": int(start + n_layers),
+                "generated_atomic_layer_count": int(len(groups)),
+            },
+        ))
+    return result
+
 def build_crystal_slab(source: Any, recipe: Mapping[str, Any]) -> dict[str, Any]:
     """Build layer-controlled crystal terminations and bottom-layer constraints."""
     plugin = "pymatgen_crystal_slab_builder"
@@ -391,11 +439,39 @@ def build_crystal_slab(source: Any, recipe: Mapping[str, Any]) -> dict[str, Any]
             get_slabs_options["symmetrically_distinct"] = bool(
                 recipe.get("symmetrically_distinct", True)
             )
+        elif "filter_out_sym_slabs" in get_slabs_parameters:
+            get_slabs_options["filter_out_sym_slabs"] = bool(
+                recipe.get("symmetrically_distinct", True)
+            )
         slabs = generator.get_slabs(**get_slabs_options)
         candidates = []
         rejected = []
         repeat = None
-        for slab_index, pmg_slab in enumerate(slabs):
+
+        # Convert Pymatgen's oriented-unit-cell repeats into exact atom-plane
+        # windows. This matters when one oriented repeat contains multiple
+        # atomic z planes, such as conventional fcc (100).
+        expanded_slabs = []
+        for parent_slab_index, parent_slab in enumerate(slabs):
+            if n_layers is None:
+                expanded_slabs.append((parent_slab, parent_slab_index, None))
+                continue
+            crops = _exact_atomic_layer_crops(parent_slab, n_layers, tolerance)
+            if not crops:
+                generated_atoms = _atoms_from_pymatgen(parent_slab)
+                generated_groups, _, _, _ = _layer_groups(generated_atoms, tolerance)
+                rejected.append({
+                    "candidate_index": int(parent_slab_index),
+                    "reason": (
+                        f"termination has {len(generated_groups)} atomic layers; "
+                        f"cannot crop exactly {n_layers}"
+                    ),
+                })
+                continue
+            for cropped_slab, crop_window in crops:
+                expanded_slabs.append((cropped_slab, parent_slab_index, crop_window))
+
+        for slab_index, (pmg_slab, parent_slab_index, crop_window) in enumerate(expanded_slabs):
             atoms = _atoms_from_pymatgen(pmg_slab)
             _orthogonalize_and_center(atoms, vacuum)
             groups, centers, _, _ = _layer_groups(atoms, tolerance)
@@ -440,6 +516,9 @@ def build_crystal_slab(source: Any, recipe: Mapping[str, Any]) -> dict[str, Any]
             metadata = {
                 "builder": "pymatgen.SlabGenerator+ASE",
                 "miller_index": [int(x) for x in miller],
+                "candidate_index": int(slab_index),
+                "parent_termination_index": int(parent_slab_index),
+                "exact_layer_crop": crop_window,
                 "n_layers": int(len(groups)),
                 "requested_n_layers": int(n_layers) if n_layers is not None else None,
                 "layer_positions_angstrom": [float(x) for x in centers],
