@@ -39,19 +39,16 @@ def test_covalent_radius_threshold_rejects_cu_clash_but_allows_real_bonds():
     cu_cu = minimum_interatomic_distance_report(
         [[0.0, 0.0, 0.0], [0.85, 0.0, 0.0]],
         species=["Cu", "Cu"],
-        min_interatomic_distance_angstrom=0.1,
         covalent_scale=0.65,
     )
     h_h = minimum_interatomic_distance_report(
         [[0.0, 0.0, 0.0], [0.74, 0.0, 0.0]],
         species=["H", "H"],
-        min_interatomic_distance_angstrom=0.1,
         covalent_scale=0.65,
     )
     o_h = minimum_interatomic_distance_report(
         [[0.0, 0.0, 0.0], [0.96, 0.0, 0.0]],
         species=["O", "H"],
-        min_interatomic_distance_angstrom=0.1,
         covalent_scale=0.65,
     )
     assert cu_cu["status"] == "FAIL"

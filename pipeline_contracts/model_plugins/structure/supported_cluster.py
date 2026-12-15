@@ -346,7 +346,7 @@ def adsorb_on_supported_cluster(
     top_height_tolerance_angstrom: float = 1.0,
     edge_max_coordination: int = 5,
     collision_scale: float = 0.65,
-    minimum_separation_angstrom: float = 0.75,
+    minimum_separation_angstrom: float = 0.0,
     maximum_normal_lift_angstrom: float = 0.5,
     normal_lift_step_angstrom: float = 0.1,
 ) -> AdsorptionBuildResult:
@@ -365,8 +365,8 @@ def adsorb_on_supported_cluster(
         raise ValueError("bond_length_angstrom must be finite and positive")
     if not 0.0 < float(collision_scale) <= 2.0:
         raise ValueError("collision_scale must be in (0, 2]")
-    if not math.isfinite(float(minimum_separation_angstrom)) or float(minimum_separation_angstrom) <= 0.0:
-        raise ValueError("minimum_separation_angstrom must be finite and positive")
+    if not math.isfinite(float(minimum_separation_angstrom)) or float(minimum_separation_angstrom) < 0.0:
+        raise ValueError("minimum_separation_angstrom must be finite and non-negative")
     if not math.isfinite(float(maximum_normal_lift_angstrom)) or float(maximum_normal_lift_angstrom) < 0.0:
         raise ValueError("maximum_normal_lift_angstrom must be finite and non-negative")
     if not math.isfinite(float(normal_lift_step_angstrom)) or float(normal_lift_step_angstrom) <= 0.0:

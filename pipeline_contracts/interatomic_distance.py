@@ -167,7 +167,7 @@ def minimum_interatomic_distance_report(
             )
             distance = float(np.linalg.norm(displacement))
             pair_threshold = (
-                max(threshold, float(covalent_scale) * float(radii[left] + radii[right]))
+                float(covalent_scale) * float(radii[left] + radii[right])
                 if covalent_scale is not None and radii is not None else threshold
             )
             pair = {

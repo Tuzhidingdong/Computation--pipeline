@@ -1191,6 +1191,7 @@ def build_explicit_coordination_complex(
             species=readback.get_chemical_symbols(),
             atom_ids=readback.arrays["atom_id"].tolist(),
             min_interatomic_distance_angstrom=min_distance,
+            covalent_scale=0.65,
         )
         if steric_report["status"] != "PASS":
             raise CoordinationComplexInputError(
