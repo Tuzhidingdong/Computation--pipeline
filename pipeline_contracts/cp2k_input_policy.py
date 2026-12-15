@@ -958,7 +958,7 @@ def _runtime_solver(body: str, indent: str, solver: str) -> str:
 
 
 def apply_cp2k_runtime_overrides(deck: str, overrides: Mapping[str, Any]) -> str:
-    """Apply allow-listed SCF recovery overrides idempotently; never authorizes execution."""
+    """Apply allow-listed SCF overrides as one deterministic AST update."""
     if not isinstance(deck, str):
         raise CP2KInputPolicyError("deck must be a string")
     if not isinstance(overrides, Mapping):
@@ -988,14 +988,14 @@ def apply_cp2k_runtime_overrides(deck: str, overrides: Mapping[str, Any]) -> str
     if diag_keys and solver == "OT":
         raise CP2KInputPolicyError("smearing/ADDED_MOS conflict with OT")
 
-    values: dict[str, str] = {}
+    values: dict[str, Any] = {}
     if "preconditioner" in supplied:
         token = str(supplied["preconditioner"]).strip().upper()
         if not re.fullmatch(r"[A-Z0-9_]+", token):
             raise CP2KInputPolicyError("preconditioner must be a CP2K keyword token")
         values["preconditioner"] = token
     if "energy_gap" in supplied:
-        values["energy_gap"] = format(_runtime_number(supplied["energy_gap"], "energy_gap"), ".12g")
+        values["energy_gap"] = _runtime_number(supplied["energy_gap"], "energy_gap")
     line_search_value = supplied.get("ot_linesearch", supplied.get("linesearch"))
     if line_search_value is not None:
         token = str(line_search_value).strip().upper()
@@ -1008,13 +1008,11 @@ def apply_cp2k_runtime_overrides(deck: str, overrides: Mapping[str, Any]) -> str
             raise CP2KInputPolicyError(
                 "GEO_OPT eps_scf must be <= 5.0e-5 to protect geometry-optimization force convergence"
             )
-        values["eps_scf"] = format(epsilon, ".12g")
+        values["eps_scf"] = epsilon
     if "outer_scf_eps_scf" in supplied:
-        values["outer_scf_eps_scf"] = format(
-            _runtime_number(supplied["outer_scf_eps_scf"], "outer_scf_eps_scf"), ".12g"
-        )
+        values["outer_scf_eps_scf"] = _runtime_number(supplied["outer_scf_eps_scf"], "outer_scf_eps_scf")
     if "outer_scf_max_scf" in supplied:
-        values["outer_scf_max_scf"] = str(_runtime_integer(supplied["outer_scf_max_scf"], "outer_scf_max_scf"))
+        values["outer_scf_max_scf"] = _runtime_integer(supplied["outer_scf_max_scf"], "outer_scf_max_scf")
     if any(key in supplied for key in ("broyden_alpha", "broyden_beta", "nbroyden")):
         if not {"broyden_alpha", "broyden_beta", "nbroyden"}.issubset(supplied):
             raise CP2KInputPolicyError("BROYDEN_MIXING requires alpha, beta and nbroyden together")
@@ -1023,75 +1021,66 @@ def apply_cp2k_runtime_overrides(deck: str, overrides: Mapping[str, Any]) -> str
         if alpha > 1:
             raise CP2KInputPolicyError("broyden_alpha must be <= 1")
         values.update({
-            "broyden_alpha": format(alpha, ".12g"),
-            "broyden_beta": format(beta, ".12g"),
-            "nbroyden": str(_runtime_integer(supplied["nbroyden"], "nbroyden")),
+            "broyden_alpha": alpha,
+            "broyden_beta": beta,
+            "nbroyden": _runtime_integer(supplied["nbroyden"], "nbroyden"),
         })
     if "smear_temperature_k" in supplied:
-        values["smear_temperature_k"] = format(
-            _runtime_number(supplied["smear_temperature_k"], "smear_temperature_k"), ".12g"
-        )
+        values["smear_temperature_k"] = _runtime_number(supplied["smear_temperature_k"], "smear_temperature_k")
     if "added_mos" in supplied:
-        values["added_mos"] = str(_runtime_integer(supplied["added_mos"], "added_mos"))
+        values["added_mos"] = _runtime_integer(supplied["added_mos"], "added_mos")
     if "max_scf" in supplied:
-        values["max_scf"] = str(_runtime_integer(supplied["max_scf"], "max_scf"))
+        values["max_scf"] = _runtime_integer(supplied["max_scf"], "max_scf")
 
     if solver is None:
         solver = "OT" if ot_keys else "DIAGONALIZATION" if diag_keys else None
-
-    def edit(body: str, indent: str) -> str:
-        revised = body
-        if solver:
-            revised = _runtime_solver(revised, indent, solver)
-        if solver == "OT" or ot_keys:
-            ot_values = {
-                key.upper(): values[key]
-                for key in ("preconditioner", "energy_gap", "linesearch")
-                if key in values
-            }
-            if ot_values:
-                revised = _upsert_scf_child(revised, indent, "OT", ot_values)
-        if solver == "OT":
-            revised = _remove_scf_child(revised, "SMEAR")
-            revised = _remove_scf_child(revised, "MIXING")
-            revised = re.sub(r"(?im)^([ \t]*)(?:SMEAR\s+ON|ADDED_MOS\s+\d+)\s*(?:\n|$)", "", revised)
-        if solver == "DIAGONALIZATION" or diag_keys:
-            if "smear_temperature_k" in values:
-                revised = _upsert_scf_child(revised, indent, "SMEAR", {
-                    "METHOD": "FERMI_DIRAC",
-                    "ELECTRONIC_TEMPERATURE": f"[K] {values['smear_temperature_k']}",
-                }, open_suffix="ON")
-            if "added_mos" in values:
-                revised = _set_scf_keywords(
-                    revised, indent, {"ADDED_MOS": values["added_mos"]},
-                    minimum_keys=frozenset({"ADDED_MOS"}),
-                )
-        if "broyden_alpha" in values:
-            revised = _upsert_scf_child(revised, indent, "MIXING", {
-                "METHOD": "BROYDEN_MIXING",
-                "ALPHA": values["broyden_alpha"],
-                "BETA": values["broyden_beta"],
-                "NBROYDEN": values["nbroyden"],
-            })
-        if "max_scf" in values:
-            revised = _set_scf_keywords(revised, indent, {"MAX_SCF": values["max_scf"]})
-        if "eps_scf" in values:
-            revised = _set_scf_keywords(revised, indent, {"EPS_SCF": values["eps_scf"]})
-        if "outer_scf_eps_scf" in values:
-            revised = _upsert_scf_child(revised, indent, "OUTER_SCF", {
-                "EPS_SCF": values["outer_scf_eps_scf"],
-            })
-        if "outer_scf_max_scf" in values:
-            revised = _upsert_scf_child(revised, indent, "OUTER_SCF", {
-                "MAX_SCF": values["outer_scf_max_scf"],
-            })
-        return revised
-
-    scf = _block(deck, "SCF")
-    if scf is None:
+    if _block(deck, "SCF") is None:
         raise CP2KInputPolicyError("runtime overrides require an existing &SCF section")
-    revised_body = edit(scf.group("body"), scf.group("indent"))
-    return deck[:scf.start("body")] + revised_body + deck[scf.end("body"):]
+
+    tree = parse_to_ast(deck)
+    scf = _ast_section_at(tree, "force_eval.dft.scf")
+    if solver == "OT":
+        remove_section(tree, "force_eval.dft.scf.diagonalization")
+        remove_section(tree, "force_eval.dft.scf.smear")
+        remove_section(tree, "force_eval.dft.scf.mixing")
+        ot_values = {
+            key: values[key] for key in ("preconditioner", "energy_gap", "linesearch")
+            if key in values
+        }
+        if ot_values:
+            upsert_section(tree, "force_eval.dft.scf.ot", ot_values)
+        for name in ("smear", "added_mos"):
+            key = _ast_direct_key(scf, name)
+            if key is not None:
+                del scf[key]
+    elif solver == "DIAGONALIZATION":
+        remove_section(tree, "force_eval.dft.scf.ot")
+        upsert_section(tree, "force_eval.dft.scf.diagonalization", {"algorithm": "STANDARD"})
+        if "smear_temperature_k" in values:
+            upsert_section(tree, "force_eval.dft.scf.smear", {
+                "_": "ON",
+                "method": "FERMI_DIRAC",
+                "electronic_temperature": f"[K] {values['smear_temperature_k']:.12g}",
+            }, replace=True)
+        if "added_mos" in values:
+            upsert_keyword(tree, "force_eval.dft.scf", "added_mos", values["added_mos"])
+
+    if "broyden_alpha" in values:
+        upsert_section(tree, "force_eval.dft.scf.mixing", {
+            "method": "BROYDEN_MIXING",
+            "alpha": values["broyden_alpha"],
+            "beta": values["broyden_beta"],
+            "nbroyden": values["nbroyden"],
+        })
+    if "max_scf" in values:
+        upsert_keyword(tree, "force_eval.dft.scf", "max_scf", values["max_scf"])
+    if "eps_scf" in values:
+        upsert_keyword(tree, "force_eval.dft.scf", "eps_scf", values["eps_scf"])
+    if "outer_scf_eps_scf" in values:
+        upsert_keyword(tree, "force_eval.dft.scf.outer_scf", "eps_scf", values["outer_scf_eps_scf"])
+    if "outer_scf_max_scf" in values:
+        upsert_keyword(tree, "force_eval.dft.scf.outer_scf", "max_scf", values["outer_scf_max_scf"])
+    return _ast_serialize(tree, "runtime SCF overrides")
 
 
 def molecular_envelope(coords: Any) -> dict[str, Any]:
