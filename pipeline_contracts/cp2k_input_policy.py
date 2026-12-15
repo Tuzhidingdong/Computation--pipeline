@@ -786,6 +786,16 @@ def bind_restart_artifacts(
         "scientific_approval": "NOT_CLAIMED",
         "bindings": [],
     }
+    source_scf = _block(deck, "SCF")
+    source_wfn_count = len(re.findall(r"(?im)^[ \\t]*WFN_RESTART_FILE_NAME\\b", deck))
+    misplaced_wfn_source = False
+    if source_scf is not None and source_wfn_count == 1:
+        direct_indent = source_scf.group("indent") + "  "
+        misplaced_wfn_source = any(
+            line.startswith(direct_indent)
+            and line.strip().upper().startswith("WFN_RESTART_FILE_NAME")
+            for line in source_scf.group("body").splitlines()
+        )
     tree = _ast_tree if _ast_tree is not None else parse_to_ast(deck)
     if not isinstance(tree, dict):
         raise RestartBindingError("_ast_tree must be a mutable CP2K AST dictionary")
@@ -866,7 +876,11 @@ def bind_restart_artifacts(
             reference = bound.get("shared_filesystem_path", bound["file_name"])
             existing_key = _ast_direct_key(dft, "wfn_restart_file_name")
             if existing_key is not None and str(dft[existing_key]) != reference:
-                raise RestartBindingError("existing WFN_RESTART_FILE_NAME conflicts with binding")
+                if not misplaced_wfn_source:
+                    raise RestartBindingError("existing WFN_RESTART_FILE_NAME conflicts with binding")
+                # The sole source keyword was in the invalid SCF location;
+                # an explicitly SHA-verified parent binding supersedes it.
+                dft[existing_key] = reference
             upsert_keyword(tree, "force_eval.dft.scf", "scf_guess", "RESTART")
             upsert_keyword(tree, "force_eval.dft", "wfn_restart_file_name", reference)
             receipt["bindings"].append(bound)
