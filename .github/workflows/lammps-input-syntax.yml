@@ -63,6 +63,6 @@ jobs:
             echo "Checking $(realpath --relative-to="$RUNNER_TEMP/lammps-syntax" "$script")"
             (
               cd "$(dirname "$script")"
-              lmp -log none -screen none -skiprun -in "$(basename "$script")"
+              lmp -log none -skiprun -in "$(basename "$script")"
             )
           done
