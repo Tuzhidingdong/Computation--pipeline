@@ -829,7 +829,7 @@ def test_coordinate_export_fails_closed_on_invalid_charge_or_multiplicity(
 def _empty_journal_package(path: Path) -> Path:
     path.mkdir()
     for name in (
-        "README.md", "computational_methods_manuscript.md", "figure_captions.md",
+        "README.md", "computational_methods_manuscript.md", "references.bib", "figure_captions.md",
         "Results_and_Discussion.md", "DELIVERY_INDEX.md", "SI_optimized_coordinates.xyz",
     ):
         (path / name).write_text("Publication package.\n", encoding="utf-8")
