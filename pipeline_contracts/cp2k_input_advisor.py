@@ -12,6 +12,7 @@ import re
 from copy import deepcopy
 from typing import Any, Callable, Mapping, Sequence
 from .cp2k_input_policy import resolve_scf_strategy
+from .cp2k_ast_builder import parse_to_ast, upsert_section, upsert_keyword, remove_section, serialize_ast
 from .cp2k_coordinate_guard import (
     center_cp2k_coordinates,
     center_geometry_coordinates,
@@ -828,224 +829,127 @@ def _format_number(value: float) -> str:
     return f"{value:.3f}".rstrip("0").rstrip(".")
 
 
+def _ast_key(mapping: Mapping[str, Any], name: str) -> str | None:
+    matches = [key for key in mapping if str(key).lstrip("+").casefold() == name.casefold()]
+    if len(matches) > 1:
+        raise ValueError(f"ambiguous CP2K AST key {name!r}")
+    return matches[0] if matches else None
+
+
+def _ast_render(text: str, edit: Callable[[dict[str, Any]], None]) -> str:
+    tree = parse_to_ast(text)
+    edit(tree)
+    return serialize_ast(tree)
+
+
 def _rewrite_cell(text: str, target: Sequence[float]) -> str:
-    abc_pattern = re.compile(
-        r"(?im)^(?P<indent>[ \t]*)ABC\s+[-+\d.eE]+\s+[-+\d.eE]+\s+[-+\d.eE]+(?P<tail>[^\n]*)$"
-    )
-    replaced, count = abc_pattern.subn(
-        lambda match: match.group("indent") + "ABC " + " ".join(_format_number(value) for value in target) + match.group("tail"),
-        text,
-        count=1,
-    )
-    if count:
-        return replaced
-    for axis, desired in zip("ABC", target):
-        pattern = re.compile(
-            rf"(?im)^(?P<indent>[ \t]*){axis}\s+(?P<x>[-+\d.eE]+)\s+(?P<y>[-+\d.eE]+)\s+(?P<z>[-+\d.eE]+)(?P<tail>[^\n]*)$"
-        )
-
-        def scale(match: re.Match[str]) -> str:
-            vector = [_number(match.group(key)) for key in ("x", "y", "z")]
-            if any(value is None for value in vector):
-                return match.group(0)
-            norm = math.sqrt(sum(float(value) ** 2 for value in vector))
-            if norm <= 0:
-                return match.group(0)
-            factor = desired / norm
-            scaled = [float(value) * factor for value in vector]
-            return match.group("indent") + axis + " " + " ".join(_format_number(value) for value in scaled) + match.group("tail")
-
-        text = pattern.sub(scale, text, count=1)
-    return text
+    """Update CELL lattice values on the AST while preserving vector directions."""
+    desired = [float(value) for value in target]
+    if len(desired) != 3 or any(not math.isfinite(value) or value <= 0 for value in desired):
+        raise ValueError("cell.abc_angstrom must contain three positive finite lengths")
+    def edit(tree: dict[str, Any]) -> None:
+        cell = upsert_section(tree, "force_eval.subsys.cell")
+        abc_key = _ast_key(cell, "abc")
+        if abc_key is not None:
+            cell[abc_key] = desired
+            return
+        for axis, length in zip(("a", "b", "c"), desired):
+            key = _ast_key(cell, axis)
+            if key is None:
+                cell[axis] = [length, 0.0, 0.0] if axis == "a" else (
+                    [0.0, length, 0.0] if axis == "b" else [0.0, 0.0, length]
+                )
+                continue
+            vector = cell[key]
+            if not isinstance(vector, (list, tuple)) or len(vector) != 3:
+                raise ValueError(f"CELL/{axis.upper()} must be a three-component vector")
+            numeric = [float(item) for item in vector]
+            norm = math.sqrt(sum(item * item for item in numeric))
+            if norm <= 0 or not math.isfinite(norm):
+                raise ValueError(f"CELL/{axis.upper()} has an invalid vector norm")
+            cell[key] = [item * length / norm for item in numeric]
+    return _ast_render(text, edit)
 
 
 def _ensure_ot_configuration(text: str) -> str:
-    """Ensure OT and OUTER_SCF are sibling SCF sections without rewriting explicit values."""
-    scf_pattern = re.compile(
-        r"(?ims)^(?P<indent>[ \t]*)&SCF\b(?P<header>[^\n]*)\n"
-        r"(?P<body>.*?)^(?P<endindent>[ \t]*)&END\s+SCF\b(?P<endtail>[^\n]*)(?:\n|$)"
-    )
-    scf = scf_pattern.search(text)
-    if not scf:
-        return text
-
-    body = scf.group("body")
-    # Repair only a same-line boundary. Never splice sections using offsets
-    # computed before a keyword replacement has changed the body length.
-    body = re.sub(
-        r"(?im)(&END\s+OT)\s+(&OUTER_SCF\b)",
-        r"\1\n      \2",
-        body,
-    )
-
-    ot_pattern = re.compile(
-        r"(?ims)^(?P<indent>[ \t]*)&OT\b(?P<header>[^\n]*)\n"
-        r"(?P<body>.*?)^(?P<endindent>[ \t]*)&END\s+OT\b(?P<endtail>[^\n]*)(?:\n|$)"
-    )
-    ot = ot_pattern.search(body)
-    if ot:
-        indent = ot.group("indent")
-        ot_body = ot.group("body")
-        for key, default in (("MINIMIZER", "DIIS"), ("PRECONDITIONER", "FULL_ALL")):
-            if not re.search(rf"(?im)^[ \t]*{key}\s+\S+", ot_body):
-                ot_body += f"{indent}  {key} {default}\n"
-        updated_ot = (
-            indent + "&OT" + ot.group("header") + "\n"
-            + ot_body
-            + ot.group("endindent") + "&END OT" + ot.group("endtail") + "\n"
-        )
-        body = body[:ot.start()] + updated_ot + body[ot.end():]
-    else:
-        indent = scf.group("indent") + "  "
-        body += (
-            indent + "&OT\n"
-            + indent + "  MINIMIZER DIIS\n"
-            + indent + "  PRECONDITIONER FULL_ALL\n"
-            + indent + "&END OT\n"
-        )
-
-    if not re.search(r"(?im)^[ \t]*&OUTER_SCF\b", body):
-        indent = scf.group("indent") + "  "
-        body += (
-            indent + "&OUTER_SCF\n"
-            + indent + "  EPS_SCF 1.0E-6\n"
-            + indent + "  MAX_SCF 20\n"
-            + indent + "&END OUTER_SCF\n"
-        )
-
-    if body and not body.endswith("\n"):
-        body += "\n"
-    updated_scf = (
-        scf.group("indent") + "&SCF" + scf.group("header") + "\n"
-        + body
-        + scf.group("endindent") + "&END SCF" + scf.group("endtail") + "\n"
-    )
-    return text[:scf.start()] + updated_scf + text[scf.end():]
+    """Ensure OT and OUTER_SCF are typed sibling sections without text splicing."""
+    def edit(tree: dict[str, Any]) -> None:
+        scf = upsert_section(tree, "force_eval.dft.scf")
+        ot = upsert_section(tree, "force_eval.dft.scf.ot")
+        for name, value in (("minimizer", "DIIS"), ("preconditioner", "FULL_ALL")):
+            if _ast_key(ot, name) is None:
+                upsert_keyword(tree, "force_eval.dft.scf.ot", name, value)
+        outer = upsert_section(tree, "force_eval.dft.scf.outer_scf")
+        for name, value in (("eps_scf", 1.0e-6), ("max_scf", 20)):
+            if _ast_key(outer, name) is None:
+                upsert_keyword(tree, "force_eval.dft.scf.outer_scf", name, value)
+    return _ast_render(text, edit)
 
 
 def _remove_smearing(text: str) -> str:
-    text = re.sub(
-        r"(?ims)^[ \t]*&SMEAR\b[^\n]*\n.*?^[ \t]*&END\s+SMEAR\b[^\n]*(?:\n|$)",
-        "",
-        text,
-    )
-    text = re.sub(r"(?im)^[ \t]*SMEAR\s+ON\s*(?:\n|$)", "", text)
-    return re.sub(r"(?im)^[ \t]*ADDED_MOS\s+[-+]?\d+\s*(?:\n|$)", "", text)
+    def edit(tree: dict[str, Any]) -> None:
+        remove_section(tree, "force_eval.dft.scf.smear")
+        scf = upsert_section(tree, "force_eval.dft.scf")
+        for name in ("smear", "added_mos"):
+            key = _ast_key(scf, name)
+            if key is not None:
+                del scf[key]
+    return _ast_render(text, edit)
 
 
 def _ensure_smearing(text: str) -> str:
-    smear = re.search(
-        r"(?ims)^[ \t]*(?P<indent>[ \t]*)&SMEAR\b(?P<header>[^\n]*)\n.*?^[ \t]*&END\s+SMEAR\b[^\n]*(?:\n|$)",
-        text,
-    )
-    if smear:
-        if re.search(r"(?i)\bON\b", smear.group("header")):
-            return text
-        start = smear.start()
-        prefix = smear.group(0)
-        prefix = re.sub(r"(?i)^([ \t]*&SMEAR)\b", r"\1 ON", prefix, count=1)
-        return text[:start] + prefix + text[smear.end():]
-    scf = re.search(
-        r"(?ims)^(?P<indent>[ \t]*)&SCF\b(?P<header>[^\n]*)\n(?P<body>.*?)^(?P<endindent>[ \t]*)&END\s+SCF\b(?P<endtail>[^\n]*)(?:\n|$)",
-        text,
-    )
-    if not scf:
-        return text
-    indent = scf.group("indent") + "  "
-    smear_block = (
-        indent + "&SMEAR ON\n"
-        + indent + "  METHOD FERMI_DIRAC\n"
-        + indent + "  ELECTRONIC_TEMPERATURE 300\n"
-        + indent + "&END SMEAR\n"
-    )
-    body = scf.group("body") + smear_block
-    updated_scf = (
-        scf.group("indent") + "&SCF" + scf.group("header") + "\n"
-        + body + scf.group("endindent") + "&END SCF" + scf.group("endtail") + "\n"
-    )
-    return text[:scf.start()] + updated_scf + text[scf.end():]
+    def edit(tree: dict[str, Any]) -> None:
+        smear = upsert_section(tree, "force_eval.dft.scf.smear", {"_": "ON"})
+        for name, value in (("method", "FERMI_DIRAC"), ("electronic_temperature", 300)):
+            if _ast_key(smear, name) is None:
+                upsert_keyword(tree, "force_eval.dft.scf.smear", name, value)
+    return _ast_render(text, edit)
 
 
 def _rewrite_solver(text: str) -> str:
-    diagonal_pattern = re.compile(
-        r"(?ims)^(?P<indent>[ \t]*)&DIAGONALIZATION\b[^\n]*\n.*?^[ \t]*&END\s+DIAGONALIZATION\b[^\n]*(?:\n|$)"
-    )
-    replacement = "{indent}&OT\n{indent}  MINIMIZER DIIS\n{indent}  PRECONDITIONER FULL_ALL\n{indent}&END OT\n"
-    text, count = diagonal_pattern.subn(
-        lambda match: replacement.format(indent=match.group("indent")),
-        text,
-        count=1,
-    )
-    if not count:
-        text = re.sub(
-            r"(?im)^(?P<indent>[ \t]*)(?:SCF_)?METHOD\s+DIAGONALIZATION\b",
-            r"\g<indent>METHOD OT",
-            text,
-            count=1,
-        )
-    text = _remove_smearing(text)
-    return _ensure_ot_configuration(text)
+    def edit(tree: dict[str, Any]) -> None:
+        remove_section(tree, "force_eval.dft.scf.diagonalization")
+        remove_section(tree, "force_eval.dft.scf.diagonalisation")
+        scf = upsert_section(tree, "force_eval.dft.scf")
+        for name in ("smear", "added_mos"):
+            key = _ast_key(scf, name)
+            if key is not None:
+                del scf[key]
+        ot = upsert_section(tree, "force_eval.dft.scf.ot")
+        for name, value in (("minimizer", "DIIS"), ("preconditioner", "FULL_ALL")):
+            if _ast_key(ot, name) is None:
+                upsert_keyword(tree, "force_eval.dft.scf.ot", name, value)
+        outer = upsert_section(tree, "force_eval.dft.scf.outer_scf")
+        for name, value in (("eps_scf", 1.0e-6), ("max_scf", 20)):
+            if _ast_key(outer, name) is None:
+                upsert_keyword(tree, "force_eval.dft.scf.outer_scf", name, value)
+    return _ast_render(text, edit)
 
 
 def _rewrite_solver_diagonalization(text: str, *, enable_smearing: bool = True) -> str:
-    ot_pattern = re.compile(
-        r"(?ims)^(?P<indent>[ \t]*)&OT\b[^\n]*\n.*?^[ \t]*&END\s+OT\b[^\n]*(?:\n|$)"
-    )
-    replacement = "{indent}&DIAGONALIZATION\n{indent}  ALGORITHM STANDARD\n{indent}&END DIAGONALIZATION\n"
-    text, count = ot_pattern.subn(
-        lambda match: replacement.format(indent=match.group("indent")),
-        text,
-        count=1,
-    )
-    if not count:
-        text = re.sub(
-            r"(?im)^(?P<indent>[ \t]*)(?:SCF_)?METHOD\s+OT\b",
-            r"\g<indent>METHOD DIAGONALIZATION",
-            text,
-            count=1,
+    def edit(tree: dict[str, Any]) -> None:
+        remove_section(tree, "force_eval.dft.scf.ot")
+        upsert_section(
+            tree,
+            "force_eval.dft.scf.diagonalization",
+            {"algorithm": "STANDARD"},
+            replace=True,
         )
-        if not re.search(r"(?im)^[ \t]*&DIAGONALIZATION\b", text):
-            scf = re.search(
-                r"(?ims)^(?P<indent>[ \t]*)&SCF\b(?P<header>[^\n]*)\n(?P<body>.*?)^(?P<endindent>[ \t]*)&END\s+SCF\b(?P<endtail>[^\n]*)(?:\n|$)",
-                text,
-            )
-            if scf:
-                indent = scf.group("indent") + "  "
-                body = scf.group("body") + (
-                    indent + "&DIAGONALIZATION\n"
-                    + indent + "  ALGORITHM STANDARD\n"
-                    + indent + "&END DIAGONALIZATION\n"
-                )
-                updated_scf = (
-                    scf.group("indent") + "&SCF" + scf.group("header") + "\n"
-                    + body + scf.group("endindent") + "&END SCF" + scf.group("endtail") + "\n"
-                )
-                text = text[:scf.start()] + updated_scf + text[scf.end():]
-    if enable_smearing:
-        text = _ensure_smearing(text)
-        return _set_scf_integer_keyword(text, "ADDED_MOS", 100)
-    return text
+        if enable_smearing:
+            smear = upsert_section(tree, "force_eval.dft.scf.smear", {"_": "ON"})
+            upsert_keyword(tree, "force_eval.dft.scf.smear", "method", "FERMI_DIRAC")
+            upsert_keyword(tree, "force_eval.dft.scf.smear", "electronic_temperature", 300)
+            upsert_keyword(tree, "force_eval.dft.scf", "added_mos", 100)
+    return _ast_render(text, edit)
 
 
 def _set_scf_integer_keyword(text: str, key: str, value: int) -> str:
-    scf = re.search(
-        r"(?ims)^(?P<indent>[ \t]*)&SCF\b(?P<header>[^\n]*)\n(?P<body>.*?)^(?P<endindent>[ \t]*)&END\s+SCF\b(?P<endtail>[^\n]*)(?:\n|$)",
-        text,
-    )
-    if not scf:
-        return text
-    body = scf.group("body")
-    pattern = re.compile(rf"(?im)^[ \t]*{re.escape(key)}\s+\S+.*$")
-    replacement = "      " + key + " " + str(int(value))
-    if pattern.search(body):
-        body = pattern.sub(replacement, body, count=1)
-    else:
-        body += replacement + "\n"
-    updated_scf = (
-        scf.group("indent") + "&SCF" + scf.group("header") + "\n"
-        + body + scf.group("endindent") + "&END SCF" + scf.group("endtail") + "\n"
-    )
-    return text[:scf.start()] + updated_scf + text[scf.end():]
+    if isinstance(value, bool) or not isinstance(value, int):
+        raise ValueError(f"SCF/{key} requires an integer")
+    return _ast_render(text, lambda tree: upsert_keyword(
+        tree, "force_eval.dft.scf", key, value
+    ))
+
 
 def _update_geometry_cell(
     geometry: Any, target: Sequence[float], *, center_coordinates: bool = True
