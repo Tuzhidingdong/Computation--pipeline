@@ -486,7 +486,7 @@ def _normalize_integral_float_tokens(rendered: str) -> str:
             values = re.sub(r"(?<![\w.])([+-]?\d+)\.0(?=\s|$)", r"\1", match.group(3))
             line = f"{match.group(1)}{match.group(2)} {values}"
         output.append(line)
-    return "\n".join(output)
+    return "\n".join(output) + ("\n" if rendered.endswith(("\n", "\r")) else "")
 
 def parse_to_ast(deck_text: str, *, base_dir: str | Path | None = None) -> dict[str, Any]:
     """Parse a CP2K input deck into the cp2k-input-tools simplified AST."""
