@@ -5,6 +5,8 @@ import math
 import re
 from typing import Any, Mapping, Sequence
 
+from .cp2k_ast_builder import parse_to_ast, upsert_section, serialize_ast
+
 
 _NUMBER = r"[-+]?(?:\d+(?:\.\d*)?|\.\d+)(?:[Ee][-+]?\d+)?"
 _ATOM_LINE = re.compile(
@@ -108,44 +110,57 @@ def _fmt(value: float) -> str:
 
 
 def center_cp2k_coordinates(text: str, cell: Sequence[float]) -> str:
-    """Translate all explicit &COORD atoms so their centroid is at cell/2."""
-    section = _coord_section(text)
-    if not section:
+    """Translate COORD atoms to the cell center through a CP2K AST edit."""
+    if not isinstance(text, str) or not text.strip():
         return text
-    records = []
-    for line in section.group("body").splitlines():
-        match = _ATOM_LINE.match(line)
-        if not match:
+    tree = parse_to_ast(text)
+    force_eval = tree.get("force_eval")
+    subsys = force_eval.get("subsys") if isinstance(force_eval, Mapping) else None
+    coord = subsys.get("coord") if isinstance(subsys, Mapping) else None
+    if isinstance(coord, list):
+        if len(coord) != 1 or not isinstance(coord[0], dict):
+            raise ValueError("ambiguous repeated CP2K SUBSYS/COORD sections")
+        coord = coord[0]
+    if not isinstance(coord, dict):
+        return text
+    raw_rows = coord.get("*", coord.get("+*"))
+    rows = raw_rows if isinstance(raw_rows, list) else [raw_rows] if isinstance(raw_rows, str) else []
+    records: list[tuple[str, list[float]]] = []
+    for row in rows:
+        if not isinstance(row, str):
+            continue
+        match = _ATOM_LINE.match(row)
+        if match is None:
             continue
         try:
             xyz = [float(match.group(axis)) for axis in ("x", "y", "z")]
-        except ValueError:
+        except (TypeError, ValueError):
             continue
         if all(math.isfinite(value) for value in xyz):
-            records.append((match, xyz))
+            records.append((row, xyz))
     if not records:
         return text
     centered = iter(_center([item[1] for item in records], cell))
-    new_lines = []
-    for line in section.group("body").splitlines():
-        match = _ATOM_LINE.match(line)
-        if match:
-            try:
-                [float(match.group(axis)) for axis in ("x", "y", "z")]
-                xyz = next(centered)
-                line = (
-                    match.group("prefix") + match.group("label") + " "
-                    + " ".join(_fmt(value) for value in xyz) + match.group("tail")
-                )
-            except (ValueError, StopIteration):
-                pass
-        new_lines.append(line)
-    block = (
-        section.group("indent") + "&COORD" + section.group("header") + "\n"
-        + "\n".join(new_lines) + "\n"
-        + section.group("endindent") + "&END COORD" + section.group("endtail") + "\n"
-    )
-    return text[:section.start()] + block + text[section.end():]
+    next_rows: list[str] = []
+    for row in rows:
+        if not isinstance(row, str):
+            continue
+        match = _ATOM_LINE.match(row)
+        if match is None:
+            next_rows.append(row)
+            continue
+        try:
+            [float(match.group(axis)) for axis in ("x", "y", "z")]
+            xyz = next(centered)
+            next_rows.append(
+                match.group("prefix") + match.group("label") + " "
+                + " ".join(_fmt(value) for value in xyz) + match.group("tail")
+            )
+        except (ValueError, StopIteration):
+            next_rows.append(row)
+    key = "*" if "*" in coord else "+*"
+    coord[key] = next_rows
+    return serialize_ast(tree)
 
 
 def center_geometry_coordinates(geometry: Any, cell: Sequence[float]) -> Any:
@@ -225,63 +240,33 @@ def center_geometry_coordinates(geometry: Any, cell: Sequence[float]) -> Any:
 
 
 def has_topology_center_coordinates(text: str) -> bool:
-    subsys = re.search(
-        r"(?ims)^[ \t]*&SUBSYS\b[^\n]*\n(?P<body>.*?)^[ \t]*&END\s+SUBSYS\b",
-        text,
-    )
-    if not subsys:
+    try:
+        tree = parse_to_ast(text)
+        force_eval = tree.get("force_eval")
+        subsys = force_eval.get("subsys") if isinstance(force_eval, Mapping) else None
+        topology = subsys.get("topology") if isinstance(subsys, Mapping) else None
+        if isinstance(topology, list):
+            if len(topology) != 1 or not isinstance(topology[0], Mapping):
+                return False
+            topology = topology[0]
+        return isinstance(topology, Mapping) and any(
+            str(key).casefold().lstrip("+") == "center_coordinates"
+            for key in topology
+        )
+    except Exception:
         return False
-    topology = re.search(
-        r"(?ims)^[ \t]*&TOPOLOGY\b[^\n]*\n(?P<body>.*?)^[ \t]*&END\s+TOPOLOGY\b",
-        subsys.group("body"),
-    )
-    return bool(
-        topology
-        and re.search(r"(?im)^[ \t]*&CENTER_COORDINATES\b", topology.group("body"))
-    )
 
 
 def ensure_center_coordinates(text: str) -> str:
-    """Add the CP2K topology centering subsection under &SUBSYS, idempotently."""
-    subsys = re.search(
-        r"(?ims)^(?P<indent>[ \t]*)&SUBSYS\b(?P<header>[^\n]*)\n"
-        r"(?P<body>.*?)^(?P<endindent>[ \t]*)&END\s+SUBSYS\b(?P<endtail>[^\n]*)(?:\n|$)",
-        text,
-    )
-    if not subsys:
+    """Add SUBSYS/TOPOLOGY/CENTER_COORDINATES using a typed AST section."""
+    if not isinstance(text, str) or not text.strip():
         return text
-    body = subsys.group("body")
-    topology = re.search(
-        r"(?ims)^(?P<indent>[ \t]*)&TOPOLOGY\b(?P<header>[^\n]*)\n"
-        r"(?P<body>.*?)^(?P<endindent>[ \t]*)&END\s+TOPOLOGY\b(?P<endtail>[^\n]*)(?:\n|$)",
-        body,
-    )
-    if topology and re.search(r"(?im)^[ \t]*&CENTER_COORDINATES\b", topology.group("body")):
+    tree = parse_to_ast(text)
+    force_eval = tree.get("force_eval")
+    if not isinstance(force_eval, Mapping):
         return text
-    if topology:
-        indent = topology.group("indent") + "  "
-        addition = indent + "&CENTER_COORDINATES\n" + indent + "&END CENTER_COORDINATES\n"
-        revised_body = topology.group("body") + addition
-        revised_topology = (
-            topology.group("indent") + "&TOPOLOGY" + topology.group("header") + "\n"
-            + revised_body
-            + topology.group("endindent") + "&END TOPOLOGY" + topology.group("endtail") + "\n"
-        )
-        body = body[:topology.start()] + revised_topology + body[topology.end():]
-    else:
-        indent = subsys.group("indent") + "  "
-        block = (
-            indent + "&TOPOLOGY\n"
-            + indent + "  &CENTER_COORDINATES\n"
-            + indent + "  &END CENTER_COORDINATES\n"
-            + indent + "&END TOPOLOGY\n"
-        )
-        body += block
-    replacement = (
-        subsys.group("indent") + "&SUBSYS" + subsys.group("header") + "\n"
-        + body + subsys.group("endindent") + "&END SUBSYS" + subsys.group("endtail") + "\n"
-    )
-    return text[:subsys.start()] + replacement + text[subsys.end():]
+    upsert_section(tree, "force_eval.subsys.topology.center_coordinates")
+    return serialize_ast(tree)
 
 
 def validate_cp2k_coordinate_bounds(
