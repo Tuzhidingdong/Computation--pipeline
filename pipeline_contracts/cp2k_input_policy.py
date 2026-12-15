@@ -1325,6 +1325,7 @@ def apply_cp2k_electronic_properties_policy(
     mo_cubes: bool = False,
     mo_cubes_nhomo: int | None = None,
     mo_cubes_nlumo: int | None = None,
+    base_dir: str | Path | None = None,
 ) -> dict[str, Any]:
     """Build electronic-property PRINT trees and serialize once."""
     if not isinstance(deck, str):
@@ -1339,7 +1340,7 @@ def apply_cp2k_electronic_properties_policy(
     mo_cubes_enabled = bool(mo_cubes or mo_cubes_nhomo is not None or mo_cubes_nlumo is not None)
     requested = any((pdos_enabled, e_density_cube_enabled, v_hartree_cube, molden, mo_cubes_enabled))
     # A legacy invalid E_DENSITY_SPIN request is scrubbed even if no new output was requested.
-    tree = parse_to_ast(deck)
+    tree = parse_to_ast(deck, base_dir=base_dir)
     try:
         dft = _ast_section_at(tree, "force_eval.dft")
     except CP2KInputPolicyError:
