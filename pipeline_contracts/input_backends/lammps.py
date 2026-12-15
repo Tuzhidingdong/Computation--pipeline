@@ -615,8 +615,15 @@ class LammpsInputBuilder:
 
     def render_script(self, data_name: str = "structure.data") -> str:
         values = self.normalized["parameters"]
-        style = str(self.force_field["pair_style"])
-        style_args = [str(value) for value in self.force_field.get("pair_style_arguments") or []]
+        raw_style = _command_token(self.force_field["pair_style"], "force_field.pair_style")
+        style_tokens = raw_style.split()
+        if not style_tokens:
+            raise _error("force_field.pair_style must contain a command name")
+        style = style_tokens[0]
+        style_args = [
+            *style_tokens[1:],
+            *(str(value) for value in self.force_field.get("pair_style_arguments") or []),
+        ]
         commands = [
             LammpsCommand("clear", ()),
             LammpsCommand("units", (str(self.normalized["units"]),)),
