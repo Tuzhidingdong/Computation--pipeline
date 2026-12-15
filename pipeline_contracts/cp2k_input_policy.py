@@ -563,6 +563,20 @@ def ensure_spin_population_print(
             upsert_section(tree, f"force_eval.dft.print.{token.casefold()}")
     if not added:
         return deck, []
+
+    # CP2K DFT-level PRINT is emitted before SCF. A new PRINT section is
+    # commonly appended to an existing AST after SCF; move the section key
+    # ahead of SCF so deterministic serialization preserves the legal order.
+    print_key = _ast_direct_key(dft, "print")
+    scf_key = _ast_direct_key(dft, "scf")
+    if print_key is not None and scf_key is not None:
+        ordered_items = [(print_key, dft[print_key])]
+        ordered_items.extend(
+            (key, value) for key, value in dft.items() if key != print_key
+        )
+        dft.clear()
+        dft.update(ordered_items)
+
     revised = _ast_serialize(tree, "spin population PRINT update") if _serialize else deck
     return revised, added
 
@@ -828,8 +842,15 @@ def bind_restart_artifacts(
                 expected_parent_run_id=expected_parent_run_id,
             )
             try:
-                scf = _ast_section_at(tree, "force_eval.dft.scf")
                 dft = _ast_section_at(tree, "force_eval.dft")
+            except CP2KInputPolicyError as exc:
+                raise RestartBindingError(f"cannot bind WFN artifact: {exc}") from exc
+            if _ast_direct_key(dft, "scf") is None:
+                raise RestartBindingError(
+                    "cannot bind WFN artifact: &SCF section is missing"
+                )
+            try:
+                scf = _ast_section_at(tree, "force_eval.dft.scf")
             except CP2KInputPolicyError as exc:
                 raise RestartBindingError(f"cannot bind WFN artifact: {exc}") from exc
 
