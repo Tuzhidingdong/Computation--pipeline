@@ -139,7 +139,10 @@ def test_builder_freezes_final_geometry_removes_centering_and_preserves_physics(
     assert re.search(r"(?m)^        EPS_SCF 1e-06$", deck)
     assert not re.search(r"(?m)^    EPS_SCF\b", deck)
     assert "RUN_TYPE VIBRATIONAL_ANALYSIS" in deck
-    assert "DX [bohr] 0.01" in deck
+    # CP2K 2025.2 declares VIBRATIONAL_ANALYSIS/DX with DEFAULT_UNIT=bohr;
+    # cp2k-input-tools stores the canonical numeric value and the emitter omits
+    # the redundant unit annotation without changing its physical meaning.
+    assert re.search(r"(?m)^  DX 0\.01$", deck)
     assert "FULLY_ANALYTIC" not in deck
     assert "TC_TEMPERATURE [K] 298.15" in deck
     assert "TC_PRESSURE [Pa] 101325" in deck
