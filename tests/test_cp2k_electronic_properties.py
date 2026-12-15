@@ -515,7 +515,7 @@ def test_handoff_json_schema_is_parseable_and_freezes_bader_input():
 
 def test_cp2k_ast_builder_is_idempotent_and_serializes_valid_tree_once():
     tree = parse_to_ast(SYNTHETIC_ENERGY_DECK)
-    upsert_keyword(tree, "global", "project", "ast-roundtrip")
+    upsert_keyword(tree, "global", "project_name", "ast-roundtrip")
     upsert_keyword(tree, "force_eval.dft", "charge", 0)
     upsert_section(tree, "force_eval.dft.print.pdos", {"components": True, "nlumo": 4})
     upsert_section(tree, "force_eval.dft.print.mo_molden", {"ndigits": 8})
@@ -528,7 +528,7 @@ def test_cp2k_ast_builder_is_idempotent_and_serializes_valid_tree_once():
     rendered = serialize_ast(tree)
     reparsed = parse_to_ast(rendered)
     assert "ast-roundtrip" in rendered
-    assert "COMPONENTS T" in rendered
+    assert re.search(r"(?im)^\s*COMPONENTS\s+\.TRUE\.\s*$", rendered)
     assert "NLUMO 4" in rendered
     assert "NDIGITS 8" in rendered
     assert "NEL 1" in rendered and "NEL 0" in rendered
