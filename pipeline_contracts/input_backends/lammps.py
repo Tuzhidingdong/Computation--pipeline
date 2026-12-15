@@ -737,7 +737,7 @@ class LAMMPSCalculationInputBackend:
         syntax = validate_lammps_input_syntax(
             script,
             target_version=target_version,
-            runtime_packages=selected_context.get("runtime_packages"),
+            runtime_packages=_runtime_packages(plan, selected_context),
         )
         if syntax.get("status") != "PASS":
             for path in reversed(created):
