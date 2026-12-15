@@ -69,7 +69,7 @@ def test_lammps_accepts_core_signature_script_and_rejects_wrong_signatures():
 
 
 def test_lammps_version_package_and_unit_consistency_are_fail_closed():
-    result = validate_lammps_input_syntax(LAMMPS_GOOD, target_version="7 Aug 2019", runtime_packages=[])
+    result = validate_lammps_input_syntax(LAMMPS_GOOD, target_version="7 Aug 2019", runtime_packages=["KSPACE"])
     assert result["status"] == "FAIL"
     new_style = LAMMPS_GOOD.replace("eam/alloy", "mace")
     assert validate_lammps_input_syntax(new_style, target_version="7 Aug 2019")["status"] == "FAIL"
