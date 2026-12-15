@@ -1227,12 +1227,10 @@ def ensure_nonperiodic_box(deck: str, coords: Any, *,
                            current_length: Any = None,
                            wavelet_padding: float = _WAVELET_VACUUM_PADDING,
                            mt_padding: float = _MT_HALF_SPAN_PADDING) -> tuple[str, dict[str, Any]]:
-    """Apply the resolved adaptive box to a CP2K deck (idempotent)."""
+    """Apply the adaptive non-periodic box as CELL/POISSON AST nodes."""
     if not isinstance(deck, str):
         raise CP2KInputPolicyError("deck must be a string")
     if current_length is None:
-        # Never shrink an already-sufficient caller box, even when the solver
-        # changes between repeated (idempotent) applications.
         cell = _block(deck, "CELL")
         if cell is not None:
             existing = re.search(r"(?im)^[ \t]*ABC\s+(\S+)\s+(\S+)\s+(\S+)", cell.group("body"))
@@ -1245,85 +1243,29 @@ def ensure_nonperiodic_box(deck: str, coords: Any, *,
         wavelet_padding=wavelet_padding, mt_padding=mt_padding,
     )
     length = float(resolved["cell_length_angstrom"])
-    revised = deck
-    abc_line = f"ABC {length:g} {length:g} {length:g}"
-    cell = _block(revised, "CELL")
-    if cell is None:
-        subsys = _block(revised, "SUBSYS")
-        if subsys is None:
-            force_eval = _block(revised, "FORCE_EVAL")
-            if force_eval is None:
-                raise CP2KInputPolicyError("cannot insert adaptive box: no FORCE_EVAL section")
-            insert_at = force_eval.start("body")
-            revised = revised[:insert_at] + "  &SUBSYS\n  &END SUBSYS\n" + revised[insert_at:]
-            subsys = _block(revised, "SUBSYS")
-            assert subsys is not None
-        indent = subsys.group("indent") + "  "
-        block = (
-            f"{indent}&CELL\n{indent}  {abc_line}\n{indent}  PERIODIC NONE\n"
-            f"{indent}  &CENTER_COORDINATES\n{indent}  &END CENTER_COORDINATES\n"
-            f"{indent}&END CELL\n"
-        )
-        revised = revised[:subsys.start("body")] + block + revised[subsys.start("body"):]
-        cell = _block(revised, "CELL")
-        assert cell is not None
-    cell_body = cell.group("body")
-    cell_indent = cell.group("indent")
-    if re.search(r"(?im)^[ \t]*ABC\b", cell_body):
-        cell_body = re.sub(r"(?im)^([ \t]*)ABC[^\n]*", rf"\1{abc_line}", cell_body, count=1)
-    else:
-        cell_body = f"{cell_indent}  {abc_line}\n" + cell_body
-    if re.search(r"(?im)^[ \t]*PERIODIC\b", cell_body):
-        cell_body = re.sub(r"(?im)^([ \t]*)PERIODIC\s+\S+", r"\1PERIODIC NONE", cell_body, count=1)
-    else:
-        cell_body = f"{cell_indent}  PERIODIC NONE\n" + cell_body
-    if not re.search(r"(?im)^[ \t]*&CENTER_COORDINATES\b", cell_body):
-        cell_body = (
-            f"{cell_indent}  &CENTER_COORDINATES\n"
-            f"{cell_indent}  &END CENTER_COORDINATES\n" + cell_body
-        )
-    revised = revised[:cell.start("body")] + cell_body + revised[cell.end("body"):]
-
-    poisson = _block(revised, "POISSON")
-    solver_line = f"POISSON_SOLVER {resolved['poisson_solver']}"
-    if poisson is None:
-        dft = _block(revised, "DFT")
-        if dft is None:
-            raise CP2KInputPolicyError("cannot insert adaptive Poisson solver: no DFT section")
-        indent = dft.group("indent") + "  "
-        block = (
-            f"{indent}&POISSON\n{indent}  {solver_line}\n"
-            f"{indent}  PERIODIC NONE\n{indent}&END POISSON\n"
-        )
-        revised = revised[:dft.start("body")] + block + revised[dft.start("body"):]
-        poisson = _block(revised, "POISSON")
-        assert poisson is not None
-    poisson_body = poisson.group("body")
-    poisson_indent = poisson.group("indent")
-    if re.search(r"(?im)^[ \t]*POISSON_SOLVER\b", poisson_body):
-        poisson_body = re.sub(
-            r"(?im)^([ \t]*)POISSON_SOLVER\s+\S+",
-            lambda match: f"{match.group(1)}{solver_line}", poisson_body, count=1,
-        )
-    else:
-        poisson_body = f"{poisson_indent}  {solver_line}\n" + poisson_body
-    if re.search(r"(?im)^[ \t]*PERIODIC\b", poisson_body):
-        poisson_body = re.sub(r"(?im)^([ \t]*)PERIODIC\s+\S+", r"\1PERIODIC NONE", poisson_body, count=1)
-    else:
-        poisson_body = f"{poisson_indent}  PERIODIC NONE\n" + poisson_body
-    # CP2K decks in this repository also use the PSOLVER alias; keep it in sync
-    # so a stale MT alias cannot contradict the resolved adaptive solver.
-    poisson_body = re.sub(
-        r"(?im)^([ \t]*)PSOLVER\s+\S+",
-        lambda match: f"{match.group(1)}PSOLVER {resolved['poisson_solver']}",
-        poisson_body,
-    )
-    revised = revised[:poisson.start("body")] + poisson_body + revised[poisson.end("body"):]
+    tree = parse_to_ast(deck)
+    if _ast_direct_key(tree, "force_eval") is None:
+        raise CP2KInputPolicyError("cannot insert adaptive box: no FORCE_EVAL section")
+    upsert_section(tree, "force_eval.subsys")
+    upsert_section(tree, "force_eval.subsys.cell", {
+        "abc": [length, length, length],
+        "periodic": "NONE",
+    })
+    # Preserve the original topology-centering policy used for optimizations;
+    # ENERGY workflows remove this section before final serialization.
+    upsert_section(tree, "force_eval.subsys.cell.center_coordinates")
+    poisson = upsert_section(tree, "force_eval.dft.poisson", {
+        "poisson_solver": str(resolved["poisson_solver"]),
+        "periodic": "NONE",
+    })
+    alias = _ast_direct_key(poisson, "psolver")
+    if alias is not None:
+        poisson[alias] = str(resolved["poisson_solver"])
+    revised = _ast_serialize(tree, "adaptive nonperiodic CELL/POISSON update")
     receipt = dict(resolved)
     receipt["changed"] = revised != deck
     receipt["deck"] = revised
     return revised, receipt
-
 
 
 def _remove_center_coordinates_from_deck(deck: str) -> tuple[str, bool]:
@@ -1565,50 +1507,40 @@ def apply_cp2k_electronic_properties_policy(
     mo_cubes_nhomo: int | None = None,
     mo_cubes_nlumo: int | None = None,
 ) -> dict[str, Any]:
-    """Idempotently add electronic-property PRINT sections under &DFT.
-
-    Existing MULLIKEN, HIRSHFELD and unrelated PRINT content are preserved.
-    The returned receipt never writes a file or authorizes a calculation.
-    """
+    """Build electronic-property PRINT trees and serialize once."""
     if not isinstance(deck, str):
         raise CP2KInputPolicyError("deck must be a string")
     if ldos_groups is not None and (
-        not isinstance(ldos_groups, Sequence)
-        or isinstance(ldos_groups, (str, bytes))
+        not isinstance(ldos_groups, Sequence) or isinstance(ldos_groups, (str, bytes))
     ):
         raise CP2KInputPolicyError("ldos_groups must be a sequence of mappings")
 
-    # E_DENSITY_CUBE also emits spin density for LSD/UKS calculations.
-    # Keep e_density_spin as a compatibility alias, but never write the
-    # non-existent E_DENSITY_SPIN section.
     e_density_cube_enabled = bool(e_density_cube or e_density_spin)
     pdos_enabled = bool(pdos or pdos_nlumo is not None or bool(ldos_groups))
-    mo_cubes_enabled = bool(
-        mo_cubes or mo_cubes_nhomo is not None or mo_cubes_nlumo is not None
-    )
-    requested = any((
-        pdos_enabled, e_density_cube_enabled, v_hartree_cube, molden,
-        mo_cubes_enabled,
-    ))
-    legacy_spin_section_present = bool(
-        re.search(r"(?im)^[ \t]*&E_DENSITY_SPIN\b", deck)
-    )
-    if not requested and not legacy_spin_section_present:
+    mo_cubes_enabled = bool(mo_cubes or mo_cubes_nhomo is not None or mo_cubes_nlumo is not None)
+    requested = any((pdos_enabled, e_density_cube_enabled, v_hartree_cube, molden, mo_cubes_enabled))
+    # A legacy invalid E_DENSITY_SPIN request is scrubbed even if no new output was requested.
+    tree = parse_to_ast(deck)
+    try:
+        dft = _ast_section_at(tree, "force_eval.dft")
+    except CP2KInputPolicyError:
+        raise CP2KInputPolicyError("cannot enable electronic properties: &DFT section is missing")
+    existing_print_key = _ast_direct_key(dft, "print")
+    if not requested and existing_print_key is None:
         return {"deck": deck, "applied": [], "changed": False}
 
     stride = tuple(cube_stride)
     if len(stride) != 3:
         raise CP2KInputPolicyError("cube_stride must contain exactly three positive integers")
-    stride_values = [
-        _positive_int_policy(value, "cube_stride item") for value in stride
-    ]
-    stride_text = " ".join(str(value) for value in stride_values)
-
-    pdos_keywords: dict[str, str] = {"COMPONENTS": "T"}
+    stride_values = [_positive_int_policy(value, "cube_stride item") for value in stride]
+    pdos_values: dict[str, Any] = {"components": True}
     if pdos_nlumo is not None:
-        pdos_keywords["NLUMO"] = str(_positive_int_policy(
-            pdos_nlumo, "pdos_nlumo", allow_zero=True
-        ))
+        pdos_values["nlumo"] = _positive_int_policy(pdos_nlumo, "pdos_nlumo", allow_zero=True)
+    mo_values: dict[str, Any] = {}
+    if mo_cubes_nhomo is not None:
+        mo_values["nhomo"] = _positive_int_policy(mo_cubes_nhomo, "mo_cubes_nhomo", allow_zero=True)
+    if mo_cubes_nlumo is not None:
+        mo_values["nlumo"] = _positive_int_policy(mo_cubes_nlumo, "mo_cubes_nlumo", allow_zero=True)
 
     normalized_ldos: list[tuple[str, list[int]]] = []
     for index, group in enumerate(ldos_groups or ()):
@@ -1620,142 +1552,31 @@ def apply_cp2k_electronic_properties_policy(
         raw_indices = group.get("atom_indices_1based", group.get("indices"))
         if not isinstance(raw_indices, Sequence) or isinstance(raw_indices, (str, bytes)):
             raise CP2KInputPolicyError("LDOS atom_indices_1based must be a sequence")
-        indices = [
-            _positive_int_policy(item, "LDOS atom index") for item in raw_indices
-        ]
+        indices = [_positive_int_policy(item, "LDOS atom index") for item in raw_indices]
         if not indices or len(indices) != len(set(indices)):
-            raise CP2KInputPolicyError(
-                "each LDOS group requires unique positive 1-based atom indices"
-            )
+            raise CP2KInputPolicyError("each LDOS group requires unique positive 1-based atom indices")
         normalized_ldos.append((label, indices))
 
-    mo_keywords: dict[str, str] = {}
-    if mo_cubes_nhomo is not None:
-        mo_keywords["NHOMO"] = str(_positive_int_policy(
-            mo_cubes_nhomo, "mo_cubes_nhomo", allow_zero=True
-        ))
-    if mo_cubes_nlumo is not None:
-        mo_keywords["NLUMO"] = str(_positive_int_policy(
-            mo_cubes_nlumo, "mo_cubes_nlumo", allow_zero=True
-        ))
-
-    dft = _block(deck, "DFT")
-    if dft is None:
-        raise CP2KInputPolicyError("cannot enable electronic properties: &DFT section is missing")
-    dft_body = dft.group("body")
-    print_matches = [
-        match for match in re.finditer(
-            r"(?im)^(?P<indent>[ \t]*)&PRINT\b[^\r\n]*\r?\n",
-            dft_body,
-        )
-        if len(match.group("indent")) == len(dft.group("indent")) + 2
-    ]
-    if len(print_matches) > 1:
-        raise CP2KInputPolicyError("ambiguous duplicate direct &PRINT sections in &DFT")
-
-    if print_matches:
-        print_match = print_matches[0]
-        print_indent = print_match.group("indent")
-        end_match = re.search(
-            r"(?im)^[ \t]*&END\s+PRINT\b[^\r\n]*(?:\r?\n|$)",
-            dft_body[print_match.end():],
-        )
-        if end_match is None:
-            raise CP2KInputPolicyError("unterminated &DFT/&PRINT section")
-        body_start = print_match.end()
-        body_end = body_start + end_match.start()
-        print_body = dft_body[body_start:body_end]
-        prefix = dft_body[:print_match.start()]
-        suffix = dft_body[body_end:]
-    else:
-        print_indent = dft.group("indent") + "  "
-        print_body = ""
-        prefix = dft_body
-        suffix = ""
-
-    # Remove the invalid section from older generated inputs as well.
-    print_body = _replace_direct_print_sections(
-        print_body, print_indent, "E_DENSITY_SPIN", []
-    )
-    if pdos_enabled:
-        print_body = _upsert_direct_print_section(
-            print_body, print_indent, "PDOS", pdos_keywords
-        )
+    print_section = upsert_section(tree, "force_eval.dft.print")
+    remove_section(tree, "force_eval.dft.print.e_density_spin")
+    if pdos_enabled or normalized_ldos:
+        upsert_section(tree, "force_eval.dft.print.pdos", pdos_values)
+        # LDOS is a repeated section nested in PDOS on CP2K 2025.2. Use the
+        # explicit '+' section marker to disambiguate it from same-name keywords.
+        pdos_section = _ast_section_at(tree, "force_eval.dft.print.pdos")
+        if normalized_ldos:
+            pdos_section["+ldos"] = [{"list": indices} for _label, indices in normalized_ldos]
+        else:
+            remove_section(tree, "force_eval.dft.print.pdos.ldos")
     if e_density_cube_enabled:
-        print_body = _upsert_direct_print_section(
-            print_body, print_indent, "E_DENSITY_CUBE", {"STRIDE": stride_text}
-        )
+        upsert_section(tree, "force_eval.dft.print.e_density_cube", {"stride": stride_values})
     if v_hartree_cube:
-        print_body = _upsert_direct_print_section(
-            print_body, print_indent, "V_HARTREE_CUBE", {}
-        )
+        upsert_section(tree, "force_eval.dft.print.v_hartree_cube")
     if molden:
-        print_body = _upsert_direct_print_section(
-            print_body, print_indent, "MO_MOLDEN", {"NDIGITS": "8"}
-        )
+        upsert_section(tree, "force_eval.dft.print.mo_molden", {"ndigits": 8})
     if mo_cubes_enabled:
-        print_body = _upsert_direct_print_section(
-            print_body, print_indent, "MO_CUBES", mo_keywords
-        )
-    # CP2K 2025.2 requires atom-list LDOS blocks inside DFT/PRINT/PDOS.
-    # Scrub invalid LDOS siblings that may exist in older generated decks.
-    print_body = _replace_direct_print_sections(
-        print_body, print_indent, "LDOS", []
-    )
-    if normalized_ldos:
-        pdos_matches = _direct_print_section_matches(
-            print_body, print_indent, "PDOS"
-        )
-        if len(pdos_matches) != 1:
-            raise CP2KInputPolicyError(
-                "LDOS groups require exactly one direct &PDOS section under &DFT/&PRINT"
-            )
-        pdos_match = pdos_matches[0]
-        pdos_indent = pdos_match.group("indent")
-        pdos_body = pdos_match.group("body")
-        ldos_blocks: list[str] = []
-        child_indent = pdos_indent + "  "
-        keyword_indent = child_indent + "  "
-        for label, indices in normalized_ldos:
-            ldos_blocks.append(
-                f"{child_indent}! GROUP_LABEL {label}\n"
-                f"{child_indent}&LDOS\n"
-                f"{keyword_indent}LIST {' '.join(str(item) for item in indices)}\n"
-                f"{child_indent}&END LDOS\n"
-            )
-        pdos_body = _replace_direct_print_sections(
-            pdos_body, pdos_indent, "LDOS", ldos_blocks
-        )
-        updated_pdos = (
-            print_body[pdos_match.start():pdos_match.start("body")]
-            + pdos_body
-            + print_body[pdos_match.end("body"):pdos_match.end()]
-        )
-        print_body = (
-            print_body[:pdos_match.start()]
-            + updated_pdos
-            + print_body[pdos_match.end():]
-        )
-    if print_matches:
-        updated_print = (
-            dft_body[print_match.start():print_match.end()]
-            + print_body
-            + suffix
-        )
-        updated_dft_body = prefix + updated_print
-    else:
-        print_block = (
-            f"{print_indent}&PRINT\n"
-            + print_body
-            + f"{print_indent}&END PRINT\n"
-        )
-        updated_dft_body = (
-            prefix
-            + ("" if not prefix or prefix.endswith(("\n", "\r")) else "\n")
-            + print_block
-        )
-
-    updated = deck[:dft.start("body")] + updated_dft_body + deck[dft.end("body"):]
+        upsert_section(tree, "force_eval.dft.print.mo_cubes", mo_values)
+    updated = _ast_serialize(tree, "electronic-properties PRINT construction")
     applied = [
         name for name, enabled in (
             ("PDOS", pdos_enabled), ("LDOS", bool(normalized_ldos)),
