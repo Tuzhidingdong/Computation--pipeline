@@ -358,7 +358,7 @@ def _canonicalize_section_order(ast: dict[str, Any], generator: Any) -> dict[str
             else:
                 section_items.append((key, normalize_section_value(value, section_node)))
         # line_iter emits the last queued sibling first, so reverse them here.
-        return dict(reversed(section_items) + keyword_items)
+        return dict(list(reversed(section_items)) + keyword_items)
 
     return normalize_mapping(copy.deepcopy(ast), generator._parse_tree.getroot())
 
