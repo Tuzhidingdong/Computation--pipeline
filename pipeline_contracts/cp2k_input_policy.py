@@ -1457,10 +1457,15 @@ def apply_cp2k_electronic_properties_policy(
         # LDOS is a repeated section nested in PDOS on CP2K 2025.2. Use the
         # explicit '+' section marker to disambiguate it from same-name keywords.
         pdos_section = _ast_section_at(tree, "force_eval.dft.print.pdos")
+        ldos_key = _ast_direct_key(pdos_section, "ldos")
         if normalized_ldos:
-            pdos_section["+ldos"] = [{"list": indices} for _label, indices in normalized_ldos]
-        else:
-            remove_section(tree, "force_eval.dft.print.pdos.ldos")
+            # Reuse a parsed spelling if present rather than adding a second
+            # alias key ("ldos" and "+ldos" resolve to the same CP2K section).
+            pdos_section[ldos_key or "+ldos"] = [
+                {"list": indices} for _label, indices in normalized_ldos
+            ]
+        elif ldos_key is not None:
+            del pdos_section[ldos_key]
     if e_density_cube_enabled:
         upsert_section(tree, "force_eval.dft.print.e_density_cube", {"stride": stride_values})
     if v_hartree_cube:
