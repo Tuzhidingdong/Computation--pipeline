@@ -6,8 +6,6 @@ import io
 from collections.abc import Mapping, MutableMapping, Sequence
 from typing import Any
 
-from cp2k_input_tools.generator import CP2KInputGenerator
-from cp2k_input_tools.parser import CP2KInputParserSimplified
 
 
 class CP2KASTError(ValueError):
@@ -62,6 +60,10 @@ def parse_to_ast(deck_text: str) -> dict[str, Any]:
     if not isinstance(deck_text, str) or not deck_text.strip():
         raise CP2KASTError("CP2K input deck must be non-empty text")
     try:
+        # Keep the CP2K-only runtime dependency lazy: importing the common
+        # pipeline package must not make ORCA/LAMMPS users install CP2K tools.
+        from cp2k_input_tools.parser import CP2KInputParserSimplified
+
         tree = CP2KInputParserSimplified().parse(io.StringIO(deck_text))
     except Exception as exc:
         raise CP2KASTError(f"CP2K AST parse failed: {type(exc).__name__}: {exc}") from exc
@@ -221,6 +223,8 @@ def serialize_ast(ast: Mapping[str, Any]) -> str:
     if not isinstance(ast, Mapping) or not ast:
         raise CP2KASTError("CP2K AST must be a non-empty mapping")
     try:
+        from cp2k_input_tools.generator import CP2KInputGenerator
+
         rendered = "\n".join(
             str(line).rstrip() for line in CP2KInputGenerator().line_iter(copy.deepcopy(dict(ast)))
         ).rstrip() + "\n"
