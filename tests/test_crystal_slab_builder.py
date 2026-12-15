@@ -27,6 +27,11 @@ class StructurePluginDiscoveryTests(unittest.TestCase):
         )
         self.assertTrue(registry.supports_operation("generate_slabs"))
         self.assertTrue(registry.supports_operation("build_adsorbate_candidates"))
+        from pipeline_contracts.model_plugins.structure.operation_policy import load_operation_descriptor
+        slab_operation = load_operation_descriptor("generate_slabs", "1.0.0")
+        adsorbate_operation = load_operation_descriptor("build_adsorbate_candidates", "1.0.0")
+        self.assertEqual(slab_operation["operation_name"], "build_crystal_slab")
+        self.assertEqual(adsorbate_operation["operation_name"], "adsorb_on_crystal_slab")
 
 
 try:

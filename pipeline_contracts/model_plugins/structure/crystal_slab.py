@@ -232,10 +232,12 @@ def _stoichiometric(slab: Any, bulk: Any, tolerance: float = 1e-6) -> bool:
     bulk_total = float(bulk_comp.num_atoms)
     if slab_total <= 0 or bulk_total <= 0:
         return False
-    names = set(str(x) for x in slab_comp.as_dict()) | set(str(x) for x in bulk_comp.as_dict())
+    slab_amounts = slab_comp.get_el_amt_dict()
+    bulk_amounts = bulk_comp.get_el_amt_dict()
+    names = set(slab_amounts) | set(bulk_amounts)
     for name in names:
-        left = float(slab_comp.get_el_amt_dict().get(name, 0.0)) / slab_total
-        right = float(bulk_comp.get_el_amt_dict().get(name, 0.0)) / bulk_total
+        left = float(slab_amounts.get(name, 0.0)) / slab_total
+        right = float(bulk_amounts.get(name, 0.0)) / bulk_total
         if abs(left - right) > tolerance:
             return False
     return True
@@ -535,7 +537,7 @@ def _axis_rotation(axis: Any, angle_degrees: float):
 
 
 def _azimuth_trials(max_angle: float, step: float) -> list[float]:
-    if max_angle < 0 or step <= 0:
+    if not math.isfinite(max_angle) or not math.isfinite(step) or max_angle < 0 or step <= 0:
         raise ValueError("azimuth adjustment controls must be non-negative and positive")
     values = [0.0]
     count = int(math.floor(max_angle / step))
@@ -757,7 +759,7 @@ def adsorb_on_crystal_slab(slab_source: Any, adsorbate: Any, recipe: Mapping[str
                     "builder": "pymatgen.AdsorbateSiteFinder+ASE",
                     "site_type": site_type,
                     "site_index": int(site_index),
-                    "adsorption_site_angstrom": [float(x) for x in site],
+                    "adsorption_site_angstrom": [float(x) for x in (site + normal * (vacuum_added / 2.0))],
                     "anchor_index": int(anchor),
                     "orientation_vector": _jsonable(orientation) if orientation is not None else None,
                     "binding_height_angstrom": binding_height,
