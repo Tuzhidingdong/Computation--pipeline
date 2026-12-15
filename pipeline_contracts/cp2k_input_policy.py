@@ -732,7 +732,7 @@ def bind_restart_artifacts(
     local_paths: Mapping[str, str | Path] | None = None,
     expected_parent_run_id: str | None = None,
 ) -> tuple[str, dict[str, Any]]:
-    """Bind immutable parent artifacts into a new deck via EXT_RESTART / SCF RESTART."""
+    """Bind verified parent artifacts by editing one CP2K AST and serializing once."""
     if not isinstance(deck, str):
         raise CP2KInputPolicyError("deck must be a string")
     paths = dict(local_paths) if isinstance(local_paths, Mapping) else {}
@@ -742,102 +742,84 @@ def bind_restart_artifacts(
         "scientific_approval": "NOT_CLAIMED",
         "bindings": [],
     }
-    revised = deck
-    if restart_binding is not None:
-        bound = prepare_restart_binding(
-            restart_binding, role="restart", local_path=paths.get("restart"),
-            expected_parent_run_id=expected_parent_run_id,
-        )
-        global_block = _block(revised, "GLOBAL")
-        if global_block is None:
-            raise RestartBindingError("cannot bind restart artifact: &GLOBAL section is missing")
-        ext_matches = list(re.finditer(
-            r"(?ims)^(?P<indent>[ \t]*)&EXT_RESTART\b[^\n]*\n"
-            r"(?P<body>.*?)^[ \t]*&END\s+EXT_RESTART\b[^\n]*(?:\n|$)",
-            revised,
-        ))
-        if len(ext_matches) > 1:
-            raise RestartBindingError("ambiguous duplicate &EXT_RESTART sections")
-        ext = ext_matches[0] if ext_matches else None
-        restart_reference = bound.get("shared_filesystem_path", bound["file_name"])
-        line = f"{global_block.group('indent')}  RESTART_FILE_NAME {restart_reference}"
-        if ext is not None:
-            existing_names = re.findall(
-                r"(?im)^[ \t]*RESTART_FILE_NAME[ \t]+(\S+)", ext.group("body"),
+    tree = parse_to_ast(deck)
+    changed = False
+    try:
+        if restart_binding is not None:
+            bound = prepare_restart_binding(
+                restart_binding, role="restart", local_path=paths.get("restart"),
+                expected_parent_run_id=expected_parent_run_id,
             )
-            if any(name != restart_reference for name in existing_names):
-                raise RestartBindingError("existing EXT_RESTART RESTART_FILE_NAME conflicts with binding")
-            if ext.group("indent") != global_block.group("indent"):
-                # Move a legacy nested section to the top level.
-                revised = revised[:ext.start()] + revised[ext.end():]
-                ext = None
-        if ext is None:
-            global_block = _block(revised, "GLOBAL")
-            assert global_block is not None
-            insert_at = global_block.end(0) + 1
-            block = (
-                f"{global_block.group('indent')}&EXT_RESTART\n{line}\n"
-                f"{global_block.group('indent')}&END EXT_RESTART\n"
-            )
-            revised = revised[:insert_at] + block + revised[insert_at:]
-        else:
-            ext_body = re.sub(
-                r"(?im)^[ \t]*RESTART_FILE_NAME\b[^\r\n]*(?:\r?\n|$)", "",
-                ext.group("body"),
-            )
-            ext_body = _set_scf_keywords(
-                ext_body, ext.group("indent"),
-                {"RESTART_FILE_NAME": restart_reference},
-            )
-            revised = revised[:ext.start("body")] + ext_body + revised[ext.end("body"):]
-        receipt["bindings"].append(bound)
-    if wfn_binding is not None:
-        bound = prepare_restart_binding(
-            wfn_binding, role="wfn", local_path=paths.get("wfn"),
-            expected_parent_run_id=expected_parent_run_id,
-        )
-        scf = _block(revised, "SCF")
-        if scf is None:
-            raise RestartBindingError("cannot bind wfn artifact: &SCF section is missing")
-        dft = _block(revised, "DFT")
-        if dft is None:
-            raise RestartBindingError("cannot bind wfn artifact: &DFT section is missing")
+            global_key = _ast_direct_key(tree, "global")
+            if global_key is None:
+                raise RestartBindingError("cannot bind restart artifact: &GLOBAL section is missing")
+            global_node = tree[global_key]
+            if not isinstance(global_node, dict):
+                raise RestartBindingError("CP2K &GLOBAL is not a unique section")
+            reference = bound.get("shared_filesystem_path", bound["file_name"])
+            existing_key = _ast_direct_key(tree, "ext_restart")
+            if existing_key is None:
+                legacy_key = _ast_direct_key(global_node, "ext_restart")
+                if legacy_key is not None:
+                    legacy_section = global_node[legacy_key]
+                    if not isinstance(legacy_section, Mapping):
+                        raise RestartBindingError("legacy nested &EXT_RESTART is malformed")
+                    legacy_file = _ast_direct_key(legacy_section, "restart_file_name")
+                    if legacy_file is not None and str(legacy_section[legacy_file]) != reference:
+                        raise RestartBindingError("existing EXT_RESTART RESTART_FILE_NAME conflicts with binding")
+                    del global_node[legacy_key]
+            else:
+                existing_section = tree[existing_key]
+                if isinstance(existing_section, list):
+                    if len(existing_section) != 1 or not isinstance(existing_section[0], dict):
+                        raise RestartBindingError("ambiguous duplicate &EXT_RESTART sections")
+                    existing_section = existing_section[0]
+                if not isinstance(existing_section, dict):
+                    raise RestartBindingError("existing &EXT_RESTART is malformed")
+                file_key = _ast_direct_key(existing_section, "restart_file_name")
+                if file_key is not None and str(existing_section[file_key]) != reference:
+                    raise RestartBindingError("existing EXT_RESTART RESTART_FILE_NAME conflicts with binding")
+            upsert_section(tree, "ext_restart", {"restart_file_name": reference})
+            receipt["bindings"].append(bound)
+            changed = True
 
-        # WFN_RESTART_FILE_NAME is a direct &DFT keyword, never an &SCF keyword.
-        # Remove legacy misplaced copies before rebuilding the DFT-level binding.
-        scf_body = re.sub(
-            r"(?im)^[ \t]*WFN_RESTART_FILE_NAME\b[^\r\n]*(?:\r?\n|$)", "",
-            scf.group("body"),
-        )
-        scf_body = _set_scf_keywords(
-            scf_body, scf.group("indent"), {"SCF_GUESS": "RESTART"},
-        )
-        revised = revised[:scf.start("body")] + scf_body + revised[scf.end("body"):]
+        if wfn_binding is not None:
+            bound = prepare_restart_binding(
+                wfn_binding, role="wfn", local_path=paths.get("wfn"),
+                expected_parent_run_id=expected_parent_run_id,
+            )
+            try:
+                scf = _ast_section_at(tree, "force_eval.dft.scf")
+                dft = _ast_section_at(tree, "force_eval.dft")
+            except CP2KInputPolicyError as exc:
+                raise RestartBindingError(f"cannot bind WFN artifact: {exc}") from exc
 
-        dft = _block(revised, "DFT")
-        assert dft is not None
-        dft_body = dft.group("body")
-        existing = list(re.finditer(
-            r"(?im)^[ \t]*WFN_RESTART_FILE_NAME[ \t]+(\S+)", dft_body,
-        ))
-        wfn_reference = bound.get("shared_filesystem_path", bound["file_name"])
-        if any(match.group(1) != wfn_reference for match in existing):
-            raise RestartBindingError("existing WFN_RESTART_FILE_NAME conflicts with binding")
-        dft_body = re.sub(
-            r"(?im)^[ \t]*WFN_RESTART_FILE_NAME\b[^\r\n]*(?:\r?\n|$)", "",
-            dft_body,
-        )
-        dft_body = _set_scf_keywords(
-            dft_body, dft.group("indent"),
-            {"WFN_RESTART_FILE_NAME": wfn_reference},
-        )
-        revised = revised[:dft.start("body")] + dft_body + revised[dft.end("body"):]
-        receipt["bindings"].append(bound)
+            # WFN_RESTART_FILE_NAME belongs directly under DFT, never SCF.
+            misplaced_key = _ast_direct_key(scf, "wfn_restart_file_name")
+            if misplaced_key is not None:
+                del scf[misplaced_key]
+            reference = bound.get("shared_filesystem_path", bound["file_name"])
+            existing_key = _ast_direct_key(dft, "wfn_restart_file_name")
+            if existing_key is not None and str(dft[existing_key]) != reference:
+                raise RestartBindingError("existing WFN_RESTART_FILE_NAME conflicts with binding")
+            upsert_keyword(tree, "force_eval.dft.scf", "scf_guess", "RESTART")
+            upsert_keyword(tree, "force_eval.dft", "wfn_restart_file_name", reference)
+            receipt["bindings"].append(bound)
+            changed = True
+    except RestartBindingError:
+        raise
+    except Exception as exc:
+        raise RestartBindingError(
+            f"CP2K restart artifact AST binding failed: {type(exc).__name__}: {exc}"
+        ) from exc
+
     receipt["parent_binding_sha256"] = [
         item["binding_sha256"] for item in receipt["bindings"]
     ]
     receipt["bound_sections"] = sorted({item["role"] for item in receipt["bindings"]})
-    return revised, receipt
+    if changed:
+        return _ast_serialize(tree, "restart artifact binding"), receipt
+    return deck, receipt
 
 
 _RUNTIME_OVERRIDE_KEYS = frozenset({
