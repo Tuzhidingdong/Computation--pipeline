@@ -22,7 +22,7 @@ from ..cp2k_input_advisor import refine_cp2k_draft_once
 from ..cp2k_input_policy import apply_cp2k_input_policy
 from ..cp2k_coordinate_guard import validate_cp2k_coordinate_bounds
 from ..cp2k_ast_guard import validate_cp2k_deck_syntax
-from ..cp2k_ast_builder import parse_to_ast, upsert_section, remove_section, upsert_kind_bs, serialize_ast
+from ..cp2k_ast_builder import parse_to_ast, upsert_section, upsert_keyword, remove_section, upsert_kind_bs, serialize_ast
 
 
 def _cp2k_file_name_tokens(value: Any, label: str) -> list[str]:
@@ -310,6 +310,12 @@ def _inject_cp2k_vibrational_analysis_ast(
             code="CP2K_GENERATED_DECK_INVALID",
         )
     tree[vib_key] = parsed_fragment[vib_key]
+    # cp2k-input-tools versions with an older keyword schema may drop the
+    # CP2K 2025.2 lone logical keyword while parsing the fragment. Preserve
+    # the typed request directly in the AST; the generator renders it as an
+    # explicit logical value, which CP2K accepts equivalently to the lone flag.
+    if settings["thermochemistry"]:
+        upsert_keyword(tree, ("vibrational_analysis",), "thermochemistry", True)
 
 
 def _inject_cp2k_d3bj(text: str, configuration: Mapping[str, Any]) -> str:
