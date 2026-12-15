@@ -108,6 +108,19 @@ def _section_count(deck: str, name: str) -> int:
     return len(re.findall(rf"(?im)^[ \t]*&{re.escape(name)}\b", deck))
 
 
+def _cell_lengths(deck: str) -> tuple[float, float, float]:
+    """Return physical cell-vector lengths from the CP2K 2025.2 AST."""
+    tree = parse_to_ast(deck)
+    cell = tree["force_eval"]["subsys"]["cell"]
+    if "abc" in cell:
+        return tuple(float(value) for value in cell["abc"])
+    vectors = [cell[axis] for axis in ("a", "b", "c")]
+    return tuple(
+        sum(float(component) ** 2 for component in vector) ** 0.5
+        for vector in vectors
+    )
+
+
 def _ldos_atom_lists(deck: str) -> list[list[int]]:
     blocks = re.findall(
         r"(?ims)^[ \t]*&LDOS\b[^\r\n]*\r?\n(.*?)^[ \t]*&END\s+LDOS\b",
@@ -132,7 +145,7 @@ def test_energy_policy_preserves_absolute_geometry_and_never_centers():
     deck = result["deck"]
 
     assert not re.search(r"(?im)^[ \t]*&CENTER_COORDINATES\b", deck)
-    assert "ABC 30 30 30" in deck
+    assert _cell_lengths(deck) == pytest.approx((30.0, 30.0, 30.0))
     assert "CUTOFF 500" in deck
     assert "REL_CUTOFF 60" in deck
     assert _coordinate_rows(deck) == _coordinate_rows(SYNTHETIC_ENERGY_DECK)
@@ -168,7 +181,7 @@ def test_electronic_property_print_sections_are_complete_and_idempotent():
     ):
         assert _section_count(deck, name) == 1
     assert _section_count(deck, "LDOS") == 2
-    assert "COMPONENTS T" in deck
+    assert re.search(r"(?m)^\s*COMPONENTS\s+\.TRUE\.$", deck)
     assert "NLUMO 4" in deck
     pdos_match = re.search(
         r"(?ims)^[ \t]*&PDOS\b[^\r\n]*\r?\n(?P<body>.*?)^[ \t]*&END\s+PDOS\b",
@@ -561,4 +574,4 @@ def test_cp2k_ast_builder_normalizes_legacy_cell_units_and_d3bj_enum():
     assert "UNIT BOHR" not in rendered
     assert "TYPE DFTD3(BJ)" in rendered
     assert "TYPE D3(BJ)" not in rendered
-    assert re.search(r"(?im)^\s*A\s+10(?:\.0+)?\s+0(?:\.0+)?\s+0(?:\.0+)?$", rendered)
+    assert _cell_lengths(rendered) == pytest.approx((10.0, 10.0, 10.0))
