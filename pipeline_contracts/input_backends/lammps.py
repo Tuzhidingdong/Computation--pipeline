@@ -759,7 +759,7 @@ class LAMMPSCalculationInputBackend:
         syntax = validate_lammps_input_syntax(
             text,
             target_version=context.get("target_lammps_version") or context.get("runtime_version"),
-            runtime_packages=context.get("runtime_packages"),
+            runtime_packages=_runtime_packages(context.get("calculation_plan"), context),
         )
         if syntax.get("status") != "PASS":
             return {"status": syntax.get("status", "FAIL"), "reason": "LAMMPS strict command/schema validation did not pass", "errors": syntax.get("errors", [])}
@@ -834,7 +834,7 @@ class LAMMPSCalculationInputBackend:
         syntax = validate_lammps_input_syntax(
             final_script,
             target_version=context.get("target_lammps_version") or context.get("runtime_version"),
-            runtime_packages=context.get("runtime_packages"),
+            runtime_packages=_runtime_packages(context.get("calculation_plan"), context),
         )
         if syntax.get("status") != "PASS":
             return {"status": syntax.get("status", "FAIL"), "reason": "LAMMPS strict command/schema validation did not pass", "errors": syntax.get("errors", [])}
