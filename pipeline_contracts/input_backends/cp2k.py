@@ -179,19 +179,25 @@ def _rewrite_cp2k_coordinate_kind_labels_ast(
 ) -> None:
     coord = _cp2k_ast_mapping_at(tree, "force_eval.subsys.coord")
     raw_rows = coord.get("*", coord.get("+*"))
-    rows = raw_rows if isinstance(raw_rows, list) else [raw_rows] if isinstance(raw_rows, str) else []
-    if len(rows) != len(atoms) or any(not isinstance(row, str) for row in rows):
+    if isinstance(raw_rows, (list, tuple)):
+        if raw_rows and not isinstance(raw_rows[0], (list, tuple)):
+            rows = [tuple(raw_rows)]
+        else:
+            rows = [tuple(row) for row in raw_rows if isinstance(row, (list, tuple))]
+    else:
+        rows = []
+    if len(rows) != len(atoms) or any(len(row) < 4 for row in rows):
         raise _cp2k_bs_error(
-            "generated &COORD must contain exactly one row per resolved structure atom"
+            "generated &COORD must contain exactly one four-field token row per resolved structure atom"
         )
-    number = r"[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[Ee][+-]?\d+)?"
-    row_pattern = re.compile(rf"^(?P<label>\S+)(?P<rest>\s+{number}\s+{number}\s+{number}.*)$")
-    rewritten: list[str] = []
+    rewritten: list[tuple[Any, ...]] = []
     for index, (row, atom) in enumerate(zip(rows, atoms)):
-        match = row_pattern.match(row.strip())
-        if match is None:
+        if not str(row[0]).strip():
             raise _cp2k_bs_error(f"malformed generated &COORD row {index + 1}")
-        rewritten.append(str(atom[0]) + match.group("rest"))
+        # The simplified CP2K AST represents repeated COORD records as a
+        # sequence of token tuples; preserve parsed numeric tokens and any
+        # optional trailing molecule label.
+        rewritten.append((str(atom[0]), *row[1:]))
     coord["*"] = rewritten
 
 
