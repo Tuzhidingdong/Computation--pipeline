@@ -366,8 +366,17 @@ class OrcaInputBuilder:
             "! " + " ".join(tokens),
             "%pal",
             f"  nprocs {self.nprocs}",
-            "end",
         ]
+        pal_fields = self.blocks.get("pal", {})
+        if not isinstance(pal_fields, Mapping):
+            raise _error("ORCA %pal must be a typed mapping", "ORCA_METHOD_INVALID")
+        for key in sorted(pal_fields, key=lambda value: str(value).casefold()):
+            if str(key).casefold() == "nprocs":
+                if self._value(pal_fields[key], "pal.nprocs") != str(self.nprocs):
+                    raise _error("%pal nprocs conflicts with execution resources", "ORCA_RESOURCES_INVALID")
+                continue
+            lines.append(f"  {key} {self._value(pal_fields[key], 'pal.' + str(key))}")
+        lines.append("end")
         if self.maxcore_mb is not None:
             lines.append(f"%maxcore {self.maxcore_mb}")
         for name in ("scf", "geom", "freq", "cpcm", "elprop"):
@@ -670,7 +679,7 @@ class OrcaCalculationInputBackend:
             if not re.fullmatch(r"(?:DefGrid[1-9]|Grid[1-9])", grid_token, re.I):
                 raise _error("ORCA integration_grid must be an explicit GridN or DefGridN token", "ORCA_METHOD_INVALID")
             route_options.append(grid_token)
-        if solvent:
+        if solvent and solvent.upper().startswith("CPCM("):
             route_options.append(solvent)
         blocks: dict[str, dict[str, Any]] = {}
         raw_blocks = method.get("blocks")
@@ -692,6 +701,8 @@ class OrcaCalculationInputBackend:
         if max_scf is not None:
             blocks.setdefault("scf", {})["MaxIter"] = _integer(max_scf, "method.max_scf_iterations", 1)
         if solvent and solvent.upper().startswith("SMD("):
+            # ORCA's SMD model is expressed in the typed %cpcm block, not as
+            # a second solvent route token alongside %cpcm.
             blocks.setdefault("cpcm", {})["smd"] = True
             blocks["cpcm"].setdefault("smdsolvent", solvent[4:-1])
         builder = OrcaInputBuilder(
