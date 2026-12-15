@@ -18,7 +18,60 @@ def _handoff(root: Path, *, project="project-a", run="run-a", target="target-a",
              case="case-a", package="package-a", package_digest="a" * 64):
     root.mkdir(parents=True, exist_ok=True)
     deck = root / "case α.inp"
-    payload = b"&GLOBAL\n  RUN_TYPE ENERGY\n&END GLOBAL\n"
+    payload = b"""&GLOBAL
+  PROJECT user_supplied_fixture
+  RUN_TYPE ENERGY
+&END GLOBAL
+&FORCE_EVAL
+  METHOD QS
+  &DFT
+    BASIS_SET_FILE_NAME BASIS_MOLOPT
+    POTENTIAL_FILE_NAME GTH_POTENTIALS
+    CHARGE 0
+    MULTIPLICITY 1
+    &MGRID
+      CUTOFF 400
+      REL_CUTOFF 60
+    &END MGRID
+    &QS
+      METHOD GPW
+    &END QS
+    &SCF
+      SCF_GUESS ATOMIC
+      EPS_SCF 1.0E-6
+      MAX_SCF 80
+      &OT
+        MINIMIZER DIIS
+        PRECONDITIONER FULL_ALL
+      &END OT
+    &END SCF
+    &POISSON
+      POISSON_SOLVER WAVELET
+      PERIODIC NONE
+    &END POISSON
+    &XC
+      &XC_FUNCTIONAL PBE
+      &END XC_FUNCTIONAL
+    &END XC
+  &END DFT
+  &SUBSYS
+    &CELL
+      ABC 14.0 14.0 14.0
+      PERIODIC NONE
+    &END CELL
+    &COORD
+      UNIT ANGSTROM
+      H 6.000000 6.000000 6.000000
+      H 6.740000 6.000000 6.000000
+    &END COORD
+    &KIND H
+      ELEMENT H
+      BASIS_SET DZVP-MOLOPT-SR-GTH
+      POTENTIAL GTH-PBE-q1
+    &END KIND
+  &END SUBSYS
+&END FORCE_EVAL
+"""
     deck.write_bytes(payload)
     return {
         "source_kind": "USER_SUPPLIED",
