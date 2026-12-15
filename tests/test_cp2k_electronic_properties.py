@@ -8,6 +8,14 @@ from pathlib import Path
 
 import pytest
 
+from pipeline_contracts.cp2k_ast_builder import (
+    parse_to_ast,
+    upsert_section,
+    upsert_keyword,
+    upsert_kind_bs,
+    remove_section,
+    serialize_ast,
+)
 from pipeline_contracts.cp2k_input_policy import (
     CP2KInputPolicyError,
     apply_cp2k_electronic_properties_policy,
@@ -502,3 +510,31 @@ def test_handoff_json_schema_is_parseable_and_freezes_bader_input():
     e_density = schema["properties"]["artifacts"]["properties"]["cubes"]["properties"]["e_density"]
     assert e_density["properties"]["bader_eligible"]["const"] is True
     assert "tot_density" not in schema["properties"]["artifacts"]["properties"]["cubes"]["properties"]
+
+
+
+def test_cp2k_ast_builder_is_idempotent_and_serializes_valid_tree_once():
+    tree = parse_to_ast(SYNTHETIC_ENERGY_DECK)
+    upsert_keyword(tree, "global", "project", "ast-roundtrip")
+    upsert_keyword(tree, "force_eval.dft", "charge", 0)
+    upsert_section(tree, "force_eval.dft.print.pdos", {"components": True, "nlumo": 4})
+    upsert_section(tree, "force_eval.dft.print.mo_molden", {"ndigits": 8})
+    upsert_kind_bs(tree, "H", {
+        "alpha": {"nel": 1, "l": 0, "n": 1},
+        "beta": {"nel": 0, "l": 0, "n": 1},
+    })
+    assert remove_section(tree, "center_coordinates") == 1
+
+    rendered = serialize_ast(tree)
+    reparsed = parse_to_ast(rendered)
+    assert "ast-roundtrip" in rendered
+    assert "COMPONENTS T" in rendered
+    assert "NLUMO 4" in rendered
+    assert "NDIGITS 8" in rendered
+    assert "NEL 1" in rendered and "NEL 0" in rendered
+    assert not re.search(r"(?im)^\s*&CENTER_COORDINATES\b", rendered)
+    assert reparsed
+    # Idempotent upserts replace rather than duplicate existing sections.
+    upsert_section(reparsed, "force_eval.dft.print.pdos", {"components": True, "nlumo": 4})
+    second = serialize_ast(reparsed)
+    assert _section_count(second, "PDOS") == 1
