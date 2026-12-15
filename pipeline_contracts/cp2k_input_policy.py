@@ -640,7 +640,9 @@ def ensure_global_walltime(
     old_key = _ast_direct_key(global_section, "walltime")
     changed = old_key is None or _positive_int(global_section[old_key]) != value
     if changed:
-        upsert_keyword(tree, "global", "walltime", value)
+        # CP2K 2025.2 declares GLOBAL/WALLTIME as DATA_TYPE=string
+        # (seconds or HH:MM:SS), not an integer keyword.
+        upsert_keyword(tree, "global", "walltime", str(value))
     revised = _ast_serialize(tree, "GLOBAL/WALLTIME update") if changed and _serialize else deck
     return revised, changed
 
