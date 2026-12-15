@@ -758,17 +758,27 @@ def bind_restart_artifacts(
                 raise RestartBindingError("CP2K &GLOBAL is not a unique section")
             reference = bound.get("shared_filesystem_path", bound["file_name"])
             existing_key = _ast_direct_key(tree, "ext_restart")
-            if existing_key is None:
-                legacy_key = _ast_direct_key(global_node, "ext_restart")
-                if legacy_key is not None:
-                    legacy_section = global_node[legacy_key]
-                    if not isinstance(legacy_section, Mapping):
-                        raise RestartBindingError("legacy nested &EXT_RESTART is malformed")
-                    legacy_file = _ast_direct_key(legacy_section, "restart_file_name")
-                    if legacy_file is not None and str(legacy_section[legacy_file]) != reference:
-                        raise RestartBindingError("existing EXT_RESTART RESTART_FILE_NAME conflicts with binding")
-                    del global_node[legacy_key]
-            else:
+            legacy_key = _ast_direct_key(global_node, "ext_restart")
+            if existing_key is not None and legacy_key is not None:
+                raise RestartBindingError("ambiguous duplicate &EXT_RESTART sections at different levels")
+            if existing_key is None and legacy_key is not None:
+                legacy_section = global_node[legacy_key]
+                if isinstance(legacy_section, list):
+                    if len(legacy_section) != 1 or not isinstance(legacy_section[0], dict):
+                        raise RestartBindingError("ambiguous repeated legacy &EXT_RESTART sections")
+                    legacy_section = legacy_section[0]
+                if not isinstance(legacy_section, Mapping):
+                    raise RestartBindingError("legacy nested &EXT_RESTART is malformed")
+                legacy_file = _ast_direct_key(legacy_section, "restart_file_name")
+                if legacy_file is not None and str(legacy_section[legacy_file]) != reference:
+                    raise RestartBindingError("existing EXT_RESTART RESTART_FILE_NAME conflicts with binding")
+                # CP2K accepts EXT_RESTART at the top level. Move the complete
+                # legacy section so any restart controls other than the file
+                # name survive the normalization.
+                del global_node[legacy_key]
+                tree["ext_restart"] = dict(legacy_section)
+                existing_key = "ext_restart"
+            if existing_key is not None:
                 existing_section = tree[existing_key]
                 if isinstance(existing_section, list):
                     if len(existing_section) != 1 or not isinstance(existing_section[0], dict):
@@ -779,7 +789,7 @@ def bind_restart_artifacts(
                 file_key = _ast_direct_key(existing_section, "restart_file_name")
                 if file_key is not None and str(existing_section[file_key]) != reference:
                     raise RestartBindingError("existing EXT_RESTART RESTART_FILE_NAME conflicts with binding")
-            upsert_section(tree, "ext_restart", {"restart_file_name": reference})
+            upsert_keyword(tree, "ext_restart", "restart_file_name", reference)
             receipt["bindings"].append(bound)
             changed = True
 
