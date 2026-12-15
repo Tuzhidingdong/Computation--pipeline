@@ -89,6 +89,22 @@ def test_support_normal_uses_top_surface_outward_direction_on_thick_tilted_carri
     assert surface_projection > float(np.quantile(support @ normal, 0.90)) - 1.0e-8
 
 
+def test_support_normal_selects_exposed_layer_on_many_layer_carrier():
+    support = []
+    for z_offset in (0.0, -1.4, -2.8, -4.2, -5.6, -7.0):
+        for x in (-1.0, 0.0, 1.0):
+            for y in (-1.0, 0.0, 1.0):
+                support.append([x, y, z_offset + 0.06 * x - 0.04 * y])
+    support = np.asarray(support, dtype=float)
+    cluster = np.asarray([[0.0, 0.0, 4.0]])
+    normal, surface_projection = _support_surface_normal(support, cluster)
+    expected = np.asarray([-0.06, 0.04, 1.0], dtype=float)
+    expected /= np.linalg.norm(expected)
+    assert float(np.dot(normal, expected)) > 0.995
+    exposed_projection = float(np.max(support @ expected))
+    assert surface_projection == pytest.approx(exposed_projection, abs=1.0e-8)
+
+
 def test_supported_cluster_builder_honours_anchor_orientation_vector():
     pytest.importorskip("ase")
     from ase import Atoms
