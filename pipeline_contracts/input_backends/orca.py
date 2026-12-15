@@ -776,7 +776,7 @@ class OrcaCalculationInputBackend:
                 {"MaxIter": _integer(max_scf, "method.max_scf_iterations", 1)},
                 "scf",
             )
-        cpcm_fields = blocks.setdefault("cpcm", {})
+        cpcm_fields = blocks.get("cpcm", {})
         smd_key = next((key for key in cpcm_fields if str(key).casefold() == "smd"), None)
         smd_enabled = str(cpcm_fields[smd_key]).strip().casefold() in {
             "true", "t", ".true.", "yes", "on", "1"
@@ -803,6 +803,7 @@ class OrcaCalculationInputBackend:
                 )
             cpcm_fields[smd_key or "smd"] = True
             cpcm_fields["smdsolvent"] = solvent_name
+            blocks["cpcm"] = cpcm_fields
         elif smd_enabled:
             if solvent is None:
                 raise _error(
