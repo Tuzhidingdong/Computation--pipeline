@@ -12,6 +12,10 @@ from pipeline_contracts.model_plugins.structure.coordination_complex import (
     _placement_clash_pairs,
     _repair_placement_clashes,
 )
+from pipeline_contracts.model_plugins.structure.controlled_docking import (
+    _pair_constraints_pass,
+    _repair_mild_covalent_contacts,
+)
 from pipeline_contracts.model_plugins.structure.supported_cluster import (
     _support_surface_normal,
     adsorb_on_supported_cluster,
@@ -122,6 +126,31 @@ def test_supported_cluster_builder_honours_anchor_orientation_vector():
     assert candidate.atoms.positions[:len(atoms)] == pytest.approx(atoms.positions)
 
 
+def test_docking_repels_mild_radius_overlap_and_returns_safe_contact():
+    pytest.importorskip("ase")
+    support = {
+        "species": ["C"],
+        "arrays": {"atom_id": ["s0"]},
+    }
+    cluster = {
+        "species": ["C"],
+        "arrays": {"atom_id": ["c0"]},
+    }
+    support_positions = np.asarray([[0.0, 0.0, 0.0]])
+    initial = np.asarray([[0.5, 0.0, 0.0]])
+    adjusted, translation = _repair_mild_covalent_contacts(
+        support, cluster, support_positions, initial, None, 0.65
+    )
+    passes, violations = _pair_constraints_pass(
+        support, cluster, support_positions, adjusted, [], None, 0.65
+    )
+    assert translation > 0.0
+    assert translation <= 0.6
+    assert passes
+    assert not violations
+    assert np.linalg.norm(adjusted[0] - support_positions[0]) >= 0.65 * 1.52 - 1.0e-8
+
+
 def test_coordination_builder_repels_ligand_clashes_without_moving_metal_donor_core():
     pytest.importorskip("ase")
     provenance = [
@@ -140,7 +169,7 @@ def test_coordination_builder_repels_ligand_clashes_without_moving_metal_donor_c
         [2.0, 0.0, 0.0],
         [2.0, 1.2, 0.0],
         [0.0, 2.0, 0.0],
-        [2.1, 1.35, 0.1],
+        [2.3, 1.45, 0.1],
     ])
     before = positions.copy()
     initial = _placement_clash_pairs(positions, provenance, edges)
