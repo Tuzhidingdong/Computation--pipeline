@@ -13,6 +13,7 @@ from pipeline_contracts import (
     compute_harmonic_thermochemistry,
     parse_cp2k_vibrational_output,
 )
+from pipeline_contracts.cp2k_ast_builder import parse_to_ast
 
 
 def _geo_opt_template() -> str:
