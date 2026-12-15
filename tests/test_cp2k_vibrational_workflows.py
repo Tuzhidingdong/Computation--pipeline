@@ -139,13 +139,14 @@ def test_builder_freezes_final_geometry_removes_centering_and_preserves_physics(
     assert re.search(r"(?m)^        EPS_SCF 1e-06$", deck)
     assert not re.search(r"(?m)^    EPS_SCF\b", deck)
     assert "RUN_TYPE VIBRATIONAL_ANALYSIS" in deck
-    # CP2K 2025.2 declares VIBRATIONAL_ANALYSIS/DX with DEFAULT_UNIT=bohr;
-    # cp2k-input-tools stores the canonical numeric value and the emitter omits
-    # the redundant unit annotation without changing its physical meaning.
-    assert re.search(r"(?m)^  DX 0\.01$", deck)
+    # Unit-bearing vibrational keywords are normalized by the pinned
+    # cp2k-input-tools schema. Assert values from the AST, not optional unit
+    # annotations in emitted text.
+    vib_ast = parse_to_ast(deck)["vibrational_analysis"]
+    assert float(vib_ast["dx"]) == pytest.approx(0.01)  # DEFAULT_UNIT=bohr
     assert "FULLY_ANALYTIC" not in deck
-    assert re.search(r"(?m)^  TC_TEMPERATURE 298\.15$", deck)
-    assert "TC_PRESSURE [Pa] 101325" in deck
+    assert float(vib_ast["tc_temperature"]) == pytest.approx(298.15)  # K
+    assert float(vib_ast["tc_pressure"]) == pytest.approx(101325.0)  # Pa
     assert "&GEO_OPT" not in deck
     assert "&VIBRATIONAL_ANALYSIS" in deck
     assert "LIST 2 4" in deck
