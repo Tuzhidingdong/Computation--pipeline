@@ -496,3 +496,92 @@ def test_bscc_a_2019_runtime_supports_eam_and_molecular_but_fails_closed_for_mis
             silicon_structure, packages, model_family="ML-MACE", runtime_version=runtime_version,
         )
     assert mace_error.value.code == "MISSING_LAMMPS_PACKAGE"
+
+
+
+def test_lammps_builder_rejects_time_and_pressure_unit_mismatch(tmp_path):
+    potential = _potential(tmp_path, "Cu.eam.alloy")
+    profile = {
+        "units": "metal",
+        "atom_style": "atomic",
+        "boundary": ["p", "p", "p"],
+        "atom_masses": {"Cu": 63.546},
+        "time_unit": "fs",
+        "pressure_unit": "atm",
+        "force_field": {
+            "family": "eam",
+            "pair_style": "eam/alloy",
+            "pair_coeff": ["* * Cu.eam.alloy Cu"],
+            "required_packages": ["MANYBODY"],
+            "files": [potential],
+        },
+        "ensemble": {"kind": "minimize", "parameters": _minimize_parameters()},
+        "dry_run": True,
+    }
+    structure = {
+        "elements": ["Cu"],
+        "positions": [[1.0, 1.0, 1.0]],
+        "cell": {"bounds": [[0, 10], [0, 10], [0, 10]]},
+    }
+    with pytest.raises(CalculationInputError) as error:
+        _prepare(tmp_path / "mismatch", profile, "lammps.minimize", structure, ["MANYBODY"])
+    assert error.value.code == "LAMMPS_UNIT_MISMATCH"
+    assert not (tmp_path / "mismatch" / "structure.data").exists()
+
+
+def test_lammps_builder_fails_closed_on_eam_element_mapping_order(tmp_path):
+    potential = _potential(tmp_path, "CuNi.eam.alloy")
+    profile = {
+        "units": "metal",
+        "atom_style": "atomic",
+        "boundary": ["p", "p", "p"],
+        "atom_masses": {"Cu": 63.546, "Ni": 58.6934},
+        "force_field": {
+            "family": "eam",
+            "pair_style": "eam/alloy",
+            # Data-file ordering is alphabetical Cu,Ni; this deliberately reverses it.
+            "pair_coeff": ["* * CuNi.eam.alloy Ni Cu"],
+            "required_packages": ["MANYBODY"],
+            "files": [potential],
+        },
+        "ensemble": {"kind": "minimize", "parameters": _minimize_parameters()},
+        "dry_run": True,
+    }
+    structure = {
+        "elements": ["Ni", "Cu"],
+        "positions": [[1.0, 1.0, 1.0], [2.0, 2.0, 2.0]],
+        "cell": {"bounds": [[0, 10], [0, 10], [0, 10]]},
+    }
+    with pytest.raises(CalculationInputError) as error:
+        _prepare(tmp_path / "bad-mapping", profile, "lammps.minimize", structure, ["MANYBODY"])
+    assert error.value.code == "LAMMPS_PAIR_COEFF_MAPPING_MISMATCH"
+    assert not (tmp_path / "bad-mapping" / "structure.data").exists()
+
+
+def test_lammps_unit_comments_match_native_time_and_pressure_bases(tmp_path):
+    potential = _potential(tmp_path, "Cu.eam.alloy")
+    profile = {
+        "units": "metal",
+        "atom_style": "atomic",
+        "boundary": ["p", "p", "p"],
+        "atom_masses": {"Cu": 63.546},
+        "force_field": {
+            "family": "eam",
+            "pair_style": "eam/alloy",
+            "pair_coeff": ["* * Cu.eam.alloy Cu"],
+            "required_packages": ["MANYBODY"],
+            "files": [potential],
+        },
+        "ensemble": {"kind": "nvt", "parameters": _nvt_parameters()},
+        "dry_run": True,
+    }
+    structure = {
+        "elements": ["Cu", "Cu"],
+        "positions": [[1.0, 1.0, 1.0], [2.0, 2.0, 2.0]],
+        "cell": {"bounds": [[0, 10], [0, 10], [0, 10]]},
+    }
+    result = _prepare(tmp_path / "units", profile, "lammps.nvt", structure, ["MANYBODY"])
+    script = Path(result["input_path"]).read_text(encoding="utf-8")
+    assert "# units=metal time=ps pressure=bar" in script
+    assert "timestep 0.25" in script
+    assert "fix __pipeline_integrator all nvt temp" in script
