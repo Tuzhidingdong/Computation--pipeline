@@ -144,7 +144,7 @@ def test_builder_freezes_final_geometry_removes_centering_and_preserves_physics(
     # the redundant unit annotation without changing its physical meaning.
     assert re.search(r"(?m)^  DX 0\.01$", deck)
     assert "FULLY_ANALYTIC" not in deck
-    assert "TC_TEMPERATURE [K] 298.15" in deck
+    assert re.search(r"(?m)^  TC_TEMPERATURE 298\.15$", deck)
     assert "TC_PRESSURE [Pa] 101325" in deck
     assert "&GEO_OPT" not in deck
     assert "&VIBRATIONAL_ANALYSIS" in deck
