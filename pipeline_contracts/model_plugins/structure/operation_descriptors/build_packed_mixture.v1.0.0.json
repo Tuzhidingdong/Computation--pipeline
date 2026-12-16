@@ -1,0 +1,175 @@
+{
+  "schema_version": "1.1.0",
+  "descriptor_id": "pipeline.structure.build_packed_mixture",
+  "descriptor_version": "1.0.0",
+  "operation_id": "build_packed_mixture",
+  "operation_name": "build_packed_mixture",
+  "model_families": [
+    "MOLECULE",
+    "PERIODIC_BULK",
+    "PERIODIC_SLAB",
+    "USER_SUPPLIED_STRUCTURE"
+  ],
+  "parameter_contract": {
+    "target_density_g_cm3": {
+      "builder_parameter": "target_density_g_cm3",
+      "unit": "g/cm3",
+      "semantics": "Target mass density used with all fixed and mobile molecular masses to derive the orthorhombic box volume; the box is cubic unless explicit lengths are provided instead."
+    },
+    "box_lengths_angstrom": {
+      "builder_parameter": "box_lengths_angstrom",
+      "unit": "angstrom",
+      "semantics": "Explicit orthorhombic simulation-box edge lengths; mutually exclusive with target_density_g_cm3."
+    },
+    "tolerance": {
+      "builder_parameter": "tolerance",
+      "unit": "angstrom",
+      "semantics": "Packmol-native minimum inter-molecular atom separation; default 2.0 Å and values below 2.0 Å are rejected."
+    },
+    "tolerance_angstrom": {
+      "builder_parameter": "tolerance_angstrom",
+      "unit": "angstrom",
+      "semantics": "Packmol minimum inter-molecular atom separation; default 2.0 Å and values below 2.0 Å are rejected."
+    },
+    "random_seed": {
+      "builder_parameter": "random_seed",
+      "unit": "integer",
+      "semantics": "Positive Packmol random seed; a stable default is used when omitted."
+    }
+  },
+  "default_parameters": {
+    "tolerance": {
+      "default_id": "packmol_mixture_tolerance_2_angstrom.v1",
+      "value": 2.0,
+      "unit": "angstrom",
+      "semantics": "Minimum Packmol inter-molecular atom separation.",
+      "default_source": "registered_operation_descriptor",
+      "rationale": "Provides a conservative initial packing tolerance and meets the minimum requested default.",
+      "provenance_class": "OPERATION_DEFAULT"
+    },
+    "random_seed": {
+      "default_id": "packmol_mixture_seed_20261216.v1",
+      "value": 20261216,
+      "unit": "integer",
+      "semantics": "Stable Packmol random seed used when a caller does not supply one.",
+      "default_source": "registered_operation_descriptor",
+      "rationale": "Makes repeated builds from the same component order, geometry and inputs reproducible.",
+      "provenance_class": "OPERATION_DEFAULT"
+    }
+  },
+  "scope": "Construct a deterministic initial multi-component molecular mixture using Packmol from explicit ASE/XYZ molecular templates and molecule counts, sized by total-mass target density or explicit orthorhombic box lengths. An optional fixed solute or slab may be retained while mobile components are packed in an explicit or slab-top fill region. The output includes XYZ, extended XYZ, and cell/PBC metadata suitable for subsequent CP2K or LAMMPS setup.",
+  "excluded_scopes": [
+    "Force-field relaxation, molecular-dynamics equilibration, or AIMD",
+    "Scientific approval, Owner approval, or calculation execution authorization",
+    "Inferring missing molecular structures, molecule counts, target density, or explicit box dimensions",
+    "Validating force-field parameters, partial charges, topology, or engine-specific input decks"
+  ],
+  "capability_id": "structure.packmol.multicomponent_mixture",
+  "capability_version": "1.0.0",
+  "operation_version": "1.0.0",
+  "operation_type": "structure_generation",
+  "provider_id": "packmol_mixture_builder",
+  "provider": "Pipeline Structure capability backed by the local Packmol executable and ASE read-back validation.",
+  "input_contract": [
+    {
+      "input_name": "components",
+      "data_type": "molecular_component_list",
+      "accepted_data_types": [
+        "array"
+      ],
+      "required": true
+    },
+    {
+      "input_name": "target_density_g_cm3",
+      "data_type": "mass_density",
+      "accepted_data_types": [
+        "positive_number"
+      ],
+      "required": false
+    },
+    {
+      "input_name": "box_lengths_angstrom",
+      "data_type": "orthorhombic_box_lengths",
+      "accepted_data_types": [
+        "number_triplet"
+      ],
+      "required": false
+    },
+    {
+      "input_name": "slab_or_solute_fixed",
+      "data_type": "fixed_structure",
+      "accepted_data_types": [
+        "object"
+      ],
+      "required": false
+    },
+    {
+      "input_name": "tolerance",
+      "data_type": "positive_number",
+      "accepted_data_types": [
+        "positive_number"
+      ],
+      "required": false
+    },
+    {
+      "input_name": "random_seed",
+      "data_type": "integer",
+      "accepted_data_types": [
+        "integer"
+      ],
+      "required": false
+    }
+  ],
+  "platforms": [
+    "linux",
+    "win32",
+    "darwin"
+  ],
+  "output_contract": [
+    {
+      "output_name": "mixture",
+      "data_type": "atomistic_structure",
+      "format_id": "xyz+extxyz+cell_metadata.json",
+      "schema_version": "1.0.0",
+      "validator_operation_id": "packmol_mixture_readback",
+      "validator_status": "NOT_REGISTERED",
+      "provenance_requirements": [
+        "Packmol input hash",
+        "source structure hashes",
+        "random seed",
+        "ASE output read-back",
+        "atom inventory and ordering",
+        "cell and PBC metadata",
+        "minimum inter-molecular separation check"
+      ],
+      "output_adapter_id": "packmol_mixture_xyz.v1"
+    }
+  ],
+  "integration_status": "VERIFIED_FOR_SCOPE",
+  "execution_status": "AVAILABLE",
+  "applicability_status": "VERIFIED",
+  "license_status": "VERIFIED",
+  "source_evidence_status": "RUNTIME_TYPED_EVIDENCE_REFS_REQUIRED",
+  "platform_applicability_status": "VERIFIED",
+  "geometry_applicability_status": "VERIFIED",
+  "geometry_types": [
+    "multicomponent_molecular_mixture",
+    "periodic_liquid_box",
+    "slab_solvation_layer"
+  ],
+  "supported_elements": {
+    "status": "VERIFIED",
+    "elements": [
+      "*"
+    ]
+  },
+  "dependencies": [
+    {
+      "dependency_id": "pipeline-runtime",
+      "status": "VERIFIED"
+    }
+  ],
+  "required_limit_fields": [],
+  "limits": {},
+  "reason": "The callable uses the installed Packmol executable and ASE validation and is discoverable through StructurePluginRegistry. The generated cell/PBC metadata and extended XYZ are consumable as structural handoff inputs to CP2K and LAMMPS setup; the builder does not emit engine input decks, equilibrate the mixture, register Data_analysis artifacts, or approve a scientific model. A missing Packmol executable returns BLOCKED without fabricating coordinates."
+}
