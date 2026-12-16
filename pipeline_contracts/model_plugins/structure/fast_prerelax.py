@@ -1,8 +1,7 @@
-"""Fast, optional xTB/MACE geometry pre-relaxation with auditable receipts.
+"""Explicit xTB/MACE geometry pre-relaxation with auditable metrics.
 
-The operation never substitutes a different calculator when an optional backend
-is missing. Input structures are copied and their atom ordering/metadata is
-preserved in the returned StructureMapping.
+Optional engines are loaded only when selected. Missing runtimes and backend
+failures return BLOCKED; this operation never silently substitutes a force field.
 """
 from __future__ import annotations
 
@@ -17,341 +16,386 @@ from typing import Any, Mapping, Sequence
 
 import numpy as np
 
-SCHEMA_VERSION = "1.0.0"
 OPERATION_ID = "fast_prerelax_geometry"
-_HARTREE_TO_EV = 27.211386245988
-_HARTREE_PER_BOHR_TO_EV_PER_ANGSTROM = 51.4220674763
-
-# Covalent radii (angstrom) for common molecular and transition-metal elements.
-# ASE's complete periodic-table values are used when ASE is present.
-_COVALENT_RADII = {
-    "H": 0.31, "He": 0.28, "Li": 1.28, "Be": 0.96, "B": 0.84,
-    "C": 0.76, "N": 0.71, "O": 0.66, "F": 0.57, "Ne": 0.58,
-    "Na": 1.66, "Mg": 1.41, "Al": 1.21, "Si": 1.11, "P": 1.07,
-    "S": 1.05, "Cl": 1.02, "Ar": 1.06, "K": 2.03, "Ca": 1.76,
-    "Ti": 1.60, "V": 1.53, "Cr": 1.39, "Mn": 1.39, "Fe": 1.32,
-    "Co": 1.26, "Ni": 1.24, "Cu": 1.32, "Zn": 1.22, "Ga": 1.22,
-    "Ge": 1.20, "As": 1.19, "Se": 1.20, "Br": 1.20, "Kr": 1.16,
-    "Rb": 2.20, "Sr": 1.95, "Zr": 1.75, "Nb": 1.64, "Mo": 1.54,
-    "Ru": 1.46, "Rh": 1.42, "Pd": 1.39, "Ag": 1.45, "Cd": 1.44,
-    "Sn": 1.39, "Sb": 1.39, "Te": 1.38, "I": 1.39, "Cs": 2.44,
-    "Ba": 2.15, "W": 1.62, "Re": 1.51, "Os": 1.44, "Ir": 1.41,
-    "Pt": 1.36, "Au": 1.36, "Hg": 1.32, "Pb": 1.46,
-}
+EV_PER_HARTREE = 27.211386245988
+BOHR_PER_ANGSTROM = 1.8897261246
 
 
 class FastPrerelaxError(ValueError):
-    """Invalid structure or recipe supplied to fast_prerelax_geometry."""
+    """Invalid input to the fast geometry pre-relaxation operation."""
 
 
 def _blocked(backend: str, code: str, message: str, **details: Any) -> dict[str, Any]:
     return {
-        "schema_version": SCHEMA_VERSION,
-        "operation_id": OPERATION_ID,
-        "backend": backend,
-        "status": "BLOCKED",
+        "operation_id": OPERATION_ID, "backend": backend, "status": "BLOCKED",
         "blockers": [{"code": code, "message": message, **details}],
         "approval": {"scientific_approval": False, "production_ready": False},
     }
 
 
-def _as_float_matrix(value: Any, shape: tuple[int, ...], label: str) -> np.ndarray:
-    try:
-        array = np.asarray(value, dtype=float)
-    except (TypeError, ValueError) as exc:
-        raise FastPrerelaxError(f"{label} must contain finite numbers") from exc
-    if array.shape != shape or not np.isfinite(array).all():
-        raise FastPrerelaxError(f"{label} must have shape {shape} and finite values")
-    return array
-
-
-def _structure_mapping(structure: Any) -> dict[str, Any]:
-    if isinstance(structure, Mapping):
-        result = deepcopy(dict(structure))
-        species = result.get("species", result.get("elements"))
-        positions = result.get("positions_angstrom", result.get("positions"))
-        cell = result.get("cell_angstrom", result.get("cell", np.zeros((3, 3))))
-        pbc = result.get("periodic_boundary_conditions", result.get("pbc", [False, False, False]))
-    elif all(hasattr(structure, key) for key in ("get_chemical_symbols", "get_positions")):
-        species = list(structure.get_chemical_symbols())
-        positions = structure.get_positions()
-        cell = np.asarray(getattr(structure, "cell", np.zeros((3, 3))), dtype=float)
-        pbc = np.asarray(getattr(structure, "pbc", [False, False, False]), dtype=bool)
-        arrays = getattr(structure, "arrays", {})
-        result = {
-            "schema_version": SCHEMA_VERSION,
-            "structure_type": "atomic_structure",
-            "arrays": {
-                str(key): np.asarray(value).tolist()
-                for key, value in arrays.items()
-                if key not in {"numbers", "positions"}
-            },
+def _mapping(value: Any) -> dict[str, Any]:
+    if isinstance(value, Mapping):
+        row = deepcopy(dict(value))
+        species = row.get("species", row.get("elements"))
+        positions = row.get("positions_angstrom", row.get("positions"))
+        cell = row.get("cell_angstrom", row.get("cell", np.zeros((3, 3))))
+        pbc = row.get("periodic_boundary_conditions", row.get("pbc", [False] * 3))
+    elif hasattr(value, "get_chemical_symbols") and hasattr(value, "get_positions"):
+        species = list(value.get_chemical_symbols())
+        positions = value.get_positions()
+        cell = np.asarray(getattr(value, "cell", np.zeros((3, 3))), dtype=float)
+        pbc = getattr(value, "pbc", [False] * 3)
+        row = {
+            "schema_version": "1.0.0", "structure_type": "atomic_structure",
+            "arrays": {str(k): np.asarray(v).tolist() for k, v in value.arrays.items()
+                       if k not in {"numbers", "positions"}},
         }
     else:
-        raise FastPrerelaxError("structure must be a StructureMapping or ASE Atoms object")
-
-    if not isinstance(species, (list, tuple)) or not species:
+        raise FastPrerelaxError("structure must be a StructureMapping or ASE Atoms")
+    if not isinstance(species, Sequence) or isinstance(species, (str, bytes)) or not species:
         raise FastPrerelaxError("structure.species must be a non-empty sequence")
-    symbols = [str(item).strip() for item in species]
-    if any(not item for item in symbols):
-        raise FastPrerelaxError("structure species must be non-empty chemical symbols")
-    coords = _as_float_matrix(positions, (len(symbols), 3), "structure.positions_angstrom")
-    cell_array = _as_float_matrix(cell, (3, 3), "structure.cell_angstrom")
+    symbols = [str(x).strip() for x in species]
+    if any(not x for x in symbols):
+        raise FastPrerelaxError("chemical symbols must be non-empty")
+    coords = np.asarray(positions, dtype=float)
+    cell_array = np.asarray(cell, dtype=float)
     pbc_array = np.asarray(pbc, dtype=bool)
+    if coords.shape != (len(symbols), 3) or not np.isfinite(coords).all():
+        raise FastPrerelaxError("structure positions must be a finite N x 3 array")
+    if cell_array.shape != (3, 3) or not np.isfinite(cell_array).all():
+        raise FastPrerelaxError("structure cell must be a finite 3 x 3 array")
     if pbc_array.shape == ():
         pbc_array = np.repeat(bool(pbc_array), 3)
     if pbc_array.shape != (3,):
-        raise FastPrerelaxError("structure.periodic_boundary_conditions must contain three booleans")
-    arrays = result.get("arrays", {})
+        raise FastPrerelaxError("periodic boundary conditions must contain three booleans")
+    arrays = row.get("arrays", {})
     if not isinstance(arrays, Mapping):
         raise FastPrerelaxError("structure.arrays must be an object")
-    normalized_arrays = deepcopy(dict(arrays))
-    for key, value in normalized_arrays.items():
-        if isinstance(value, list) and len(value) != len(symbols):
-            raise FastPrerelaxError(f"structure.arrays.{key} must contain one value per atom")
-    result.update({
-        "schema_version": result.get("schema_version", SCHEMA_VERSION),
-        "structure_type": result.get("structure_type", "atomic_structure"),
-        "atom_count": len(symbols),
-        "species": symbols,
-        "positions_angstrom": coords.tolist(),
-        "cell_angstrom": cell_array.tolist(),
-        "periodic_boundary_conditions": pbc_array.tolist(),
-        "arrays": normalized_arrays,
+    arrays = deepcopy(dict(arrays))
+    for key, data in arrays.items():
+        if isinstance(data, list) and len(data) != len(symbols):
+            raise FastPrerelaxError("arrays.%s must contain one item per atom" % key)
+    row.update({
+        "schema_version": row.get("schema_version", "1.0.0"),
+        "structure_type": row.get("structure_type", "atomic_structure"),
+        "atom_count": len(symbols), "species": symbols,
+        "positions_angstrom": coords.tolist(), "cell_angstrom": cell_array.tolist(),
+        "periodic_boundary_conditions": pbc_array.tolist(), "arrays": arrays,
     })
-    result.pop("elements", None)
-    result.pop("positions", None)
-    result.pop("cell", None)
-    result.pop("pbc", None)
-    return result
+    for key in ("elements", "positions", "cell", "pbc"):
+        row.pop(key, None)
+    return row
 
 
-def _validate_indices(value: Any, count: int, label: str) -> list[int]:
+def _indices(value: Any, count: int, label: str) -> list[int]:
     if value is None:
         return []
     if not isinstance(value, Sequence) or isinstance(value, (str, bytes)):
-        raise FastPrerelaxError(f"{label} must be a sequence of zero-based atom indices")
-    indices = []
+        raise FastPrerelaxError("%s must be a sequence of zero-based atom indices" % label)
+    result = []
     for item in value:
-        if isinstance(item, bool) or not isinstance(item, int):
-            raise FastPrerelaxError(f"{label} must contain integer atom indices")
-        if item < 0 or item >= count:
-            raise FastPrerelaxError(f"{label} contains out-of-range atom index {item}")
-        indices.append(item)
-    if len(indices) != len(set(indices)):
-        raise FastPrerelaxError(f"{label} must not contain duplicate atom indices")
-    return sorted(indices)
+        if isinstance(item, bool) or not isinstance(item, int) or item < 0 or item >= count:
+            raise FastPrerelaxError("%s contains an invalid atom index" % label)
+        result.append(item)
+    if len(set(result)) != len(result):
+        raise FastPrerelaxError("%s must not contain duplicate indices" % label)
+    return sorted(result)
 
 
-def _pair_distance(left: np.ndarray, right: np.ndarray, cell: np.ndarray, pbc: np.ndarray) -> float:
-    delta = right - left
-    if pbc.any():
-        if abs(float(np.linalg.det(cell))) < 1.0e-10:
-            raise FastPrerelaxError("periodic structure requires a non-singular 3x3 cell")
-        fractional = delta @ np.linalg.inv(cell)
-        fractional[pbc] -= np.round(fractional[pbc])
-        delta = fractional @ cell
-    return float(np.linalg.norm(delta))
+def _rmsd(a: Any, b: Any) -> float:
+    left, right = np.asarray(a, dtype=float), np.asarray(b, dtype=float)
+    if left.shape != right.shape or left.ndim != 2 or left.shape[1] != 3:
+        raise FastPrerelaxError("RMSD requires matching N x 3 positions")
+    x, y = left - left.mean(axis=0), right - right.mean(axis=0)
+    u, _, vt = np.linalg.svd(x.T @ y)
+    fix = np.eye(3)
+    fix[2, 2] = 1.0 if np.linalg.det(u @ vt) >= 0 else -1.0
+    d = x @ u @ fix @ vt - y
+    return float(np.sqrt(np.mean(np.sum(d * d, axis=1))))
 
 
-def _covalent_radius(symbol: str) -> float | None:
-    if symbol in _COVALENT_RADII:
-        return _COVALENT_RADII[symbol]
+def _pairs(species: Sequence[str], positions: Any, cell: Any, pbc: Any,
+           recipe: Mapping[str, Any]) -> set[tuple[int, int]] | None:
+    raw = recipe.get("topology", {})
+    raw = raw.get("bonds") if isinstance(raw, Mapping) else None
+    if raw is None:
+        raw = recipe.get("bonds")
+    if raw is not None:
+        if not isinstance(raw, Sequence) or isinstance(raw, (str, bytes)):
+            raise FastPrerelaxError("topology.bonds must be a sequence of atom-index pairs")
+        pairs = set()
+        for pair in raw:
+            if isinstance(pair, Mapping):
+                i, j = pair.get("i", pair.get("atom_i")), pair.get("j", pair.get("atom_j"))
+            elif isinstance(pair, Sequence) and not isinstance(pair, (str, bytes)) and len(pair) == 2:
+                i, j = pair
+            else:
+                raise FastPrerelaxError("each topology bond must contain two atom indices")
+            if any(isinstance(v, bool) or not isinstance(v, int) for v in (i, j)) or i == j or min(i, j) < 0 or max(i, j) >= len(species):
+                raise FastPrerelaxError("topology bond contains an invalid atom index")
+            pairs.add(tuple(sorted((i, j))))
+        return pairs
     try:
         from ase.data import atomic_numbers, covalent_radii
-        number = atomic_numbers.get(symbol)
-        if number:
-            radius = float(covalent_radii[number])
-            if math.isfinite(radius) and radius > 0:
-                return radius
+        radii = [float(covalent_radii[atomic_numbers[s]]) for s in species]
+        if any(not math.isfinite(r) or r <= 0 for r in radii):
+            return None
     except Exception:
-        pass
-    return None
-
-
-def _explicit_bonds(structure: Mapping[str, Any], recipe: Mapping[str, Any], count: int) -> set[tuple[int, int]] | None:
-    raw: Any = recipe.get("topology")
-    if isinstance(raw, Mapping):
-        raw = raw.get("bonds")
-    if raw is None:
-        raw = structure.get("bonds")
-    if raw is None:
         return None
-    if not isinstance(raw, Sequence) or isinstance(raw, (str, bytes)):
-        raise FastPrerelaxError("explicit topology bonds must be a sequence")
-    pairs: set[tuple[int, int]] = set()
-    for item in raw:
-        if isinstance(item, Mapping):
-            left = item.get("i", item.get("atom_i", item.get("source_index")))
-            right = item.get("j", item.get("atom_j", item.get("target_index")))
-        elif isinstance(item, Sequence) and not isinstance(item, (str, bytes)) and len(item) >= 2:
-            left, right = item[0], item[1]
-        else:
-            raise FastPrerelaxError("each explicit bond must provide two zero-based atom indices")
-        if any(isinstance(index, bool) or not isinstance(index, int) for index in (left, right)):
-            raise FastPrerelaxError("explicit bond atom indices must be integers")
-        if left < 0 or right < 0 or left >= count or right >= count or left == right:
-            raise FastPrerelaxError("explicit bond contains invalid atom indices")
-        pairs.add(tuple(sorted((left, right))))
-    return pairs
-
-
-def _infer_bonds(mapping: Mapping[str, Any]) -> set[tuple[int, int]] | None:
-    species = mapping["species"]
-    radii = [_covalent_radius(item) for item in species]
-    if any(value is None for value in radii):
-        return None
-    positions = np.asarray(mapping["positions_angstrom"], dtype=float)
-    cell = np.asarray(mapping["cell_angstrom"], dtype=float)
-    pbc = np.asarray(mapping["periodic_boundary_conditions"], dtype=bool)
-    bonds: set[tuple[int, int]] = set()
+    xyz, c, periodic = np.asarray(positions), np.asarray(cell), np.asarray(pbc, dtype=bool)
+    found = set()
     for i in range(len(species)):
         for j in range(i + 1, len(species)):
-            distance = _pair_distance(positions[i], positions[j], cell, pbc)
-            cutoff = 1.20 * (float(radii[i]) + float(radii[j]))
-            if 0.1 < distance <= cutoff:
-                bonds.add((i, j*))
-    return bonds
+            delta = xyz[j] - xyz[i]
+            if periodic.any():
+                if abs(float(np.linalg.det(c))) < 1e-10:
+                    return None
+                frac = delta @ np.linalg.inv(c)
+                frac[periodic] -= np.round(frac[periodic])
+                delta = frac @ c
+            distance = float(np.linalg.norm(delta))
+            if 0.1 < distance <= 1.2 * (radii[i] + radii[j]):
+                found.add((i, j))
+    return found
 
 
-def _topology_summary(before: Mapping[str, Any], after: Mapping[str, Any], recipe: Mapping[str, Any]) -> dict[str, Any]:
-    explicit = _explicit_bonds(before, recipe, len(before["species"]))
-    method = "explicit_input_bonds_vs_post_relaxation_geometry" if explicit is not None else "covalent_radius_distance_inference"
-    before_bonds = explicit if explicit is not None else _infer_bonds(before)
-    after_bonds = _infer_bonds(after)
-    if before_bonds is None or after_bonds is None:
-        return {
-            "status": "NOT_ASSESSED",
-            "method": method,
-            "reason": "no covalent-radius data for at least one element; supply recipe.topology.bonds for an explicit topology check",
-            "bond_count_before": None,
-            "bond_count_after": None,
-            "conserved_bond_count": None,
-            "broken_bonds": [],
-            "formed_bonds": [],
-            "preserved": None,
-        }
-    conserved = sorted(before_bonds & after_bonds)
-    broken = sorted(before_bonds - after_bonds)
-    formed = sorted(after_bonds - before_bonds)
-    return {
-        "status": "PASS" if not broken and not formed else "CHANGED",
-        "method": method,
-        "bond_count_before": len(before_bonds),
-        "bond_count_after": len(after_bonds),
-        "conserved_bond_count": len(conserved),
-        "broken_bonds": [list(item) for item in broken],
-        "formed_bonds": [list(item) for item in formed],
-        "preserved": not broken and not formed,
-    }
+def _topology(before: Mapping[str, Any], after: Mapping[str, Any],
+              recipe: Mapping[str, Any]) -> dict[str, Any]:
+    left = _pairs(before["species"], before["positions_angstrom"], before["cell_angstrom"],
+                  before["periodic_boundary_conditions"], recipe)
+    right = _pairs(after["species"], after["positions_angstrom"], after["cell_angstrom"],
+                   after["periodic_boundary_conditions"], recipe)
+    if left is None or right is None:
+        return {"status": "NOT_ASSESSED", "method": "covalent_radii_or_explicit_bonds",
+                "reason": "provide explicit topology.bonds when covalent radii are unavailable",
+                "bond_count_before": None, "bond_count_after": None,
+                "conserved_bond_count": None, "broken_bonds": [], "formed_bonds": []}
+    broken, formed = sorted(left - right), sorted(right - left)
+    return {"status": "PASS" if not broken and not formed else "CHANGED",
+            "method": "explicit_bonds" if (recipe.get("bonds") is not None or
+                     isinstance(recipe.get("topology"), Mapping) and recipe["topology"].get("bonds") is not None)
+                     else "covalent_radii_distance",
+            "bond_count_before": len(left), "bond_count_after": len(right),
+            "conserved_bond_count": len(left & right),
+            "broken_bonds": [list(x) for x in broken], "formed_bonds": [list(x) for x in formed]}
 
 
-def _aligned_rmsd(left: Any, right: Any) -> float:
-    a = np.asarray(left, dtype=float)
-    b = np.asarray(right, dtype=float)
-    if a.shape != b.shape or a.ndim != 2 or a.shape[1] != 3:
-        raise FastPrerelaxError("RMSD requires matching N x 3 coordinate arrays")
-    a0 = a - a.mean(axis=0)
-    b0 = b - b.mean(axis=0)
-    u, _, vt = np.linalg.svd(a0.T @ b0)
-    correction = np.eye(3)
-    correction[2, 2] = 1.0 if np.linalg.det(u @ vt) >= 0 else -1.0
-    rotation = u @ correction @ vt
-    return float(np.sqrt(np.mean(np.sum((a0 @ rotation - b0) ** 2, axis=1))))
+def _result(before: dict[str, Any], after: dict[str, Any], backend: str,
+            energy0: float, energy1: float, f0: float, f1: float,
+            fixed: Sequence[int], converged: bool, recipe: Mapping[str, Any]) -> dict[str, Any]:
+    if before["species"] != after["species"]:
+        return _blocked(backend, "ATOM_ORDER_CHANGED", "backend changed atom identity/order")
+    topo = _topology(before, after, recipe)
+    return {"operation_id": OPERATION_ID, "backend": backend,
+            "status": "COMPLETED" if converged else "NOT_CONVERGED",
+            "structure": after,
+            "metrics": {"energy_before_ev": energy0, "energy_after_ev": energy1,
+                        "energy_change_ev": energy1 - energy0,
+                        "fmax_before_ev_per_angstrom": f0,
+                        "fmax_after_ev_per_angstrom": f1,
+                        "rmsd_angstrom": _rmsd(before["positions_angstrom"], after["positions_angstrom"])},
+            "topology_summary": topo, "fixed_atom_indices": list(fixed),
+            "converged": bool(converged),
+            "approval": {"scientific_approval": False, "production_ready": False}}
 
 
-def _xyz_text(mapping: Mapping[str, Any]) -> str:
+def _xyz(mapping: Mapping[str, Any]) -> str:
     lines = [str(len(mapping["species"])), "generated by fast_prerelax_geometry"]
-    for symbol, xyz in zip(mapping["species"], mapping["positions_angstrom"]):
-        lines.append(f"{symbol:2s} {xyz[0]: .12f} {xyz[1]: .12f} {xyz[2]: .12f}")
+    for s, xyz in zip(mapping["species"], mapping["positions_angstrom"]):
+        lines.append("%s %.12f %.12f %.12f" % (s, *xyz))
     return "\n".join(lines) + "\n"
 
 
-def _read_xyz(path: Path, expected_species: Sequence[str]) -> np.ndarray:
-    if not path.is_file():
-        raise FastPrerelaxError(f"xTB did not create optimized geometry {path.name}")
-    lines = path.read_text(encoding="utf-8").splitlines()
-    if len(lines) < len(expected_species) + 2:
-        raise FastPrerelaxError("xTB optimized XYZ is truncated")
-    try:
-        count = int(lines[0].strip())
-    except ValueError as exc:
-        raise FastPrerelaxError("xTB optimized XYZ has an invalid atom-count line") from exc
-    if count != len(expected_species):
-        raise FastPrerelaxError("xTB changed the atom count during optimization")
-    symbols, coords = [], []
-    for line in lines[2:2 + count]:
-        fields = line.split()
-        if len(fields) < 4:
-            raise FastPrerelaxError("xTB optimized XYZ contains an invalid coordinate row")
-        symbols.append(fields[0])
-        coords.append([float(value) for value in fields[1:4]])
-    if symbols != list(expected_species):
-        raise FastPrerelaxError("xTB changed chemical species order during optimization")
-    result = np.array(coords, dtype=float)
-    if result.shape != (count, 3) or not np.isfinite(result).all():
-        raise FastPrerelaxError("xTB optimized XYZ contains non-finite coordinates")
-    return result
-
-
-def _xtb_energy_ev(stdout: str) -> float:
-    matches = re.findall(r"TOTAL\\s+ENERGY\s+([-+]?(?:\d+(?:\.\d*)?|\.\d+)(?:[Eedd][-+]?\d+)?)", stdout, re.I)
-    if not matches:
-        raise FastPrerelaxError("xTB output does not contain a parseable TOTAL ENERGY")
-    return float(matches[-1].replace("D", "E").replace("d", "e")) * _HARTREE_TO_EV
-
-
-def _xtb_fmax_ev_angstrom(gradient_path: Path, atom_count: int, fixed_indices: Sequence[int] = ()) -> float:
-    if not gradient_path.is_file():
-        raise FastPrerelaxError("xTB --grad did not create the Turbomole gradient file")
-    lines = gradient_path.read_text(encoding="utf-8").splitlines()
-    start = next((i for i, line in enumerate(lines) if line.strip().lower() in {"$grad", "$gradient"}), None)
-    if start is None:
-        raise FastPrerelaxError("xTB gradient file is missing its $grad section")
-    # Turbomole $grad stores one header, N coordinate rows, then N gradient rows.
-    gradient_start = start + 2 + atom_count
-    rows = lines[gradient_start:gradient_start + atom_count]
-    if len(rows) != atom_count:
-        raise FastPrerelaxError("xTB gradient file does not contain one gradient row per atom")
-    vectors = []
-    for row in rows:
-        fields = row.replace("D", "E").replace("d", "e").split()
-        try:
-            vector = [float(value) for value in fields-3:
-        except (ValueError, IndexError) as exc:
-            raise FastPrerelaxError("xTB gradient file contains a malformed gradient row") from exc
-        if len(vector) != 3 or not np.isfinite(vector).all():
-            raise FastPrerelaxError("xTB gradient file contains non-finite values")
-        vectors.append(vector)
-    norms = np.linalg.norm(np.array(vectors, dtype=float), axis=1)
-    if fixed_indices: norms[list(fixed_indices)] = 0.0
-    return float(norms.max(initial=0.0) * _HARTREE_PER_BOHR_TO_EV_PER_ANGSTROM)
-
-
-def _xtb_common_args(recipe: Mapping[str, Any]) -> list[str]:
+def _xtb_method(recipe: Mapping[str, Any]) -> list[str]:
     method = str(recipe.get("method", "GFN2-xTB")).strip().casefold()
     if method in {"gfn2-xtb", "gfn2", "2"}:
-        args = ["--gfn", "2"]
-    elif method in {"gfn1-xtb", "gfn1", "1"}:
-        args = ["--gfn", "1"]
-    elif method in {"gfn-ff", "gnfff"}:
-        args = ["--gfnff"]
-    else:
-        raise FastPrerelaxError(recipe.method must be GFN2-xTB, GFN1-xTB, or GFN-FF)
+        return ["--gfn", "2"]
+    if method in {"gfn1-xtb", "gfn1", "1"}:
+        return ["--gfn", "1"]
+    if method in {"gfn-ff", "gfnff"}:
+        return ["--gfnff"]
+    raise FastPrerelaxError("method must be GFN2-xTB, GFN1-xTB, or GFN-FF")
+
+
+def _xtb_options(recipe: Mapping[str, Any]) -> list[str]:
+    args = _xtb_method(recipe)
     charge = recipe.get("charge", 0)
-    if isinstance(charge, bool) or not isinstance(charge, int):
-        raise FastPrerelaxError(recipe.charge must be an integer)
-    args.extend(["--chrg", str(charge)])
     uhf = recipe.get("uhf")
+    if isinstance(charge, bool) or not isinstance(charge, int):
+        raise FastPrerelaxError("charge must be an integer")
+    args += ["--chrg", str(charge)]
     if uhf is not None:
         if isinstance(uhf, bool) or not isinstance(uhf, int) or uhf < 0:
-            raise FastPrerelaxError(recipe.uhf must be a non-negative integer)
-        args.extend(["--uhf", str(uhf)])
+            raise FastPrerelaxError("uhf must be a non-negative integer")
+        args += ["--uhf", str(uhf)]
     solvent = recipe.get("alpb_solvent", recipe.get("solvent"))
     if solvent:
         if not isinstance(solvent, str) or not solvent.strip():
-            raise FastPrerelaxError(recipe.alpb_solvent must be a non-empty solvent name)
-        args.extend(["--alpb", solvent.strip()])
+            raise FastPrerelaxError("ALPB solvent must be a non-empty name")
+        args += ["--alpb", solvent.strip()]
     return args
 
 
+def _energy(text: str) -> float:
+    matches = re.findall(r"TOTAL\\s+ENERGY\\s+([-+]?(?:\\d+(?:\\.\\d*)?|\\.\\d+)(?:[EeDd][-+]?\\d+)?)", text, re.I)
+    if not matches:
+        raise RuntimeError("xTB output has no TOTAL ENERGY")
+    return float(matches[-1].replace("D", "E").replace("d", "e")) * EV_PER_HARTREE
+
+
+def _read_xyz(path: Path, species: Sequence[str]) -> np.ndarray:
+    lines = path.read_text(encoding="utf-8").splitlines()
+    if len(lines) < len(species) + 2 or int(lines[0].strip()) != len(species):
+        raise RuntimeError("xTB output XYZ is truncated or changes atom count")
+    symbols, positions = [], []
+    for line in lines[2:2 + len(species)]:
+        row = line.split()
+        if len(row) < 4:
+            raise RuntimeError("invalid xTB coordinate row")
+        symbols.append(row[0])
+        positions.append([float(v) for v in row[1:4]])
+    if symbols != list(species):
+        raise RuntimeError("xTB changed chemical species or atom order")
+    xyz = np.asarray(positions, dtype=float)
+    if not np.isfinite(xyz).all():
+        raise RuntimeError("xTB returned non-finite coordinates")
+    return xyz
+
+
+def _gradient_fmax(path: Path, atom_count: int, fixed: Sequence[int]) -> float:
+    lines = path.read_text(encoding="utf-8").splitlines()
+    start = next((i for i, line in enumerate(lines) if line.strip().lower() in {"$grad", "$gradient"}), None)
+    if start is None:
+        raise RuntimeError("xTB gradient file has no $grad section")
+    offset = start + 2 + atom_count
+    rows = lines[offset:offset + atom_count]
+    if len(rows) != atom_count:
+        raise RuntimeError("xTB gradient file has incomplete force rows")
+    forces = []
+    for line in rows:
+        values = [float(x.replace("D", "E").replace("d", "e")) for x in line.split()[-3:]]
+        if len(values) != 3 or not np.isfinite(values).all():
+            raise RuntimeError("malformed xTB gradient row")
+        forces.append(values)
+    norms = np.linalg.norm(np.asarray(forces), axis=1)
+    if fixed:
+        norms[list(fixed)] = 0.0
+    return float(norms.max(initial=0.0) * EV_PER_HARTREE * BOHR_PER_ANGSTROM)
+
+
+def _xtb_run(exe: str, xyz: Path, work: Path, args: list[str], fixed: Sequence[int]) -> subprocess.CompletedProcess:
+    cmd = [exe, str(xyz.name)] + args
+    if fixed:
+        cmd += ["--input", "xtb.inp"]
+    return subprocess.run(cmd, cwd=work, capture_output=True, text=True, check=False)
+
+
+def _xTB(before: dict[str, Any], recipe: Mapping[str, Any], fixed: list[int]) -> dict[str, Any]:
+    executable = str(recipe.get("xtb_executable") or shutil.which("xtb") or "")
+    if not executable:
+        return _blocked("xtb", "MISSING_XTB_EXECUTABLE", "xtb CLI was not found; install xTB or set xtb_executable")
+    try:
+        args = _xtb_options(recipe)
+        cycles = recipe.get("max_steps", 200)
+        level = str(recipe.get("opt_level", "normal"))
+        if isinstance(cycles, bool) or not isinstance(cycles, int) or cycles < 1:
+            raise FastPrerelaxError("max_steps must be a positive integer")
+        if level not in {"crude", "sloppy", "loose", "lax", "normal", "tight", "vtight", "extreme"}:
+            raise FastPrerelaxError("unsupported xTB opt_level")
+        with tempfile.TemporaryDirectory(prefix="pipeline-fast-prerelax-xtb-") as tmp:
+            work = Path(tmp)
+            inp = work / "input.xyz"
+            inp.write_text(_xyz(before), encoding="utf-8")
+            if fixed:
+                (work / "xtb.inp").write_text("$fix\n  atoms: " +
+                    ", ".join(str(i + 1) for i in fixed) + "\n$end\n", encoding="utf-8")
+            first = _xtb_run(executable, inp, work, ["--grad"] + args, fixed)
+            if first.returncode != 0:
+                return _blocked("xtb", "XTB_INITIAL_GRADIENT_FAILED", first.stderr[-2000:])
+            e0, f0 = _energy(first.stdout), _gradient_fmax(work / "gradient", len(before["species"]), fixed)
+            opt = _xtb_run(executable, inp, work, ["--opt", level, "--cycles", str(cycles)] + args, fixed)
+            text = opt.stdout or ""
+            if opt.returncode != 0 or not (work / "xtbopt.xyz").is_file():
+                return _blocked("xtb", "XTB_OPTIMIZATION_FAILED", (opt.stderr or text)[-2000:])
+            if "GEOMETRY OPTIMIZATION CONVERGED" not in text.upper():
+                return _blocked("xtb", "XTB_NOT_CONVERGED", "xTB did not report geometry optimization convergence")
+            optimized = _read_xyz(work / "xtbopt.xyz", before["species"])
+            after = deepcopy(before)
+            after["positions_angstrom"] = optimized.tolist()
+            grad = _xtb_run(executable, work / "xtbopt.xyz", work, ["--grad"] + args, fixed)
+            if grad.returncode != 0:
+                return _blocked("xtb", "XTB_FINAL_GRADIENT_FAILED", (grad.stderr or "")[-2000:])
+            e1, f1 = _energy(grad.stdout), _gradient_fmax(work / "gradient", len(before["species"]), fixed)
+        if fixed and not np.allclose(np.asarray(before["positions_angstrom"])[fixed],
+                                     np.asarray(after["positions_angstrom"])[fixed], rtol=0, atol=1e-8):
+            return _blocked("xtb", "FIXED_ATOM_CONSTRAINT_VIOLATION", "xTB moved a fixed core atom")
+        return _result(before, after, "xtb", e0, e1, f0, f1, fixed, True, recipe)
+    except FastPrerelaxError:
+        raise
+    except Exception as exc:
+        return _blocked("xtb", "XTB_EXECUTION_FAILED", str(exc))
+
+
+def _mace(before: dict[str, Any], recipe: Mapping[str, Any], fixed: list[int]) -> dict[str, Any]:
+    try:
+        from ase import Atoms
+        from ase.constraints import FixAtoms
+        from ase.optimize import LBFGS, BFGS
+        from mace.calculators import mace_mp
+    except ImportError as exc:
+        return _blocked("mace", "MISSING_MACE_OR_ASE",
+                        "MACE and ASE are required; no alternative calculator fallback is attempted",
+                        missing_dependency=getattr(exc, "name", None))
+    optimizer_name = str(recipe.get("optimizer", "LBFGS")).upper()
+    if optimizer_name not in {"LBFGS", "BFGS"}:
+        raise FastPrerelaxError("optimizer must be LBFGS or BFGS")
+    fmax = recipe.get("fmax", 0.05)
+    steps = recipe.get("max_steps", 200)
+    if isinstance(fmax, bool) or not isinstance(fmax, (int, float)) or not math.isfinite(float(fmax)) or fmax <= 0:
+        raise FastPrerelaxError("fmax must be a positive finite number")
+    if isinstance(steps, bool) or not isinstance(steps, int) or steps < 1:
+        raise FastPrerelaxError("max_steps must be a positive integer")
+    try:
+        atoms = Atoms(symbols=before["species"], positions=before["positions_angstrom"],
+                      cell=before["cell_angstrom"], pbc=before["periodic_boundary_conditions"])
+        if fixed:
+            atoms.set_constraint(FixAtoms(indices=fixed))
+        calc_args = {"model": recipe.get("model", "medium"),
+                     "default_dtype": recipe.get("default_dtype", "float64"),
+                     "dispersion": bool(recipe.get("dispersion", False))}
+        if recipe.get("device") is not None:
+            calc_args["device"] = str(recipe["device"])
+        atoms.calc = mace_mp(**calc_args)
+        e0 = float(atoms.get_potential_energy())
+        f0 = float(np.linalg.norm(atoms.get_forces(), axis=1).max(initial=0.0))
+        opt_class = LBFGS if optimizer_name == "LBFGS" else BFGS
+        opt = opt_class(atoms, logfile=None)
+        converged = bool(opt.run(fmax=float(fmax), steps=steps))
+        e1 = float(atoms.get_potential_energy())
+        f1 = float(np.linalg.norm(atoms.get_forces(), axis=1).max(initial=0.0))
+        after = deepcopy(before)
+        after["positions_angstrom"] = np.asarray(atoms.get_positions(), dtype=float).tolist()
+    except Exception as exc:
+        return _blocked("mace", "MACE_EXECUTION_FAILED", str(exc))
+    if fixed and not np.allclose(np.asarray(before["positions_angstrom"])[fixed],
+                                 np.asarray(after["positions_angstrom"])[fixed], rtol=0, atol=1e-8):
+        return _blocked("mace", "FIXED_ATOM_CONSTRAINT_VIOLATION", "ASE/MACE moved one or more fixed atoms")
+    return _result(before, after, "mace", e0, e1, f0, f1, fixed, converged, recipe)
+
+
+def fast_prerelax_geometry(structure: Any, recipe: Mapping[str, Any]) -> dict[str, Any]:
+    """Run xTB or MACE pre-relaxation for a StructureMapping or ASE Atoms."""
+    if not isinstance(recipe, Mapping):
+        raise FastPrerelaxError("recipe must be a mapping")
+    backend = str(recipe.get("backend", "")).strip().casefold()
+    if backend not in {"xtb", "mace"}:
+        raise FastPrerelaxError("recipe.backend must be xtb or mace")
+    before = _mapping(structure)
+    fixed_key = "fixed_core_atom_indices" if backend == "xtb" else "fixed_atom_indices"
+    fixed = _indices(recipe.get(fixed_key), len(before["species"]), fixed_key)
+    if backend == "xtb":
+        return _xTB(before, recipe, fixed)
+    return _mace(before, recipe, fixed)
+
+
+__all__ = ["FastPrerelaxError", "fast_prerelax_geometry"]
