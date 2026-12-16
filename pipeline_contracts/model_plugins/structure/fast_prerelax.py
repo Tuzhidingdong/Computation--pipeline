@@ -324,9 +324,10 @@ def _gradient_fmax(path: Path, atom_count: int, fixed: Sequence[int]) -> float:
 
 
 def _xtb_run(exe: str, xyz: Path, work: Path, args: list[str], fixed: Sequence[int]) -> subprocess.CompletedProcess:
-    cmd = [exe, str(xyz.name)] + args
+    cmd = [exe]
     if fixed:
         cmd += ["--input", "xtb.inp"]
+    cmd += [str(xyz.name)] + args
     return subprocess.run(cmd, cwd=work, capture_output=True, text=True, check=False)
 
 
