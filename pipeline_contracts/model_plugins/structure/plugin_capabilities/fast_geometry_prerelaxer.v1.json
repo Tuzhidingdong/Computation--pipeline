@@ -82,6 +82,7 @@
           "lax",
           "normal",
           "tight",
+          "verytight",
           "vtight",
           "extreme"
         ]
