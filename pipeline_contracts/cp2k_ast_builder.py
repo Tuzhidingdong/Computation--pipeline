@@ -855,6 +855,10 @@ def upsert_interface_sections(
                 if canonical in {"eps_sccs", "eps_scf", "relative_permittivity", "delta_rho"} and number <= 0:
                     raise CP2KASTError(f"SCCS {canonical.upper()} must be positive")
                 values[canonical] = number
+        # CP2K 2025.2 defines SCCS SECTION_PARAMETERS as logical=false.
+        # A populated SCCS configuration must explicitly enable the model;
+        # the valid native spelling is "&SCCS ON".
+        values["_"] = "ON"
         upsert_section(ast, "force_eval.dft.sccs", values, replace=True)
 
     if fixed_atom_indices is not None:
