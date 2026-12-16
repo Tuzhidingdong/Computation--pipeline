@@ -235,6 +235,13 @@ class DirectModeAndCP2KInterfaceTests(unittest.TestCase):
         receipt = json.loads(Path(result["receipt_path"]).read_text(encoding="utf-8"))
         self.assertEqual(receipt["engine"], "orca")
         self.assertEqual(receipt["version_dialect"], "orca_6")
+        # A caller selecting CP2K for an ORCA deck must fail through the CP2K
+        # parser; direct mode never probes/chooses another engine implicitly.
+        wrong_engine = direct_check_input(
+            "cp2k", result["input_path"], context={"cp2k_version": "2025.2"},
+        )
+        self.assertEqual(wrong_engine["engine"], "cp2k")
+        self.assertNotEqual(wrong_engine["status"], "PASS")
 
     def test_direct_build_and_check_lammps(self):
         spec = self._lammps_spec()
@@ -263,6 +270,8 @@ class DirectModeAndCP2KInterfaceTests(unittest.TestCase):
         self.assertEqual(listing["status"], "PASS")
         self.assertGreater(listing["count"], 0)
         self.assertTrue(all(row["execution_status"] == "AVAILABLE" for row in listing["plugins"]))
+        self.assertTrue(any(row["supported_formats"] for row in listing["plugins"]))
+        self.assertTrue(any(row["supported_calculation_operations"] for row in listing["plugins"]))
 
     def test_cli_direct_build_check_for_all_three_engines_without_docx_project(self):
         from pipeline_contracts.cli import main
