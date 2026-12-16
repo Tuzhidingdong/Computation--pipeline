@@ -114,33 +114,25 @@ def _rmsd(a: Any, b: Any) -> float:
     return float(np.sqrt(np.mean(np.sum(d * d, axis=1))))
 
 
-def _pairs(species: Sequence[str], positions: Any, cell: Any, pbc: Any,
-           recipe: Mapping[str, Any]) -> set[tuple[int, int]] | None:
-    raw = recipe.get("topology", {})
-    raw = raw.get("bonds") if isinstance(raw, Mapping) else None
-    if raw is None:
-        raw = recipe.get("bonds")
-    if raw is not None:
-        if not isinstance(raw, Sequence) or isinstance(raw, (str, bytes)):
-            raise FastPrerelaxError("topology.bonds must be a sequence of atom-index pairs")
-        pairs = set()
-        for pair in raw:
-            if isinstance(pair, Mapping):
-                i, j = pair.get("i", pair.get("atom_i")), pair.get("j", pair.get("atom_j"))
-            elif isinstance(pair, Sequence) and not isinstance(pair, (str, bytes)) and len(pair) == 2:
-                i, j = pair
-            else:
-                raise FastPrerelaxError("each topology bond must contain two atom indices")
-            if any(isinstance(v, bool) or not isinstance(v, int) for v in (i, j)) or i == j or min(i, j) < 0 or max(i, j) >= len(species):
-                raise FastPrerelaxError("topology bond contains an invalid atom index")
-            pairs.add(tuple(sorted((i, j))))
-        return pairs
+_FALLBACK_RADII = {
+    "H": 0.31, "C": 0.76, "N": 0.71, "O": 0.66, "F": 0.57,
+    "P": 1.07, "S": 1.05, "Cl": 1.02, "Br": 1.20, "I": 1.39,
+    "Si": 1.11, "Na": 1.66, "Mg": 1.41, "Al": 1.21, "K": 2.03,
+    "Ca": 1.76, "Ti": 1.60, "V": 1.53, "Cr": 1.39, "Mn": 1.39,
+    "Fe": 1.32, "Co": 1.26, "Ni": 1.24, "Cu": 1.32, "Zn": 1.22,
+    "Zr": 1.75, "Nb": 1.64, "Mo": 1.54, "Ru": 1.46, "Rh": 1.42,
+    "Pd": 1.39, "Ag": 1.45, "Cd": 1.44, "Sn": 1.39, "W": 1.62,
+    "Pt": 1.36, "Au": 1.36, "Hg": 1.32, "Pb": 1.46,
+}
+
+
+def _pairs(species: Sequence[str], positions: Any, cell: Any, pbc: Any) -> set[tuple[int, int]] | None:
     try:
         from ase.data import atomic_numbers, covalent_radii
         radii = [float(covalent_radii[atomic_numbers[s]]) for s in species]
-        if any(not math.isfinite(r) or r <= 0 for r in radii):
-            return None
     except Exception:
+        radii = [_FALLBACK_RADII.get(s) for s in species]
+    if any(r is None or not math.isfinite(float(r)) or float(r) <= 0 for r in radii):
         return None
     xyz, c, periodic = np.asarray(positions), np.asarray(cell), np.asarray(pbc, dtype=bool)
     found = set()
@@ -154,34 +146,57 @@ def _pairs(species: Sequence[str], positions: Any, cell: Any, pbc: Any,
                 frac[periodic] -= np.round(frac[periodic])
                 delta = frac @ c
             distance = float(np.linalg.norm(delta))
-            if 0.1 < distance <= 1.2 * (radii[i] + radii[j]):
+            if 0.1 < distance <= 1.2 * (float(radii[i]) + float(radii[j])):
                 found.add((i, j))
     return found
 
 
+def _explicit_bonds(recipe: Mapping[str, Any], structure: Mapping[str, Any]) -> set[tuple[int, int]] | None:
+    raw = recipe.get("topology", {})
+    raw = raw.get("bonds") if isinstance(raw, Mapping) else None
+    if raw is None:
+        raw = recipe.get("bonds", structure.get("bonds"))
+    if raw is None:
+        return None
+    if not isinstance(raw, Sequence) or isinstance(raw, (str, bytes)):
+        raise FastPrerelaxError("topology.bonds must be a sequence of atom-index pairs")
+    result = set()
+    for pair in raw:
+        if isinstance(pair, Mapping):
+            i, j = pair.get("i", pair.get("atom_i")), pair.get("j", pair.get("atom_j"))
+        elif isinstance(pair, Sequence) and not isinstance(pair, (str, bytes)) and len(pair) == 2:
+            i, j = pair
+        else:
+            raise FastPrerelaxError("each topology bond must contain two atom indices")
+        if (any(isinstance(v, bool) or not isinstance(v, int) for v in (i, j))
+                or i == j or min(i, j) < 0 or max(i, j) >= len(structure["species"])):
+            raise FastPrerelaxError("topology bond contains an invalid atom index")
+        result.add(tuple(sorted((i, j))))
+    return result
+
+
 def _topology(before: Mapping[str, Any], after: Mapping[str, Any],
               recipe: Mapping[str, Any]) -> dict[str, Any]:
-    topology_recipe = dict(recipe)
-    if "topology" not in topology_recipe and "bonds" not in topology_recipe and before.get("bonds") is not None:
-        topology_recipe["bonds"] = before["bonds"]
-    left = _pairs(before["species"], before["positions_angstrom"], before["cell_angstrom"],
-                  before["periodic_boundary_conditions"], topology_recipe)
-    right = _pairs(after["species"], after["positions_angstrom"], after["cell_angstrom"],
-                   after["periodic_boundary_conditions"], topology_recipe)
-    if left is None or right is None:
-        return {"status": "NOT_ASSESSED", "method": "covalent_radii_or_explicit_bonds",
-                "reason": "provide explicit topology.bonds when covalent radii are unavailable",
-                "bond_count_before": None, "bond_count_after": None,
-                "conserved_bond_count": None, "broken_bonds": [], "formed_bonds": []}
+    explicit = _explicit_bonds(recipe, before)
+    inferred_before = _pairs(before["species"], before["positions_angstrom"], before["cell_angstrom"],
+                             before["periodic_boundary_conditions"])
+    inferred_after = _pairs(after["species"], after["positions_angstrom"], after["cell_angstrom"],
+                            after["periodic_boundary_conditions"])
+    if inferred_after is None or (explicit is None and inferred_before is None):
+        return {"status": "NOT_ASSESSED", "method": "explicit_input_bonds_or_covalent_radii_distance",
+                "reason": "covalent radii unavailable for one or more elements",
+                "bond_count_before": len(explicit) if explicit is not None else None,
+                "bond_count_after": None, "conserved_bond_count": None,
+                "broken_bonds": [], "formed_bonds": []}
+    left = explicit if explicit is not None else inferred_before
+    right = inferred_after
     broken, formed = sorted(left - right), sorted(right - left)
     return {"status": "PASS" if not broken and not formed else "CHANGED",
-            "method": "explicit_bonds" if (recipe.get("bonds") is not None or
-                     isinstance(recipe.get("topology"), Mapping) and recipe["topology"].get("bonds") is not None)
-                     else "covalent_radii_distance",
+            "method": "explicit_input_bonds_vs_post_relaxation_geometry" if explicit is not None
+                      else "covalent_radii_distance_inference",
             "bond_count_before": len(left), "bond_count_after": len(right),
             "conserved_bond_count": len(left & right),
             "broken_bonds": [list(x) for x in broken], "formed_bonds": [list(x) for x in formed]}
-
 
 def _result(before: dict[str, Any], after: dict[str, Any], backend: str,
             energy0: float, energy1: float, f0: float, f1: float,
