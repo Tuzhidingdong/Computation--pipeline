@@ -237,7 +237,7 @@ def _xtb_options(recipe: Mapping[str, Any]) -> list[str]:
 
 
 def _energy(text: str) -> float:
-    matches = re.findall(r"TOTAL\\s+ENERGY\\s+([-+]?(?:\\d+(?:\\.\\d*)?|\\.\\d+)(?:[EeDd][-+]?\\d+)?)", text, re.I)
+    matches = re.findall(r"TOTAL\s+ENERGY\s+([-+]?(?:\d+(?:\.\d*)?|\.\d+)(?:[EeDd][-+]?\d+)?)", text, re.I)
     if not matches:
         raise RuntimeError("xTB output has no TOTAL ENERGY")
     return float(matches[-1].replace("D", "E").replace("d", "e")) * EV_PER_HARTREE
