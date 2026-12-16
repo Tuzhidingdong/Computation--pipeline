@@ -99,6 +99,17 @@ def test_xtb_gradient_parser_reads_turbomole_header_and_gradient_rows(tmp_path):
     )
 
 
+def test_xtb_gradient_parser_accepts_non_scf_energy_header(tmp_path):
+    gradient = tmp_path / "gradient"
+    _write_gradient(gradient, 0.01, -7.5)
+    gradient.write_text(
+        gradient.read_text(encoding="utf-8").replace("SCF energy", "energy"),
+        encoding="utf-8",
+    )
+    energy_ev, _ = plugin._gradient_section(gradient, 3)
+    assert energy_ev == pytest.approx(-7.5 * plugin.EV_PER_HARTREE)
+
+
 def test_xtb_missing_cli_returns_blocked_without_fallback(monkeypatch):
     monkeypatch.setattr(plugin.shutil, "which", lambda _: None)
     result = plugin.fast_prerelax_geometry(STRUCTURE, {"backend": "xtb"})
