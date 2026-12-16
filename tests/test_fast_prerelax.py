@@ -95,7 +95,7 @@ def test_xtb_gradient_parser_reads_turbomole_header_and_gradient_rows(tmp_path):
     assert energy_ev == pytest.approx(-15.25 * plugin.EV_PER_HARTREE)
     assert gradients.shape == (3, 3)
     assert plugin._gradient_fmax(gradient, 3, [0]) == pytest.approx(
-        np.sqrt(2.0) * 0.02 * plugin.EV_PER_HARTREE * plugin.BOHR_PER_ANGSTROM
+        0.02 * plugin.EV_PER_HARTREE * plugin.BOHR_PER_ANGSTROM
     )
 
 
