@@ -235,6 +235,15 @@ def _xtb_method(recipe: Mapping[str, Any]) -> list[str]:
     raise FastPrerelaxError("method must be GFN2-xTB, GFN1-xTB, or GFN-FF")
 
 
+def _xtb_opt_level(recipe: Mapping[str, Any]) -> str:
+    level = str(recipe.get("opt_level", "normal")).strip().casefold()
+    if level == "vtight":
+        level = "verytight"
+    if level not in {"crude", "sloppy", "loose", "lax", "normal", "tight", "verytight", "extreme"}:
+        raise FastPrerelaxError("unsupported xTB opt_level")
+    return level
+
+
 def _xtb_options(recipe: Mapping[str, Any]) -> list[str]:
     args = _xtb_method(recipe)
     charge = recipe.get("charge", 0)
@@ -290,7 +299,7 @@ def _gradient_section(path: Path, atom_count: int) -> tuple[float, np.ndarray]:
         raise RuntimeError("xTB gradient file has incomplete coordinate/gradient rows")
     header = lines[start + 1]
     energy_match = re.search(
-        r"SCF\\s+energy\\s*=\\s*([-+]?(?:\\d+(?:\\.\\d*)?|\\.\\d+)(?:[EeDd][-+]?\\d+)?)",
+        r"SCF\s+energy\s*=\s*([-+]?(?:\d+(?:\.\d*)?|\.\d+)(?:[EeDd][-+]?\d+)?)",
         header, re.I,
     )
     if energy_match is None:
@@ -331,13 +340,9 @@ def _xTB(before: dict[str, Any], recipe: Mapping[str, Any], fixed: list[int]) ->
     try:
         args = _xtb_options(recipe)
         cycles = recipe.get("max_steps", 200)
-        level = str(recipe.get("opt_level", "normal"))
+        level = _xtb_opt_level(recipe)
         if isinstance(cycles, bool) or not isinstance(cycles, int) or cycles < 1:
             raise FastPrerelaxError("max_steps must be a positive integer")
-        if level == "vtight":
-            level = "verytight"
-        if level not in {"crude", "sloppy", "loose", "lax", "normal", "tight", "verytight", "extreme"}:
-            raise FastPrerelaxError("unsupported xTB opt_level")
         with tempfile.TemporaryDirectory(prefix="pipeline-fast-prerelax-xtb-") as tmp:
             work = Path(tmp)
             inp = work / "input.xyz"
