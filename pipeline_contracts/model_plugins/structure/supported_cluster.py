@@ -276,9 +276,9 @@ def _support_surface_normal(
             raise ValueError("cluster centroid does not identify an outward support direction")
         outward_direction = outward / outward_norm
 
-        # Select the outermost quarter in the cluster-facing direction.  This
-        # identifies the exposed layer before PCA, even when the support has
-        # several stacked layers and is thicker than its lateral dimensions.
+        # Select the complete outermost atomic layer in the cluster-facing
+        # direction before PCA, even when the support is thicker than its
+        # lateral dimensions.
         projections = centered @ outward_direction
         top_indices = outermost_surface_indices(projections)
         top_layer = support[top_indices]
