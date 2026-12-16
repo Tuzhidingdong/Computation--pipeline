@@ -280,22 +280,35 @@ def _read_xyz(path: Path, species: Sequence[str]) -> np.ndarray:
     return xyz
 
 
-def _gradient_fmax(path: Path, atom_count: int, fixed: Sequence[int]) -> float:
+def _gradient_section(path: Path, atom_count: int) -> tuple[float, np.ndarray]:
+    """Read the current Turbomole-style $grad section written by xTB --grad."""
     lines = path.read_text(encoding="utf-8").splitlines()
     start = next((i for i, line in enumerate(lines) if line.strip().lower() in {"$grad", "$gradient"}), None)
     if start is None:
         raise RuntimeError("xTB gradient file has no $grad section")
-    offset = start + 2 + atom_count
-    rows = lines[offset:offset + atom_count]
-    if len(rows) != atom_count:
-        raise RuntimeError("xTB gradient file has incomplete force rows")
-    forces = []
-    for line in rows:
-        values = [float(x.replace("D", "E").replace("d", "e")) for x in line.split()[-3:]]
+    if start + 2 + 2 * atom_count > len(lines):
+        raise RuntimeError("xTB gradient file has incomplete coordinate/gradient rows")
+    header = lines[start + 1]
+    energy_match = re.search(
+        r"SCF\\s+energy\\s*=\\s*([-+]?(?:\\d+(?:\\.\\d*)?|\\.\\d+)(?:[EeDd][-+]?\\d+)?)",
+        header, re.I,
+    )
+    if energy_match is None:
+        raise RuntimeError("xTB $grad header has no parseable SCF energy")
+    energy_hartree = float(energy_match.group(1).replace("D", "E").replace("d", "e"))
+    gradient_rows = lines[start + 2 + atom_count:start + 2 + 2 * atom_count]
+    gradients = []
+    for line in gradient_rows:
+        values = [float(x.replace("D", "E").replace("d", "e")) for x in line.split()[:3]]
         if len(values) != 3 or not np.isfinite(values).all():
             raise RuntimeError("malformed xTB gradient row")
-        forces.append(values)
-    norms = np.linalg.norm(np.asarray(forces), axis=1)
+        gradients.append(values)
+    return energy_hartree * EV_PER_HARTREE, np.asarray(gradients, dtype=float)
+
+
+def _gradient_fmax(path: Path, atom_count: int, fixed: Sequence[int]) -> float:
+    _, gradients = _gradient_section(path, atom_count)
+    norms = np.linalg.norm(gradients, axis=1)
     if fixed:
         norms[list(fixed)] = 0.0
     return float(norms.max(initial=0.0) * EV_PER_HARTREE * BOHR_PER_ANGSTROM)
@@ -321,7 +334,9 @@ def _xTB(before: dict[str, Any], recipe: Mapping[str, Any], fixed: list[int]) ->
         level = str(recipe.get("opt_level", "normal"))
         if isinstance(cycles, bool) or not isinstance(cycles, int) or cycles < 1:
             raise FastPrerelaxError("max_steps must be a positive integer")
-        if level not in {"crude", "sloppy", "loose", "lax", "normal", "tight", "vtight", "extreme"}:
+        if level == "vtight":
+            level = "verytight"
+        if level not in {"crude", "sloppy", "loose", "lax", "normal", "tight", "verytight", "extreme"}:
             raise FastPrerelaxError("unsupported xTB opt_level")
         with tempfile.TemporaryDirectory(prefix="pipeline-fast-prerelax-xtb-") as tmp:
             work = Path(tmp)
@@ -333,7 +348,8 @@ def _xTB(before: dict[str, Any], recipe: Mapping[str, Any], fixed: list[int]) ->
             first = _xtb_run(executable, inp, work, ["--grad"] + args, fixed)
             if first.returncode != 0:
                 return _blocked("xtb", "XTB_INITIAL_GRADIENT_FAILED", first.stderr[-2000:])
-            e0, f0 = _energy(first.stdout), _gradient_fmax(work / "gradient", len(before["species"]), fixed)
+            e0, _ = _gradient_section(work / "gradient", len(before["species"]))
+            f0 = _gradient_fmax(work / "gradient", len(before["species"]), fixed)
             opt = _xtb_run(executable, inp, work, ["--opt", level, "--cycles", str(cycles)] + args, fixed)
             text = opt.stdout or ""
             if opt.returncode != 0 or not (work / "xtbopt.xyz").is_file():
@@ -346,7 +362,8 @@ def _xTB(before: dict[str, Any], recipe: Mapping[str, Any], fixed: list[int]) ->
             grad = _xtb_run(executable, work / "xtbopt.xyz", work, ["--grad"] + args, fixed)
             if grad.returncode != 0:
                 return _blocked("xtb", "XTB_FINAL_GRADIENT_FAILED", (grad.stderr or "")[-2000:])
-            e1, f1 = _energy(grad.stdout), _gradient_fmax(work / "gradient", len(before["species"]), fixed)
+            e1, _ = _gradient_section(work / "gradient", len(before["species"]))
+            f1 = _gradient_fmax(work / "gradient", len(before["species"]), fixed)
         if fixed and not np.allclose(np.asarray(before["positions_angstrom"])[fixed],
                                      np.asarray(after["positions_angstrom"])[fixed], rtol=0, atol=1e-8):
             return _blocked("xtb", "FIXED_ATOM_CONSTRAINT_VIOLATION", "xTB moved a fixed core atom")
