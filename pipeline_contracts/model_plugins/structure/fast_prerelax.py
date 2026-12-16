@@ -292,11 +292,11 @@ def _gradient_section(path: Path, atom_count: int) -> tuple[float, np.ndarray]:
         raise RuntimeError("xTB gradient file has incomplete coordinate/gradient rows")
     header = lines[start + 1]
     energy_match = re.search(
-        r"SCF\s+energy\s*=\s*([-+]?(?:\d+(?:\.\d*)?|\.\d+)(?:[EeDd][-+]?\d+)?)",
+        r"(?:SCF\s+)?energy\s*=\s*([-+]?(?:\d+(?:\.\d*)?|\.\d+)(?:[EeDd][-+]?\d+)?)",
         header, re.I,
     )
     if energy_match is None:
-        raise RuntimeError("xTB $grad header has no parseable SCF energy")
+        raise RuntimeError("xTB $grad header has no parseable energy")
     energy_hartree = float(energy_match.group(1).replace("D", "E").replace("d", "e"))
     gradient_rows = lines[start + 2 + atom_count:start + 2 + 2 * atom_count]
     gradients = []
