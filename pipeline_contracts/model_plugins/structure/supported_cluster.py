@@ -244,8 +244,12 @@ def _support_surface_normal(
             return np.arange(len(support), dtype=int)
         gaps = np.diff(sorted_values)
         if len(gaps) >= 2:
-            positive_gaps = gaps[gaps > 1.0e-8]
-            typical_gap = float(np.median(positive_gaps)) if len(positive_gaps) else 0.0
+            # Keep zero and near-zero within-layer gaps in the baseline.  A
+            # multilayer slab has many repeated in-plane projections but only
+            # a few large inter-layer gaps; taking the median of positive gaps
+            # alone would incorrectly treat the inter-layer spacing itself as
+            # the typical gap.
+            typical_gap = float(np.median(gaps))
             layer_gap_indices = np.flatnonzero(gaps > max(0.15, 3.0 * typical_gap))
             # Repeated atomic layers have comparable gaps.  Choose the last
             # significant gap, nearest the cluster-facing side, rather than
