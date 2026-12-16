@@ -21,6 +21,8 @@ from pipeline_contracts.interatomic_distance import (
     DEFAULT_MIN_INTERATOMIC_DISTANCE_ANGSTROM,
     minimum_interatomic_distance_report,
     format_interatomic_distance_violations,
+    covalent_radii_for_species,
+    geometry_health_report,
 )
 
 COORDINATION_RECIPE_SCHEMA_VERSION = "1.0.0"
@@ -663,6 +665,185 @@ def _build_ligand_block(stk: Any, ligand: dict):
     return block
 
 
+def _placement_clash_pairs(
+    positions: Any,
+    atom_provenance: list[dict],
+    coordination_edges: list[dict],
+    *,
+    covalent_scale: float = 0.65,
+) -> list[dict]:
+    """Find covalent-radius clashes between distinct constructed placements."""
+    import numpy as np
+
+    coordinates = np.asarray(positions, dtype=float)
+    radii = covalent_radii_for_species([item["element"] for item in atom_provenance])
+    index_by_output_id = {item["output_atom_id"]: index for index, item in enumerate(atom_provenance)}
+    bonded = set()
+    for edge in coordination_edges:
+        metal_id = f'{edge["metal_placement_id"]}:{edge["metal_atom_id"]}'
+        donor_id = f'{edge["ligand_placement_id"]}:{edge["ligand_atom_id"]}'
+        if metal_id in index_by_output_id and donor_id in index_by_output_id:
+            bonded.add(tuple(sorted((index_by_output_id[metal_id], index_by_output_id[donor_id]))))
+    clashes = []
+    for left in range(len(atom_provenance)):
+        for right in range(left + 1, len(atom_provenance)):
+            if atom_provenance[left]["placement_id"] == atom_provenance[right]["placement_id"]:
+                continue
+            if (left, right) in bonded:
+                continue
+            distance = float(np.linalg.norm(coordinates[left] - coordinates[right]))
+            threshold = float(covalent_scale) * float(radii[left] + radii[right])
+            if distance < threshold:
+                clashes.append({
+                    "atom_indices": [left, right],
+                    "atom_ids": [atom_provenance[left]["output_atom_id"], atom_provenance[right]["output_atom_id"]],
+                    "elements": [atom_provenance[left]["element"], atom_provenance[right]["element"]],
+                    "distance_angstrom": distance,
+                    "minimum_angstrom": threshold,
+                    "penetration_angstrom": threshold - distance,
+                })
+    return clashes
+
+
+def _repair_placement_clashes(
+    positions: Any,
+    atom_provenance: list[dict],
+    coordination_edges: list[dict],
+    *,
+    covalent_scale: float = 0.65,
+    max_iterations: int = 120,
+    maximum_atom_displacement_angstrom: float = 0.45,
+) -> tuple[Any, dict]:
+    """Repel only peripheral ligand atoms while freezing metal/donor core atoms."""
+    import numpy as np
+
+    initial = np.asarray(positions, dtype=float)
+    adjusted = initial.copy()
+    initial_clashes = _placement_clash_pairs(adjusted, atom_provenance, coordination_edges, covalent_scale=covalent_scale)
+    if not initial_clashes:
+        return adjusted, {
+            "status": "PASS", "initial_clash_count": 0, "remaining_clash_count": 0,
+            "iterations": 0, "maximum_atom_displacement_angstrom": 0.0, "method": "not_required",
+        }
+
+    fixed_ids = {item["output_atom_id"] for item in atom_provenance if item["role"] == "metal"}
+    fixed_ids.update(f'{edge["ligand_placement_id"]}:{edge["ligand_atom_id"]}' for edge in coordination_edges)
+    movable = np.asarray([item["output_atom_id"] not in fixed_ids for item in atom_provenance], dtype=bool)
+    iterations = 0
+    for iterations in range(1, max_iterations + 1):
+        current = _placement_clash_pairs(adjusted, atom_provenance, coordination_edges, covalent_scale=covalent_scale)
+        if not current:
+            break
+        if max(item["penetration_angstrom"] for item in current) > 0.7:
+            break
+        displacement = np.zeros_like(adjusted)
+        contributions = np.zeros(len(adjusted), dtype=float)
+        for clash in current:
+            left, right = clash["atom_indices"]
+            if not movable[left] and not movable[right]:
+                continue
+            vector = adjusted[left] - adjusted[right]
+            norm = float(np.linalg.norm(vector))
+            if norm <= 1.0e-10:
+                vector = np.array([1.0, 0.0, 0.0]) if (left + right) % 2 == 0 else np.array([0.0, 1.0, 0.0])
+                norm = 1.0
+            direction = vector / norm
+            step = min(0.04, 0.20 * float(clash["penetration_angstrom"]) + 0.004)
+            if movable[left] and movable[right]:
+                displacement[left] += direction * step
+                displacement[right] -= direction * step
+                contributions[left] += 1.0
+                contributions[right] += 1.0
+            elif movable[left]:
+                displacement[left] += direction * (2.0 * step)
+                contributions[left] += 1.0
+            elif movable[right]:
+                displacement[right] -= direction * (2.0 * step)
+                contributions[right] += 1.0
+        for index in range(len(adjusted)):
+            if not movable[index] or contributions[index] == 0.0:
+                continue
+            move = displacement[index] / contributions[index]
+            move_norm = float(np.linalg.norm(move))
+            if move_norm > 0.08:
+                move *= 0.08 / move_norm
+            adjusted[index] += move
+        if float(np.max(np.linalg.norm(adjusted - initial, axis=1))) > maximum_atom_displacement_angstrom:
+            break
+
+    remaining = _placement_clash_pairs(adjusted, atom_provenance, coordination_edges, covalent_scale=covalent_scale)
+    max_displacement = float(np.max(np.linalg.norm(adjusted - initial, axis=1))) if len(adjusted) else 0.0
+    report = {
+        "status": "PASS" if not remaining else "FAIL",
+        "initial_clash_count": len(initial_clashes),
+        "remaining_clash_count": len(remaining),
+        "iterations": iterations,
+        "maximum_atom_displacement_angstrom": max_displacement,
+        "method": "deterministic_pairwise_repulsion_frozen_metal_and_donor_atoms",
+        "fixed_core_atom_ids": sorted(fixed_ids),
+        "initial_clashes": initial_clashes,
+        "remaining_clashes": remaining,
+    }
+    return adjusted, report
+
+
+def _coordination_geometry_report(
+    positions: Any,
+    atom_provenance: list[dict],
+    coordination_edges: list[dict],
+) -> dict:
+    """Check explicit metal-donor bond lengths and coordination angles."""
+    import numpy as np
+
+    coordinates = np.asarray(positions, dtype=float)
+    radii = covalent_radii_for_species([item["element"] for item in atom_provenance])
+    index_by_output_id = {item["output_atom_id"]: index for index, item in enumerate(atom_provenance)}
+    bond_rows = []
+    donors_by_metal: dict[str, list[int]] = {}
+    for edge in coordination_edges:
+        metal_id = f'{edge["metal_placement_id"]}:{edge["metal_atom_id"]}'
+        donor_id = f'{edge["ligand_placement_id"]}:{edge["ligand_atom_id"]}'
+        if metal_id not in index_by_output_id or donor_id not in index_by_output_id:
+            continue
+        metal_index, donor_index = index_by_output_id[metal_id], index_by_output_id[donor_id]
+        distance = float(np.linalg.norm(coordinates[metal_index] - coordinates[donor_index]))
+        reference = float(radii[metal_index] + radii[donor_index])
+        lower, upper = 0.65 * reference, 1.8 * reference
+        bond_rows.append({
+            "metal_atom_id": metal_id, "donor_atom_id": donor_id,
+            "distance_angstrom": distance, "covalent_radius_sum_angstrom": reference,
+            "allowed_distance_range_angstrom": [lower, upper],
+            "status": "PASS" if lower <= distance <= upper else "FAIL",
+        })
+        donors_by_metal.setdefault(metal_id, []).append(donor_index)
+
+    angle_rows = []
+    for metal_id, donor_indices in sorted(donors_by_metal.items()):
+        metal_index = index_by_output_id[metal_id]
+        unique_donors = sorted(set(donor_indices))
+        for offset, left in enumerate(unique_donors):
+            for right in unique_donors[offset + 1:]:
+                first = coordinates[left] - coordinates[metal_index]
+                second = coordinates[right] - coordinates[metal_index]
+                denominator = float(np.linalg.norm(first) * np.linalg.norm(second))
+                cosine = float(np.clip(np.dot(first, second) / denominator, -1.0, 1.0)) if denominator > 1.0e-12 else 1.0
+                angle = math.degrees(math.acos(cosine))
+                angle_rows.append({
+                    "metal_atom_id": metal_id,
+                    "donor_atom_ids": [atom_provenance[left]["output_atom_id"], atom_provenance[right]["output_atom_id"]],
+                    "angle_degrees": angle,
+                    "status": "FAIL" if angle < 20.0 else "PASS",
+                })
+    failed = any(row["status"] == "FAIL" for row in bond_rows + angle_rows)
+    return {
+        "status": "FAIL" if failed else "PASS",
+        "metal_donor_bonds": bond_rows,
+        "coordination_angles": angle_rows,
+        "angle_warning_threshold_degrees": 20.0,
+        "coordination_topology_source": "explicit_recipe_edges",
+    }
+
+
 def build_explicit_coordination_complex(
     arguments: Any,
     *,
@@ -692,19 +873,18 @@ def build_explicit_coordination_complex(
         }
 
     values = dict(arguments)
-    min_distance = values.get(
-        "min_interatomic_distance_angstrom", DEFAULT_MIN_INTERATOMIC_DISTANCE_ANGSTROM
-    )
-    if isinstance(min_distance, bool) or not isinstance(min_distance, (int, float)) or not math.isfinite(float(min_distance)) or float(min_distance) <= 0:
-        return {
-            "schema_version": BUILDER_OUTPUT_SCHEMA_VERSION,
-            "plugin": PLUGIN_ID,
-            "status": "FAILED",
-            "errors": ["min_interatomic_distance_angstrom must be a positive finite number"],
-            "artifacts": [],
-            "provenance": {},
-        }
-    min_distance = float(min_distance)
+    min_distance = values.get("min_interatomic_distance_angstrom")
+    if min_distance is not None:
+        if isinstance(min_distance, bool) or not isinstance(min_distance, (int, float)) or not math.isfinite(float(min_distance)) or float(min_distance) <= 0:
+            return {
+                "schema_version": BUILDER_OUTPUT_SCHEMA_VERSION,
+                "plugin": PLUGIN_ID,
+                "status": "FAILED",
+                "errors": ["min_interatomic_distance_angstrom must be a positive finite number when supplied"],
+                "artifacts": [],
+                "provenance": {},
+            }
+        min_distance = float(min_distance)
     coordination_recipe = values.get("coordination_recipe")
     try:
         validated = validate_coordination_complex_recipe(
@@ -930,6 +1110,24 @@ def build_explicit_coordination_complex(
                 f"STK constructed coordination edges {sorted(observed_edges)} differ from explicit recipe edges {sorted(expected_edges)}"
             )
 
+        relaxed_positions, relaxation_report = _repair_placement_clashes(
+            positions, atom_provenance, actual_coordination_edges, covalent_scale=0.65
+        )
+        positions = relaxed_positions.tolist()
+        if relaxation_report["status"] != "PASS":
+            raise CoordinationComplexInputError(
+                "STK assembly contains unresolved inter-placement covalent-radius clashes: "
+                + json.dumps(relaxation_report["remaining_clashes"], ensure_ascii=False, sort_keys=True)
+            )
+        coordination_geometry = _coordination_geometry_report(
+            positions, atom_provenance, actual_coordination_edges
+        )
+        if coordination_geometry["status"] != "PASS":
+            raise CoordinationComplexInputError(
+                "STK coordination geometry is outside covalent-radius bond/angle bounds: "
+                + json.dumps(coordination_geometry, ensure_ascii=False, sort_keys=True)
+            )
+
         coordination_graph = {
             "kind": "stk_documented_custom_metal_complex_topology",
             "metal_vertices": [
@@ -992,11 +1190,43 @@ def build_explicit_coordination_complex(
             species=readback.get_chemical_symbols(),
             atom_ids=readback.arrays["atom_id"].tolist(),
             min_interatomic_distance_angstrom=min_distance,
+            covalent_scale=0.65,
         )
         if steric_report["status"] != "PASS":
             raise CoordinationComplexInputError(
                 "STK assembled structure failed the minimum interatomic distance gate: "
                 + format_interatomic_distance_violations(steric_report)
+            )
+        atom_index_by_id = {item["output_atom_id"]: index for index, item in enumerate(atom_provenance)}
+        coordination_bonds = [
+            (
+                atom_index_by_id[f'{edge["metal_placement_id"]}:{edge["metal_atom_id"]}'],
+                atom_index_by_id[f'{edge["ligand_placement_id"]}:{edge["ligand_atom_id"]}'],
+            )
+            for edge in actual_coordination_edges
+        ]
+        physical_geometry_report = geometry_health_report(
+            readback.get_positions(),
+            species=readback.get_chemical_symbols(),
+            atom_ids=readback.arrays["atom_id"].tolist(),
+            covalent_scale=0.65,
+            bonds=coordination_bonds,
+            short_bond_scale=0.65,
+            long_bond_scale=1.8,
+            isolated_atom_cutoff_angstrom=4.0,
+        )
+        if physical_geometry_report["status"] != "PASS":
+            raise CoordinationComplexInputError(
+                "STK assembled structure failed covalent-radius geometry checks: "
+                + format_interatomic_distance_violations(physical_geometry_report)
+            )
+        if physical_geometry_report["short_bonds"] or physical_geometry_report["long_bonds"]:
+            raise CoordinationComplexInputError(
+                "STK assembled coordination bonds are geometrically distorted: "
+                + json.dumps({
+                    "short_bonds": physical_geometry_report["short_bonds"],
+                    "long_bonds": physical_geometry_report["long_bonds"],
+                }, ensure_ascii=False, sort_keys=True)
             )
 
         repeated = stk.ConstructedMolecule(topology_graph=topology)
@@ -1048,6 +1278,9 @@ def build_explicit_coordination_complex(
                 "readback_coordinate_tolerance_angstrom": 1e-8,
                 "min_interatomic_distance_angstrom": min_distance,
                 "minimum_interatomic_distance": steric_report,
+                "geometry_health": physical_geometry_report,
+                "coordination_geometry": coordination_geometry,
+                "geometry_relaxation": relaxation_report,
                 "repeatability_max_coordinate_delta_angstrom": repeat_delta,
             },
             "scientific_approval": False,
@@ -1087,6 +1320,9 @@ def build_explicit_coordination_complex(
                 "source_atom_mapping_complete": True,
                 "min_interatomic_distance_angstrom": min_distance,
                 "minimum_interatomic_distance": steric_report,
+                "geometry_health": physical_geometry_report,
+                "coordination_geometry": coordination_geometry,
+                "geometry_relaxation": relaxation_report,
                 "repeatability_max_coordinate_delta_angstrom": repeat_delta,
                 "geometry_source": validated["resolved_geometry"]["geometry_source"],
                 "geometry_seed": validated["resolved_geometry"]["seed_source"],
