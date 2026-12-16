@@ -22,7 +22,7 @@ from ..cp2k_input_advisor import refine_cp2k_draft_once
 from ..cp2k_input_policy import apply_cp2k_input_policy
 from ..cp2k_coordinate_guard import validate_cp2k_coordinate_bounds
 from ..cp2k_ast_guard import validate_cp2k_deck_syntax
-from ..cp2k_ast_builder import parse_to_ast, upsert_section, upsert_keyword, remove_section, upsert_kind_bs, serialize_ast
+from ..cp2k_ast_builder import parse_to_ast, upsert_section, upsert_keyword, remove_section, upsert_kind_bs, upsert_interface_sections, serialize_ast
 
 
 def _cp2k_file_name_tokens(value: Any, label: str) -> list[str]:
@@ -233,6 +233,38 @@ def _inject_cp2k_geo_opt_trajectory_ast(tree: dict[str, Any], output_name: str) 
         "filename": normalized_name,
         "each": {"geo_opt": 1},
     }, replace=True)
+
+
+
+def _inject_cp2k_interface_sections(
+    tree: dict[str, Any],
+    *,
+    structure: Mapping[str, Any],
+    method: Mapping[str, Any],
+    atom_count: int,
+) -> None:
+    """Apply interface/electrochemistry controls at their CP2K schema paths."""
+    fixed_indices = structure.get("fixed_atom_indices")
+    if fixed_indices is None:
+        fixed_indices = method.get("fixed_atom_indices")
+    components = structure.get(
+        "fixed_atom_components",
+        method.get("fixed_atom_components", method.get("components_to_fix", "XYZ")),
+    )
+    try:
+        upsert_interface_sections(
+            tree,
+            sccs=method.get("sccs"),
+            fixed_atom_indices=fixed_indices,
+            atom_count=atom_count if fixed_indices is not None else None,
+            components_to_fix=components,
+            restart_history=method.get("restart_history"),
+        )
+    except Exception as exc:
+        raise CalculationInputError(
+            f"CP2K interface AST construction failed: {type(exc).__name__}: {exc}",
+            code="CP2K_INTERFACE_CONFIGURATION_INVALID",
+        ) from exc
 
 
 def _inject_cp2k_vibrational_analysis_ast(
@@ -1066,6 +1098,7 @@ class CP2KCalculationInputBackend:
             )
         allowed = {
             "charge", "multiplicity", "uks", "open_shell", "is_metal",
+            "sccs", "fixed_atom_indices", "fixed_atom_components", "restart_history",
             "strict_diagonalization", "band_gap_ev", "scf", "smearing", "added_mos", "broken_symmetry",
         }
         unknown = sorted(set(overrides) - allowed)
@@ -1839,6 +1872,12 @@ class CP2KCalculationInputBackend:
             if broken_symmetry_groups:
                 _rewrite_cp2k_coordinate_kind_labels_ast(tree, atoms)
                 _inject_cp2k_broken_symmetry_ast(tree, broken_symmetry_groups)
+            _inject_cp2k_interface_sections(
+                tree,
+                structure=(getattr(plan, "structure", {}) or {}),
+                method=method,
+                atom_count=len(atoms),
+            )
             if run_type == "GEO_OPT":
                 output_files = dict(stage.get("output_files") or {})
                 trajectory_name = str(output_files.get("optimized_structure") or "optimized_structure.xyz")
