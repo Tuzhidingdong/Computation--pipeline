@@ -219,7 +219,7 @@ def test_topology_summary_detects_bond_breaking():
     after = plugin._mapping(STRUCTURE)
     after["positions_angstrom"][1] = [8.0, 0.0, 0.0]
     result = plugin._topology(before, after, {"topology": {"bonds": [[0, 1], [1, 2]]}})
-    assert result["method"] == "explicit_bonds"
+    assert result["method"] == "explicit_input_bonds_vs_post_relaxation_geometry"
     assert result["status"] == "CHANGED"
     assert result["broken_bonds"]
 
