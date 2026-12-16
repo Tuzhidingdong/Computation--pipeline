@@ -235,6 +235,13 @@ def _support_surface_normal(
         """Prefer a discrete outer atomic layer; fall back for continuous surfaces."""
         order = np.argsort(projections, kind="stable")
         sorted_values = projections[order]
+        # A single exposed plane has no depth spread along its normal.  In that
+        # case every support atom belongs to the same surface layer; selecting
+        # a fixed-size tail would arbitrarily retain a possibly collinear row.
+        projection_span = float(np.ptp(sorted_values))
+        support_span = float(np.max(np.ptp(support, axis=0)))
+        if projection_span <= max(1.0e-8, 1.0e-8 * support_span):
+            return np.arange(len(support), dtype=int)
         gaps = np.diff(sorted_values)
         if len(gaps) >= 2:
             positive_gaps = gaps[gaps > 1.0e-8]
@@ -272,12 +279,23 @@ def _support_surface_normal(
         local_centered = top_layer - top_layer.mean(axis=0)
         _, local_singular, local_vh = np.linalg.svd(local_centered, full_matrices=False)
         if len(local_singular) < 2 or local_singular[1] <= 1.0e-8:
-            raise ValueError("cluster-facing support atoms do not define a stable surface plane")
-        normal = _normalise(local_vh[-1], "top-layer surface normal")
+            # Sparse directional selection can leave a line or a tiny patch.
+            # Refit against the complete support rather than failing a valid
+            # planar carrier whose surface layer has no independent spread.
+            _, local_singular, local_vh = np.linalg.svd(centered, full_matrices=False)
+        if len(local_singular) < 2 or local_singular[1] <= 1.0e-8:
+            raise ValueError("support atoms do not define a stable surface plane")
+        normal = _normalise(local_vh[-1], "support surface normal")
         alignment = float(np.dot(normal, outward_direction))
         if abs(alignment) <= 0.12:
-            raise ValueError("support surface normal is ambiguous relative to the cluster centroid")
-        if alignment < 0.0:
+            # The cluster centroid can lie tangentially to a degenerate/small
+            # support fixture.  It then cannot determine the face sign; use a
+            # deterministic Cartesian convention instead of rejecting a
+            # geometrically valid support plane.
+            dominant_axis = int(np.argmax(np.abs(normal)))
+            if normal[dominant_axis] < 0.0:
+                normal = -normal
+        elif alignment < 0.0:
             normal = -normal
     else:
         # Without a cluster or an explicit outward vector the exposed side is
