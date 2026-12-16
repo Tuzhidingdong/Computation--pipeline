@@ -329,3 +329,45 @@ def test_fixed_solute_in_full_periodic_cell_reserves_images_at_periodic_faces(tm
     script = runner.calls[0]["script"]
     assert "pbc 10 10 10" in script
     assert "inside box 2 2 2 8 8 8" in script
+
+
+def test_fixed_structure_near_periodic_face_is_rejected_before_packmol(tmp_path):
+    fixed = Atoms("Ar", positions=[[0.5, 5.0, 5.0]])
+    solvent = Atoms("Ne", positions=[[0.0, 0.0, 0.0]])
+    runner = MockPackmolRunner(["Ar", "Ne"], [[0.5, 5.0, 5.0], [5.0, 5.0, 5.0]])
+    result = build_packed_mixture(
+        {
+            "components": [
+                {"id": "solvent", "structure": solvent, "molecule_count": 1}
+            ],
+            "box_lengths_angstrom": [10.0, 10.0, 10.0],
+            "pbc": [True, True, True],
+            "slab_or_solute_fixed": {"kind": "solute", "structure": fixed},
+        },
+        tmp_path / "fixed-periodic-face",
+        packmol_executable="packmol",
+        runner=runner,
+    )
+    assert result["status"] == "NEEDS_DECISION"
+    assert any("periodic x faces" in issue for issue in result["decision_required"])
+    assert not runner.calls
+    assert not (tmp_path / "fixed-periodic-face").exists()
+
+
+def test_output_dir_existing_file_returns_decision_instead_of_raising(tmp_path):
+    output_file = tmp_path / "not-a-directory"
+    output_file.write_text("preserve me", encoding="utf-8")
+    result = build_packed_mixture(
+        {
+            "components": [
+                {"id": "argon", "structure": Atoms("Ar"), "molecule_count": 1}
+            ],
+            "box_lengths_angstrom": [10.0, 10.0, 10.0],
+        },
+        output_file,
+        packmol_executable="packmol",
+        runner=MockPackmolRunner(["Ar"], [[5.0, 5.0, 5.0]]),
+    )
+    assert result["status"] == "NEEDS_DECISION"
+    assert "directory that is empty" in result["decision_required"][0]
+    assert output_file.read_text(encoding="utf-8") == "preserve me"

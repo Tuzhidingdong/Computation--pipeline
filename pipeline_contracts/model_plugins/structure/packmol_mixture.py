@@ -438,6 +438,15 @@ def build_packed_mixture(
                 return _needs_decision(
                     "fixed slab/solute coordinates must lie inside the zero-origin simulation box"
                 )
+            if pbc[axis] and (
+                (coords < tolerance - 1e-6).any()
+                or (coords > length - tolerance + 1e-6).any()
+            ):
+                return _needs_decision(
+                    f"fixed slab/solute atoms must be at least tolerance={tolerance:g} Å "
+                    f"from periodic {('x', 'y', 'z')[axis]} faces because Packmol fixed blocks "
+                    "are not translated through periodic images"
+                )
 
     region_lower, region_upper, region_issues = _region(
         fixed_spec, fixed_atoms, lengths, tolerance, pbc
@@ -446,9 +455,11 @@ def build_packed_mixture(
         return _needs_decision(*region_issues)
 
     target = Path(output_dir).expanduser().resolve()
-    if target.exists() and any(target.iterdir()):
+    if target.exists() and (
+        not target.is_dir() or any(target.iterdir())
+    ):
         return _needs_decision(
-            "output_dir must be empty; refusing to overwrite pre-existing files"
+            "output_dir must be a directory that is empty; refusing to overwrite pre-existing paths"
         )
 
     executable = packmol_executable or shutil.which("packmol")
