@@ -263,13 +263,6 @@ def _xtb_options(recipe: Mapping[str, Any]) -> list[str]:
     return args
 
 
-def _energy(text: str) -> float:
-    matches = re.findall(r"TOTAL\s+ENERGY\s+([-+]?(?:\d+(?:\.\d*)?|\.\d+)(?:[EeDd][-+]?\d+)?)", text, re.I)
-    if not matches:
-        raise RuntimeError("xTB output has no TOTAL ENERGY")
-    return float(matches[-1].replace("D", "E").replace("d", "e")) * EV_PER_HARTREE
-
-
 def _read_xyz(path: Path, species: Sequence[str]) -> np.ndarray:
     lines = path.read_text(encoding="utf-8").splitlines()
     if len(lines) < len(species) + 2 or int(lines[0].strip()) != len(species):
