@@ -153,6 +153,24 @@ def test_charge_spin_parity_and_3d_stereochemistry_are_checked():
     assert wrong_spin["errors"][0]["code"] == "SPIN_MULTIPLICITY_PARITY_MISMATCH"
 
 
+def test_3d_stereochemistry_check_preserves_alkene_e_and_z_geometry():
+    trans = molecular_conformer.build_molecular_conformer(
+        _recipe("F/C=C/F", n_conformers=3, top_k=2, rmsd_threshold_angstrom=0.1)
+    )
+    cis = molecular_conformer.build_molecular_conformer(
+        _recipe("F/C=C\\\\F", n_conformers=3, top_k=2, rmsd_threshold_angstrom=0.1)
+    )
+    assert trans["status"] == "STRUCTURE_BUILT_FOR_REVIEW", trans
+    assert cis["status"] == "STRUCTURE_BUILT_FOR_REVIEW", cis
+    trans_stereo = trans["lowest_energy_conformer"]["stereochemistry_validation"]
+    cis_stereo = cis["lowest_energy_conformer"]["stereochemistry_validation"]
+    assert trans_stereo["input_assigned_double_bonds"]
+    assert cis_stereo["input_assigned_double_bonds"]
+    assert trans_stereo["input_assigned_double_bonds"] != cis_stereo["input_assigned_double_bonds"]
+    assert trans_stereo["input_assigned_double_bonds"] == trans_stereo["observed_3d_double_bonds"]
+    assert cis_stereo["input_assigned_double_bonds"] == cis_stereo["observed_3d_double_bonds"]
+
+
 def test_openbabel_ph_preprocessing_is_mocked_and_input_format_is_mapped_to_smi(tmp_path: Path):
     captured = {}
 
