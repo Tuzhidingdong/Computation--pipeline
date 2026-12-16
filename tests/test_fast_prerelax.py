@@ -91,6 +91,14 @@ def test_xtb_missing_cli_returns_blocked_without_fallback(monkeypatch):
     assert result["blockers"][0]["code"] == "MISSING_XTB_EXECUTABLE"
 
 
+def test_xtb_backend_rejects_periodic_slabs(monkeypatch):
+    monkeypatch.setattr(plugin.shutil, "which", lambda _: "/mock/bin/xtb")
+    slab = {**STRUCTURE, "periodic_boundary_conditions": [True, True, False]}
+    result = plugin.fast_prerelax_geometry(slab, {"backend": "xtb"})
+    assert result["status"] == "BLOCKED"
+    assert result["blockers"][0]["code"] == "XTB_PERIODIC_GEOMETRY_UNSUPPORTED"
+
+
 def test_xtb_cli_failure_returns_blocked(monkeypatch):
     monkeypatch.setattr(plugin.shutil, "which", lambda _: "/mock/bin/xtb")
     monkeypatch.setattr(plugin.subprocess, "run", lambda *a, **k: SimpleNamespace(
