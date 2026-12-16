@@ -254,13 +254,15 @@ def _support_surface_normal(
             # Repeated atomic layers have comparable gaps.  Choose the last
             # significant gap, nearest the cluster-facing side, rather than
             # the first (lowest) inter-layer gap.
-            if len(layer_gap_indices):
-                gap_index = int(layer_gap_indices[-1])
-                upper_layer = order[gap_index + 1:]
+            for gap_index in layer_gap_indices[::-1]:
+                upper_layer = order[int(gap_index) + 1:]
                 if len(upper_layer) >= 3:
                     return upper_layer
-        top_count = min(len(support), max(3, int(math.ceil(0.25 * len(support)))))
-        return order[-top_count:]
+        # No defensible inter-layer boundary was found.  Treat the support as
+        # one continuous surface and fit all available atoms; an arbitrary
+        # upper-quarter crop can be collinear and makes the normal depend on
+        # input ordering for a perfectly planar carrier.
+        return np.arange(len(support), dtype=int)
 
     if cluster is not None:
         cluster = np.asarray(cluster, dtype=float)
