@@ -1,0 +1,74 @@
+{
+  "schema_version": "structure_plugin_capability/1.0.0",
+  "plugin_id": "rdkit_openbabel_conformer_builder",
+  "plugin_type": "BUILDER",
+  "capability_id": "structure.molecule.rdkit_openbabel_conformer",
+  "capability_version": "1.0.0",
+  "model_type_scope": "MODEL_NEUTRAL",
+  "model_types": [],
+  "supported_elements": [],
+  "supported_compositions": [],
+  "geometry_types": ["molecular_conformer_ensemble"],
+  "supported_formats": [],
+  "parameter_schema": {
+    "type": "object",
+    "required": ["input", "n_conformers", "random_seed", "force_field"],
+    "properties": {
+      "input": {
+        "oneOf": [
+          {
+            "type": "object",
+            "required": ["format", "value"],
+            "properties": {
+              "format": {"const": "smiles"},
+              "value": {"type": "string", "minLength": 1, "maxLength": 4096}
+            },
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "required": ["format", "path"],
+            "properties": {
+              "format": {"enum": ["sdf", "mol2"]},
+              "path": {"type": "string", "minLength": 1}
+            },
+            "additionalProperties": false
+          }
+        ]
+      },
+      "n_conformers": {"type": "integer", "minimum": 1, "maximum": 256},
+      "random_seed": {"type": "integer", "minimum": 1, "maximum": 2147483646},
+      "force_field": {"enum": ["MMFF94s", "UFF"]},
+      "top_k": {"type": "integer", "minimum": 1, "maximum": 256},
+      "rmsd_threshold_angstrom": {"type": "number", "exclusiveMinimum": 0, "maximum": 5},
+      "bond_length_tolerance_angstrom": {"type": "number", "minimum": 0.05, "maximum": 2},
+      "max_iterations": {"type": "integer", "minimum": 1, "maximum": 10000},
+      "charge": {"type": "integer"},
+      "multiplicity": {"type": "integer", "minimum": 1},
+      "spin_multiplicity": {"type": "integer", "minimum": 1},
+      "ph": {"type": "number", "minimum": 0, "maximum": 14},
+      "output_dir": {"type": "string", "minLength": 1},
+      "output_name": {"type": "string", "minLength": 1},
+      "output_format": {"enum": ["sdf", "mol2", "pdb", "xyz"]},
+      "openbabel": {
+        "type": "object",
+        "properties": {
+          "ph": {"type": "number", "minimum": 0, "maximum": 14},
+          "executable": {"type": "string", "minLength": 1},
+          "output_format": {"enum": ["sdf", "mol2", "pdb", "xyz"]}
+        },
+        "additionalProperties": false
+      }
+    },
+    "additionalProperties": false,
+    "x-compatible-calculation-engines": ["orca", "cp2k", "lammps"],
+    "x-input-formats": ["smiles", "sdf", "mol2"],
+    "x-force-fields": ["MMFF94s", "UFF"],
+    "x-preprocessing": "An explicit pH requires the Open Babel obabel executable; missing obabel returns BLOCKED."
+  },
+  "platforms": ["linux", "win32", "darwin"],
+  "applicability_status": "VERIFIED_FOR_SCOPE",
+  "execution_status": "AVAILABLE",
+  "entrypoint": "pipeline_contracts.model_plugins.structure.molecular_conformer:build_molecular_conformer",
+  "description": "Model-neutral molecular conformer ensemble construction from SMILES, SDF or MOL2 using deterministic RDKit ETKDGv3, MMFF94s/UFF optimization, energy ranking, heavy-atom RMSD deduplication, and optional Open Babel pH preprocessing or output-format conversion. The resulting geometry can be handed to ORCA, CP2K or LAMMPS workflows; this builder does not launch those engines."
+}
