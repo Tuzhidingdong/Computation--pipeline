@@ -1,0 +1,109 @@
+{
+  "schema_version": "1.0.0",
+  "descriptor_id": "pipeline.structure.molecule_conformer_ensemble",
+  "descriptor_version": "1.0.0",
+  "operation_id": "build_molecular_conformer",
+  "operation_name": "build_molecular_conformer",
+  "model_families": ["MOLECULE"],
+  "parameter_contract": {
+    "input": {
+      "builder_parameter": "input",
+      "semantics": "The molecular graph is supplied explicitly as one SMILES string, one SDF molecule, or one MOL2 molecule; atom and bond identity are parsed from that source and never inferred from a formula."
+    },
+    "n_conformers": {
+      "builder_parameter": "n_conformers",
+      "semantics": "The requested number of independently seeded RDKit ETKDGv3 embedding attempts, bounded to 1 through 256."
+    },
+    "random_seed": {
+      "builder_parameter": "random_seed",
+      "semantics": "The explicit positive base seed; conformer i receives the deterministic seed derived from the base seed and its zero-based index."
+    },
+    "force_field": {
+      "builder_parameter": "force_field",
+      "semantics": "Must be explicitly MMFF94s or UFF. Missing force-field parameters fail closed; no substitution is attempted."
+    },
+    "ph": {
+      "builder_parameter": "ph",
+      "semantics": "Optional explicit Open Babel pH preprocessing request. If obabel is unavailable or preprocessing fails, return BLOCKED without bypassing protonation."
+    }
+  },
+  "default_parameters": {},
+  "scope": "Deterministic gas-phase molecular conformer ensemble construction from explicit SMILES, SDF or MOL2 molecular graphs. RDKit ETKDGv3 generates seeded candidates; the explicitly selected MMFF94s or UFF field optimizes them; the builder validates graph formal charge, electron-count/multiplicity parity, 3D stereochemistry, covalent bond lengths and finite Cartesian coordinates; then ranks by force-field energy and removes heavy-atom RMSD duplicates. It exposes the lowest-energy candidate and Top-K ensemble for downstream ORCA, CP2K or LAMMPS calculation workflows. Engine compatibility means geometry handoff only; this operation does not generate engine input decks or execute calculations.",
+  "excluded_scopes": [
+    "Transition-metal coordination chemistry, organometallic force-field parameterization or metal-ligand bond validation",
+    "Electronic-structure energies, thermochemistry, spectroscopic spin-state assignment or production force-field energies",
+    "ORCA, CP2K or LAMMPS input generation, calculation submission, execution or convergence claims",
+    "Scientific approval, Owner approval, ModelRecipe authorization or production-readiness certification",
+    "Automatic molecular identity inference from formula, name or incomplete connectivity",
+    "Automatic pH selection or protonation-state selection when no explicit pH is supplied"
+  ],
+  "capability_id": "structure.molecule.rdkit_openbabel_conformer",
+  "capability_version": "1.0.0",
+  "operation_version": "1.0.0",
+  "operation_type": "structure_construction",
+  "provider_id": "rdkit_etkdg_v3_mmff94s_uff_openbabel_cli",
+  "provider": "RDKit ETKDGv3 conformer generation with explicit MMFF94s/UFF optimization and optional Open Babel CLI preprocessing/conversion.",
+  "input_contract": [
+    {
+      "input_name": "input",
+      "data_type": "molecular_graph_source",
+      "accepted_data_types": ["smiles", "sdf", "mol2"],
+      "required": true
+    },
+    {
+      "input_name": "n_conformers",
+      "data_type": "positive_integer",
+      "accepted_data_types": ["integer"],
+      "required": true
+    },
+    {
+      "input_name": "random_seed",
+      "data_type": "deterministic_random_seed",
+      "accepted_data_types": ["integer"],
+      "required": true
+    },
+    {
+      "input_name": "force_field",
+      "data_type": "molecular_mechanics_force_field",
+      "accepted_data_types": ["MMFF94s", "UFF"],
+      "required": true
+    },
+    {
+      "input_name": "ph",
+      "data_type": "aqueous_pH_preprocessing_request",
+      "accepted_data_types": ["number"],
+      "required": false
+    }
+  ],
+  "platforms": ["linux", "win32", "darwin"],
+  "output_contract": [
+    {
+      "output_name": "conformer_ensemble",
+      "data_type": "molecular_conformer_ensemble",
+      "format_id": "application/vnd.pipeline.molecular-conformer-ensemble+json",
+      "schema_version": "1.0.0",
+      "validator_operation_id": "molecular_conformer.internal_geometry_stereo_and_spin_parity_checks",
+      "validator_status": "NOT_REGISTERED",
+      "provenance_requirements": [
+        "molecular_source_format_and_sha256",
+        "canonical_isomeric_smiles",
+        "rdkit_version",
+        "force_field",
+        "random_seed_base_and_derived_seeds",
+        "requested_and_validated_conformer_counts",
+        "energy_ranking",
+        "rmsd_deduplication_threshold_and_rejections",
+        "formal_charge_and_multiplicity_parity_validation",
+        "bond_length_and_stereochemistry_validation",
+        "openbabel_pH_preprocessing_status_and_processed_source_sha256",
+        "output_artifact_sha256s",
+        "scientific_approval_false"
+      ]
+    }
+  ],
+  "integration_status": "VERIFIED_FOR_SCOPE",
+  "execution_status": "AVAILABLE",
+  "applicability_status": "VERIFIED_FOR_SCOPE",
+  "geometry_types": ["molecular_conformer_ensemble"],
+  "reason": "The versioned StructurePluginRegistry capability is discoverable and schema-resolvable on Linux, Windows and macOS. The callable module entrypoint is directly available. The result supports downstream geometry handoff to ORCA, CP2K and LAMMPS; it does not invoke those engines. Generic ModelPluginRegistry dispatch is intentionally not claimed because this four-file change does not alter the existing static dispatcher."
+}
