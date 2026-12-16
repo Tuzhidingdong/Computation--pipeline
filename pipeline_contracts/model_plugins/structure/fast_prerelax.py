@@ -135,17 +135,30 @@ def _pairs(species: Sequence[str], positions: Any, cell: Any, pbc: Any) -> set[t
     if any(r is None or not math.isfinite(float(r)) or float(r) <= 0 for r in radii):
         return None
     xyz, c, periodic = np.asarray(positions), np.asarray(cell), np.asarray(pbc, dtype=bool)
+    minimum_image = None
+    if periodic.any():
+        # Component-wise fractional rounding is not reliable for skewed cells.
+        # ASE's general MIC implementation uses Minkowski reduction and also
+        # supports partially periodic cells with an incomplete third vector.
+        try:
+            from ase.geometry import find_mic
+            minimum_image = find_mic
+        except Exception:
+            # Do not silently downgrade periodic topology checks to a
+            # potentially incorrect orthogonal-cell approximation.
+            return None
     found = set()
     for i in range(len(species)):
         for j in range(i + 1, len(species)):
             delta = xyz[j] - xyz[i]
-            if periodic.any():
-                if abs(float(np.linalg.det(c))) < 1e-10:
+            if minimum_image is not None:
+                try:
+                    _, distance_value = minimum_image(delta, c, pbc=periodic)
+                    distance = float(distance_value)
+                except Exception:
                     return None
-                frac = delta @ np.linalg.inv(c)
-                frac[periodic] -= np.round(frac[periodic])
-                delta = frac @ c
-            distance = float(np.linalg.norm(delta))
+            else:
+                distance = float(np.linalg.norm(delta))
             if 0.1 < distance <= 1.2 * (float(radii[i]) + float(radii[j])):
                 found.add((i, j))
     return found
@@ -184,7 +197,7 @@ def _topology(before: Mapping[str, Any], after: Mapping[str, Any],
                             after["periodic_boundary_conditions"])
     if inferred_after is None or (explicit is None and inferred_before is None):
         return {"status": "NOT_ASSESSED", "method": "explicit_input_bonds_or_covalent_radii_distance",
-                "reason": "covalent radii unavailable for one or more elements",
+                "reason": "covalent radii or periodic minimum-image geometry unavailable",
                 "bond_count_before": len(explicit) if explicit is not None else None,
                 "bond_count_after": None, "conserved_bond_count": None,
                 "broken_bonds": [], "formed_bonds": []}
