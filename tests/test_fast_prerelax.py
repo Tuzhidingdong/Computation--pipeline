@@ -208,9 +208,10 @@ def test_mace_lbfgs_freezes_slab_atoms_and_records_metrics(monkeypatch):
     assert result["structure"]["periodic_boundary_conditions"] == [True, True, False]
 
 
-def test_mace_supports_bfgs_and_rejects_unknown_optimizer(monkeypatch):
-    _install_fake_mace(monkeypatch)
+def test_mace_supports_bfgs_and_uses_upstream_default_model_when_unpinned(monkeypatch):
+    state = _install_fake_mace(monkeypatch)
     assert plugin.fast_prerelax_geometry(STRUCTURE, {"backend": "mace", "optimizer": "BFGS"})["status"] == "COMPLETED"
+    assert "model" not in state["calculator_kwargs"]
     with pytest.raises(FastPrerelaxError):
         plugin.fast_prerelax_geometry(STRUCTURE, {"backend": "mace", "optimizer": "FIRE"})
 
