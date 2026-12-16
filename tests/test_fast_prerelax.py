@@ -24,7 +24,7 @@ STRUCTURE = {
 
 
 def _write_gradient(path: Path, scale: float) -> None:
-    path.write_text("\\n".join([
+    path.write_text("\n".join([
         "$grad",
         "cycle = 1 SCF energy = -1.0000000",
         "0.0 0.0 0.0",
@@ -49,7 +49,7 @@ def test_xtb_gfn2_charge_uhf_alpb_fixed_core_and_audit(monkeypatch):
             _write_gradient(work / "gradient", 0.01 if count == 1 else 0.001)
             return SimpleNamespace(returncode=0, stdout=f"TOTAL ENERGY {-10.0 - count:.8f} Eh", stderr="")
         (work / "xtbopt.xyz").write_text(
-            "3\\noptimized\\nCu 0.0 0.0 0.0\\nO 1.90 0.0 0.0\\nH 2.70 0.0 0.0\\n",
+            "3\noptimized\nCu 0.0 0.0 0.0\nO 1.90 0.0 0.0\nH 2.70 0.0 0.0\n",
             encoding="utf-8",
         )
         return SimpleNamespace(returncode=0, stdout="GEOMETRY OPTIMIZATION CONVERGED", stderr="")
