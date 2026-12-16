@@ -135,8 +135,19 @@ def _load_molecule(source: Mapping[str, Any], Chem: Any, processed_sdf: Path | N
 
 
 def _stereo(molecule: Any, Chem: Any) -> dict[int, str]:
+    """Return assigned tetrahedral CIP labels keyed by atom index."""
     centers = Chem.FindMolChiralCenters(molecule, includeUnassigned=True, includeCIP=True, useLegacyImplementation=False)
     return {int(i): str(label) for i, label in centers if label != "?"}
+
+
+def _stereo_double_bonds(molecule: Any) -> dict[int, str]:
+    """Return explicit E/Z (or cis/trans) bond stereo tags keyed by bond index."""
+    unassigned = {"STEREONONE", "STEREOANY"}
+    return {
+        int(bond.GetIdx()): str(bond.GetStereo())
+        for bond in molecule.GetBonds()
+        if str(bond.GetStereo()) not in unassigned
+    }
 
 
 def _bond_report(molecule: Any, tolerance: float, Chem: Any):
@@ -292,6 +303,7 @@ def build_molecular_conformer(recipe: Mapping[str, Any]) -> dict[str, Any]:
         Chem.AssignStereochemistry(molecule, cleanIt=True, force=True)
         canonical_smiles = Chem.MolToSmiles(molecule, canonical=True, isomericSmiles=True)
         stereo_before = _stereo(molecule, Chem)
+        stereo_double_bonds_before = _stereo_double_bonds(molecule)
         formal_charge = int(Chem.GetFormalCharge(molecule))
         if cfg["charge"] is not None and cfg["charge"] != formal_charge:
             return _result(
@@ -350,8 +362,18 @@ def build_molecular_conformer(recipe: Mapping[str, Any]) -> dict[str, Any]:
             stereo_copy = Chem.Mol(candidate)
             Chem.AssignStereochemistryFrom3D(stereo_copy, confId=conf_id, replaceExistingTags=True)
             Chem.AssignStereochemistry(stereo_copy, cleanIt=True, force=True)
-            observed_stereo = _stereo(Chem.RemoveHs(stereo_copy), Chem)
-            if not all(observed_stereo.get(i) == label for i, label in stereo_before.items()):
+            stereo_readback = Chem.RemoveHs(stereo_copy)
+            observed_stereo = _stereo(stereo_readback, Chem)
+            observed_stereo_double_bonds = _stereo_double_bonds(stereo_readback)
+            tetrahedral_stereo_ok = all(
+                observed_stereo.get(i) == label
+                for i, label in stereo_before.items()
+            )
+            double_bond_stereo_ok = all(
+                observed_stereo_double_bonds.get(i) == label
+                for i, label in stereo_double_bonds_before.items()
+            )
+            if not tetrahedral_stereo_ok or not double_bond_stereo_ok:
                 optimize_failures.append(conformer_seed)
                 continue
             bond_report = _bond_report(candidate, cfg["tolerance"], Chem)
@@ -370,6 +392,8 @@ def build_molecular_conformer(recipe: Mapping[str, Any]) -> dict[str, Any]:
                     "status": "PASS",
                     "input_assigned_centers": stereo_before,
                     "observed_3d_centers": observed_stereo,
+                    "input_assigned_double_bonds": stereo_double_bonds_before,
+                    "observed_3d_double_bonds": observed_stereo_double_bonds,
                 },
                 "generation_index": index,
             })
