@@ -397,9 +397,14 @@ def _mace(before: dict[str, Any], recipe: Mapping[str, Any], fixed: list[int]) -
                       cell=before["cell_angstrom"], pbc=before["periodic_boundary_conditions"])
         if fixed:
             atoms.set_constraint(FixAtoms(indices=fixed))
-        calc_args = {"model": recipe.get("model", "medium"),
-                     "default_dtype": recipe.get("default_dtype", "float64"),
-                     "dispersion": bool(recipe.get("dispersion", False))}
+        calc_args = {
+            "default_dtype": recipe.get("default_dtype", "float64"),
+            "dispersion": bool(recipe.get("dispersion", False)),
+        }
+        # Let current MACE-MP choose its own default checkpoint unless the
+        # caller explicitly pins a model name/path.
+        if recipe.get("model") is not None:
+            calc_args["model"] = recipe["model"]
         if recipe.get("device") is not None:
             calc_args["device"] = str(recipe["device"])
         atoms.calc = mace_mp(**calc_args)
