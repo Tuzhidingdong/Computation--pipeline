@@ -867,6 +867,7 @@ def upsert_interface_sections(
         if isinstance(fixed_atom_indices, (str, bytes)) or not isinstance(fixed_atom_indices, Sequence):
             raise CP2KASTError("fixed_atom_indices must be a zero-based integer list")
         indices: list[int] = []
+        seen_zero_based: set[int] = set()
         for value in fixed_atom_indices:
             if isinstance(value, bool) or not isinstance(value, int):
                 raise CP2KASTError("fixed_atom_indices must contain only zero-based integers")
@@ -874,8 +875,9 @@ def upsert_interface_sections(
                 raise CP2KASTError(
                     f"fixed atom index {value} is outside the valid zero-based range 0..{atom_count - 1}"
                 )
-            if value in indices:
+            if value in seen_zero_based:
                 raise CP2KASTError(f"fixed_atom_indices contains duplicate atom index {value}")
+            seen_zero_based.add(value)
             indices.append(value + 1)
         if not indices:
             raise CP2KASTError("fixed_atom_indices must not be empty when supplied")
