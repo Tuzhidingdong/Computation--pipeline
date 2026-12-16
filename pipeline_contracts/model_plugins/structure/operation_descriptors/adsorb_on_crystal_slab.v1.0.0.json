@@ -1,0 +1,112 @@
+{
+  "schema_version": "1.1.0",
+  "descriptor_id": "pipeline.structure.adsorb_on_crystal_slab",
+  "descriptor_version": "1.0.0",
+  "operation_id": "build_adsorbate_candidates",
+  "operation_name": "adsorb_on_crystal_slab",
+  "model_families": [
+    "PERIODIC_SLAB"
+  ],
+  "parameter_contract": {},
+  "default_parameters": {},
+  "scope": "Enumerate ontop, bridge and hollow adsorption candidates with explicit molecular anchor/orientation and periodic collision/vacuum validation.",
+  "excluded_scopes": [
+    "Scientific approval, Owner approval or execution authorization",
+    "Calculator execution, HPC submission or automatic physical parameter selection",
+    "Artifact registration without a separately authorized handoff"
+  ],
+  "capability_id": "structure.periodic_slab.adsorption_builder",
+  "capability_version": "1.0.0",
+  "operation_version": "1.0.0",
+  "operation_type": "structure_generation",
+  "provider_id": "pymatgen_slab_adsorbate_builder",
+  "provider": "Pipeline StructurePluginRegistry adapter backed by pymatgen and ASE.",
+  "input_contract": [
+    {
+      "input_name": "slab_source",
+      "data_type": "structure_source",
+      "accepted_data_types": [
+        "structure_source",
+        "ase_atoms",
+        "pymatgen_structure",
+        "structure_mapping"
+      ],
+      "required": true
+    },
+    {
+      "input_name": "adsorbate_mapping",
+      "data_type": "adsorbate_cartesian_mapping",
+      "accepted_data_types": [
+        "adsorbate_cartesian_mapping",
+        "ase_atoms"
+      ],
+      "required": true
+    },
+    {
+      "input_name": "recipe",
+      "data_type": "object",
+      "accepted_data_types": [
+        "object"
+      ],
+      "required": true
+    }
+  ],
+  "platforms": [
+    "linux",
+    "win32",
+    "darwin"
+  ],
+  "output_contract": [
+    {
+      "output_name": "structure_candidates",
+      "data_type": "structure_candidate_set",
+      "format_id": "application/vnd.pipeline.ase-structure+json",
+      "schema_version": "1.0.0",
+      "validator_operation_id": "validate_structure_operation_output",
+      "validator_status": "NOT_VERIFIED",
+      "provenance_requirements": [
+        "source_sha256",
+        "builder_id",
+        "capability_id",
+        "capability_version",
+        "recipe_sha256",
+        "output_structure_sha256"
+      ],
+      "output_adapter_id": "json_operation_result.v1"
+    }
+  ],
+  "integration_status": "VERIFIED_FOR_SCOPE",
+  "execution_status": "AVAILABLE",
+  "applicability_status": "VERIFIED_FOR_SCOPE",
+  "license_status": "VERIFIED",
+  "source_evidence_status": "RUNTIME_TYPED_EVIDENCE_REFS_REQUIRED",
+  "platform_applicability_status": "NOT_VERIFIED",
+  "geometry_applicability_status": "VERIFIED",
+  "geometry_types": [
+    "periodic_slab_adsorption"
+  ],
+  "supported_elements": {
+    "status": "VERIFIED",
+    "elements": [
+      "*"
+    ]
+  },
+  "dependencies": [
+    {
+      "dependency_id": "ase",
+      "status": "NOT_VERIFIED"
+    },
+    {
+      "dependency_id": "pymatgen",
+      "status": "NOT_VERIFIED"
+    }
+  ],
+  "required_limit_fields": [],
+  "limits": {},
+  "compatible_calculation_operations": [
+    "lammps.minimize",
+    "lammps.nvt",
+    "lammps.npt"
+  ],
+  "reason": "Enumerate ontop, bridge and hollow adsorption candidates with explicit molecular anchor/orientation and periodic collision/vacuum validation. Existing operation descriptor schemas enumerate LAMMPS and ORCA operations but not CP2K IDs; CP2K compatibility is documented in the capability description without adding an invalid enum value."
+}

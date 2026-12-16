@@ -1,0 +1,115 @@
+{
+  "schema_version": "structure_plugin_capability/1.0.0",
+  "plugin_id": "pymatgen_slab_adsorbate_builder",
+  "plugin_type": "BUILDER",
+  "capability_id": "structure.periodic_slab.adsorption_builder",
+  "capability_version": "1.0.0",
+  "model_type_scope": "MODEL_NEUTRAL",
+  "model_types": [],
+  "supported_elements": [],
+  "supported_compositions": [],
+  "geometry_types": [
+    "periodic_slab_adsorption"
+  ],
+  "supported_formats": [],
+  "parameter_schema": {
+    "type": "object",
+    "properties": {
+      "anchor_index": {
+        "type": "integer",
+        "minimum": 0
+      },
+      "orientation_vector": {
+        "type": "array",
+        "minItems": 3,
+        "maxItems": 3,
+        "items": {
+          "type": "number"
+        }
+      },
+      "binding_height_angstrom": {
+        "type": "number",
+        "minimum": 0
+      },
+      "height_angstrom": {
+        "type": "number",
+        "exclusiveMinimum": 0
+      },
+      "distance_angstrom": {
+        "type": "number",
+        "minimum": 0
+      },
+      "positions": {
+        "type": "array",
+        "minItems": 1,
+        "uniqueItems": true,
+        "items": {
+          "enum": [
+            "ontop",
+            "bridge",
+            "hollow"
+          ]
+        }
+      },
+      "symm_reduce": {
+        "type": "number",
+        "minimum": 0
+      },
+      "near_reduce": {
+        "type": "number",
+        "minimum": 0
+      },
+      "min_remaining_vacuum_angstrom": {
+        "type": "number",
+        "minimum": 0
+      },
+      "collision_scale": {
+        "type": "number",
+        "exclusiveMinimum": 0,
+        "maximum": 1.5
+      },
+      "height_step_angstrom": {
+        "type": "number",
+        "exclusiveMinimum": 0
+      },
+      "max_height_adjustment_angstrom": {
+        "type": "number",
+        "minimum": 0
+      },
+      "azimuth_step_degrees": {
+        "type": "number",
+        "exclusiveMinimum": 0
+      },
+      "max_azimuth_angle_degrees": {
+        "type": "number",
+        "minimum": 0
+      },
+      "max_candidates": {
+        "type": "integer",
+        "minimum": 1
+      },
+      "azimuth_angle_degrees": {
+        "type": "number"
+      }
+    },
+    "required": [
+      "anchor_index",
+      "binding_height_angstrom"
+    ],
+    "additionalProperties": false
+  },
+  "platforms": [
+    "linux",
+    "win32",
+    "darwin"
+  ],
+  "applicability_status": "VERIFIED_FOR_SCOPE",
+  "execution_status": "AVAILABLE",
+  "entrypoint": "pipeline_contracts.model_plugins.structure.adapters:build_adsorbate_candidates",
+  "description": "Periodic pymatgen AdsorbateSiteFinder and ASE molecular adsorbate placement. Supports ontop/bridge/hollow sites, an explicit anchor and orientation, covalent-radius minimum-image collision checks, adaptive placement and remaining-vacuum repair; output mappings are consumable by CP2K and LAMMPS routes.",
+  "supported_calculation_operations": [
+    "lammps.minimize",
+    "lammps.nvt",
+    "lammps.npt"
+  ]
+}

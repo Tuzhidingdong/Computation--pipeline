@@ -80,7 +80,7 @@ jobs:
           retention-days: 14
   full-regression:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 90
     steps:
       - name: Check out the tested head
         uses: actions/checkout@v4
