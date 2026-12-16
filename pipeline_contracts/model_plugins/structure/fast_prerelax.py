@@ -294,6 +294,9 @@ def _xtb_run(exe: str, xyz: Path, work: Path, args: list[str], fixed: Sequence[i
 
 
 def _xTB(before: dict[str, Any], recipe: Mapping[str, Any], fixed: list[int]) -> dict[str, Any]:
+    if any(before["periodic_boundary_conditions"]):
+        return _blocked("xtb", "XTB_PERIODIC_GEOMETRY_UNSUPPORTED",
+                        "xTB backend in this operation is restricted to non-periodic molecules and finite clusters")
     executable = str(recipe.get("xtb_executable") or shutil.which("xtb") or "")
     if not executable:
         return _blocked("xtb", "MISSING_XTB_EXECUTABLE", "xtb CLI was not found; install xTB or set xtb_executable")
