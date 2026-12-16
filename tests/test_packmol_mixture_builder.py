@@ -310,7 +310,7 @@ def test_partial_pbc_face_margin_is_enforced_during_output_readback(tmp_path):
 def test_fixed_solute_in_full_periodic_cell_reserves_images_at_periodic_faces(tmp_path):
     solute = Atoms("Ar", positions=[[5.0, 5.0, 5.0]])
     solvent = Atoms("Ne", positions=[[0.0, 0.0, 0.0]])
-    runner = MockPackmolRunner(["Ar", "Ne"], [[5.0, 5.0, 5.0], [2.0, 5.0, 5.0]])
+    runner = MockPackmolRunner(["Ar", "Ne"], [[5.0, 5.0, 5.0], [2.5, 5.0, 5.0]])
     result = build_packed_mixture(
         {
             "components": [
