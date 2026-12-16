@@ -9,6 +9,7 @@ from jsonschema import Draft202012Validator
 from scripts.validate_skills_schema import (
     FrontmatterError,
     LEGACY_COMPATIBILITY_PATHS,
+    discover_skill_files,
     extract_frontmatter,
     validate_frontmatter,
     validate_repository,
@@ -101,4 +102,43 @@ def test_new_skill_cannot_use_legacy_compatibility_by_omitting_required_fields()
 def test_repository_scan_covers_root_and_vendored_skills() -> None:
     count, violations = validate_repository(ROOT, SCHEMA_PATH)
     assert count >= 7
+    assert violations == []
+
+def test_repository_scan_ignores_local_skill_directories(tmp_path: Path) -> None:
+    valid_skill = tmp_path / "skills" / "valid" / "SKILL.md"
+    valid_skill.parent.mkdir(parents=True)
+    valid_skill.write_text(
+        """---
+name: temporary-valid-skill
+description: A valid Skill used to verify local directories are ignored.
+license: MIT
+compatibility: Python 3.11+ with the repository CLI and configured local tools.
+scope:
+  kind: task
+  include:
+    - single-point energy calculation
+  exclude:
+    - geometry optimization
+    - molecular dynamics
+---
+# Temporary valid Skill
+""",
+        encoding="utf-8",
+    )
+
+    pipeline_local_skill = (
+        tmp_path / ".pipeline" / "local_preflight" / "bad" / "SKILL.md"
+    )
+    pipeline_local_skill.parent.mkdir(parents=True)
+    pipeline_local_skill.write_text("This file has no YAML frontmatter.\n", encoding="utf-8")
+
+    opencode_local_skill = tmp_path / ".opencode" / "skills" / "bad" / "SKILL.md"
+    opencode_local_skill.parent.mkdir(parents=True)
+    opencode_local_skill.write_text(
+        "---\nname: [unterminated\n---\n", encoding="utf-8"
+    )
+
+    assert discover_skill_files(tmp_path) == [valid_skill]
+    count, violations = validate_repository(tmp_path, SCHEMA_PATH)
+    assert count == 1
     assert violations == []

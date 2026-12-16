@@ -30,6 +30,8 @@ PRUNED_DIRECTORY_NAMES = {
     "node_modules",
     "__pycache__",
     ".pytest_cache",
+    ".pipeline",
+    ".opencode",
     "build",
     "dist",
 }
