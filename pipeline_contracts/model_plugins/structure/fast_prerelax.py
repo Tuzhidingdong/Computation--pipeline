@@ -161,10 +161,13 @@ def _pairs(species: Sequence[str], positions: Any, cell: Any, pbc: Any,
 
 def _topology(before: Mapping[str, Any], after: Mapping[str, Any],
               recipe: Mapping[str, Any]) -> dict[str, Any]:
+    topology_recipe = dict(recipe)
+    if "topology" not in topology_recipe and "bonds" not in topology_recipe and before.get("bonds") is not None:
+        topology_recipe["bonds"] = before["bonds"]
     left = _pairs(before["species"], before["positions_angstrom"], before["cell_angstrom"],
-                  before["periodic_boundary_conditions"], recipe)
+                  before["periodic_boundary_conditions"], topology_recipe)
     right = _pairs(after["species"], after["positions_angstrom"], after["cell_angstrom"],
-                   after["periodic_boundary_conditions"], recipe)
+                   after["periodic_boundary_conditions"], topology_recipe)
     if left is None or right is None:
         return {"status": "NOT_ASSESSED", "method": "covalent_radii_or_explicit_bonds",
                 "reason": "provide explicit topology.bonds when covalent radii are unavailable",
