@@ -259,6 +259,23 @@ def test_topology_summary_detects_bond_breaking():
     assert result["broken_bonds"]
 
 
+def test_periodic_topology_uses_general_minimum_image_for_skewed_partial_pbc_cell():
+    pytest.importorskip("ase.geometry")
+    slab = {
+        "species": ["Cu", "Cu"],
+        "positions_angstrom": [[0.0, 0.0, 0.0], [9.31, 0.98, 0.0]],
+        "cell_angstrom": [[10.0, 0.0, 0.0], [9.2, 2.0, 0.0], [0.0, 0.0, 0.0]],
+        "periodic_boundary_conditions": [True, True, False],
+    }
+    # The nearest periodic image is delta - b = (0.11, -1.02, 0).
+    # Independent fractional-coordinate rounding misses this image in a
+    # highly skewed cell and would incorrectly report no Cu-Cu neighbour.
+    assert plugin._pairs(
+        slab["species"], slab["positions_angstrom"], slab["cell_angstrom"],
+        slab["periodic_boundary_conditions"],
+    ) == {(0, 1)}
+
+
 def test_invalid_fixed_indices_and_backend_are_rejected():
     with pytest.raises(FastPrerelaxError):
         plugin.fast_prerelax_geometry(STRUCTURE, {"backend": "xtb", "fixed_core_atom_indices": [3]})
