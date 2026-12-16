@@ -23,10 +23,10 @@ STRUCTURE = {
 }
 
 
-def _write_gradient(path: Path, scale: float) -> None:
+def _write_gradient(path: Path, scale: float, energy_hartree: float) -> None:
     path.write_text("\n".join([
         "$grad",
-        "cycle = 1 SCF energy = -1.0000000",
+        f"cycle = 1 SCF energy = {energy_hartree:.8f}   |dE/dxyz| = {scale:.6f}",
         "0.0 0.0 0.0",
         "1.0 0.0 0.0",
         "2.0 0.0 0.0",
@@ -46,8 +46,10 @@ def test_xtb_gfn2_charge_uhf_alpb_fixed_core_and_audit(monkeypatch):
         calls.append((list(command), (work / "xtb.inp").read_text() if (work / "xtb.inp").exists() else ""))
         if "--grad" in command:
             count = sum("--grad" in row[0] for row in calls)
-            _write_gradient(work / "gradient", 0.01 if count == 1 else 0.001)
-            return SimpleNamespace(returncode=0, stdout=f"TOTAL ENERGY {-10.0 - count:.8f} Eh", stderr="")
+            _write_gradient(work / "gradient", 0.01 if count == 1 else 0.001, -10.0 - count)
+            # xTB --grad's energy is taken from the Turbomole $grad header, not
+            # from a guessed stdout "TOTAL ENERGY" line.
+            return SimpleNamespace(returncode=0, stdout="xTB gradient completed", stderr="")
         (work / "xtbopt.xyz").write_text(
             "3\noptimized\nCu 0.0 0.0 0.0\nO 1.90 0.0 0.0\nH 2.70 0.0 0.0\n",
             encoding="utf-8",
@@ -82,6 +84,19 @@ def test_xtb_accepts_all_three_method_names():
     assert plugin._xtb_options({"method": "GFN-FF", "charge": -1})[:1] == ["--gfnff"]
     with pytest.raises(FastPrerelaxError):
         plugin._xtb_options({"method": "GFN0"})
+    assert plugin._xtb_opt_level({"opt_level": "verytight"}) == "verytight"
+    assert plugin._xtb_opt_level({"opt_level": "vtight"}) == "verytight"
+
+
+def test_xtb_gradient_parser_reads_turbomole_header_and_gradient_rows(tmp_path):
+    gradient = tmp_path / "gradient"
+    _write_gradient(gradient, 0.02, -15.25)
+    energy_ev, gradients = plugin._gradient_section(gradient, 3)
+    assert energy_ev == pytest.approx(-15.25 * plugin.EV_PER_HARTREE)
+    assert gradients.shape == (3, 3)
+    assert plugin._gradient_fmax(gradient, 3, [0]) == pytest.approx(
+        np.sqrt(2.0) * 0.02 * plugin.EV_PER_HARTREE * plugin.BOHR_PER_ANGSTROM
+    )
 
 
 def test_xtb_missing_cli_returns_blocked_without_fallback(monkeypatch):
