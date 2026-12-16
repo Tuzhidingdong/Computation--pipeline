@@ -280,7 +280,7 @@ def build_molecular_conformer(recipe: Mapping[str, Any]) -> dict[str, Any]:
                 babel["executable"], f"-i{input_format}", str(input_path),
                 "-osdf", "-O", str(processed_sdf), "-p", f"{babel['ph']:g}",
             ]
-            ok, babel_diagnostic = _run_obabel(command, processed_sdf)
+            ok, babel_diagnostic = _run_obabel(command, expected_output=processed_sdf)
             if not ok:
                 return _result("BLOCKED", "OPENBABEL_PREPROCESS_FAILED", babel_diagnostic)
             processed_sha = _sha(processed_sdf.read_bytes())
@@ -455,7 +455,7 @@ def build_molecular_conformer(recipe: Mapping[str, Any]) -> dict[str, Any]:
                     ok, detail = _run_obabel([
                         babel["executable"], "-isdf", str(sdf_path),
                         f"-o{fmt}", "-O", str(converted),
-                    ], converted)
+                    ], expected_output=converted)
                     if not ok:
                         converted.unlink(missing_ok=True)
                         return _result("BLOCKED", "OPENBABEL_CONVERSION_FAILED", detail)
