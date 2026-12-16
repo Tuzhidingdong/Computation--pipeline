@@ -190,6 +190,8 @@ class DirectModeAndCP2KInterfaceTests(unittest.TestCase):
             upsert_interface_sections(tree, fixed_atom_indices=[2], atom_count=2)
         with self.assertRaises(CP2KASTError):
             upsert_interface_sections(tree, fixed_atom_indices=[True], atom_count=2)
+        with self.assertRaisesRegex(CP2KASTError, "duplicate atom index 0"):
+            upsert_interface_sections(tree, fixed_atom_indices=[0, 0], atom_count=2)
         with self.assertRaises(CP2KASTError):
             upsert_interface_sections(
                 tree, restart_history={"enabled": False, "each_geo_opt": 3},
