@@ -92,6 +92,7 @@ class DirectModeAndCP2KInterfaceTests(unittest.TestCase):
                 "basis_set": "def2-SVP",
                 "charge": 0,
                 "multiplicity": 1,
+                "solvent": "none",
                 "orca_version_dialect": "orca_6",
             },
             "resources": {"nprocs": 1},

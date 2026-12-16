@@ -367,7 +367,35 @@ def direct_build_input(
         raise
 
 
-def _diagnostics(result: Mapping[str, Any], *, engine: str) -> list[dict[str, Any]]:
+def _cp2k_section_paths_by_line(text: str) -> dict[int, str]:
+    """Map every CP2K source line to its containing XML-schema section path."""
+    stack: list[str] = []
+    paths: dict[int, str] = {}
+    for number, raw_line in enumerate(text.splitlines(), start=1):
+        line = raw_line.split("!", 1)[0].strip()
+        if not line:
+            continue
+        end = re.match(r"^&END(?:\s+([A-Za-z][A-Za-z0-9_-]*))?\s*$", line, re.I)
+        if end:
+            paths[number] = "CP2K_INPUT/" + "/".join(stack) if stack else "CP2K_INPUT"
+            if stack and (not end.group(1) or stack[-1].casefold() == end.group(1).casefold()):
+                stack.pop()
+            continue
+        start = re.match(r"^&([A-Za-z][A-Za-z0-9_-]*)(?:\s+.*)?$", line)
+        if start:
+            stack.append(start.group(1).upper())
+            paths[number] = "CP2K_INPUT/" + "/".join(stack)
+            continue
+        paths[number] = "CP2K_INPUT/" + "/".join(stack) if stack else "CP2K_INPUT"
+    return paths
+
+
+def _diagnostics(
+    result: Mapping[str, Any],
+    *,
+    engine: str,
+    line_paths: Mapping[int, str] | None = None,
+) -> list[dict[str, Any]]:
     errors = result.get("errors")
     if not isinstance(errors, (list, tuple)):
         reason = result.get("reason")
@@ -375,12 +403,16 @@ def _diagnostics(result: Mapping[str, Any], *, engine: str) -> list[dict[str, An
     output = []
     for message in errors:
         detail = str(message)
-        match = re.search(r"\bline\s+(\d+)\b", detail, re.I)
+        match = re.search(r"\bline(?:\s+number)?\s*[:#]?\s*(\d+)\b", detail, re.I)
+        line_number = int(match.group(1)) if match else None
         output.append({
             "severity": "error",
             "engine": engine,
-            "line": int(match.group(1)) if match else None,
-            "section_path": result.get("section_path"),
+            "line": line_number,
+            "section_path": (
+                result.get("section_path")
+                or ((line_paths or {}).get(line_number) if line_number is not None else None)
+            ),
             "message": detail,
             "repair_hint": result.get("hint") or "Check the engine dialect and the reported section/keyword.",
         })
@@ -399,8 +431,11 @@ def direct_check_input(
     if path.is_symlink() or not path.is_file():
         raise ValueError("input_path must identify an existing regular non-symlink file")
     context = dict(context or {})
+    line_paths = None
     if engine == "cp2k":
         from .input_backends.cp2k import CP2KCalculationInputBackend
+        source_text = path.read_text(encoding="utf-8", errors="strict")
+        line_paths = _cp2k_section_paths_by_line(source_text)
         backend = CP2KCalculationInputBackend()
         version = context.get("cp2k_version") or context.get("runtime_version") or "2025.2"
         parsed = backend.parse_input(
@@ -450,7 +485,7 @@ def direct_check_input(
         "engine": engine,
         "input_path": str(path.resolve()),
         "status": status,
-        "diagnostics": _diagnostics(parsed, engine=engine),
+        "diagnostics": _diagnostics(parsed, engine=engine, line_paths=line_paths),
         "parsed": {
             key: value for key, value in parsed.items()
             if key not in {"ast", "coordinates", "commands"}
