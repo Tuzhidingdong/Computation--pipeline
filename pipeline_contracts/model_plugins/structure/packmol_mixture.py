@@ -702,6 +702,41 @@ def build_packed_mixture(
         write(str(extxyz_path), packed, format="extxyz")
         write_json(cell_path, cell_metadata)
 
+        # Validate the deliverable files themselves, not only Packmol's raw
+        # packed.xyz. A successful writer call is not accepted as read-back.
+        plain_readback = read(str(xyz_path), format="xyz", index=0)
+        extxyz_readback = read(str(extxyz_path), format="extxyz", index=0)
+        expected_positions = packed.get_positions()
+        for label, readback in (
+            ("XYZ", plain_readback),
+            ("extended XYZ", extxyz_readback),
+        ):
+            if readback.get_chemical_symbols() != packed.get_chemical_symbols():
+                raise ValueError(f"{label} output read-back changed element ordering")
+            if not np.allclose(
+                readback.get_positions(), expected_positions, atol=1e-8, rtol=0.0
+            ):
+                raise ValueError(f"{label} output read-back changed Cartesian coordinates")
+        if not np.allclose(
+            extxyz_readback.cell.array, packed.cell.array, atol=1e-8, rtol=0.0
+        ):
+            raise ValueError("extended XYZ read-back changed the simulation cell")
+        if extxyz_readback.pbc.tolist() != packed.pbc.tolist():
+            raise ValueError("extended XYZ read-back changed PBC flags")
+        for array_name in ("molecule_id", "molecule_type"):
+            if (
+                array_name not in extxyz_readback.arrays
+                or not np.array_equal(
+                    extxyz_readback.arrays[array_name], packed.arrays[array_name]
+                )
+            ):
+                raise ValueError(
+                    f"extended XYZ read-back changed or omitted {array_name}"
+                )
+        saved_cell_metadata = json.loads(cell_path.read_text(encoding="utf-8"))
+        if saved_cell_metadata != cell_metadata:
+            raise ValueError("cell metadata JSON read-back differs from the generated cell/PBC record")
+
         volume = math.prod(lengths)
         actual_density = total_mass_amu * _AMU_ANGSTROM3_PER_G_CM3 / volume
         molecule_counts = {
@@ -729,6 +764,12 @@ def build_packed_mixture(
             "fixed_structure_unchanged": True,
         }
     except Exception as exc:
+        # Remove incomplete deliverables on any failed post-pack validation;
+        # retain packed.xyz, the input and log as diagnostic evidence.
+        for partial_name in (
+            "mixture.xyz", "mixture.extxyz", "cell_metadata.json", "run_manifest.json"
+        ):
+            (target / partial_name).unlink(missing_ok=True)
         artifacts = [artifact_record(input_path, target), artifact_record(log_path, target)]
         if packed_path.is_file():
             artifacts.append(artifact_record(packed_path, target))
