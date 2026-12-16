@@ -15,8 +15,6 @@ from typing import Any, Mapping, Sequence
 
 import numpy as np
 
-from pipeline_contracts.interatomic_distance import covalent_radii_for_species
-
 
 def _ase_atoms_type():
     try:
@@ -139,10 +137,13 @@ def _template_data(
 
 def _covalent_radii(numbers: Sequence[int]) -> np.ndarray:
     try:
-        from ase.data import chemical_symbols
+        from ase.data import covalent_radii
     except ImportError as exc:
-        raise RuntimeError("ASE element data are required for collision checking") from exc
-    return covalent_radii_for_species([chemical_symbols[int(number)] for number in numbers])
+        raise RuntimeError("ASE covalent radii are required for collision checking") from exc
+    result = np.asarray([covalent_radii[int(number)] for number in numbers], dtype=float)
+    # ASE uses zero for elements without a tabulated covalent radius.  A generic
+    # fallback keeps the collision test conservative without element-specific rules.
+    return np.where(result > 0.0, result, 0.8)
 
 
 def _collision_margins(
@@ -198,7 +199,6 @@ class AdsorptionCandidate:
     height_angstrom: float
     coordination_number: int
     atoms: Any
-    normal_lift_angstrom: float = 0.0
 
 
 @dataclass(frozen=True)
@@ -209,122 +209,6 @@ class AdsorptionBuildResult:
     site_records: tuple[dict[str, Any], ...]
     required_site_classes: dict[str, int]
 
-
-def _support_surface_normal(
-    support: np.ndarray,
-    cluster: np.ndarray | None = None,
-) -> tuple[np.ndarray, float]:
-    """Estimate the outward carrier normal from its exposed local surface.
-
-    A thick support is not a single PCA plane: a whole-structure PCA can
-    mistake the stack direction for an in-plane axis.  When the supported
-    cluster is available, its centroid identifies which carrier face is
-    exposed.  We select atoms on that face first, then fit the local surface
-    plane.  This also fixes the otherwise arbitrary sign of the fitted normal.
-    """
-    support = np.asarray(support, dtype=float)
-    if support.ndim != 2 or support.shape[1] != 3 or len(support) < 3:
-        raise ValueError("at least three finite support coordinates are required")
-    if not np.isfinite(support).all():
-        raise ValueError("support coordinates must be finite")
-
-    origin = support.mean(axis=0)
-    centered = support - origin
-
-    def outermost_surface_indices(projections: np.ndarray) -> np.ndarray:
-        """Prefer a discrete outer atomic layer; fall back for continuous surfaces."""
-        order = np.argsort(projections, kind="stable")
-        sorted_values = projections[order]
-        # A single exposed plane has no depth spread along its normal.  In that
-        # case every support atom belongs to the same surface layer; selecting
-        # a fixed-size tail would arbitrarily retain a possibly collinear row.
-        projection_span = float(np.ptp(sorted_values))
-        support_span = float(np.max(np.ptp(support, axis=0)))
-        if projection_span <= max(1.0e-8, 1.0e-8 * support_span):
-            return np.arange(len(support), dtype=int)
-        gaps = np.diff(sorted_values)
-        if len(gaps) >= 2:
-            # Keep zero and near-zero within-layer gaps in the baseline.  A
-            # multilayer slab has many repeated in-plane projections but only
-            # a few large inter-layer gaps; taking the median of positive gaps
-            # alone would incorrectly treat the inter-layer spacing itself as
-            # the typical gap.
-            typical_gap = float(np.median(gaps))
-            layer_gap_indices = np.flatnonzero(gaps > max(0.15, 3.0 * typical_gap))
-            # Repeated atomic layers have comparable gaps.  Choose the last
-            # significant gap, nearest the cluster-facing side, rather than
-            # the first (lowest) inter-layer gap.
-            for gap_index in layer_gap_indices[::-1]:
-                upper_layer = order[int(gap_index) + 1:]
-                if len(upper_layer) >= 3:
-                    return upper_layer
-        # No defensible inter-layer boundary was found.  Treat the support as
-        # one continuous surface and fit all available atoms; an arbitrary
-        # upper-quarter crop can be collinear and makes the normal depend on
-        # input ordering for a perfectly planar carrier.
-        return np.arange(len(support), dtype=int)
-
-    if cluster is not None:
-        cluster = np.asarray(cluster, dtype=float)
-        if cluster.ndim != 2 or cluster.shape[1] != 3 or len(cluster) == 0:
-            raise ValueError("cluster coordinates must be a non-empty N x 3 array")
-        if not np.isfinite(cluster).all():
-            raise ValueError("cluster coordinates must be finite")
-        outward = cluster.mean(axis=0) - origin
-        outward_norm = float(np.linalg.norm(outward))
-        if outward_norm <= 1.0e-8:
-            raise ValueError("cluster centroid does not identify an outward support direction")
-        outward_direction = outward / outward_norm
-
-        # Select the complete outermost atomic layer in the cluster-facing
-        # direction before PCA, even when the support is thicker than its
-        # lateral dimensions.
-        projections = centered @ outward_direction
-        top_indices = outermost_surface_indices(projections)
-        top_layer = support[top_indices]
-        local_centered = top_layer - top_layer.mean(axis=0)
-        _, local_singular, local_vh = np.linalg.svd(local_centered, full_matrices=False)
-        if len(local_singular) < 2 or local_singular[1] <= 1.0e-8:
-            # Sparse directional selection can leave a line or a tiny patch.
-            # Refit against the complete support rather than failing a valid
-            # planar carrier whose surface layer has no independent spread.
-            _, local_singular, local_vh = np.linalg.svd(centered, full_matrices=False)
-        if len(local_singular) < 2 or local_singular[1] <= 1.0e-8:
-            raise ValueError("support atoms do not define a stable surface plane")
-        normal = _normalise(local_vh[-1], "support surface normal")
-        alignment = float(np.dot(normal, outward_direction))
-        if abs(alignment) <= 0.12:
-            # The cluster centroid can lie tangentially to a degenerate/small
-            # support fixture.  It then cannot determine the face sign; use a
-            # deterministic Cartesian convention instead of rejecting a
-            # geometrically valid support plane.
-            dominant_axis = int(np.argmax(np.abs(normal)))
-            if normal[dominant_axis] < 0.0:
-                normal = -normal
-        elif alignment < 0.0:
-            normal = -normal
-    else:
-        # Without a cluster or an explicit outward vector the exposed side is
-        # unknowable for a thick support.  Retain a deterministic PCA fallback
-        # for thin, approximately planar supports.
-        _, singular_values, vh = np.linalg.svd(centered, full_matrices=False)
-        if len(singular_values) < 2 or singular_values[1] <= 1.0e-8:
-            raise ValueError("support atoms do not define a stable surface plane")
-        normal = _normalise(vh[-1], "support surface normal")
-        projections = centered @ normal
-        top_indices = outermost_surface_indices(projections)
-        top_layer = support[top_indices]
-        local_centered = top_layer - top_layer.mean(axis=0)
-        _, local_singular, local_vh = np.linalg.svd(local_centered, full_matrices=False)
-        if len(local_singular) >= 2 and local_singular[1] > 1.0e-8:
-            local_normal = _normalise(local_vh[-1], "top-layer surface normal")
-            outward = top_layer.mean(axis=0) - origin
-            alignment = float(np.dot(outward, local_normal))
-            if abs(alignment) > 1.0e-8:
-                normal = local_normal if alignment > 0.0 else -local_normal
-
-    surface_projection = float(np.quantile(support @ normal, 0.95))
-    return normal, surface_projection
 
 def classify_cluster_sites(
     structure: Any,
@@ -358,7 +242,16 @@ def classify_cluster_sites(
 
     support = np.asarray(atoms.positions[support_ids], dtype=float)
     cluster = np.asarray(atoms.positions[cluster_ids], dtype=float)
-    normal, surface_projection = _support_surface_normal(support, cluster)
+    origin = support.mean(axis=0)
+    centered = support - origin
+    _, singular_values, vh = np.linalg.svd(centered, full_matrices=False)
+    if len(singular_values) < 2 or singular_values[1] <= 1.0e-8:
+        raise ValueError("support atoms do not define a stable surface plane")
+    normal = _normalise(vh[-1], "support surface normal")
+    if float(np.dot(cluster.mean(axis=0) - origin, normal)) < 0.0:
+        normal = -normal
+    support_projection = support @ normal
+    surface_projection = float(np.quantile(support_projection, 0.95))
     heights = cluster @ normal - surface_projection
     support_distances = np.linalg.norm(cluster[:, None, :] - support[None, :, :], axis=2).min(axis=1)
     cluster_distances = np.linalg.norm(cluster[:, None, :] - cluster[None, :, :], axis=2)
@@ -401,10 +294,8 @@ def adsorb_on_supported_cluster(
     interface_contact_angstrom: float = 2.8,
     top_height_tolerance_angstrom: float = 1.0,
     edge_max_coordination: int = 5,
-    collision_scale: float = 0.65,
-    minimum_separation_angstrom: float = 0.0,
-    maximum_normal_lift_angstrom: float = 0.5,
-    normal_lift_step_angstrom: float = 0.1,
+    collision_scale: float = 0.72,
+    minimum_separation_angstrom: float = 0.75,
 ) -> AdsorptionBuildResult:
     """Place a caller-supplied adsorbate template at geometry-classified sites.
 
@@ -421,12 +312,8 @@ def adsorb_on_supported_cluster(
         raise ValueError("bond_length_angstrom must be finite and positive")
     if not 0.0 < float(collision_scale) <= 2.0:
         raise ValueError("collision_scale must be in (0, 2]")
-    if not math.isfinite(float(minimum_separation_angstrom)) or float(minimum_separation_angstrom) < 0.0:
-        raise ValueError("minimum_separation_angstrom must be finite and non-negative")
-    if not math.isfinite(float(maximum_normal_lift_angstrom)) or float(maximum_normal_lift_angstrom) < 0.0:
-        raise ValueError("maximum_normal_lift_angstrom must be finite and non-negative")
-    if not math.isfinite(float(normal_lift_step_angstrom)) or float(normal_lift_step_angstrom) <= 0.0:
-        raise ValueError("normal_lift_step_angstrom must be finite and positive")
+    if not math.isfinite(float(minimum_separation_angstrom)) or float(minimum_separation_angstrom) <= 0.0:
+        raise ValueError("minimum_separation_angstrom must be finite and positive")
     required = _required_class_counts(required_site_classes)
     records = classify_cluster_sites(
         atoms,
@@ -480,15 +367,15 @@ def adsorb_on_supported_cluster(
     if max_candidates is not None:
         selected = selected[:max_candidates]
 
-    # Reuse the same top-layer-calibrated normal used by site classification.
+    # Reconstruct the oriented normal once through the same PCA definition.
     support_ids = np.flatnonzero(roles == "support")
     support = np.asarray(atoms.positions[support_ids], dtype=float)
-    cluster_positions = np.asarray(atoms.positions[roles == "cluster"], dtype=float)
-    normal, _ = _support_surface_normal(support, cluster_positions)
-    cluster_center = cluster_positions.mean(axis=0)
-    azimuth_sample_count = 24
-    tilt_angles_degrees = (0.0, 15.0, 30.0, 45.0, 60.0, 75.0)
-    anchored_template = template_positions - template_positions[template_anchor]
+    origin = support.mean(axis=0)
+    _, _, vh = np.linalg.svd(support - origin, full_matrices=False)
+    normal = _normalise(vh[-1], "support surface normal")
+    if float(np.dot(np.asarray(atoms.positions[roles == "cluster"]).mean(axis=0) - origin, normal)) < 0.0:
+        normal = -normal
+
     candidates: list[AdsorptionCandidate] = []
     successful_counts = {name: 0 for name in required}
     # Edge sites on finite clusters have a local outward direction in
@@ -496,8 +383,13 @@ def adsorb_on_supported_cluster(
     # sum of the support normal and the site's in-plane radial direction from
     # the cluster centroid. The offset length remains exactly the declared
     # bond length; top/terrace sites continue to use the support normal.
+    cluster_positions = np.asarray(atoms.positions[roles == "cluster"], dtype=float)
+    cluster_center = cluster_positions.mean(axis=0)
     # Search a deterministic orientation cone around each site's outward
     # anchor direction. Every candidate still passes the same collision gate.
+    azimuth_sample_count = 24
+    tilt_angles_degrees = (0.0, 15.0, 30.0, 45.0, 60.0, 75.0)
+    anchored_template = template_positions - template_positions[template_anchor]
     for record in selected:
         site_index = record["atom_index"]
         anchor_direction = normal.copy()
@@ -520,11 +412,6 @@ def adsorb_on_supported_cluster(
         tangent_v = _normalise(np.cross(anchor_direction, tangent_u), "adsorption orientation binormal")
         fragment_type = _ase_atoms_type()
         placed_positions = None
-        chosen_normal_lift = 0.0
-        lift_count = int(math.floor(float(maximum_normal_lift_angstrom) / float(normal_lift_step_angstrom) + 1.0e-9))
-        lift_values = [round(i * float(normal_lift_step_angstrom), 10) for i in range(lift_count + 1)]
-        if not lift_values or lift_values[-1] < float(maximum_normal_lift_angstrom) - 1.0e-9:
-            lift_values.append(float(maximum_normal_lift_angstrom))
         for tilt_degrees in tilt_angles_degrees:
             azimuth_count = 1 if tilt_degrees == 0.0 else azimuth_sample_count
             for sample_index in range(azimuth_count):
@@ -536,18 +423,14 @@ def adsorb_on_supported_cluster(
                     "adsorption target orientation",
                 )
                 rotation = _rotation_between(template_orientation, target_orientation)
-                for normal_lift in lift_values:
-                    trial_positions = anchored_template @ rotation.T + anchor_position + anchor_direction * normal_lift
-                    margins = _collision_margins(
-                        atoms, symbols, trial_positions,
-                        collision_scale=float(collision_scale),
-                        minimum_separation_angstrom=float(minimum_separation_angstrom),
-                    )
-                    if not margins.size or float(margins.min()) >= -1.0e-8:
-                        placed_positions = trial_positions
-                        chosen_normal_lift = float(normal_lift)
-                        break
-                if placed_positions is not None:
+                trial_positions = anchored_template @ rotation.T + anchor_position
+                margins = _collision_margins(
+                    atoms, symbols, trial_positions,
+                    collision_scale=float(collision_scale),
+                    minimum_separation_angstrom=float(minimum_separation_angstrom),
+                )
+                if not margins.size or float(margins.min()) >= -1.0e-8:
+                    placed_positions = trial_positions
                     break
             if placed_positions is not None:
                 break
@@ -574,7 +457,6 @@ def adsorb_on_supported_cluster(
             height_angstrom=float(record["height_angstrom"]),
             coordination_number=int(record["coordination_number"]),
             atoms=combined,
-            normal_lift_angstrom=chosen_normal_lift,
         ))
         if record["site_class"] in successful_counts:
             successful_counts[record["site_class"]] += 1

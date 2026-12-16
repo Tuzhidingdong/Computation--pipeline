@@ -132,11 +132,48 @@ def _broken_symmetry_deck() -> str:
     return serialize_ast(tree)
 
 
+def _interface_sccs_fixed_restart_deck() -> str:
+    """Representative periodic interface AST fixture for CP2K 2025.2 --check."""
+    from pipeline_contracts.cp2k_ast_builder import (
+        parse_to_ast,
+        upsert_interface_sections,
+        upsert_keyword,
+        upsert_section,
+        serialize_ast,
+    )
+
+    tree = parse_to_ast(ENERGY_DECK)
+    tree["global"]["run_type"] = "GEO_OPT"
+    upsert_keyword(tree, "force_eval.subsys.cell", "abc", [12.0, 12.0, 24.0])
+    upsert_keyword(tree, "force_eval.subsys.cell", "periodic", "XY")
+    upsert_keyword(tree, "force_eval.dft.poisson", "poisson_solver", "MT")
+    upsert_keyword(tree, "force_eval.dft.poisson", "periodic", "XY")
+    upsert_section(tree, "motion.geo_opt", {"type": "MINIMIZATION"}, replace=True)
+    upsert_interface_sections(
+        tree,
+        sccs={
+            "method": "ANDREUSSI",
+            "relative_permittivity": 78.36,
+            "alpha": 0.0,
+            "beta": 0.0,
+            "gamma": 0.0,
+            "eps_sccs": 1.0e-6,
+            "max_iter": 100,
+        },
+        fixed_atom_indices=[0],
+        atom_count=2,
+        components_to_fix="XYZ",
+        restart_history={"each_geo_opt": 5},
+    )
+    return serialize_ast(tree)
+
+
+
 def generate(output_dir: Path) -> list[Path]:
     output_dir.mkdir(parents=True, exist_ok=True)
     generated: dict[str, str] = {
         "energy.inp": ENERGY_DECK,
-        "geo-opt.inp": GEO_OPT_DECK,
+        "interface-sccs-fixed-restart.inp": _interface_sccs_fixed_restart_deck(),
     }
 
     electronic = apply_cp2k_electronic_properties_policy(

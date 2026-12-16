@@ -1010,6 +1010,28 @@ def main(argv=None):
     parser=argparse.ArgumentParser(prog="computation-pipeline")
     sub=parser.add_subparsers(dest="command",required=True)
 
+    direct = sub.add_parser(
+        "direct",
+        help="engine-explicit direct input build/check/plugin discovery without a DOCX Project Run",
+    )
+    direct_sub = direct.add_subparsers(dest="direct_action", required=True)
+    direct_build = direct_sub.add_parser(
+        "build-input", help="build one CP2K, ORCA or LAMMPS input from an existing structure",
+    )
+    direct_build.add_argument("--engine", required=True, choices=("cp2k", "orca", "lammps"))
+    direct_build.add_argument("--structure", required=True)
+    direct_build.add_argument("--spec", required=True, help="UTF-8 JSON file containing the selected engine method")
+    direct_build.add_argument("--output-dir", required=True)
+
+    direct_check = direct_sub.add_parser(
+        "check-input", help="parse and check an existing engine input without creating a Project Run",
+    )
+    direct_check.add_argument("--engine", required=True, choices=("cp2k", "orca", "lammps"))
+    direct_check.add_argument("--input", required=True)
+    direct_check.add_argument("--spec", help="optional UTF-8 JSON file with explicit dialect/runtime context")
+
+    direct_sub.add_parser("list-plugins", help="list available registered Structure modeling plugins")
+
     health = sub.add_parser(
         "inspect-cp2k-health",
         help="read-only CP2K output health inspection and bounded remediation planning",
@@ -1592,6 +1614,54 @@ def main(argv=None):
     )
 
     args=parser.parse_args(argv)
+
+    if args.command == "direct":
+        try:
+            from .direct_mode import (
+                direct_build_input,
+                direct_check_input,
+                direct_list_plugins,
+            )
+
+            if args.direct_action == "list-plugins":
+                _emit_json(direct_list_plugins())
+                return 0
+
+            specification = {}
+            if getattr(args, "spec", None):
+                specification = json.loads(
+                    Path(args.spec).expanduser().read_text(encoding="utf-8")
+                )
+                if not isinstance(specification, dict):
+                    raise ValueError("--spec must contain a JSON object")
+
+            if args.direct_action == "build-input":
+                result = direct_build_input(
+                    args.engine, args.structure, specification, args.output_dir,
+                )
+            elif args.direct_action == "check-input":
+                context = dict(specification.get("context") or specification)
+                if "method" not in context and isinstance(specification.get("method"), dict):
+                    context["method"] = specification["method"]
+                for key in (
+                    "operation", "target_lammps_version", "runtime_version",
+                    "runtime_packages", "orca_version_dialect", "cp2k_version",
+                ):
+                    if key not in context and key in specification:
+                        context[key] = specification[key]
+                result = direct_check_input(
+                    args.engine, args.input, context=context,
+                )
+            else:
+                raise ValueError(f"unsupported direct action: {args.direct_action}")
+            _emit_json(result)
+            return 0 if result.get("status") == "PASS" else 2
+        except (OSError, ValueError, TypeError, KeyError) as exc:
+            _emit_json({
+                "status": "FAIL",
+                "error": f"{type(exc).__name__}: {exc}",
+            })
+            return 2
 
     if args.command == "export-report-schema":
         from .reporting import export_json_schema

@@ -790,6 +790,147 @@ def serialize_ast(ast: Mapping[str, Any]) -> str:
     return rendered
 
 
+def upsert_interface_sections(
+    ast: MutableMapping[str, Any],
+    *,
+    sccs: Mapping[str, Any] | None = None,
+    fixed_atom_indices: Sequence[int] | None = None,
+    atom_count: int | None = None,
+    components_to_fix: str | Sequence[str] = "XYZ",
+    restart_history: Mapping[str, Any] | None = None,
+) -> MutableMapping[str, Any]:
+    """Insert CP2K 2025.2 interface sections as native AST mappings."""
+    if sccs is not None:
+        if not isinstance(sccs, Mapping) or not sccs:
+            raise CP2KASTError("method.sccs must be a non-empty mapping of CP2K SCCS keywords")
+        aliases = {
+            "dielectric_constant": "relative_permittivity",
+            "epsilon_relative": "relative_permittivity",
+            "epsilon_solvent": "relative_permittivity",
+        }
+        allowed = {
+            "alpha", "beta", "delta_rho", "derivative_method", "eps_sccs",
+            "eps_scf", "gamma", "max_iter", "method", "mixing",
+            "relative_permittivity", "dielectric_constant", "epsilon_relative",
+            "epsilon_solvent",
+        }
+        values: dict[str, Any] = {}
+        for raw_name, raw_value in sccs.items():
+            if not isinstance(raw_name, str):
+                raise CP2KASTError("method.sccs keys must be strings")
+            name = raw_name.strip().casefold()
+            if name in {"_", "enabled", "on", "section_parameter"}:
+                raise CP2KASTError(
+                    "method.sccs accepts SCCS keywords only; boolean section parameters such as ON are forbidden"
+                )
+            if name not in allowed:
+                raise CP2KASTError(f"unsupported CP2K 2025.2 SCCS keyword {raw_name!r}")
+            canonical = aliases.get(name, name)
+            if canonical in values:
+                raise CP2KASTError(f"duplicate CP2K SCCS keyword after alias normalization: {canonical}")
+            if canonical == "method":
+                token = str(raw_value).strip().upper()
+                if token not in {"ANDREUSSI", "FATTEBERT-GYGI"}:
+                    raise CP2KASTError("SCCS METHOD must be ANDREUSSI or FATTEBERT-GYGI")
+                values[canonical] = token
+            elif canonical == "derivative_method":
+                token = str(raw_value).strip().upper()
+                if token not in {"FFT", "CD3", "CD5", "CD7"}:
+                    raise CP2KASTError("SCCS DERIVATIVE_METHOD must be FFT, CD3, CD5 or CD7")
+                values[canonical] = token
+            elif canonical == "max_iter":
+                if isinstance(raw_value, bool) or not isinstance(raw_value, int) or raw_value < 1:
+                    raise CP2KASTError("SCCS MAX_ITER must be a positive integer")
+                values[canonical] = raw_value
+            else:
+                if isinstance(raw_value, bool):
+                    raise CP2KASTError(f"SCCS {canonical.upper()} must be a finite numeric value")
+                try:
+                    number = float(raw_value)
+                except (TypeError, ValueError, OverflowError) as exc:
+                    raise CP2KASTError(f"SCCS {canonical.upper()} must be a finite numeric value") from exc
+                import math
+                if not math.isfinite(number):
+                    raise CP2KASTError(f"SCCS {canonical.upper()} must be finite")
+                if canonical in {"eps_sccs", "eps_scf", "relative_permittivity", "delta_rho"} and number <= 0:
+                    raise CP2KASTError(f"SCCS {canonical.upper()} must be positive")
+                values[canonical] = number
+        # CP2K 2025.2 defines SCCS SECTION_PARAMETERS as logical=false.
+        # A populated SCCS configuration must explicitly enable the model;
+        # the valid native spelling is "&SCCS ON".
+        values["_"] = "ON"
+        upsert_section(ast, "force_eval.dft.sccs", values, replace=True)
+
+    if fixed_atom_indices is not None:
+        if atom_count is None or isinstance(atom_count, bool) or not isinstance(atom_count, int) or atom_count < 1:
+            raise CP2KASTError("fixed atom generation requires an explicit positive atom_count")
+        if isinstance(fixed_atom_indices, (str, bytes)) or not isinstance(fixed_atom_indices, Sequence):
+            raise CP2KASTError("fixed_atom_indices must be a zero-based integer list")
+        indices: list[int] = []
+        seen_zero_based: set[int] = set()
+        for value in fixed_atom_indices:
+            if isinstance(value, bool) or not isinstance(value, int):
+                raise CP2KASTError("fixed_atom_indices must contain only zero-based integers")
+            if value < 0 or value >= atom_count:
+                raise CP2KASTError(
+                    f"fixed atom index {value} is outside the valid zero-based range 0..{atom_count - 1}"
+                )
+            if value in seen_zero_based:
+                raise CP2KASTError(f"fixed_atom_indices contains duplicate atom index {value}")
+            seen_zero_based.add(value)
+            indices.append(value + 1)
+        if not indices:
+            raise CP2KASTError("fixed_atom_indices must not be empty when supplied")
+        if isinstance(components_to_fix, str):
+            component_token = components_to_fix.strip().upper()
+        elif isinstance(components_to_fix, Sequence):
+            component_token = "".join(str(value).strip().upper() for value in components_to_fix)
+        else:
+            raise CP2KASTError("fixed atom components must be XYZ or a subset of X/Y/Z")
+        if (
+            not component_token
+            or any(letter not in "XYZ" for letter in component_token)
+            or len(set(component_token)) != len(component_token)
+        ):
+            raise CP2KASTError("fixed atom components must be a unique subset of XYZ")
+        component_token = "".join(letter for letter in "XYZ" if letter in component_token)
+        upsert_section(
+            ast,
+            "motion.constraint.fixed_atoms",
+            {"components_to_fix": component_token, "list": indices},
+            replace=True,
+        )
+
+    if restart_history is not None:
+        if not isinstance(restart_history, Mapping):
+            raise CP2KASTError("method.restart_history must be an object")
+        unknown = sorted(set(restart_history) - {"enabled", "each_geo_opt"})
+        if unknown:
+            raise CP2KASTError("unsupported restart_history field(s): " + ", ".join(map(str, unknown)))
+        enabled = restart_history.get("enabled")
+        each = restart_history.get("each_geo_opt")
+        if enabled is not None and not isinstance(enabled, bool):
+            raise CP2KASTError("restart_history.enabled must be a boolean")
+        if each is not None and (
+            isinstance(each, bool) or not isinstance(each, int) or each < 1
+        ):
+            raise CP2KASTError("restart_history.each_geo_opt must be a positive integer")
+        if enabled is False and each is not None:
+            raise CP2KASTError("restart_history.enabled=false conflicts with each_geo_opt")
+        if enabled is False:
+            section_values: dict[str, Any] = {"_": "OFF"}
+        elif each is not None:
+            section_values = {"_": "ON", "each": {"geo_opt": each}}
+        elif enabled is True:
+            section_values = {"_": "ON"}
+        else:
+            raise CP2KASTError("restart_history requires enabled or each_geo_opt")
+        upsert_section(ast, "motion.print.restart_history", section_values, replace=True)
+
+    return ast
+
+
+
 def transform_deck(deck_text: str, editor: Any) -> str:
     """Parse, apply a tree editor, and serialize once."""
     tree = parse_to_ast(deck_text)
@@ -799,6 +940,6 @@ def transform_deck(deck_text: str, editor: Any) -> str:
 
 __all__ = [
     "CP2KASTError", "parse_to_ast", "upsert_section", "upsert_keyword",
-    "remove_section", "upsert_kind_bs", "serialize_ast", "transform_deck",
+    "remove_section", "upsert_kind_bs", "upsert_interface_sections", "serialize_ast", "transform_deck",
     "normalize_legacy_cp2k_deck",
 ]

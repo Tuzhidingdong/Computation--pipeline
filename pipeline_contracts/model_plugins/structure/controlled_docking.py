@@ -19,7 +19,6 @@ from pipeline_contracts.interatomic_distance import (
     DEFAULT_MIN_INTERATOMIC_DISTANCE_ANGSTROM,
     minimum_interatomic_distance_report,
     format_interatomic_distance_violations,
-    covalent_radii_for_species,
 )
 
 SCHEMA_VERSION = "1.0.0"
@@ -166,31 +165,19 @@ def _pair_constraints_pass(
     cluster_positions: np.ndarray,
     rules: Sequence[Mapping[str, Any]],
     minimum_interfragment_distance_angstrom: float | None,
-    covalent_scale: float = 0.65,
 ) -> tuple[bool, list[dict[str, Any]]]:
     distances = np.linalg.norm(support_positions[:, None, :] - cluster_positions[None, :, :], axis=2)
     violations: list[dict[str, Any]] = []
     support_ids = support["arrays"]["atom_id"]
     cluster_ids = cluster["arrays"]["atom_id"]
-    support_radii = covalent_radii_for_species(support["species"])
-    cluster_radii = covalent_radii_for_species(cluster["species"])
-    thresholds = float(covalent_scale) * (
-        support_radii[:, None] + cluster_radii[None, :]
-    )
-    constraint_names = np.full(thresholds.shape, "covalent_radius_contact", dtype=object)
     if minimum_interfragment_distance_angstrom is not None:
-        fixed = float(minimum_interfragment_distance_angstrom)
-        use_fixed = fixed > thresholds
-        thresholds = np.maximum(thresholds, fixed)
-        constraint_names[use_fixed] = "minimum_interfragment_distance_angstrom"
-    for i, j in zip(*np.where(distances < thresholds)):
-        violations.append({
-            "constraint": str(constraint_names[int(i), int(j)]),
-            "atom_a_id": support_ids[int(i)], "atom_b_id": cluster_ids[int(j)],
-            "elements": [support["species"][int(i)], cluster["species"][int(j)]],
-            "distance_angstrom": float(distances[i, j]),
-            "minimum_angstrom": float(thresholds[i, j]),
-        })
+        threshold = minimum_interfragment_distance_angstrom
+        for i, j in zip(*np.where(distances < threshold)):
+            violations.append({
+                "constraint": "minimum_interfragment_distance_angstrom",
+                "atom_a_id": support_ids[int(i)], "atom_b_id": cluster_ids[int(j)],
+                "distance_angstrom": float(distances[i, j]), "minimum_angstrom": threshold,
+            })
     for rule_index, rule in enumerate(rules):
         if not isinstance(rule, Mapping):
             raise ControlledDockingError(f"forbidden_pair_min_distance[{rule_index}] must be an object")
@@ -211,69 +198,6 @@ def _pair_constraints_pass(
                         "distance_angstrom": float(distances[i, j]), "minimum_angstrom": minimum,
                     })
     return not violations, violations
-
-
-def _repair_mild_covalent_contacts(
-    support: Mapping[str, Any],
-    cluster: Mapping[str, Any],
-    support_positions: np.ndarray,
-    placed_positions: np.ndarray,
-    minimum_interfragment_distance_angstrom: float | None,
-    covalent_scale: float,
-    *,
-    maximum_total_translation_angstrom: float = 0.6,
-) -> tuple[np.ndarray, float]:
-    """Translate a rigid docked fragment away from mild covalent-radius clashes."""
-    support_radii = covalent_radii_for_species(support["species"])
-    cluster_radii = covalent_radii_for_species(cluster["species"])
-    thresholds = float(covalent_scale) * (
-        support_radii[:, None] + cluster_radii[None, :]
-    )
-    if minimum_interfragment_distance_angstrom is not None:
-        thresholds = np.maximum(thresholds, float(minimum_interfragment_distance_angstrom))
-    adjusted = np.asarray(placed_positions, dtype=float).copy()
-    total_translation = np.zeros(3, dtype=float)
-    for _ in range(20):
-        delta = adjusted[None, :, :] - support_positions[:, None, :]
-        distances = np.linalg.norm(delta, axis=2)
-        overlap = thresholds - distances
-        pairs = np.argwhere(overlap > 1.0e-8)
-        if not len(pairs):
-            break
-        maximum_penetration = float(max(overlap[i, j] for i, j in pairs))
-        # Large clashes are not repaired by arbitrary rigid translations; let
-        # the sampler reject them and try a different orientation instead.
-        if maximum_penetration > 0.55:
-            return np.asarray(placed_positions, dtype=float), 0.0
-        vector = np.zeros(3, dtype=float)
-        weights = 0.0
-        deepest_direction = None
-        deepest_penetration = -1.0
-        for i, j in pairs:
-            penetration = float(overlap[i, j])
-            norm = float(distances[i, j])
-            direction = delta[i, j] / norm if norm > 1.0e-10 else np.array([1.0, 0.0, 0.0])
-            vector += direction * penetration
-            weights += penetration
-            if penetration > deepest_penetration:
-                deepest_penetration = penetration
-                deepest_direction = direction
-        norm_vector = float(np.linalg.norm(vector))
-        if norm_vector <= 1.0e-10:
-            direction = deepest_direction
-        else:
-            direction = vector / norm_vector
-        if direction is None:
-            return np.asarray(placed_positions, dtype=float), 0.0
-        step = min(0.12, max(0.025, 0.65 * maximum_penetration + 0.01))
-        remaining = maximum_total_translation_angstrom - float(np.linalg.norm(total_translation))
-        if remaining <= 1.0e-8:
-            break
-        step = min(step, remaining)
-        shift = direction * step
-        adjusted += shift
-        total_translation += shift
-    return adjusted, float(np.linalg.norm(total_translation))
 
 
 def _combined_arrays(support: Mapping[str, Any], cluster: Mapping[str, Any]) -> dict[str, list[Any]]:
@@ -308,8 +232,7 @@ def dock_finite_cluster_on_support(
     *,
     distance_range_angstrom: Sequence[float],
     forbidden_pair_min_distance: Sequence[Mapping[str, Any]] | None = None,
-    minimum_interfragment_distance_angstrom: float | None = None,
-    covalent_scale: float = 0.65,
+    minimum_interfragment_distance_angstrom: float | None = 0.8,
     random_seed: int = 0,
     max_attempts_per_candidate: int = 200,
     duplicate_rmsd_tolerance_angstrom: float = 0.05,
@@ -337,9 +260,6 @@ def dock_finite_cluster_on_support(
         minimum_interfragment_distance_angstrom, "minimum_interfragment_distance_angstrom", positive=True
     )
     duplicate_tolerance = _finite_number(duplicate_rmsd_tolerance_angstrom, "duplicate_rmsd_tolerance_angstrom", positive=True)
-    covalent_scale = _finite_number(covalent_scale, "covalent_scale", positive=True)
-    if covalent_scale > 2.0:
-        raise ControlledDockingError("covalent_scale must be in (0, 2]")
 
     support = _structure_mapping(support_structure, "support_structure")
     cluster = _structure_mapping(cluster_structure, "cluster_structure")
@@ -373,11 +293,8 @@ def dock_finite_cluster_on_support(
         separation = float(rng.uniform(min_distance, max_distance))
         rotated = cluster_zero @ rotation.T
         placed = rotated + support_center + direction * separation
-        placed, contact_adjustment = _repair_mild_covalent_contacts(
-            support, cluster, support_positions, placed, global_minimum, covalent_scale
-        )
         passes, violations = _pair_constraints_pass(
-            support, cluster, support_positions, placed, rules, global_minimum, covalent_scale
+            support, cluster, support_positions, placed, rules, global_minimum
         )
         if not passes:
             rejected_attempts += 1
@@ -389,7 +306,6 @@ def dock_finite_cluster_on_support(
         ):
             duplicate_attempts += 1
             continue
-        actual_separation = float(np.linalg.norm(placed.mean(axis=0) - support_center))
         structure = {
             "schema_version": SCHEMA_VERSION,
             "backend": "numpy_rigid_body_docking",
@@ -405,9 +321,7 @@ def dock_finite_cluster_on_support(
                 "operation_id": DOCK_OPERATION_ID,
                 "support_atom_count": len(support["species"]),
                 "cluster_atom_count": len(cluster["species"]),
-                "center_separation_angstrom": actual_separation,
-                "requested_center_separation_angstrom": separation,
-                "automatic_contact_adjustment_angstrom": contact_adjustment,
+                "center_separation_angstrom": separation,
                 "rotation_matrix": rotation.tolist(),
                 "approach_direction": direction.tolist(),
             },
@@ -415,8 +329,7 @@ def dock_finite_cluster_on_support(
         accepted.append({
             "candidate_id": f"dock-{len(accepted):03d}",
             "structure": structure,
-            "center_separation_angstrom": actual_separation,
-            "automatic_contact_adjustment_angstrom": contact_adjustment,
+            "center_separation_angstrom": separation,
             "forbidden_pair_constraints_passed": True,
             "topology_preserved": None,
             "energy_ev": None,
@@ -439,8 +352,6 @@ def dock_finite_cluster_on_support(
             "distance_range_angstrom": [min_distance, max_distance],
             "distance_semantics": "center_of_geometry_separation",
             "minimum_interfragment_distance_angstrom": global_minimum,
-            "covalent_scale": covalent_scale,
-            "contact_adjustment": "deterministic rigid-body repulsion up to 0.6 angstrom",
             "forbidden_pair_min_distance": deepcopy(rules),
             "random_seed": random_seed,
         },
