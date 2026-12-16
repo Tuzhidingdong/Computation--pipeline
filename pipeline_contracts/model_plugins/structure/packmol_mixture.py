@@ -206,41 +206,55 @@ def _region(
     fixed_atoms: Any | None,
     lengths: list[float],
     tolerance: float,
+    pbc: list[bool],
 ) -> tuple[list[float], list[float], list[str]]:
     if fixed is None:
-        return [0.0, 0.0, 0.0], list(lengths), []
-    explicit = fixed.get("fill_region_angstrom")
-    if explicit is not None:
-        if (
-            not isinstance(explicit, (list, tuple)) or len(explicit) != 2
-            or any(not isinstance(row, (list, tuple)) or len(row) != 3 for row in explicit)
-        ):
-            return [], [], [
-                "slab_or_solute_fixed.fill_region_angstrom must be [[xmin,ymin,zmin],[xmax,ymax,zmax]]"
-            ]
-        raw_bounds = list(explicit[0]) + list(explicit[1])
-        if any(
-            isinstance(value, bool) or not isinstance(value, (int, float))
-            or not math.isfinite(float(value))
-            for value in raw_bounds
-        ):
-            return [], [], ["fixed fill-region bounds must be finite numeric values"]
-        lower = [float(value) for value in explicit[0]]
-        upper = [float(value) for value in explicit[1]]
-    elif str(fixed.get("kind", "solute")).casefold() == "slab":
-        lower = [0.0, 0.0, float(fixed_atoms.get_positions()[:, 2].max()) + tolerance]
-        upper = list(lengths)
-    else:
         lower, upper = [0.0, 0.0, 0.0], list(lengths)
+    else:
+        explicit = fixed.get("fill_region_angstrom")
+        if explicit is not None:
+            if (
+                not isinstance(explicit, (list, tuple)) or len(explicit) != 2
+                or any(not isinstance(row, (list, tuple)) or len(row) != 3 for row in explicit)
+            ):
+                return [], [], [
+                    "slab_or_solute_fixed.fill_region_angstrom must be [[xmin,ymin,zmin],[xmax,ymax,zmax]]"
+                ]
+            raw_bounds = list(explicit[0]) + list(explicit[1])
+            if any(
+                isinstance(value, bool) or not isinstance(value, (int, float))
+                or not math.isfinite(float(value))
+                for value in raw_bounds
+            ):
+                return [], [], ["fixed fill-region bounds must be finite numeric values"]
+            lower = [float(value) for value in explicit[0]]
+            upper = [float(value) for value in explicit[1]]
+        elif str(fixed.get("kind", "solute")).casefold() == "slab":
+            lower = [0.0, 0.0, float(fixed_atoms.get_positions()[:, 2].max()) + tolerance]
+            upper = list(lengths)
+        else:
+            lower, upper = [0.0, 0.0, 0.0], list(lengths)
 
     if not all(math.isfinite(value) for value in lower + upper):
         return [], [], ["fixed fill-region bounds must be finite"]
+
+    # Packmol's native pbc keyword defines a fully periodic orthorhombic
+    # cell and does not express partial PBC. Fixed structure blocks are also
+    # excluded from Packmol's global PBC handling. Reserve one tolerance-width
+    # margin at each periodic face whenever either limitation applies, so
+    # partial-PBC images and fixed solute/slab images cannot overlap.
+    if any(pbc) and (not all(pbc) or fixed is not None):
+        for axis, periodic in enumerate(pbc):
+            if periodic:
+                lower[axis] = max(lower[axis], tolerance)
+                upper[axis] = min(upper[axis], lengths[axis] - tolerance)
+
     if any(
         lower[i] < 0.0 or upper[i] > lengths[i] or upper[i] <= lower[i]
         for i in range(3)
     ):
         return [], [], [
-            "fixed fill region must have positive volume and lie within the simulation box"
+            "fixed fill region must have positive volume and lie within the simulation box after periodic-face safety margins"
         ]
     return lower, upper, []
 
@@ -426,7 +440,7 @@ def build_packed_mixture(
                 )
 
     region_lower, region_upper, region_issues = _region(
-        fixed_spec, fixed_atoms, lengths, tolerance
+        fixed_spec, fixed_atoms, lengths, tolerance, pbc
     )
     if region_issues:
         return _needs_decision(*region_issues)

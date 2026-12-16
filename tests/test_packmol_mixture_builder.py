@@ -305,3 +305,27 @@ def test_partial_pbc_face_margin_is_enforced_during_output_readback(tmp_path):
     assert result["validation"]["status"] == "FAIL"
     assert "declared fill region" in result["validation"]["error"]
     assert not (tmp_path / "partial-pbc" / "mixture.extxyz").exists()
+
+
+def test_fixed_solute_in_full_periodic_cell_reserves_images_at_periodic_faces(tmp_path):
+    solute = Atoms("Ar", positions=[[5.0, 5.0, 5.0]])
+    solvent = Atoms("Ne", positions=[[0.0, 0.0, 0.0]])
+    runner = MockPackmolRunner(["Ar", "Ne"], [[5.0, 5.0, 5.0], [2.0, 5.0, 5.0]])
+    result = build_packed_mixture(
+        {
+            "components": [
+                {"id": "solvent", "structure": solvent, "molecule_count": 1}
+            ],
+            "box_lengths_angstrom": [10.0, 10.0, 10.0],
+            "pbc": [True, True, True],
+            "slab_or_solute_fixed": {"kind": "solute", "structure": solute},
+        },
+        tmp_path / "periodic-fixed-solute",
+        packmol_executable="packmol",
+        runner=runner,
+    )
+
+    assert result["status"] == "VALIDATED_INITIAL_STRUCTURE"
+    script = runner.calls[0]["script"]
+    assert "pbc 10 10 10" in script
+    assert "inside box 2 2 2 8 8 8" in script
