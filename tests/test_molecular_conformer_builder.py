@@ -229,6 +229,59 @@ def test_openbabel_format_conversion_is_optional_and_records_artifact_hash(tmp_p
     assert all(len(row["sha256"]) == 64 for row in result["artifacts"])
 
 
+def test_conflicting_top_level_and_openbabel_output_formats_fail_closed():
+    result = molecular_conformer.build_molecular_conformer(
+        _recipe(
+            "CCO", n_conformers=2, top_k=1,
+            output_format="pdb",
+            openbabel={"output_format": "xyz"},
+        )
+    )
+    assert result["status"] == "BLOCKED"
+    assert result["errors"][0]["code"] == "CONFLICTING_OUTPUT_FORMATS"
+
+
+def test_existing_conversion_target_is_detected_before_sdf_is_written(tmp_path: Path):
+    converted = tmp_path / "molecular_conformers.pdb"
+    converted.write_text("preserve existing output\n", encoding="utf-8")
+    with patch.object(molecular_conformer.shutil, "which", return_value="/mock/bin/obabel"), patch.object(
+        molecular_conformer, "_run_obabel"
+    ) as run_obabel:
+        result = molecular_conformer.build_molecular_conformer(
+            _recipe(
+                "CCO", n_conformers=2, top_k=1,
+                output_dir=str(tmp_path),
+                openbabel={"output_format": "pdb"},
+            )
+        )
+    assert result["status"] == "BLOCKED"
+    assert result["errors"][0]["code"] == "OUTPUT_ALREADY_EXISTS"
+    assert not (tmp_path / "molecular_conformers.sdf").exists()
+    assert converted.read_text(encoding="utf-8") == "preserve existing output\n"
+    run_obabel.assert_not_called()
+
+
+def test_failed_openbabel_conversion_rolls_back_new_sdf_and_partial_output(tmp_path: Path):
+    def failed_obabel(command, *, expected_output):
+        expected_output.write_text("partial conversion\n", encoding="utf-8")
+        return False, "simulated conversion failure"
+
+    with patch.object(molecular_conformer.shutil, "which", return_value="/mock/bin/obabel"), patch.object(
+        molecular_conformer, "_run_obabel", side_effect=failed_obabel
+    ):
+        result = molecular_conformer.build_molecular_conformer(
+            _recipe(
+                "CCO", n_conformers=2, top_k=1,
+                output_dir=str(tmp_path),
+                openbabel={"output_format": "pdb"},
+            )
+        )
+    assert result["status"] == "BLOCKED"
+    assert result["errors"][0]["code"] == "OPENBABEL_CONVERSION_FAILED"
+    assert not (tmp_path / "molecular_conformers.sdf").exists()
+    assert not (tmp_path / "molecular_conformers.pdb").exists()
+
+
 def test_structure_plugin_registry_discovers_capability_and_engine_compatibility():
     # The production registry imports the Structure package, whose public API
     # intentionally loads ASE-backed adapters. Keep RDKit-only tests usable

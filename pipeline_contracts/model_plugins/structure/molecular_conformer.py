@@ -82,7 +82,17 @@ def _openbabel_options(recipe: Mapping[str, Any]):
     ph = recipe.get("ph") if top_ph else raw.get("ph")
     if ph_requested and (not _finite(ph) or not 0 <= float(ph) <= 14):
         return None, _result("BLOCKED", "INVALID_PH_VALUE", "Explicit pH must be a finite value from 0 through 14.")
-    output_format = raw.get("output_format", recipe.get("output_format"))
+    top_output_format = recipe.get("output_format")
+    nested_output_format = raw.get("output_format")
+    if "output_format" in recipe and "output_format" in raw:
+        normalized_top = None if top_output_format is None else str(top_output_format).strip().casefold()
+        normalized_nested = None if nested_output_format is None else str(nested_output_format).strip().casefold()
+        if normalized_top != normalized_nested:
+            return None, _result(
+                "BLOCKED", "CONFLICTING_OUTPUT_FORMATS",
+                "recipe.output_format and recipe.openbabel.output_format must agree when both are supplied.",
+            )
+    output_format = nested_output_format if "output_format" in raw else top_output_format
     if output_format is not None:
         output_format = str(output_format).strip().casefold()
         if output_format not in {"sdf", "mol2", "pdb", "xyz"}:
@@ -451,12 +461,22 @@ def build_molecular_conformer(recipe: Mapping[str, Any]) -> dict[str, Any]:
             name = recipe.get("output_name", "molecular_conformers.sdf")
             if not isinstance(name, str) or not name.strip() or Path(name).name != name or Path(name).suffix.casefold() != ".sdf":
                 return _result("BLOCKED", "INVALID_OUTPUT_NAME", "output_name must be a file name ending in .sdf.")
+            created_paths: list[Path] = []
+            outputs_complete = False
             try:
                 folder = Path(output_dir).expanduser().resolve()
                 folder.mkdir(parents=True, exist_ok=True)
                 sdf_path = folder / name
+                fmt = babel["output_format"]
+                converted = sdf_path.with_suffix("." + fmt) if fmt and fmt != "sdf" else None
+                # Preflight every destination before creating any output. In
+                # particular, a pre-existing converted file must not leave a
+                # newly written SDF behind when this request is blocked.
                 if sdf_path.exists():
                     return _result("BLOCKED", "OUTPUT_ALREADY_EXISTS", f"Refusing to overwrite {sdf_path}.")
+                if converted is not None and converted.exists():
+                    return _result("BLOCKED", "OUTPUT_ALREADY_EXISTS", f"Refusing to overwrite {converted}.")
+                created_paths.append(sdf_path)
                 writer = Chem.SDWriter(str(sdf_path))
                 try:
                     for rank, row in enumerate(selected, 1):
@@ -471,21 +491,27 @@ def build_molecular_conformer(recipe: Mapping[str, Any]) -> dict[str, Any]:
                 finally:
                     writer.close()
                 artifacts.append({"path": str(sdf_path), "format": "sdf", "sha256": _sha(sdf_path.read_bytes()), "size_bytes": sdf_path.stat().st_size})
-                fmt = babel["output_format"]
-                if fmt and fmt != "sdf":
-                    converted = sdf_path.with_suffix("." + fmt)
-                    if converted.exists():
-                        return _result("BLOCKED", "OUTPUT_ALREADY_EXISTS", f"Refusing to overwrite {converted}.")
+                if converted is not None:
+                    created_paths.append(converted)
                     ok, detail = _run_obabel([
                         babel["executable"], "-isdf", str(sdf_path),
                         f"-o{fmt}", "-O", str(converted),
                     ], expected_output=converted)
                     if not ok:
-                        converted.unlink(missing_ok=True)
                         return _result("BLOCKED", "OPENBABEL_CONVERSION_FAILED", detail)
                     artifacts.append({"path": str(converted), "format": fmt, "sha256": _sha(converted.read_bytes()), "size_bytes": converted.stat().st_size})
+                outputs_complete = True
             except OSError as exc:
                 return _result("FAILED", "CONFORMER_OUTPUT_WRITE_FAILED", f"Could not write conformer output: {exc}")
+            finally:
+                # Output is an all-or-nothing operation. Remove only paths
+                # that this invocation was about to create if any stage fails.
+                if not outputs_complete:
+                    for created_path in created_paths:
+                        try:
+                            created_path.unlink(missing_ok=True)
+                        except OSError:
+                            pass
 
         return {
             "schema_version": _RESULT_SCHEMA,
