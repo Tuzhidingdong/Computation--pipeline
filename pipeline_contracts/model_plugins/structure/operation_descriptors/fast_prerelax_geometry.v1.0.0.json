@@ -1,0 +1,196 @@
+{
+  "schema_version": "1.1.0",
+  "descriptor_id": "pipeline.structure.fast_prerelax_geometry",
+  "descriptor_version": "1.0.0",
+  "operation_id": "fast_prerelax_geometry",
+  "operation_name": "fast_prerelax_geometry",
+  "model_families": [
+    "MOLECULE",
+    "FINITE_CLUSTER",
+    "SUPPORTED_CLUSTER",
+    "PERIODIC_SLAB",
+    "PERIODIC_BULK"
+  ],
+  "parameter_contract": {
+    "backend": {
+      "builder_parameter": "backend",
+      "unit": "identifier",
+      "semantics": "Caller must explicitly select xtb or mace; no force-field or engine fallback is permitted."
+    },
+    "method": {
+      "builder_parameter": "method",
+      "unit": "identifier",
+      "semantics": "xTB parametrization: GFN2-xTB, GFN1-xTB or GFN-FF."
+    },
+    "charge": {
+      "builder_parameter": "charge",
+      "unit": "elementary_charge",
+      "semantics": "Explicit integer total molecular charge passed to xTB."
+    },
+    "uhf": {
+      "builder_parameter": "uhf",
+      "unit": "unpaired_electron_count",
+      "semantics": "Optional explicit non-negative number of unpaired electrons passed to xTB."
+    },
+    "alpb_solvent": {
+      "builder_parameter": "alpb_solvent",
+      "unit": "solvent_identifier",
+      "semantics": "Optional ALPB implicit-solvent model for xTB."
+    },
+    "fixed_core_atom_indices": {
+      "builder_parameter": "fixed_core_atom_indices",
+      "unit": "zero_based_atom_indices",
+      "semantics": "xTB fixed-atom constraints for selected molecular or coordination-complex core atoms."
+    },
+    "fixed_atom_indices": {
+      "builder_parameter": "fixed_atom_indices",
+      "unit": "zero_based_atom_indices",
+      "semantics": "ASE FixAtoms indices used to freeze selected slab/support atoms during MACE relaxation."
+    },
+    "optimizer": {
+      "builder_parameter": "optimizer",
+      "unit": "identifier",
+      "semantics": "ASE geometry optimizer restricted to LBFGS or BFGS."
+    },
+    "fmax": {
+      "builder_parameter": "fmax",
+      "unit": "eV/angstrom",
+      "semantics": "Maximum ASE per-atom force magnitude convergence target."
+    },
+    "max_steps": {
+      "builder_parameter": "max_steps",
+      "unit": "steps",
+      "semantics": "Positive maximum number of geometry-optimization steps."
+    },
+    "topology": {
+      "builder_parameter": "topology",
+      "unit": "bond_graph",
+      "semantics": "Optional explicit atom-index bond graph for before/after topology conservation checks."
+    }
+  },
+  "default_parameters": {
+    "method": {
+      "default_id": "xtb_gfn2_default.v1",
+      "value": "GFN2-xTB",
+      "unit": "identifier",
+      "semantics": "GFN2-xTB is used if method is omitted after explicitly selecting the xTB backend.",
+      "default_source": "registered_operation_descriptor",
+      "rationale": "Standard general-purpose xTB parametrization for explicitly selected xTB execution.",
+      "provenance_class": "OPERATION_DEFAULT"
+    },
+    "optimizer": {
+      "default_id": "ase_lbfgs_default.v1",
+      "value": "LBFGS",
+      "unit": "identifier",
+      "semantics": "Use ASE LBFGS when MACE is selected and optimizer is omitted.",
+      "default_source": "registered_operation_descriptor",
+      "rationale": "Common quasi-Newton optimizer; BFGS remains an explicit alternative.",
+      "provenance_class": "OPERATION_DEFAULT"
+    },
+    "fmax": {
+      "default_id": "ase_fmax_0_05_ev_angstrom.v1",
+      "value": 0.05,
+      "unit": "eV/angstrom",
+      "semantics": "Maximum ASE force magnitude convergence target.",
+      "default_source": "registered_operation_descriptor",
+      "rationale": "Conservative default for quick pre-relaxation; caller may explicitly tighten or loosen it.",
+      "provenance_class": "OPERATION_DEFAULT"
+    }
+  },
+  "scope": "Fast optional pre-relaxation of caller-supplied molecules, finite clusters, supported clusters, periodic slabs and periodic bulk structures. xTB is restricted to non-periodic systems; MACE/ASE supports periodic inputs. Backend selection is explicit and missing runtimes fail closed.",
+  "excluded_scopes": [
+    "Automatic backend selection or fallback to another force field",
+    "Using xTB for periodic slab or bulk structures",
+    "Replacement for production DFT or a converged scientific optimization",
+    "Automatic scientific approval or production Artifact registration",
+    "Unverified chemical-bond assignment when radius data are unavailable"
+  ],
+  "capability_id": "structure.fast_prerelax_geometry",
+  "capability_version": "1.0.0",
+  "operation_version": "1.0.0",
+  "operation_type": "structure_refinement",
+  "provider_id": "explicit_xtb_or_mace_optional_runtime",
+  "provider": "xTB command-line runtime or MACE-MP ASE calculator, selected explicitly by the recipe",
+  "input_contract": [
+    {
+      "input_name": "structure",
+      "data_type": "atomic_structure",
+      "accepted_data_types": [
+        "StructureMapping",
+        "ASE Atoms"
+      ],
+      "required": true
+    },
+    {
+      "input_name": "recipe",
+      "data_type": "fast_prerelax_recipe",
+      "accepted_data_types": [
+        "object"
+      ],
+      "required": true
+    }
+  ],
+  "platforms": [
+    "linux",
+    "win32",
+    "darwin"
+  ],
+  "output_contract": [
+    {
+      "output_name": "pre_relaxed_structure_and_receipt",
+      "data_type": "atomic_structure_with_geometry_relaxation_receipt",
+      "format_id": "application/vnd.pipeline.structure-fast-prerelax+json",
+      "schema_version": "1.0.0",
+      "validator_operation_id": "validate_structure_operation_output",
+      "validator_status": "NOT_VERIFIED",
+      "provenance_requirements": [
+        "explicit_backend_identity",
+        "energy_before_after_ev",
+        "fmax_before_after_ev_per_angstrom",
+        "aligned_rmsd_angstrom",
+        "bond_topology_before_after_summary",
+        "fixed_atom_indices",
+        "scientific_approval_false",
+        "production_ready_false"
+      ],
+      "output_adapter_id": "json_operation_result.v1"
+    }
+  ],
+  "integration_status": "VERIFIED_FOR_SCOPE",
+  "execution_status": "AVAILABLE",
+  "reason": "The direct operation entrypoint and StructurePluginRegistry capability/operation descriptor are registered. Real backend execution requires the explicitly selected optional runtime; missing runtimes return BLOCKED. Generic ModelPluginRegistry operation dispatch is not modified in this four-file-only change.",
+  "applicability_status": "VERIFIED_FOR_SCOPE",
+  "license_status": "NOT_VERIFIED",
+  "source_evidence_status": "RUNTIME_TYPED_EVIDENCE_REFS_REQUIRED",
+  "platform_applicability_status": "VERIFIED",
+  "geometry_applicability_status": "VERIFIED",
+  "geometry_types": [
+    "DISCRETE_MOLECULAR",
+    "FINITE_CLUSTER",
+    "NON_PERIODIC_SUPPORTED_CLUSTER",
+    "PERIODIC_SLAB",
+    "PERIODIC_BULK"
+  ],
+  "supported_elements": {
+    "status": "NOT_VERIFIED",
+    "elements": []
+  },
+  "dependencies": [
+    {
+      "dependency_id": "pipeline-runtime",
+      "status": "VERIFIED"
+    },
+    {
+      "dependency_id": "xtb-cli-optional",
+      "status": "NOT_VERIFIED"
+    },
+    {
+      "dependency_id": "mace-ase-optional",
+      "status": "NOT_VERIFIED"
+    }
+  ],
+  "required_limit_fields": [],
+  "limits": {},
+  "requires_calculator_forces": true,
+  "requires_convergence": true
+}

@@ -1,0 +1,165 @@
+{
+  "schema_version": "structure_plugin_capability/1.0.0",
+  "plugin_id": "structure.fast_prerelax_geometry",
+  "plugin_type": "BUILDER",
+  "capability_id": "structure.fast_prerelax_geometry",
+  "capability_version": "1.0.0",
+  "model_type_scope": "MODEL_NEUTRAL",
+  "model_types": [],
+  "supported_elements": [],
+  "supported_compositions": [],
+  "geometry_types": [
+    "DISCRETE_MOLECULAR",
+    "FINITE_CLUSTER",
+    "NON_PERIODIC_SUPPORTED_CLUSTER",
+    "PERIODIC_SLAB",
+    "PERIODIC_BULK"
+  ],
+  "supported_formats": [],
+  "parameter_schema": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "required": [
+      "backend"
+    ],
+    "properties": {
+      "backend": {
+        "enum": [
+          "xtb",
+          "mace"
+        ]
+      },
+      "method": {
+        "enum": [
+          "GFN2-xTB",
+          "GFN1-xTB",
+          "GFN-FF",
+          "gfn2",
+          "gfn1",
+          "gfnff"
+        ]
+      },
+      "charge": {
+        "type": "integer"
+      },
+      "uhf": {
+        "type": "integer",
+        "minimum": 0
+      },
+      "alpb_solvent": {
+        "type": "string",
+        "minLength": 1
+      },
+      "solvent": {
+        "type": "string",
+        "minLength": 1
+      },
+      "fixed_core_atom_indices": {
+        "type": "array",
+        "uniqueItems": true,
+        "items": {
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "fixed_atom_indices": {
+        "type": "array",
+        "uniqueItems": true,
+        "items": {
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "xtb_executable": {
+        "type": "string",
+        "minLength": 1
+      },
+      "opt_level": {
+        "enum": [
+          "crude",
+          "sloppy",
+          "loose",
+          "lax",
+          "normal",
+          "tight",
+          "verytight",
+          "vtight",
+          "extreme"
+        ]
+      },
+      "max_steps": {
+        "type": "integer",
+        "minimum": 1
+      },
+      "model": {
+        "type": "string",
+        "minLength": 1
+      },
+      "device": {
+        "type": "string",
+        "minLength": 1
+      },
+      "default_dtype": {
+        "enum": [
+          "float32",
+          "float64"
+        ]
+      },
+      "dispersion": {
+        "type": "boolean"
+      },
+      "optimizer": {
+        "enum": [
+          "LBFGS",
+          "BFGS",
+          "lbfgs",
+          "bfgs"
+        ]
+      },
+      "fmax": {
+        "type": "number",
+        "exclusiveMinimum": 0
+      },
+      "topology": {
+        "type": "object",
+        "properties": {
+          "bonds": {
+            "type": "array",
+            "items": {
+              "type": "array",
+              "minItems": 2,
+              "maxItems": 2,
+              "items": {
+                "type": "integer",
+                "minimum": 0
+              }
+            }
+          }
+        },
+        "additionalProperties": false
+      },
+      "bonds": {
+        "type": "array",
+        "items": {
+          "type": "array",
+          "minItems": 2,
+          "maxItems": 2,
+          "items": {
+            "type": "integer",
+            "minimum": 0
+          }
+        }
+      }
+    },
+    "additionalProperties": false
+  },
+  "platforms": [
+    "linux",
+    "win32",
+    "darwin"
+  ],
+  "applicability_status": "VERIFIED_FOR_SCOPE",
+  "execution_status": "AVAILABLE",
+  "entrypoint": "pipeline_contracts.model_plugins.structure.fast_prerelax:fast_prerelax_geometry",
+  "description": "Model-neutral fast geometry pre-relaxation using explicitly selected xTB CLI for non-periodic molecules/finite clusters or MACE-MP through ASE for finite and periodic structures. Missing optional runtimes return BLOCKED without calculator substitution."
+}
