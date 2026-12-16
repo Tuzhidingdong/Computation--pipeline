@@ -449,6 +449,7 @@ def build_packed_mixture(
     expected_symbols: list[str] = []
     molecule_ids: list[int] = []
     molecule_types: list[str] = []
+    component_atom_ranges: list[tuple[str, int, int]] = []
     next_molecule_id = 0
 
     if fixed_atoms is not None:
@@ -477,11 +478,15 @@ def build_packed_mixture(
         template_path = inputs_dir / f"component_{index:02d}_{component_id}.xyz"
         template = _normalised_template(atoms, template_path, centre=True)
         symbols = template.get_chemical_symbols()
+        component_start = len(expected_symbols)
         for _ in range(count):
             expected_symbols.extend(symbols)
             molecule_ids.extend([next_molecule_id] * len(template))
             molecule_types.extend([component_id] * len(template))
             next_molecule_id += 1
+        component_atom_ranges.append(
+            (component_id, component_start, len(expected_symbols))
+        )
         template_records.append({
             "role": "component",
             "component_id": component_id,
@@ -633,6 +638,16 @@ def build_packed_mixture(
             ):
                 raise ValueError(
                     "Packmol output moved or rotated the fixed slab/solute structure"
+                )
+
+        for component_id, start, stop in component_atom_ranges:
+            component_positions = coords[start:stop]
+            if (
+                (component_positions < np.asarray(region_lower) - 1e-4).any()
+                or (component_positions > np.asarray(region_upper) + 1e-4).any()
+            ):
+                raise ValueError(
+                    f"Packmol output for component {component_id!r} lies outside its declared fill region"
                 )
 
         if len(molecule_ids) != len(packed) or len(molecule_types) != len(packed):

@@ -167,7 +167,9 @@ def test_fixed_slab_keeps_coordinates_and_fills_only_above_surface(tmp_path):
     assert result["validation"]["pbc"] == [True, True, False]
     script = runner.calls[0]["script"]
     assert "fixed 0.0 0.0 0.0 0.0 0.0 0.0" in script
-    assert "inside box 0 0 4 10 10 12" in script
+    # Packmol cannot model XY-only PBC directly. Keep one tolerance-width
+    # guard band at both periodic faces so opposite-side images cannot overlap.
+    assert "inside box 2 2 4 8 8 12" in script
     metadata = json.loads(
         (tmp_path / "slab" / "cell_metadata.json").read_text(encoding="utf-8")
     )
@@ -281,3 +283,25 @@ def test_packmol_native_tolerance_field_is_honoured_and_alias_conflicts_fail(tmp
     )
     assert conflict["status"] == "NEEDS_DECISION"
     assert any("different values" in row for row in conflict["decision_required"])
+
+
+def test_partial_pbc_face_margin_is_enforced_during_output_readback(tmp_path):
+    runner = MockPackmolRunner(["Ar"], [[1.0, 5.0, 5.0]])
+    result = build_packed_mixture(
+        {
+            "components": [
+                {"id": "argon", "structure": Atoms("Ar"), "molecule_count": 1}
+            ],
+            "box_lengths_angstrom": [10.0, 10.0, 10.0],
+            "pbc": [True, True, False],
+        },
+        tmp_path / "partial-pbc",
+        packmol_executable="packmol",
+        runner=runner,
+    )
+
+    assert "inside box 2 2 0 8 8 10" in runner.calls[0]["script"]
+    assert result["status"] == "PACKING_FAILED"
+    assert result["validation"]["status"] == "FAIL"
+    assert "declared fill region" in result["validation"]["error"]
+    assert not (tmp_path / "partial-pbc" / "mixture.extxyz").exists()
