@@ -356,15 +356,22 @@ Use python -m pipeline_contracts.cli render-report with one of the four exact mo
 - TERMINAL_SUMMARY when a job is collected/recovered and its final state is known.
 - INCIDENT_GATE_REPORT for runtime pathologies, missing lineage, failed QC, a blocked downstream gate, or other incidents requiring an explicit action.
 
-For one output, pass --input-file CP2K_OUTPUT; repeat --input-file for each job in a batch. Supply --input-deck EXACT_INPUT whenever available so declared dispersion and task settings can be compared with measured output. Pass trusted --job-id, --scheduler-json, --pipeline-commit-sha and --parent-continuation-sha256 metadata when available. Never fabricate these values. When continuation lineage is genuinely inapplicable, leave it absent; when it is applicable but unavailable, keep it unresolved rather than substituting a new parent.
+Use `python -m pipeline_contracts.cli render-report` as a **top-level, standalone, multi-engine command** (not a `project` subcommand). It supports `CP2K`, `ORCA`, and `LAMMPS`, and does not depend on a Pipeline Workflow Run or Project Run. Pass the output/log from an independently executed job directly; the renderer writes the standard `report.json` and `report.md` artifacts.
 
-Example:
+For one output, pass `--input-file <OUTPUT_FILE>`; repeat `--input-file` for each job in a batch. Supply `--input-deck <EXACT_INPUT>` whenever available so declared settings can be compared with measured output. Pass trusted `--job-id`, `--scheduler-json`, `--pipeline-commit-sha` and `--parent-continuation-sha256` metadata when available. Never fabricate these values. When continuation lineage is genuinely inapplicable, leave it absent; when it is applicable but unavailable, keep it unresolved rather than substituting a new parent.
+
+The `--engine` default is `CP2K`. When processing ORCA or LAMMPS logs, explicitly pass `--engine ORCA` or `--engine LAMMPS`; otherwise the renderer uses CP2K.
+
+Standalone ORCA example (`job.out` with `job.inp`):
 
 ~~~bash
-python -m pipeline_contracts.cli render-report \
-  --input-file OUTPUT_FILE --input-deck INPUT_FILE \
-  --engine CP2K --trigger-mode TERMINAL_SUMMARY \
-  --job-id SCHEDULER_JOB_ID --output-dir REPORT_DIRECTORY
+python -m pipeline_contracts.cli render-report --engine ORCA --trigger-mode TERMINAL_SUMMARY --input-file job.out --input-deck job.inp --output-dir reports/orca
+~~~
+
+Standalone LAMMPS example (`log.lammps` with `in.lammps`):
+
+~~~bash
+python -m pipeline_contracts.cli render-report --engine LAMMPS --trigger-mode TERMINAL_SUMMARY --input-file log.lammps --input-deck in.lammps --output-dir reports/lammps
 ~~~
 
 The official outputs are report.json and report.md; include the CLI's returned paths and SHA-256 receipts in the handoff. Use export-report-schema to generate the versioned schema for external Agent integrations. For multiple jobs, pass each output file as a repeated --input-file; the renderer creates the horizontal inspection view.
